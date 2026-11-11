@@ -1,0 +1,24 @@
+call-minna.hehaizhao.site {
+    import /etc/caddy/minna-auth.caddy
+    route {
+    @foreign expression `{http.request.header.Origin} != "" && {http.request.header.Origin} != "https://call-minna.hehaizhao.site"`
+    respond @foreign 403
+    handle /volc-test/standard {
+        reverse_proxy 127.0.0.1:18101
+    }
+    @session_api path /api/v1/sessions /api/v1/sessions/* /api/v1/health
+    handle @session_api {
+        reverse_proxy 127.0.0.1:18080
+    }
+    handle /ws/chat/* {
+        reverse_proxy 127.0.0.1:18080
+    }
+    @blocked path /api/* /ws/* /volc-test/*
+    respond @blocked 404
+    handle {
+        root * /srv/minna-test
+        try_files {path} /index.html
+        file_server
+    }
+}
+}

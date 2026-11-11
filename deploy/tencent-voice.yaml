@@ -4,6 +4,7 @@ server:
   grpc_port: 15051
   cors_origins:
   - http://127.0.0.1:25173
+  - https://call-minna.hehaizhao.site
 livekit:
   url: ${LIVEKIT_URL}
   api_key: ${LIVEKIT_API_KEY}
@@ -49,7 +50,8 @@ pipeline:
   turn_realm: cyberverse
   turn_username: cyberverse
   turn_password: ${TURN_PASSWORD}
-  ice_public_ip: 127.0.0.1
+  ice_public_ip: 134.175.154.244
+  turn_relay_ip: 10.1.0.11
 recording:
   enabled: false
   output_dir: ./recordings

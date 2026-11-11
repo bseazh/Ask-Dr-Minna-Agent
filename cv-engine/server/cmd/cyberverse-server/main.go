@@ -173,8 +173,15 @@ func main() {
 		if publicIP == "" {
 			publicIP = "127.0.0.1"
 		}
+		relayIP := publicIP
+		if cfg.Pipeline.TURNRelayIP != "" {
+			if net.ParseIP(cfg.Pipeline.TURNRelayIP) == nil {
+				log.Fatal("Invalid turn_relay_ip")
+			}
+			relayIP = cfg.Pipeline.TURNRelayIP
+		}
 		ts, err := direct.NewTURNServer(
-			cfg.Pipeline.TURNPort, publicIP,
+			cfg.Pipeline.TURNPort, relayIP,
 			cfg.Pipeline.TURNRealm,
 			cfg.Pipeline.TURNUsername,
 			cfg.Pipeline.TURNPassword,

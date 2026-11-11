@@ -20,7 +20,11 @@ async def main():
     collecting=True
     async with async_playwright() as pw:
         browser=await pw.chromium.launch(channel='chrome',headless=True,args=['--use-fake-ui-for-media-stream','--use-fake-device-for-media-stream','--use-file-for-fake-audio-capture='+os.getenv('MINNA_PROBE_AUDIO',str(ROOT/'private_runtime/synthetic-avatar.wav')),'--autoplay-policy=no-user-gesture-required'])
-        context=await browser.new_context(permissions=['microphone']);page=await context.new_page()
+        auth_path=os.getenv('MINNA_PROBE_AUTH_FILE')
+        auth=json.loads(Path(auth_path).read_text()) if auth_path else None
+        options={'permissions':['microphone']}
+        if auth: options['http_credentials']={k:auth[k] for k in ('username','password')}
+        context=await browser.new_context(**options);page=await context.new_page()
         await page.add_init_script('window.probePeers=[];const PC=window.RTCPeerConnection;window.RTCPeerConnection=class extends PC{constructor(...a){super(...a);window.probePeers.push(this)}}')
         def received(payload):
             if not collecting:return

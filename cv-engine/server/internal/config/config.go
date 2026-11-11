@@ -74,6 +74,7 @@ type PipelineConfig struct {
 	ICETCPPort         int               `yaml:"ice_tcp_port,omitempty"`      // Deprecated: use TURN instead
 	ICEPublicIP        string            `yaml:"ice_public_ip,omitempty"`     // Public IP or hostname (also used by TURN)
 	ICENetworkTypes    []string          `yaml:"ice_network_types,omitempty"` // Deprecated: use TURN instead
+	TURNRelayIP        string            `yaml:"turn_relay_ip,omitempty"`     // Optional relay IP for a co-located peer behind NAT
 	TURNEnabled        bool              `yaml:"turn_enabled,omitempty"`      // Enable embedded TURN-over-TCP server
 	TURNPort           int               `yaml:"turn_port,omitempty"`         // TCP port for TURN (default 3478)
 	TURNRealm          string            `yaml:"turn_realm,omitempty"`        // TURN realm (default "cyberverse")

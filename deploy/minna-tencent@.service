@@ -9,7 +9,7 @@ User=ubuntu
 WorkingDirectory=/home/ubuntu/Project/Ask-Dr-Minna-Agent-code
 Environment=MINNA_PRIVATE_DIR=/home/ubuntu/Project/Ask-Dr-Minna-Agent-private
 Environment=MINNA_CONFIG_SOURCE=/home/ubuntu/Project/Ask-Dr-Minna-Agent-code/deploy/tencent-voice.yaml
-Environment=MINNA_ALLOWED_ORIGINS=http://127.0.0.1:25173,http://localhost:25173
+Environment=MINNA_ALLOWED_ORIGINS=http://127.0.0.1:25173,http://localhost:25173,https://call-minna.hehaizhao.site
 Environment=PYTHONUNBUFFERED=1
 ExecStart=/home/ubuntu/Project/Ask-Dr-Minna-Agent-code/cv-engine/.venv/bin/python /home/ubuntu/Project/Ask-Dr-Minna-Agent-code/cv-engine/scripts/minna_run.py run %i
 Restart=on-failure
