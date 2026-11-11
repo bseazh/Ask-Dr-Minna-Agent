@@ -673,6 +673,10 @@ export function useChat(sessionId: () => string) {
           }
           break
 
+        case 'minna_tts_audio':
+          // Consumed by the server-side FlowAct bridge; never play twice in the UI.
+          break
+
         default:
           console.warn('Unknown message type:', data.type)
       }

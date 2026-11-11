@@ -2,6 +2,7 @@
 import asyncio
 import json
 import os
+import time
 import sys
 import websockets
 from pathlib import Path
@@ -18,6 +19,8 @@ async def main():
     sid=None
     interrupt_test='--interrupt' in sys.argv
     collecting=True
+    timing={}
+    started=time.monotonic()
     async with async_playwright() as pw:
         browser=await pw.chromium.launch(channel='chrome',headless=True,args=['--use-fake-ui-for-media-stream','--use-fake-device-for-media-stream','--use-file-for-fake-audio-capture='+os.getenv('MINNA_PROBE_AUDIO',str(ROOT/'private_runtime/synthetic-avatar.wav')),'--autoplay-policy=no-user-gesture-required'])
         auth_path=os.getenv('MINNA_PROBE_AUTH_FILE')
@@ -30,6 +33,11 @@ async def main():
             if not collecting:return
             try:
                 event=json.loads(payload)
+                now=round(time.monotonic()-started,3)
+                if event.get('type')=='transcript' and event.get('is_final') and event.get('speaker')=='user': timing.setdefault('asr_final',now)
+                if event.get('type')=='llm_token': timing.setdefault('brain_first',now)
+                if event.get('type')=='minna_tts_audio' and not event.get('final'): timing.setdefault('tts_first',now)
+                if event.get('type')=='audio_progress': timing.setdefault('avatar_25_packets',now)
                 if event.get('type')=='transcript' and event.get('is_final') and event.get('speaker')=='user':result['asr_final_events']+=1
                 if event.get('type')=='llm_token' and event.get('is_final'):result['brain_final_events']+=1
                 if event.get('type')=='minna_tts_audio' and not event.get('final'):result['tts_chunks']+=1
@@ -46,9 +54,10 @@ async def main():
             await page.wait_for_function("document.querySelector('.flowact-player video')?.videoWidth>0",timeout=60000)
             result['video_visible']=True
             # Wait for one complete synthetic utterance and a cloud-rendered audio reply.
-            for _ in range(30):
-                await page.wait_for_timeout(2000)
+            for _ in range(240):
+                await page.wait_for_timeout(250)
                 peers=await page.evaluate('''async()=>{const peers=[];for(const pc of window.probePeers){const rows=[];try{const stats=await pc.getStats();for(const s of stats.values())if(s.type==='inbound-rtp')rows.push({kind:s.kind,bytes:s.bytesReceived,frames:s.framesDecoded,energy:s.totalAudioEnergy,width:s.frameWidth,height:s.frameHeight})}catch{}peers.push(rows)}return peers}''')
+                if any(any(v.get('kind')=='video' for v in rows) and any(v.get('kind')=='audio' and (v.get('energy') or 0)>0.001 for v in rows) for rows in peers): timing.setdefault('cloud_audio_detected',round(time.monotonic()-started,3))
                 if interrupt_test and result['avatar_packets']>=25 and not result.get('interrupt_sent'):
                     async with websockets.connect(API.replace('http','ws',1)+'/ws/chat/'+sid) as control:
                         await control.send(json.dumps({'type':'interrupt'}))
@@ -79,6 +88,8 @@ async def main():
             if not health['busy']:break
             await asyncio.sleep(.5)
         result['server_session_released']=not health['busy']
+    result['timing_seconds']=timing
+    if 'asr_final' in timing: result['after_asr_seconds']={k:round(v-timing['asr_final'],3) for k,v in timing.items()}
     result['passed']=all([result.get('video_visible'),result.get('cloud_audio_reply'),result['asr_final_events']>0,result['brain_final_events']>0,result['tts_chunks']>0,result['avatar_packets']>0,result['turn_complete'],result.get('server_session_released'),result.get('cv_delete_status')==204])
     if interrupt_test:
         result['passed']=all([result.get('asr_final_events'),result.get('tts_chunks'),result.get('interrupt_sent'),result.get('interruption_video_stopped'),result.get('server_session_released'),result.get('cv_delete_status')==204])

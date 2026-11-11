@@ -27,6 +27,7 @@ inference:
       model: qwen3-tts-flash-realtime
       voice: Cherry
       target_sample_rate: 16000
+      rechunk_samples: 3200
   llm:
     default: openai
     openai:
