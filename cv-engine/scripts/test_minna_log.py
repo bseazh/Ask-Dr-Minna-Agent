@@ -1,0 +1,32 @@
+import importlib.util
+import json
+from pathlib import Path
+spec=importlib.util.spec_from_file_location('minna_log',Path(__file__).with_name('minna_log.py'))
+module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
+
+
+def test_no_raw_dialogue_credentials_or_network_addresses():
+    record=module.normalize('engine','ASR stream error for session 22f0b196-9f56-442e-823f-c0dd7c0d9211: HTTP 401 secret-token test-dialogue 192.168.0.4')
+    encoded=json.dumps(record)
+    assert record['event']=='asr_failed' and record['status_code']==401
+    assert record['session_id']=='22f0b196-9f56-442e-823f-c0dd7c0d9211'
+    for sensitive in ['secret-token','test-dialogue','192.168.0.4']:assert sensitive not in encoded
+    assert module.normalize('engine','arbitrary conversation body') is None
+
+
+def test_rotation_is_bounded(tmp_path):
+    logger=module.make_logger('test_rotation',tmp_path,max_bytes=150)
+    for _ in range(100):logger.info(json.dumps({'event':'asr_final_received','session_id':'synthetic'}))
+    for handler in logger.handlers:handler.close()
+    assert len(list(tmp_path.glob('test_rotation.jsonl*')))<=6
+    for path in tmp_path.glob('test_rotation.jsonl*'):
+        for line in path.read_text().splitlines():assert json.loads(line)['event']=='asr_final_received'
+
+
+def test_avatar_reason_allowlist_and_elapsed_without_sensitive_payload():
+    record=module.normalize('volcengine','avatar_diagnostic reason=TIME_LIMIT_VOICE_FALLBACK elapsed_seconds=180 secret-token dialogue')
+    assert record['reason']=='TIME_LIMIT_VOICE_FALLBACK'
+    assert record['elapsed_seconds']==180
+    assert 'secret-token' not in json.dumps(record)
+    assert 'dialogue' not in json.dumps(record)
+    assert module.normalize('volcengine','avatar_diagnostic reason=SECRET')['reason']=='UNKNOWN'

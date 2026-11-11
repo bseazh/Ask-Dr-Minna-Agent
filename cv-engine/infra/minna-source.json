@@ -1,0 +1,9 @@
+{
+  "source": "../000-Assets/CyberVerse-main",
+  "file_count": 533,
+  "tree_sha256": "764e4d79d20430e0695769ef5c844bd9d7c41441e4de514d4108af6c7e10da3c",
+  "hash_method": "sorted POSIX relative path UTF8 + NUL + SHA256 raw digest per file",
+  "upstream_commit": "unknown: supplied source archive",
+  "license": "retain upstream LICENSE; independent engine workspace",
+  "captured": "2026-11-11"
+}

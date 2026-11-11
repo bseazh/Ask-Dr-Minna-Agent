@@ -1,0 +1,108 @@
+# CyberVerse example configuration.
+# Copy the full template directory to a local editable config:
+#   cp -r infra/config config
+#
+# Keep secrets in config/env. Values such as ${DASHSCOPE_API_KEY} are expanded
+# from environment variables after config/env is loaded.
+
+server:
+    host: "0.0.0.0"
+    http_port: 8080
+    grpc_port: 50051
+    # Allowed cross-origin API/WebSocket clients. Local development origins
+    # (localhost / 127.0.0.1) are always allowed. Add your production frontend
+    # origin here; an explicit "*" entry restores the legacy wildcard behavior.
+    cors_origins: ["https://www.cyberverse.cc"]
+
+livekit:
+    url: "${LIVEKIT_URL}"
+    api_key: "${LIVEKIT_API_KEY}"
+    api_secret: "${LIVEKIT_API_SECRET}"
+
+# Warm up inference components to reduce first-frame latency.
+warmup:
+    enabled: true
+    distributed:
+        enabled: true # Enable warmup in multi-GPU mode.
+        timeout_s: 30 # Timeout in seconds to prevent hangs.
+
+inference:
+    # Omni, LLM, embedding, TTS, and ASR provider definitions are loaded from
+    # infra/config/*_models/ and optional local config/*_models/ overrides.
+    avatar:
+        # Set to false for pure voice sessions. Cached idle videos are still
+        # served, but realtime speaking video and new idle video generation stop.
+        enabled: true
+        # Select the avatar backend initialized by the inference process.
+        default: "flash_head" # Options: "flash_head", "live_act", "baidu_xiling"
+        # cached_video plays a pre-rendered standby MP4 while idle.
+        # silent_inference keeps one realtime avatar stream open and feeds idle audio.
+        idle_strategy: "silent_inference"
+        runtime:
+            # Used by scripts/inference.sh; world_size must match the visible GPU count.
+            cuda_visible_devices: 0 # Use 0,1 for two GPUs.
+            world_size: 1
+        # Each file under this directory contains one top-level avatar model
+        # such as flash_head or live_act.
+        model_config_dir: "avatar_models"
+
+    persona:
+        # PersonaAgent is the orchestration layer. It wraps a concrete omni
+        # provider selected by the character/session and coordinates background tasks.
+        plugin_class: "inference.plugins.voice_llm.persona_agent.PersonaAgentPlugin"
+        subagent:
+            agent_runtime: "pi"
+            workspace_root: "./data/subagents"
+            provider: "qwen"
+            model: "qwen3.6-plus"
+            timeout_seconds: 1800
+            artifact_max_bytes: 1000000
+            # Optional role-wide Pi package sources, for example npm:my-pi-package.
+            # Character-specific extension package URLs are stored in character.json.
+            extension_package_urls: []
+            # Optional explicit role map. When set, roles outside the map are rejected.
+            roles: {}
+
+session:
+    max_concurrent: 4
+    idle_timeout_s: 300
+    max_duration_s: 3600
+
+pipeline:
+    default_mode: "omni"
+    streaming_mode: "direct" # "direct" = P2P WebRTC, "livekit" = LiveKit SFU.
+    rag:
+        enabled: true
+        top_k: 5
+        min_score: 0.25 # Drop retrieval hits below this relevance score.
+        max_context_chars: 4500 # Max retrieved text injected into prompts.
+        chunk_chars: 900 # Target document chunk size during indexing.
+        chunk_overlap_chars: 120 # Overlap between adjacent indexed chunks.
+    visual_input:
+        enabled: true
+        frame_interval_ms: 1000 # Minimum interval between accepted visual frames.
+        max_width: 1280
+        max_height: 720
+        jpeg_quality: 0.78
+        max_frame_bytes: 524288 # Per-frame byte limit after compression.
+        ws_max_message_bytes: 1048576 # Max WebSocket message size for visual input.
+        max_recent_frames: 2
+        frame_ttl_ms: 10000 # Drop visual frames older than this.
+    turn_enabled: true
+    turn_port: 8443 # TCP port for embedded TURN server, useful through SSH tunnels.
+    turn_realm: "cyberverse"
+    turn_username: "cyberverse"
+    turn_password: "${TURN_PASSWORD}"
+    ice_public_ip: "" # REQUIRED for remote Direct WebRTC: public hostname or IP (not 127.0.0.1). Used in turn:HOST:PORT sent to browsers.
+
+recording:
+    # Enables per-turn MP4, raw WAV, and transcript files.
+    enabled: true
+    # Used when a session has no character-specific recording directory.
+    # Character sessions are stored under data/characters/.../sessions/...
+    output_dir: "./recordings"
+    # x264 CRF. Lower means higher quality and larger files.
+    crf: 23
+
+inference_grpc:
+    addr: "localhost:50051"

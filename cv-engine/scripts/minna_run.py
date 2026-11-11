@@ -1,0 +1,39 @@
+"""Run isolated local voice services; credentials remain outside repositories."""
+import os,sys,subprocess,json,signal,shutil
+from pathlib import Path
+ROOT=Path(__file__).resolve().parents[1];PROJECT=ROOT.parent
+BUSINESS=PROJECT if (PROJECT/'minna-core').is_dir() else PROJECT/'github-repo'
+PRIVATE=Path(os.getenv('MINNA_PRIVATE_DIR',str(PROJECT/'private-workspace')))
+RUN=ROOT/'private_runtime';RUN.mkdir(exist_ok=True)
+(ROOT/'config').mkdir(exist_ok=True)
+# Keep the runtime config away from upstream infra/config/env defaults.
+shutil.copyfile(ROOT/'infra/config/minna-voice.yaml',ROOT/'config/cyberverse.yaml')
+env=os.environ.copy()
+for line in (PRIVATE/'bailian.env').read_text().splitlines():
+    key,value=line.split('=',1);env[key]=value
+env['MINNA_VOICE_TEST']='true'
+env['MINNA_FLOWACT_TAP']='true'
+env['OPENAI_BASE_URL']='http://127.0.0.1:18100/v1'
+env['NO_PROXY']=env['no_proxy']='localhost,127.0.0.1,::1'
+commands={
+ 'volcengine':([str(ROOT/'.venv/bin/python'),'-m','uvicorn','minna_volcengine_bridge:app','--host','127.0.0.1','--port','18101','--no-access-log','--log-level','critical'],ROOT/'scripts'),
+ 'brain':([str(ROOT/'.venv/bin/python'),'-m','uvicorn','minna.brain.app:app','--host','127.0.0.1','--port','18100','--no-access-log'],BUSINESS/'minna-core'),
+ 'inference':([str(ROOT/'.venv/bin/python'),'-m','inference.server','--config',str(ROOT/'config/cyberverse.yaml')],ROOT),
+ 'engine':([str(ROOT/'bin/cyberverse-server'),'--config',str(ROOT/'config/cyberverse.yaml')],ROOT),
+ 'frontend':(['npm','run','dev','--','--host','127.0.0.1','--port','15173','--strictPort'],ROOT/'frontend')}
+if len(sys.argv)<2 or sys.argv[1] not in ('start','stop'):raise SystemExit('Usage: minna_run.py start|stop [service ...]')
+for name in sys.argv[2:] or list(commands):
+    pidfile=RUN/(name+'.pid')
+    if sys.argv[1]=='stop':
+        if pidfile.exists():
+            try:os.killpg(int(pidfile.read_text()),signal.SIGTERM)
+            except ProcessLookupError:pass
+            pidfile.unlink()
+        continue
+    if pidfile.exists():
+        try:os.kill(int(pidfile.read_text()),0);print(name,'already running');continue
+        except ProcessLookupError:pidfile.unlink()
+    cmd,cwd=commands[name]
+    supervisor=[str(ROOT/'.venv/bin/python'),str(ROOT/'scripts/minna_log.py'),name,str(RUN/'logs'),*cmd]
+    proc=subprocess.Popen(supervisor,cwd=cwd,env=env,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,start_new_session=True)
+    pidfile.write_text(str(proc.pid));print(name,'started',proc.pid)

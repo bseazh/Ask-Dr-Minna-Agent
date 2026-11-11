@@ -14,4 +14,6 @@
 
 ## 代码获取与运行边界
 
-业务仓库：bseazh/Ask-Dr-Minna-Agent；GPL 引擎独立仓库：bseazh/Ask-Dr-Minna-CyberVerse，cv-engine 子模块固定引擎版本。两个仓库均为私有。使用 git clone --recurse-submodules 获取源码。当前本地启动器依赖原工作区的并列 github-repo / cv-engine-work / private-workspace 布局；仅拉取仓库不能直接运行，尚需私有配置及官方签名、Token 辅助文件和测试形象，详见 docs/02、03。腾讯云同步是源码备份，不表示已上线。
+本仓库直接包含 `minna-core/` 业务服务、`cv-engine/` CyberVerse 完整引擎源码（含前端、后端、推理及 Minna 改动）、`docs/` 正式文档和 `deploy/` 启动入口。不使用子模块，普通 git clone 即可获取全部源码。CyberVerse 原 GPL-3.0 许可证及第三方声明保留在 cv-engine/，业务服务仍作为独立进程调用。
+
+本地启动入口为 deploy/启动本地语音.command；需先按引擎文档安装依赖、编译 Go 服务，并准备 cv-engine/.venv、私有配置及数字人运行材料。配置默认在仓库内被忽略的 private-workspace/；也可通过 MINNA_PRIVATE_DIR 指定仓库外目录。官方签名/Token 辅助文件与测试形象仍属于待准备的运行材料，详见 docs/02、03；源码同步不等于全新机器一键运行或公网部署完成。

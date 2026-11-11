@@ -1,0 +1,97 @@
+"""Bounded local diagnostics: allowlisted events only, never raw process output."""
+import json
+import logging
+from logging.handlers import RotatingFileHandler
+import os
+from pathlib import Path
+import re
+import signal
+import subprocess
+import sys
+from datetime import datetime, timezone
+
+AVATAR_REASONS = {'STARTING','CONNECTED','INITIALIZATION_FAILED','INIT_REJECTED','INTERRUPTED_VOICE_FALLBACK','TIME_LIMIT_VOICE_FALLBACK','ENGINE_DISCONNECTED','PROVIDER_DISCONNECTED','CLIENT_ENDED','PROVIDER_ERROR','CONNECTION_FAILED','AUDIO_PACKET_GAP','AUDIO_FORMAT_INVALID','AUDIO_QUEUE_LIMIT','CLIENT_PCM_FORBIDDEN','SESSION_NOT_FOUND'}
+
+RULES = [
+ ('avatar_diagnostic ', 'avatar_diagnostic'),
+ ('volc_session_starting', 'avatar_session_starting'),
+ ('volc_session_ready', 'avatar_session_ready'),
+ ('volc_init_failed', 'avatar_init_failed'),
+ ('volc_connection_failed', 'avatar_connection_failed'),
+ ('volc_cleanup_failed', 'avatar_cleanup_failed'),
+ ('volc_session_ended', 'avatar_session_ended'),
+ ('subscribed to user audio track', 'microphone_audio_received'),
+ ('user audio track closed', 'microphone_audio_closed'),
+ ('ASR stream error', 'asr_failed'),
+ ('ASR_FINAL', 'asr_final_received'),
+ ('ASR_STARTED', 'asr_started'),
+ ('TTS stream error', 'tts_failed'),
+ ('LLM stream error', 'llm_failed'),
+ ('HTTP Request: POST http://127.0.0.1:18100/', 'brain_response'),
+ ('connection state: connected', 'media_connected'),
+ ('connection state: disconnected', 'media_disconnected'),
+ ('connection state: failed', 'media_failed'),
+ ('OnSessionEnd:', 'session_ended'),
+ ('Server starting', 'service_ready'),
+ ('Server started', 'service_ready'),
+ ('Application startup complete', 'service_ready'),
+ ('Initialized plugin:', 'plugin_initialized'),
+ ('ConnectionResetError', 'transport_reset'),
+ ('HTTP 401', 'vendor_auth_failed'),
+ ('HTTP 429', 'vendor_rate_limited'),
+]
+
+def normalize(service, line):
+    event = next((event for marker, event in RULES if marker in line), None)
+    if event is None:
+        if re.search(r'\b(ERROR|FATAL|panic|failed|Error:)\b', line):
+            event = 'unclassified_error'
+        else:
+            return None
+    result = {'timestamp':datetime.now(timezone.utc).isoformat(), 'service':service,
+              'level':'error' if any(x in event for x in ('failed','error','reset','limited')) else 'info', 'event':event}
+    match = re.search(r'(?:session[= ]|session_id=)([0-9a-f]{8}-[0-9a-f-]{27,28})\b', line)
+    if match: result['session_id'] = match.group(1)
+    for code in ('401','403','429','500','502','503'):
+        if re.search(r'\b'+code+r'\b',line): result['status_code']=int(code);break
+    if event == 'avatar_diagnostic':
+        reason = re.search(r'\breason=([A-Z_]+)\b',line)
+        result['reason'] = reason.group(1) if reason and reason.group(1) in AVATAR_REASONS else 'UNKNOWN'
+        elapsed = re.search(r'\belapsed_seconds=(\d{1,6})\b',line)
+        if elapsed: result['elapsed_seconds'] = int(elapsed.group(1))
+    return result
+
+def make_logger(service, directory, max_bytes=2097152):
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    os.chmod(directory,0o700)
+    handler=RotatingFileHandler(directory/(service+'.jsonl'),maxBytes=max_bytes,backupCount=5,encoding='utf-8')
+    os.chmod(directory/(service+'.jsonl'),0o600)
+    handler.setFormatter(logging.Formatter('%(message)s'))
+    logger=logging.getLogger('minna.'+service);logger.setLevel(logging.INFO);logger.addHandler(handler)
+    return logger
+
+def main():
+    os.umask(0o077)
+    service=sys.argv[1];directory=Path(sys.argv[2]);logger=make_logger(service,directory)
+    def emit(event, **fields):
+        logger.info(json.dumps({'timestamp':datetime.now(timezone.utc).isoformat(),'service':service,'level':'info','event':event,**fields}))
+    # Migrate previous logs to the same safe schema before removing raw copies.
+    legacy=directory.parent/(service+'.log')
+    if legacy.exists():
+        with legacy.open(errors='replace') as old:
+            for line in old:
+                record=normalize(service,line)
+                if record:
+                    record['migrated']=True;record['timestamp']=None
+                    logger.info(json.dumps(record))
+        legacy.unlink()
+    child=subprocess.Popen(sys.argv[3:],stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
+    signal.signal(signal.SIGTERM,lambda *_:child.terminate())
+    emit('process_started')
+    try:
+        for raw in iter(lambda:child.stdout.readline(16384),b''):
+            record=normalize(service,raw.decode('utf-8',errors='replace'))
+            if record:logger.info(json.dumps(record))
+    finally:
+        emit('process_exited',exit_code=child.wait())
+if __name__=='__main__':main()

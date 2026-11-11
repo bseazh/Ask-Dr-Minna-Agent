@@ -1,0 +1,24 @@
+openai_realtime:
+    plugin_class: "inference.plugins.voice_llm.openai_realtime_compatible.OpenAIRealtimeCompatiblePlugin"
+    provider_label: "openai_realtime"
+    api_key: "${OPENAI_API_KEY}"
+    ws_url: "wss://api.openai.com/v1/realtime"
+    model: "gpt-realtime-1.5"
+    voice: "marin"
+    input_source_sample_rate: 16000
+    input_sample_rate: 24000
+    output_sample_rate: 24000
+    input_audio_format: "audio/pcm"
+    output_audio_format: "audio/pcm"
+    input_transcription_model: "gpt-realtime-whisper"
+    vad_type: "server_vad"
+    vad_threshold: 0.5
+    vad_prefix_padding_ms: 300
+    vad_silence_duration_ms: 500
+    vad_create_response: true
+    vad_interrupt_response: true
+    session_schema: "openai_realtime_current"
+    proxy: "${OPENAI_PROXY}"
+    websocket_compression: null
+    connect_attempts: 3
+    connect_retry_delay_seconds: 0.5
