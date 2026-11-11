@@ -1,0 +1,44 @@
+# Local configuration and credentials
+.env
+.env.*
+!.env.example
+!.env.*.example
+*.pem
+*.key
+*.p12
+*.pfx
+credentials/
+secrets/
+# Private sources, runtime data and backups
+private-workspace/
+000-Assets/
+AskDrMinna_交付包/
+BigApple输出/
+deploy-backups/
+backups/
+data/
+uploads/
+logs/
+*.log
+*.sql
+*.dump
+*.sqlite*
+# Tools and generated files
+.DS_Store
+.agents/
+.bigapple/
+.claude/
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+node_modules/
+dist/
+coverage/
+playwright-report/
+test-results/
