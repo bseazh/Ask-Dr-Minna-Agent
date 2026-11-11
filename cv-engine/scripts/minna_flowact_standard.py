@@ -7,6 +7,7 @@ import runpy
 import sys
 import time
 import uuid
+from minna_latency import TurnTiming
 
 from fastapi import WebSocket
 import httpx
@@ -47,6 +48,7 @@ async def standard_session(browser: WebSocket, gate):
         try:
             session_id = await asyncio.wait_for(browser.receive_text(),10)
             uuid.UUID(session_id)
+            timing=TurnTiming(session_id)
             print(f'avatar_diagnostic session={session_id} reason=STARTING',flush=True)
             max_seconds = max(30, min(240, int(os.getenv('MINNA_FLOWACT_MAX_SECONDS', '180'))))
             async with httpx.AsyncClient(timeout=5) as http:
@@ -84,6 +86,8 @@ async def standard_session(browser: WebSocket, gate):
                 nonlocal current_turn,expected_seq,queued_bytes,reason
                 async for raw in cv:
                     event=json.loads(raw)
+                    if event.get('type')=='transcript' and event.get('speaker')=='user' and event.get('is_final'):timing.mark('asr_final',event.get('turn_seq'))
+                    if event.get('type')=='llm_token':timing.mark('brain_first',event.get('turn_seq'))
                     if event.get('type')=='transcript' and event.get('speaker')=='user' and time.monotonic()<playback_until:
                         # The API has no verified flush control: fail closed on interruption.
                         await fail('INTERRUPTED_VOICE_FALLBACK');return
@@ -99,25 +103,28 @@ async def standard_session(browser: WebSocket, gate):
                     expected_seq+=1
                     pcm=base64.b64decode(event.get('pcm') or '',validate=True)
                     if event.get('sample_rate')!=16000 or len(pcm)%2:raise ValueError('AUDIO_FORMAT_INVALID')
+                    if pcm:timing.mark('tts_first',turn)
                     queued_bytes+=len(pcm)
                     if queued_bytes>320000:raise ValueError('AUDIO_QUEUE_LIMIT')
-                    queue.put_nowait((pcm,bool(event.get('final'))))
+                    queue.put_nowait((pcm,bool(event.get('final')),turn))
                 reason='ENGINE_DISCONNECTED'
 
             async def send_audio():
                 nonlocal playback_until,queued_bytes
                 pending=b'';count=0
                 while True:
-                    pcm,final=await queue.get();queued_bytes-=len(pcm);pending+=pcm
+                    pcm,final,turn=await queue.get();queued_bytes-=len(pcm);pending+=pcm
                     if final and pending:pending=pending.ljust((len(pending)+1279)//1280*1280,b'\0')
                     while len(pending)>=1280:
                         frame,pending=pending[:1280],pending[1280:]
                         playback_until=time.monotonic()+2
                         await provider.send(b'|DAT|02|'+frame);count+=1
+                        timing.mark('avatar_first_sent',turn)
                         if count%25==0:await browser.send_json({'type':'audio_progress','packets':count})
                         await asyncio.sleep(.04)
                     if final:
                         await provider.send('|CTL|12|')
+                        timing.mark('avatar_turn_sent',turn)
                         await browser.send_json({'type':'audio_progress','packets':count,'turn_complete':True})
 
             async def read_provider():

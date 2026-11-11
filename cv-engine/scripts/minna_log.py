@@ -13,6 +13,7 @@ from datetime import datetime, timezone
 AVATAR_REASONS = {'STARTING','CONNECTED','INITIALIZATION_FAILED','INIT_REJECTED','INTERRUPTED_VOICE_FALLBACK','TIME_LIMIT_VOICE_FALLBACK','ENGINE_DISCONNECTED','PROVIDER_DISCONNECTED','CLIENT_ENDED','PROVIDER_ERROR','CONNECTION_FAILED','AUDIO_PACKET_GAP','AUDIO_FORMAT_INVALID','AUDIO_QUEUE_LIMIT','CLIENT_PCM_FORBIDDEN','SESSION_NOT_FOUND'}
 
 RULES = [
+ ('voice_timing ', 'voice_timing'),
  ('avatar_diagnostic ', 'avatar_diagnostic'),
  ('volc_session_starting', 'avatar_session_starting'),
  ('volc_session_ready', 'avatar_session_ready'),
@@ -59,6 +60,15 @@ def normalize(service, line):
         result['reason'] = reason.group(1) if reason and reason.group(1) in AVATAR_REASONS else 'UNKNOWN'
         elapsed = re.search(r'\belapsed_seconds=(\d{1,6})\b',line)
         if elapsed: result['elapsed_seconds'] = int(elapsed.group(1))
+    if event == 'voice_timing':
+        stage = re.search(r'\bstage=([a-z_]+)\b',line)
+        if not stage or stage.group(1) not in {'asr_final','brain_first','tts_first','avatar_first_sent','avatar_turn_sent'}:
+            return None
+        result['stage'] = stage.group(1)
+        result.pop('status_code',None)
+        for field in ('turn_seq','elapsed_ms','after_asr_ms'):
+            value = re.search(r'\b'+field+r'=(\d{1,9})\b',line)
+            if value: result[field] = int(value.group(1))
     return result
 
 def make_logger(service, directory, max_bytes=2097152):
