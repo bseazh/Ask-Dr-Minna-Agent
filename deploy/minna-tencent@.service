@@ -1,0 +1,24 @@
+[Unit]
+Description=Minna private test service (%i)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ubuntu
+WorkingDirectory=/home/ubuntu/Project/Ask-Dr-Minna-Agent-code
+Environment=MINNA_PRIVATE_DIR=/home/ubuntu/Project/Ask-Dr-Minna-Agent-private
+Environment=MINNA_CONFIG_SOURCE=/home/ubuntu/Project/Ask-Dr-Minna-Agent-code/deploy/tencent-voice.yaml
+Environment=MINNA_ALLOWED_ORIGINS=http://127.0.0.1:25173,http://localhost:25173
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/home/ubuntu/Project/Ask-Dr-Minna-Agent-code/cv-engine/.venv/bin/python /home/ubuntu/Project/Ask-Dr-Minna-Agent-code/cv-engine/scripts/minna_run.py run %i
+Restart=on-failure
+RestartSec=5
+KillMode=control-group
+TimeoutStopSec=20
+UMask=0077
+StandardOutput=null
+StandardError=null
+
+[Install]
+WantedBy=multi-user.target

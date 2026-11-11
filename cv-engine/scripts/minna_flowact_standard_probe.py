@@ -1,6 +1,7 @@
 """End-to-end standard ASR/brain/TTS/avatar verification using synthetic audio."""
 import asyncio
 import json
+import os
 import sys
 import websockets
 from pathlib import Path
@@ -8,13 +9,17 @@ import httpx
 from playwright.async_api import async_playwright
 
 ROOT=Path(__file__).resolve().parents[1]
+(ROOT/'private_runtime').mkdir(exist_ok=True)
+WEB=os.getenv('MINNA_PROBE_WEB','http://127.0.0.1:15173')
+API=os.getenv('MINNA_PROBE_API','http://127.0.0.1:18080')
+BRIDGE=os.getenv('MINNA_PROBE_BRIDGE','http://127.0.0.1:18101')
 async def main():
     result={'synthetic_input':True,'asr_final_events':0,'brain_final_events':0,'tts_chunks':0,'avatar_packets':0,'turn_complete':False}
     sid=None
     interrupt_test='--interrupt' in sys.argv
     collecting=True
     async with async_playwright() as pw:
-        browser=await pw.chromium.launch(channel='chrome',headless=True,args=['--use-fake-ui-for-media-stream','--use-fake-device-for-media-stream','--use-file-for-fake-audio-capture='+str(ROOT/'private_runtime/synthetic-avatar.wav'),'--autoplay-policy=no-user-gesture-required'])
+        browser=await pw.chromium.launch(channel='chrome',headless=True,args=['--use-fake-ui-for-media-stream','--use-fake-device-for-media-stream','--use-file-for-fake-audio-capture='+os.getenv('MINNA_PROBE_AUDIO',str(ROOT/'private_runtime/synthetic-avatar.wav')),'--autoplay-policy=no-user-gesture-required'])
         context=await browser.new_context(permissions=['microphone']);page=await context.new_page()
         await page.add_init_script('window.probePeers=[];const PC=window.RTCPeerConnection;window.RTCPeerConnection=class extends PC{constructor(...a){super(...a);window.probePeers.push(this)}}')
         def received(payload):
@@ -31,7 +36,7 @@ async def main():
             except (ValueError,TypeError):pass
         page.on('websocket',lambda ws:ws.on('framereceived',received))
         try:
-            await page.goto('http://127.0.0.1:15173/minna')
+            await page.goto(WEB+'/minna')
             await page.get_by_role('button',name='开始数字人通话 / Start avatar call',exact=True).click()
             await page.wait_for_url('**/session/**');sid=page.url.split('/session/',1)[1].split('?',1)[0]
             await page.wait_for_function("document.querySelector('.flowact-player video')?.videoWidth>0",timeout=60000)
@@ -41,7 +46,7 @@ async def main():
                 await page.wait_for_timeout(2000)
                 peers=await page.evaluate('''async()=>{const peers=[];for(const pc of window.probePeers){const rows=[];try{const stats=await pc.getStats();for(const s of stats.values())if(s.type==='inbound-rtp')rows.push({kind:s.kind,bytes:s.bytesReceived,frames:s.framesDecoded,energy:s.totalAudioEnergy,width:s.frameWidth,height:s.frameHeight})}catch{}peers.push(rows)}return peers}''')
                 if interrupt_test and result['avatar_packets']>=25 and not result.get('interrupt_sent'):
-                    async with websockets.connect('ws://127.0.0.1:18080/ws/chat/'+sid) as control:
+                    async with websockets.connect(API.replace('http','ws',1)+'/ws/chat/'+sid) as control:
                         await control.send(json.dumps({'type':'interrupt'}))
                     result['interrupt_sent']=True
                 if interrupt_test and result.get('interrupt_sent') and result.get('error_code')=='INTERRUPTED_VOICE_FALLBACK':
@@ -60,13 +65,13 @@ async def main():
         finally:
             collecting=False
             if sid:
-                response=await context.request.delete('http://127.0.0.1:18080/api/v1/sessions/'+sid)
+                response=await context.request.delete(API+'/api/v1/sessions/'+sid)
                 result['cv_delete_status']=response.status
-            await page.goto('http://127.0.0.1:15173/minna')
+            await page.goto(WEB+'/minna')
             await browser.close()
     async with httpx.AsyncClient() as client:
         for _ in range(20):
-            health=(await client.get('http://127.0.0.1:18101/health')).json()
+            health=(await client.get(BRIDGE+'/health')).json()
             if not health['busy']:break
             await asyncio.sleep(.5)
         result['server_session_released']=not health['busy']

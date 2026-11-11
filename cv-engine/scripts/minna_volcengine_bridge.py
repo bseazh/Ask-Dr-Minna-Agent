@@ -16,7 +16,7 @@ import websockets
 ROOT = Path(__file__).resolve().parents[2]
 RUNTIME = Path(__file__).resolve().parents[1] / 'private_runtime'
 BUSINESS = ROOT if (ROOT/'minna-core').is_dir() else ROOT/'github-repo'
-ORIGINS = {'http://127.0.0.1:15173', 'http://localhost:15173'}
+ORIGINS = set(os.getenv('MINNA_ALLOWED_ORIGINS','http://127.0.0.1:15173,http://localhost:15173').split(','))
 SDK_ENDPOINT = os.getenv('MINNA_FLOWACT_SDK_ENDPOINT', 'wss://cv-api-ws.zijieapi.com/api/avatar')
 MAX_SECONDS = 180
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)

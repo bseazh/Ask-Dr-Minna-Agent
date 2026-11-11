@@ -463,7 +463,7 @@ export function useChat(sessionId: () => string) {
 
   function connect(): Promise<void> {
     return new Promise((resolve, reject) => {
-      const wsBase = import.meta.env.VITE_WS_BASE || `ws://${window.location.host}`
+      const wsBase = import.meta.env.VITE_WS_BASE || `${window.location.protocol === 'https:' ? 'wss:' : 'ws:'}//${window.location.host}`
       const url = `${wsBase}/ws/chat/${sessionId()}`
       ws.value = new WebSocket(url)
 

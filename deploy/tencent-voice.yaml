@@ -1,0 +1,58 @@
+server:
+  host: 127.0.0.1
+  http_port: 18080
+  grpc_port: 15051
+  cors_origins:
+  - http://127.0.0.1:25173
+livekit:
+  url: ${LIVEKIT_URL}
+  api_key: ${LIVEKIT_API_KEY}
+  api_secret: ${LIVEKIT_API_SECRET}
+warmup:
+  enabled: false
+  distributed:
+    enabled: true
+    timeout_s: 30
+inference:
+  avatar:
+    enabled: false
+  asr:
+    default: qwen
+  tts:
+    default: qwen
+    qwen:
+      plugin_class: inference.plugins.tts.qwen_tts_plugin.QwenTTSPlugin
+      api_key: ${DASHSCOPE_API_KEY}
+      model: qwen3-tts-flash-realtime
+      voice: Cherry
+      target_sample_rate: 16000
+  llm:
+    default: openai
+    openai:
+      plugin_class: inference.plugins.llm.openai_plugin.OpenAILLMPlugin
+      api_key: ${BRAIN_INTERNAL_TOKEN}
+      base_url: http://127.0.0.1:18100/v1
+      model: minna-test
+session:
+  max_concurrent: 1
+  idle_timeout_s: 300
+  max_duration_s: 3600
+pipeline:
+  default_mode: standard
+  streaming_mode: direct
+  rag:
+    enabled: false
+  visual_input:
+    enabled: false
+  turn_enabled: true
+  turn_port: 28443
+  turn_realm: cyberverse
+  turn_username: cyberverse
+  turn_password: ${TURN_PASSWORD}
+  ice_public_ip: 127.0.0.1
+recording:
+  enabled: false
+  output_dir: ./recordings
+  crf: 23
+inference_grpc:
+  addr: 127.0.0.1:15051

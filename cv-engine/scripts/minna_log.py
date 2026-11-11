@@ -93,5 +93,7 @@ def main():
             record=normalize(service,raw.decode('utf-8',errors='replace'))
             if record:logger.info(json.dumps(record))
     finally:
-        emit('process_exited',exit_code=child.wait())
+        exit_code=child.wait()
+        emit('process_exited',exit_code=exit_code)
+    raise SystemExit(exit_code if exit_code>=0 else 1)
 if __name__=='__main__':main()
