@@ -3,6 +3,7 @@ import asyncio
 import json
 import os
 import time
+import base64
 import sys
 import websockets
 from pathlib import Path
@@ -72,6 +73,13 @@ async def main():
             result['avatar_status']=await page.locator('.flowact-player .notice').inner_text()
             screenshot_name = 'flowact-standard-interruption.png' if interrupt_test else 'flowact-standard-cyberverse.png'
             await page.screenshot(path=str(ROOT/'private_runtime'/screenshot_name))
+            if not interrupt_test:
+                captured=await page.evaluate("""()=>{const v=document.querySelector('.flowact-player video');if(!v?.videoWidth)return null;const c=document.createElement('canvas');c.width=v.videoWidth;c.height=v.videoHeight;const x=c.getContext('2d');x.drawImage(v,0,0);const p=x.getImageData(0,0,c.width,c.height).data;let lit=0;for(let i=0;i<p.length;i+=4)if(p[i]+p[i+1]+p[i+2]>45)lit++;return {lit:lit/(p.length/4),png:c.toDataURL('image/png').split(',')[1]}}""")
+                result['video_nonblack']=bool(captured and captured['lit']>.01)
+                if captured:
+                    frame=ROOT/'private_runtime/flowact-standard-frame.png'
+                    frame.write_bytes(base64.b64decode(captured['png']));frame.chmod(0o600)
+
         except Exception as exc:
             result['error_type']=type(exc).__name__
             if await page.locator('.flowact-player .notice').count():result['avatar_status']=await page.locator('.flowact-player .notice').inner_text()
@@ -94,7 +102,7 @@ async def main():
         result['cleanup_check_error']='HEALTH_CHECK_UNAVAILABLE'
     result['timing_seconds']=timing
     if 'asr_final' in timing: result['after_asr_seconds']={k:round(v-timing['asr_final'],3) for k,v in timing.items()}
-    result['passed']=all([result.get('video_visible'),result.get('cloud_audio_reply'),result['asr_final_events']>0,result['brain_final_events']>0,result['tts_chunks']>0,result['avatar_packets']>0,result['turn_complete'],result.get('server_session_released'),result.get('cv_delete_status')==204])
+    result['passed']=all([result.get('video_visible'),result.get('video_nonblack'),result.get('cloud_audio_reply'),result['asr_final_events']>0,result['brain_final_events']>0,result['tts_chunks']>0,result['avatar_packets']>0,result['turn_complete'],result.get('server_session_released'),result.get('cv_delete_status')==204])
     if interrupt_test:
         result['passed']=all([result.get('asr_final_events'),result.get('tts_chunks'),result.get('interrupt_sent'),result.get('interruption_video_stopped'),result.get('server_session_released'),result.get('cv_delete_status')==204])
     path=ROOT/('private_runtime/flowact-standard-interruption.json' if interrupt_test else 'private_runtime/flowact-standard-verification.json');path.write_text(json.dumps(result,ensure_ascii=False,indent=2)+'\n');path.chmod(0o600)
