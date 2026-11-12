@@ -1286,6 +1286,7 @@ func (p *DirectPeer) writeOpus(pcm []byte, sampleRate int) error {
 	opusBuf := make([]byte, 4000)        // max opus frame size
 	frameDuration := 20 * time.Millisecond
 
+	nextFrame := time.Now()
 	for offset := 0; offset+bytesPerFrame <= len(pcm); offset += bytesPerFrame {
 		// Convert bytes to int16 samples
 		samples := make([]int16, samplesPerFrame)
@@ -1308,7 +1309,8 @@ func (p *DirectPeer) writeOpus(pcm []byte, sampleRate int) error {
 		}); err != nil {
 			return fmt.Errorf("write audio sample: %w", err)
 		}
-		if err := p.sleepAudioFrame(frameDuration); err != nil {
+		nextFrame = nextAudioDeadline(nextFrame, time.Now(), frameDuration)
+		if _, err := p.sleepUntil(nextFrame); err != nil {
 			return err
 		}
 	}

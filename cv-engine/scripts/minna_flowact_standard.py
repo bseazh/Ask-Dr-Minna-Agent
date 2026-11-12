@@ -74,6 +74,8 @@ async def standard_session(browser: WebSocket, gate):
                     if isinstance(ack,str) and ack.startswith('|MSG|00|'):
                         ack=json.loads(ack[8:]);break
             if ack.get('code')!=1000:
+                if type(ack.get('code')) is int:
+                    print(f"avatar_diagnostic session={session_id} reason=INIT_REJECTED provider_code={ack['code']}",flush=True)
                 await fail('INIT_REJECTED');return
             await browser.send_json({'type':'ready','rtc':{'app_id':env['VOLC_RTC_APP_ID'],'room_id':room,'avatar_id':publisher,'user_id':viewer,'user_token':rtc_token(env,room,viewer,PrivSubscribeStream)},'max_seconds':max_seconds})
             print(f'volc_session_ready session={session_id}',flush=True)

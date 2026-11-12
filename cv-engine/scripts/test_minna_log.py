@@ -30,3 +30,8 @@ def test_avatar_reason_allowlist_and_elapsed_without_sensitive_payload():
     assert 'secret-token' not in json.dumps(record)
     assert 'dialogue' not in json.dumps(record)
     assert module.normalize('volcengine','avatar_diagnostic reason=SECRET')['reason']=='UNKNOWN'
+
+
+def test_provider_error_code_is_numeric_only():
+    r=module.normalize("volcengine","avatar_diagnostic reason=INIT_REJECTED provider_code=4000 token=private")
+    assert r["provider_code"]==4000 and "private" not in json.dumps(r)

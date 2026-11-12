@@ -58,6 +58,8 @@ def normalize(service, line):
     if event == 'avatar_diagnostic':
         reason = re.search(r'\breason=([A-Z_]+)\b',line)
         result['reason'] = reason.group(1) if reason and reason.group(1) in AVATAR_REASONS else 'UNKNOWN'
+        provider_code = re.search(r'\bprovider_code=(\d{1,8})\b',line)
+        if provider_code: result['provider_code'] = int(provider_code.group(1))
         elapsed = re.search(r'\belapsed_seconds=(\d{1,6})\b',line)
         if elapsed: result['elapsed_seconds'] = int(elapsed.group(1))
     if event == 'voice_timing':
