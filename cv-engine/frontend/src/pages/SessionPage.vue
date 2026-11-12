@@ -25,6 +25,15 @@ const route = useRoute()
 const { t } = useI18n()
 const flowactRequested = route.query.flowact === '1'
 const flowactReady = ref(false)
+const flowactPreparing = ref(flowactRequested)
+let releaseFlowactPreparation: (() => void) | undefined
+const flowactPreparation = new Promise<void>(resolve => { releaseFlowactPreparation = resolve })
+let sessionDisposed = false
+async function continueWithVoice() {
+  await flowactRef.value?.stop()
+  flowactPreparing.value = false
+  releaseFlowactPreparation?.()
+}
 const flowactMuted = ref(false)
 const flowactRef = ref<InstanceType<typeof FlowactPlayer> | null>(null)
 const sessionId = computed(() => route.params.id as string)
@@ -883,6 +892,8 @@ onMounted(async () => {
     window.addEventListener('pagehide', handleViduPageHide)
   }
 
+  if (flowactRequested) await flowactPreparation
+  if (sessionDisposed) return
   const startedAt = Date.now()
 
   await chatConnect()
@@ -905,6 +916,7 @@ onMounted(async () => {
         avCalibration: avCalibrationEnabled,
       },
     )
+    if (flowactReady.value && !isOutputMuted.value) void toggleOutputMute()
   } else {
     // LiveKit mode
     const url = launchState.value?.livekit_url || ''
@@ -922,6 +934,8 @@ onMounted(async () => {
 })
 
 onUnmounted(() => {
+  sessionDisposed = true
+  releaseFlowactPreparation?.()
   if (timer) clearInterval(timer)
   stopVisualPreviewDragging()
   stopChatSidebarResize()
@@ -1035,6 +1049,7 @@ function formatTime(s: number): string {
 
 function handleFlowactReady(ready: boolean) {
   flowactReady.value = ready
+  if (ready) { flowactPreparing.value = false; releaseFlowactPreparation?.() }
   const shouldMute = ready || flowactMuted.value
   if (isOutputMuted.value !== shouldMute) void toggleOutputMute()
 }
@@ -1049,7 +1064,7 @@ function micDockBarHeight(level: number): string {
   <div class="session-page" :class="{ 'chat-collapsed': isChatCollapsed, 'chat-resizing': isChatResizing }">
     <!-- Left: Video area (60%) -->
     <div ref="sessionVideoShellRef" class="session-video-shell">
-      <FlowactPlayer v-if="flowactRequested" ref="flowactRef" :session-id="sessionId" @ready="handleFlowactReady" />
+      <FlowactPlayer v-if="flowactRequested" ref="flowactRef" :session-id="sessionId" :preparing="flowactPreparing" @voice="continueWithVoice" @cancel="handleDisconnect" @ready="handleFlowactReady" />
       <BaiduXilingPlayer
         v-else-if="isBaiduXilingSession && baiduXilingConfig"
         ref="baiduPlayerRef"
