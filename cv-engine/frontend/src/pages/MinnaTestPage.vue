@@ -31,6 +31,7 @@ async function start(withAvatar = false) {
     <button :disabled="busy" @click="start()" style="padding:14px 24px;border:0;border-radius:18px;background:#4f7058;color:white;font-size:18px">{{ busy ? '连接中 / Connecting…' : '开始语音测试 / Start voice test' }}</button>
     <button :disabled="busy" @click="start(true)" style="padding:14px 24px;margin:12px 0;border-radius:18px;background:#304d3b;color:white">开始数字人通话 / Start avatar call</button>
     <p><a href="/minna/volcengine">火山数字人独立测试 / Volcengine avatar test</a></p>
+    <p><a href="/minna/tencent" target="_blank" rel="noopener">腾讯数字人接入检查（新页面）/ Tencent connection check</a></p>
     <p role="alert">{{ error }}</p>
   </main>
 </template>

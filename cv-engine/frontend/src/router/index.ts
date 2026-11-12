@@ -13,6 +13,7 @@ const router = createRouter({
     return { left: 0, top: 0 }
   },
   routes: [
+    { path: '/minna/tencent', component: () => import('../pages/TencentAvatarTestPage.vue') },
     { path: '/minna/volcengine', component: () => import('../pages/VolcengineAvatarTestPage.vue') },
     { path: '/minna/aliyun', component: () => import('../pages/AliyunAvatarTestPage.vue') },
     { path: '/minna', component: () => import('../pages/MinnaTestPage.vue') },
