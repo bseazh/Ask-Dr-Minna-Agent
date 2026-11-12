@@ -8,6 +8,7 @@ import sys
 import time
 import uuid
 from minna_latency import TurnTiming
+from minna_pacing import AudioPacer
 
 from fastapi import WebSocket
 import httpx
@@ -112,16 +113,17 @@ async def standard_session(browser: WebSocket, gate):
             async def send_audio():
                 nonlocal playback_until,queued_bytes
                 pending=b'';count=0
+                pacer=AudioPacer()
                 while True:
                     pcm,final,turn=await queue.get();queued_bytes-=len(pcm);pending+=pcm
                     if final and pending:pending=pending.ljust((len(pending)+1279)//1280*1280,b'\0')
                     while len(pending)>=1280:
                         frame,pending=pending[:1280],pending[1280:]
+                        await pacer.wait()
                         playback_until=time.monotonic()+2
                         await provider.send(b'|DAT|02|'+frame);count+=1
                         timing.mark('avatar_first_sent',turn)
                         if count%25==0:await browser.send_json({'type':'audio_progress','packets':count})
-                        await asyncio.sleep(.04)
                     if final:
                         await provider.send('|CTL|12|')
                         timing.mark('avatar_turn_sent',turn)

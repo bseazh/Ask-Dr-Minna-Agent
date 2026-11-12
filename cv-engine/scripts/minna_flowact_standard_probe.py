@@ -82,12 +82,16 @@ async def main():
                 result['cv_delete_status']=response.status
             await page.goto(WEB+'/minna')
             await browser.close()
-    async with httpx.AsyncClient() as client:
-        for _ in range(20):
-            health=(await client.get(BRIDGE+'/health')).json()
-            if not health['busy']:break
-            await asyncio.sleep(.5)
-        result['server_session_released']=not health['busy']
+    try:
+        async with httpx.AsyncClient() as client:
+            for _ in range(20):
+                health=(await client.get(BRIDGE+'/health')).json()
+                if not health['busy']:break
+                await asyncio.sleep(.5)
+            result['server_session_released']=not health['busy']
+    except (httpx.HTTPError,ValueError,KeyError):
+        result['server_session_released']=False
+        result['cleanup_check_error']='HEALTH_CHECK_UNAVAILABLE'
     result['timing_seconds']=timing
     if 'asr_final' in timing: result['after_asr_seconds']={k:round(v-timing['asr_final'],3) for k,v in timing.items()}
     result['passed']=all([result.get('video_visible'),result.get('cloud_audio_reply'),result['asr_final_events']>0,result['brain_final_events']>0,result['tts_chunks']>0,result['avatar_packets']>0,result['turn_complete'],result.get('server_session_released'),result.get('cv_delete_status')==204])
