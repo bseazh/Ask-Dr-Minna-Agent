@@ -30,6 +30,7 @@ class QwenTTSPlugin(TTSPlugin):
         self.ws_url = ""
         self.cosyvoice_ws_url = ""
         self.voice = "Momo"
+        self.speech_rate = 1.0
         self.sample_rate = 24000
         self.target_sample_rate = 16000
         self.rechunk_samples = 17920
@@ -43,6 +44,9 @@ class QwenTTSPlugin(TTSPlugin):
             "",
         ) or dashscope_cosyvoice_ws_url()
         self.voice = config.params.get("voice", self.voice)
+        self.speech_rate = float(config.params.get("speech_rate", 1.0))
+        if not 0.5 <= self.speech_rate <= 2.0:
+            raise ValueError("Qwen TTS speech_rate must be between 0.5 and 2.0")
         self.sample_rate = int(config.params.get("sample_rate", self.sample_rate))
         self.target_sample_rate = int(
             config.params.get("target_sample_rate", self.target_sample_rate)
@@ -188,6 +192,7 @@ class QwenTTSPlugin(TTSPlugin):
                 "session": {
                     "mode": "server_commit",
                     "voice": voice or "Momo",
+                    "speech_rate": self.speech_rate,
                     "response_format": "pcm",
                     "sample_rate": self.sample_rate,
                     "channels": 1,

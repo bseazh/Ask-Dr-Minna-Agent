@@ -106,3 +106,24 @@ async def test_cosyvoice_model_uses_task_protocol():
         np.frombuffer(chunks[0].data, dtype=np.float32),
         np.array([0.0, 32767 / 32768], dtype=np.float32),
     )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('rate', [0.49, 2.01, float('nan')])
+async def test_minna_speech_rate_rejects_invalid_configuration(rate):
+    """TC-V: Reject unsupported rates before opening a provider connection."""
+    plugin = QwenTTSPlugin()
+    with pytest.raises(ValueError, match='speech_rate'):
+        await plugin.initialize(PluginConfig(plugin_name='tts.qwen', params={'speech_rate': rate}))
+
+
+@pytest.mark.asyncio
+async def test_minna_qwen_session_transmits_configured_voice_and_rate():
+    """TC-V: Keep the configured speaking rate on the Qwen wire protocol."""
+    plugin = QwenTTSPlugin()
+    await plugin.initialize(PluginConfig(plugin_name='tts.qwen', params={'voice': 'Maia', 'speech_rate': 1.15}))
+    ws = FakeCosyVoiceWebSocket()
+    await ws.messages.put(json.dumps({'type': 'session.updated'}))
+    await plugin._configure_session(ws, plugin.voice)
+    assert ws.sent[0]['session']['voice'] == 'Maia'
+    assert ws.sent[0]['session']['speech_rate'] == 1.15

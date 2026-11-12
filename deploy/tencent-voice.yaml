@@ -25,7 +25,8 @@ inference:
       plugin_class: inference.plugins.tts.qwen_tts_plugin.QwenTTSPlugin
       api_key: ${DASHSCOPE_API_KEY}
       model: qwen3-tts-flash-realtime
-      voice: Cherry
+      voice: Maia
+      speech_rate: 1.15
       target_sample_rate: 16000
       rechunk_samples: 3200
   llm:
