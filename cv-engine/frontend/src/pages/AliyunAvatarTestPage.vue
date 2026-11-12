@@ -1,88 +1,90 @@
 <script setup lang="ts">
-import { ref, onBeforeUnmount, onMounted } from 'vue'
-import type { CloudAvatar } from 'lm-avatar-chat-sdk/cloud'
+import { computed, ref, onBeforeUnmount } from 'vue'
+import { useRouter } from 'vue-router'
+import { createSession, deleteSession } from '../services/api'
+import { buildSessionLaunchState, saveSessionLaunchState } from '../utils/sessionLaunchState'
+import { setAliyunHandoff } from '../embed/aliyun/handoff'
 import { parseSession } from '../embed/aliyun/session'
-import sampleUrl from '../embed/aliyun/synthetic.pcm?url'
+const router = useRouter()
+const english = ref(false)
 const raw = ref('')
-const status = ref('尚未连接 / Not connected')
-const available = ref(false)
-const ready = ref(false)
+const audioProject = ref(false)
 const busy = ref(false)
-const firstFrame = ref(false)
-let avatar: CloudAvatar | null = null
-let sdk: typeof import('lm-avatar-chat-sdk/cloud') | null = null
-let timeout: ReturnType<typeof setTimeout> | undefined
-onMounted(async () => {
-  try {
-    sdk = await import('lm-avatar-chat-sdk/cloud')
-    sdk.Logger.setLevel('silent')
-    sdk.Logger.disableTracking()
-    available.value = typeof sdk.createCloudAvatar === 'function'
-  } catch { status.value = 'SDK 加载失败 / SDK failed to load' }
+const error = ref('')
+const configured = ref(false)
+const words = computed(() => english.value ? {
+  title: 'Talk with Minna', eyebrow: 'ALIBABA AVATAR · PREVIEW',
+  intro: 'An independent avatar channel, with the same Minna voice and conversation.',
+  state: configured.value ? 'Session prepared' : 'Avatar setup pending',
+  explanation: configured.value ? 'The microphone starts only after the avatar is visible.' : 'Alibaba trial access is active, but this app has no usable avatar session yet.',
+  action: 'Start avatar call', voice: 'Try voice now', back: 'Other channels',
+  details: 'Developer settings', hint: 'Enter a fresh audio-driving session response. Never enter an AccessKey. Credentials stay in this tab only.',
+  confirm: 'This session belongs to an audio-driving project', verify: 'Check session',
+  prepared: 'Session format verified. Cloud playback still needs testing.',
+  invalid: 'Invalid or expired session. Create a fresh session first.',
+  failed: 'Unable to start. Check the service connection and retry.',
+  note: 'AI prototype · Use fictional test content · Headphones recommended',
+  missing: 'Official avatar project created. SDK instance entitlement and a fresh app session are still required.',
+} : {
+  title: '与 Minna 面对面', eyebrow: '阿里数字人 · 独立通道',
+  intro: '沿用现有的 Minna 语音与对话，新增阿里数字人画面。',
+  state: configured.value ? '会话信息已准备' : '数字人暂未就绪',
+  explanation: configured.value ? '画面连接成功后才开启麦克风。' : '阿里控制台试用已开通，但本页面还没有可用的数字人会话。',
+  action: '开始数字人通话', voice: '先体验语音通话', back: '其他通道',
+  details: '开发者设置', hint: '填写新建的音频驱动会话返回值，不要填写 AccessKey。凭据只在当前页面内存中使用。',
+  confirm: '确认这是音频驱动项目的会话', verify: '检查会话信息',
+  prepared: '会话格式检查通过，实际画面仍需连接验证。',
+  invalid: '会话信息无效或已过期，请重新创建。',
+  failed: '启动失败，请检查服务连接后重试。',
+  note: 'AI 技术测试 · 请使用虚构内容 · 建议戴耳机',
+  missing: '官方形象项目已创建；还需 SDK 调用实例权益和可供本页面使用的新会话。',
 })
-function end() {
-  if (timeout) clearTimeout(timeout)
-  avatar?.exit(); avatar = null; ready.value = false; busy.value = false; firstFrame.value = false; raw.value = ''
-  status.value = '已退出本地 SDK；请核对云端会话已释放 / SDK exited; verify cloud session release'
-}
-async function start() {
-  if (!sdk || busy.value || avatar) return
-  let params
-  try { params = parseSession(raw.value, '#aliyun-avatar-video') }
-  catch { status.value = '初始化信息无效或过期，请使用新建会话的真实返回值 / Invalid or expired session'; return }
-  busy.value = true
+function verify() {
+  configured.value = false
   try {
-    avatar = sdk.createCloudAvatar(params)
-    avatar.setLogLevel('silent')
+    if (!audioProject.value) throw new Error('PROJECT_REQUIRED')
+    parseSession(raw.value, '#minna-aliyun-video')
+    configured.value = true; error.value = ''
+  } catch { error.value = words.value.invalid }
+}
+async function start(withAvatar: boolean) {
+  if (busy.value) return
+  if (withAvatar) { verify(); if (!configured.value) return }
+  busy.value = true; error.value = ''
+  let id = ''
+  try {
+    const session = await createSession('', 'standard')
+    id = session.session_id
+    saveSessionLaunchState(buildSessionLaunchState(session, '', 'standard', '/minna/aliyun'))
+    if (withAvatar) setAliyunHandoff(id, raw.value)
     raw.value = ''
-    avatar.onFirstFrameReceived(() => { firstFrame.value = true })
-    avatar.onReadyToSpeech(() => { ready.value = true; busy.value = false; status.value = '可以测试驱动 / Ready'; if (timeout) clearTimeout(timeout) })
-    avatar.onErrorReceived(err => { const code = Number(err.code); if (err.terminate) end(); status.value = `数字人错误 / Avatar error: ${Number.isFinite(code) ? code : 'UNKNOWN'}` })
-    timeout = setTimeout(() => { end(); status.value = '连接超时，已退出 SDK / Connection timeout; SDK exited' }, 30000)
-    status.value = '正在连接 / Connecting'
-    await avatar.start({ mode: sdk.TYVoiceChatMode.tap2talk, outboundSampleRate: 16000, avatarAudioFormat: sdk.IAvatarAudioFormat.s16 })
-  } catch { end(); status.value = '连接失败，请检查会话授权 / Connection failed; check session authorization' }
+    await router.push({ path: `/session/${id}`, query: withAvatar ? { aliyun: '1' } : {} })
+  } catch {
+    if (id) { setAliyunHandoff('', ''); await deleteSession(id).catch(() => {}) }
+    error.value = words.value.failed
+  } finally { busy.value = false }
 }
-async function audioTest() {
-  if (!ready.value || !avatar) return
-  try {
-    const response = await fetch(sampleUrl)
-    if (!response.ok) throw new Error('SAMPLE_UNAVAILABLE')
-    const bytes = await response.arrayBuffer()
-    avatar.pushAudioData(new Int16Array(bytes), true)
-    status.value = '已提交测试音频，需实际确认声音与口型 / Audio submitted; verify playback and lip sync'
-  } catch { status.value = '测试音频提交失败 / Audio submission failed' }
-}
-function interrupt() { avatar?.interrupt() }
-function textTest() {
-  if (ready.value && avatar && sdk) {
-    avatar.requestToRespond(sdk.IRequestToRespondType.transcript, '你好，这是数字人连通测试。')
-    status.value = '已提交固定测试文本，需确认播报 / Fixed test text submitted; verify playback'
-  }
-}
-onBeforeUnmount(end)
+onBeforeUnmount(() => { raw.value = '' })
 </script>
 <template>
-  <main class="avatar-test">
-    <h1>阿里数字人 · 独立接入测试 / Alibaba avatar test</h1>
-    <p>SDK 1.1.4：{{ available ? '已加载 / Loaded' : '加载中 / Loading' }}</p>
-    <p>此页面不会创建收费云端会话。请先在服务端创建会话，再填入短期初始化信息；不要填 AccessKey。</p>
-    <p>No cloud session is created here. Enter a fresh CreateChatSession response, never an AccessKey.</p>
-    <textarea v-if="!avatar" v-model="raw" autocomplete="off" spellcheck="false" aria-label="会话初始化 JSON / Session JSON" placeholder="CreateChatSession JSON" />
-    <div class="buttons">
-      <button :disabled="!available || busy || !!avatar" @click="start">连接数字人 / Connect</button>
-      <button :disabled="!ready" @click="audioTest">测试百炼音频驱动 / Test PCM</button>
-      <button :disabled="!ready" @click="textTest">测试固定文本复述 / Test transcript</button>
-      <button :disabled="!ready" @click="interrupt">打断 / Interrupt</button>
-      <button @click="end">退出 / Exit</button>
-    </div>
-    <p role="status">{{ status }}</p>
-    <p>首帧 / First frame: {{ firstFrame ? '已收到 / Received' : '未收到 / Not received' }}</p>
-    <video id="aliyun-avatar-video" autoplay playsinline controls />
-    <p>本页不采集麦克风、不持久化会话凭据。音频提交成功不等于云端已接受驱动。</p>
-    <a href="/minna">返回语音测试 / Back to voice test</a>
+  <main class="entry">
+    <nav><a href="/minna">← {{ words.back }}</a><button class="language" @click="english = !english">{{ english ? '中文' : 'English' }}</button></nav>
+    <header><p class="eyebrow">{{ words.eyebrow }}</p><h1>{{ words.title }}</h1><p class="intro">{{ words.intro }}</p></header>
+    <section class="connection" aria-label="连接状态 / Connection status">
+      <div class="state"><span class="dot" :class="{ prepared: configured }" /><h2>{{ words.state }}</h2></div>
+      <p>{{ words.explanation }}</p><p v-if="!configured" class="missing">{{ words.missing }}</p>
+      <div class="actions"><button class="primary" :disabled="busy || !configured" @click="start(true)">{{ busy ? (english ? 'Connecting…' : '正在连接…') : words.action }}</button><button class="secondary" :disabled="busy" @click="start(false)">{{ words.voice }} →</button></div>
+      <p v-if="error" class="error" role="alert">{{ error }}</p>
+    </section>
+    <p class="footnote">{{ words.note }}</p>
+    <details class="developer"><summary>{{ words.details }}</summary><p>{{ words.hint }}</p>
+      <textarea v-model="raw" @input="configured = false" autocomplete="off" spellcheck="false" aria-label="会话初始化 JSON / Session JSON" placeholder="CreateChatSession JSON" />
+      <label><input v-model="audioProject" type="checkbox" @change="configured = false" /> {{ words.confirm }}</label>
+      <button class="secondary" :disabled="busy || !raw || !audioProject" @click="verify">{{ words.verify }}</button>
+      <p v-if="configured" role="status">{{ words.prepared }}</p>
+    </details>
   </main>
 </template>
 <style scoped>
-.avatar-test{max-width:900px;margin:32px auto;padding:24px;background:#f7f3ec;color:#304d3b;border-radius:20px}.avatar-test p{margin:16px 0}.avatar-test textarea{width:100%;height:140px;background:white;border:1px solid #aaa;padding:12px;color:#222}.buttons{display:flex;gap:10px;flex-wrap:wrap;margin-top:16px}button{padding:10px;background:#4f7058;color:white;border-radius:8px}button:disabled{opacity:.45}video{width:100%;height:360px;background:#1c2420;border-radius:12px}
+.entry{max-width:820px;margin:0 auto;padding:32px 28px 60px;color:#294637;min-height:100dvh;background:#faf9f5;font-family:system-ui,sans-serif}nav{display:flex;justify-content:space-between;align-items:center;font-size:14px}nav a{color:#52695b;text-decoration:none}button{cursor:pointer;font:inherit;border-radius:12px;padding:13px 20px;transition:background .2s}button:disabled{cursor:not-allowed;opacity:.48}.language{border:1px solid #d5ddd4;background:transparent;padding:7px 13px}header{margin:66px 0 32px}.eyebrow{font-size:12px;letter-spacing:2px;color:#6b816f;margin-bottom:16px}h1{font-size:clamp(30px,5vw,42px);font-weight:550;letter-spacing:-1px;margin:0 0 18px}.intro{font-size:16px;line-height:1.8;color:#69756c;max-width:550px}.connection{background:#fff;border:1px solid #e2e6df;border-radius:20px;padding:30px;box-shadow:0 12px 35px #293a2910}.state{display:flex;align-items:center;gap:10px}h2{font-size:18px;font-weight:600;margin:0}.dot{width:9px;height:9px;border-radius:50%;background:#c59a48}.dot.prepared{background:#4f7b5d}.connection p{color:#647267;line-height:1.8;font-size:14px;margin:16px 0}.connection .missing{color:#8b785a;font-size:13px}.actions{display:flex;flex-wrap:wrap;gap:12px;margin-top:26px}.primary{background:#335c45;color:#fff;border:1px solid #335c45}.secondary{background:#f5f7f2;border:1px solid #dce3d6;color:#38563f}.connection .error{color:#a33d37}.footnote{font-size:12px;color:#899287;text-align:center;margin:24px 0 40px}.developer{border-top:1px solid #e0e5db;padding-top:18px;font-size:13px;color:#7b867a}.developer summary{cursor:pointer}.developer p{line-height:1.8;margin:16px 0}.developer textarea{display:block;width:100%;min-height:125px;padding:12px;margin:15px 0;background:white;border:1px solid #d6dfd2;border-radius:10px;color:#334b38;font-family:monospace}.developer label{display:block;margin:16px 0}@media(max-width:500px){.entry{padding:22px 18px}header{margin-top:44px}.connection{padding:23px}.actions{flex-direction:column}.actions button{width:100%}}
 </style>

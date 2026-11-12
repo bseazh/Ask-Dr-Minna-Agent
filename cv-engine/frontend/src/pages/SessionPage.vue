@@ -2,6 +2,7 @@
 import { ref, watch, watchEffect, unref, onUnmounted, computed, onMounted } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
+import AliyunPlayer from '../components/AliyunPlayer.vue'
 import FlowactPlayer from '../components/FlowactPlayer.vue'
 import VideoPlayer from '../components/VideoPlayer.vue'
 import BaiduXilingPlayer from '../components/BaiduXilingPlayer.vue'
@@ -23,14 +24,17 @@ import {
 const router = useRouter()
 const route = useRoute()
 const { t } = useI18n()
-const flowactRequested = route.query.flowact === '1'
+const aliyunRequested = route.query.aliyun === '1'
+const aliyunRef = ref<InstanceType<typeof AliyunPlayer> | null>(null)
+const flowactRequested = !aliyunRequested && route.query.flowact === '1'
 const flowactReady = ref(false)
-const flowactPreparing = ref(flowactRequested)
+const flowactPreparing = ref(flowactRequested || aliyunRequested)
 let releaseFlowactPreparation: (() => void) | undefined
 const flowactPreparation = new Promise<void>(resolve => { releaseFlowactPreparation = resolve })
 let sessionDisposed = false
 async function continueWithVoice() {
   await flowactRef.value?.stop()
+  aliyunRef.value?.stop()
   flowactPreparing.value = false
   releaseFlowactPreparation?.()
 }
@@ -230,7 +234,7 @@ const {
   sendSignaling,
   sendWSMessage,
   isConnected: chatConnected,
-} = useChat(() => sessionId.value)
+} = useChat(() => sessionId.value, event => aliyunRef.value?.pushAudio(event), () => aliyunRef.value?.interrupt())
 
 registerViduControlHandler((event) => {
   if (event.type === 'vidu_ready') {
@@ -892,7 +896,7 @@ onMounted(async () => {
     window.addEventListener('pagehide', handleViduPageHide)
   }
 
-  if (flowactRequested) await flowactPreparation
+  if (flowactRequested || aliyunRequested) await flowactPreparation
   if (sessionDisposed) return
   const startedAt = Date.now()
 
@@ -998,7 +1002,7 @@ function toggleChatPanel() {
 }
 
 async function handleOutputButtonClick() {
-  if (flowactReady.value) { flowactMuted.value = !flowactMuted.value; flowactRef.value?.muteAudio(flowactMuted.value); return }
+  if (flowactReady.value) { flowactMuted.value = !flowactMuted.value; flowactRef.value?.muteAudio(flowactMuted.value); aliyunRef.value?.muteAudio(flowactMuted.value); return }
   if (isViduSession.value) {
     baiduOutputMuted.value = !baiduOutputMuted.value
     viduPlayerRef.value?.muteAudio(baiduOutputMuted.value)
@@ -1064,7 +1068,8 @@ function micDockBarHeight(level: number): string {
   <div class="session-page" :class="{ 'chat-collapsed': isChatCollapsed, 'chat-resizing': isChatResizing }">
     <!-- Left: Video area (60%) -->
     <div ref="sessionVideoShellRef" class="session-video-shell">
-      <FlowactPlayer v-if="flowactRequested" ref="flowactRef" :session-id="sessionId" :preparing="flowactPreparing" @voice="continueWithVoice" @cancel="handleDisconnect" @ready="handleFlowactReady" />
+      <AliyunPlayer v-if="aliyunRequested" ref="aliyunRef" :session-id="sessionId" @ready="handleFlowactReady" @voice="continueWithVoice" @cancel="handleDisconnect" />
+      <FlowactPlayer v-else-if="flowactRequested" ref="flowactRef" :session-id="sessionId" :preparing="flowactPreparing" @voice="continueWithVoice" @cancel="handleDisconnect" @ready="handleFlowactReady" />
       <BaiduXilingPlayer
         v-else-if="isBaiduXilingSession && baiduXilingConfig"
         ref="baiduPlayerRef"
@@ -1103,7 +1108,7 @@ function micDockBarHeight(level: number): string {
       />
 
       <div
-        v-if="shouldShowVoiceAgentVisual && !flowactRequested"
+        v-if="shouldShowVoiceAgentVisual && !flowactRequested && !aliyunRequested"
         class="voice-agent-visual"
         aria-hidden="true"
       >

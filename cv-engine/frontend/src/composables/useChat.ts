@@ -69,7 +69,11 @@ export interface ViduControlEvent {
   message: string
 }
 
-export function useChat(sessionId: () => string) {
+export interface MinnaAudioEvent {
+  pcm: string; sample_rate: number; turn_seq: number; chunk_seq: number; final: boolean; cancelled: boolean
+}
+
+export function useChat(sessionId: () => string, audioHandler?: (event: MinnaAudioEvent) => void, userSpeechHandler?: () => void) {
   const ws = ref<WebSocket | null>(null)
   const messages = ref<ChatMessage[]>([])
   const currentTranscript = ref('')
@@ -490,6 +494,7 @@ export function useChat(sessionId: () => string) {
           const olderTurn = isOlderTurn(turnSeq)
           if (!olderTurn) beginTurnSeq(turnSeq)
           const role: ChatMessage['role'] = data.speaker === 'assistant' ? 'assistant' : 'user'
+          if (role === 'user' && !olderTurn) userSpeechHandler?.()
 
           if (role === 'assistant') {
             const responseId = turnSeq ? `voice-${turnSeq}` : (activeResponseId.value || `voice-${Date.now()}`)
@@ -674,7 +679,9 @@ export function useChat(sessionId: () => string) {
           break
 
         case 'minna_tts_audio':
-          // Consumed by the server-side FlowAct bridge; never play twice in the UI.
+          // The optional Alibaba output consumes only server-generated standard TTS.
+          if ((typeof data.pcm === 'string' || (data.pcm == null && data.final === true)) && Number.isSafeInteger(data.turn_seq)
+              && Number.isSafeInteger(data.chunk_seq) && data.chunk_seq >= 0) audioHandler?.({ ...data, pcm: data.pcm ?? '' })
           break
 
         default:
