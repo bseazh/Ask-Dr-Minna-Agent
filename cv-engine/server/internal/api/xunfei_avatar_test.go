@@ -125,7 +125,7 @@ func TestStartXunfeiAvatarSessionConfig(t *testing.T) {
 	if cfg.Protocol != "flv" || cfg.Width != 720 || cfg.Height != 1280 || cfg.FPS != 25 || cfg.Bitrate != 2000 {
 		t.Fatalf("expected normalized stream defaults, got %+v", cfg)
 	}
-	if cfg.AudioSampleRate != 16000 || cfg.AudioMaxPCMBytes != 10240 {
+	if cfg.AudioSampleRate != 16000 || cfg.AudioMaxPCMBytes != 1280 {
 		t.Fatalf("expected audio driver limits, got %+v", cfg)
 	}
 	_ = runtime.Stop(context.Background())

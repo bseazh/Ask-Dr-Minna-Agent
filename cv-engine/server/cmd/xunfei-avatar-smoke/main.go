@@ -54,14 +54,14 @@ func main() {
 
 	for _, envPath := range envPaths(*configPath) {
 		if err := config.LoadDotenv(envPath); err != nil {
-			writeResult(smokeResult{OK: false, AvatarID: *avatarID, AvatarName: *avatarName, Error: err.Error()})
+			writeResult(smokeResult{OK: false, AvatarID: *avatarID, AvatarName: *avatarName, Error: xunfeiavatar.SafeError(err)})
 			os.Exit(1)
 		}
 	}
 
 	client, err := xunfeiavatar.NewClientFromEnv()
 	if err != nil {
-		writeResult(smokeResult{OK: false, AvatarID: *avatarID, AvatarName: *avatarName, Error: err.Error()})
+		writeResult(smokeResult{OK: false, AvatarID: *avatarID, AvatarName: *avatarName, Error: xunfeiavatar.SafeError(err)})
 		os.Exit(1)
 	}
 
@@ -75,7 +75,7 @@ func main() {
 		Protocol:   *protocol,
 	})
 	if err != nil {
-		writeResult(smokeResult{OK: false, AvatarID: *avatarID, AvatarName: *avatarName, Error: err.Error()})
+		writeResult(smokeResult{OK: false, AvatarID: *avatarID, AvatarName: *avatarName, Error: xunfeiavatar.SafeError(err)})
 		os.Exit(1)
 	}
 
@@ -92,7 +92,7 @@ func main() {
 	defer stopCancel()
 	if err := session.Stop(stopCtx); err != nil {
 		result.OK = false
-		result.Error = "stop failed: " + err.Error()
+		result.Error = "stop failed: " + xunfeiavatar.SafeError(err)
 		writeResult(result)
 		os.Exit(1)
 	}

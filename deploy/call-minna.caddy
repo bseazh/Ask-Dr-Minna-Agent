@@ -6,7 +6,7 @@ call-minna.hehaizhao.site {
     handle /volc-test/standard {
         reverse_proxy 127.0.0.1:18101
     }
-    @session_api path /api/v1/sessions /api/v1/sessions/* /api/v1/health
+    @session_api path /api/v1/sessions /api/v1/sessions/* /api/v1/health /api/v1/xunfei/sessions/*/stream.flv
     handle @session_api {
         reverse_proxy 127.0.0.1:18080
     }

@@ -33,12 +33,12 @@ type VideoQuality = {
   droppedVideoFrames?: number
 }
 
-const LIVE_STASH_INITIAL_SIZE = 1536 * 1024
-const LIVE_LATENCY_CATCHUP_THRESHOLD_SECONDS = 8
-const LIVE_LATENCY_TARGET_REMAIN_SECONDS = 1.5
-const LIVE_BUFFER_TARGET_SECONDS = 3
-const LIVE_BUFFER_LOW_SECONDS = 1.5
-const LIVE_BUFFER_CRITICAL_SECONDS = 0.75
+const LIVE_STASH_INITIAL_SIZE = 64 * 1024
+const LIVE_LATENCY_CATCHUP_THRESHOLD_SECONDS = 1.5
+const LIVE_LATENCY_TARGET_REMAIN_SECONDS = 0.3
+const LIVE_BUFFER_TARGET_SECONDS = 0.5
+const LIVE_BUFFER_LOW_SECONDS = 0.2
+const LIVE_BUFFER_CRITICAL_SECONDS = 0.1
 const LIVE_BUFFER_TARGET_RATE = 0.98
 const LIVE_BUFFER_LOW_RATE = 0.94
 const LIVE_BUFFER_CRITICAL_RATE = 0.88
@@ -90,7 +90,7 @@ function setupPlayer() {
   }
   if (!canUseFlv.value) {
     errorText.value = t('session.xunfeiUnsupportedProtocol', { protocol: props.config.protocol })
-    emit('renderError', { message: errorText.value, body: { streamURL: streamURL.value } })
+    emit('renderError', { message: errorText.value, body: undefined })
     emitState()
     return
   }
@@ -112,9 +112,11 @@ function setupPlayer() {
     hasAudio: true,
     hasVideo: true,
   }, {
-    enableStashBuffer: true,
+    enableStashBuffer: false,
     stashInitialSize: LIVE_STASH_INITIAL_SIZE,
-    liveBufferLatencyChasing: false,
+    liveBufferLatencyChasing: true,
+    liveBufferLatencyMaxLatency: 1.5,
+    liveBufferLatencyMinRemain: 0.3,
     lazyLoad: false,
     deferLoadAfterSourceOpen: false,
     statisticsInfoReportInterval: 1000,
@@ -122,13 +124,13 @@ function setupPlayer() {
     autoCleanupMaxBackwardDuration: 10,
     autoCleanupMinBackwardDuration: 4,
   })
-  player.on(mpegts.Events.ERROR, (_type, _detail, info) => {
+  player.on(mpegts.Events.ERROR, (_type, _detail) => {
     markPlaybackError(t('session.xunfeiPlaybackError'))
-    emit('renderError', { message: errorText.value, body: info })
+    emit('renderError', { message: errorText.value, body: undefined })
   })
-  player.on(mpegts.Events.MEDIA_INFO, info => {
+  player.on(mpegts.Events.MEDIA_INFO, () => {
     lastFrameWallTimeMs = 0
-    console.info('[xunfei-player] media_info', info)
+    console.info('[xunfei-player] media_ready')
   })
   player.on(mpegts.Events.STATISTICS_INFO, (info: PlayerStats) => {
     latestPlayerStats = info || {}
@@ -327,7 +329,7 @@ function recoverStalledPlayback(reason: string) {
     player.load()
     void playVideo(true)
   } catch (err) {
-    console.warn('[xunfei-player] recovery failed', err)
+    console.warn('[xunfei-player] recovery failed')
   }
 }
 
@@ -414,7 +416,13 @@ function unbindPlaybackDiagnostics() {
   clearStallRecovery()
 }
 
+let interruptTimer: ReturnType<typeof setTimeout> | undefined
 function interrupt() {
+  clearTimeout(interruptTimer)
+  const muted = videoRef.value?.muted ?? false
+  if (videoRef.value) { videoRef.value.muted = true; videoRef.value.pause() }
+  destroyPlayer()
+  interruptTimer = setTimeout(() => { setupPlayer(); if (videoRef.value) videoRef.value.muted = muted }, 500)
 }
 
 function muteAudio(mute: boolean) {
@@ -445,6 +453,7 @@ async function playVideo(play: boolean): Promise<boolean> {
 
 onMounted(setupPlayer)
 onUnmounted(() => {
+  clearTimeout(interruptTimer)
   streamReady.value = false
   autoplayBlocked.value = false
   emitState()

@@ -82,6 +82,10 @@ const xunfeiConfig = computed(() => launchState.value?.xunfei)
 const viduConfig = computed(() => launchState.value?.vidu)
 const isBaiduXilingSession = computed(() => !!baiduXilingConfig.value)
 const isXunfeiSession = computed(() => !!xunfeiConfig.value)
+let releaseXunfeiPreparation: (() => void) | undefined
+const xunfeiPreparation = new Promise<void>(resolve => { releaseXunfeiPreparation = resolve })
+const xunfeiPreparing = ref(!!launchState.value?.xunfei)
+let xunfeiReadyTimer: ReturnType<typeof setTimeout> | undefined
 const isViduSession = computed(() => !!viduConfig.value)
 const isExternalAvatarSession = computed(() => isBaiduXilingSession.value || isXunfeiSession.value || isViduSession.value)
 const audioInputConfig = computed(() => launchState.value?.audio_input)
@@ -234,7 +238,7 @@ const {
   sendSignaling,
   sendWSMessage,
   isConnected: chatConnected,
-} = useChat(() => sessionId.value, event => aliyunRef.value?.pushAudio(event), () => aliyunRef.value?.interrupt())
+} = useChat(() => sessionId.value, event => aliyunRef.value?.pushAudio(event), () => { aliyunRef.value?.interrupt(); if (avatarStatus.value === 'speaking') xunfeiPlayerRef.value?.interrupt() })
 
 registerViduControlHandler((event) => {
   if (event.type === 'vidu_ready') {
@@ -522,6 +526,9 @@ function handleXunfeiStateChanged(state: { streamReady: boolean; autoplayBlocked
   xunfeiConnectionState.value = state
   if (state.streamReady) {
     xunfeiAvatarError.value = ''
+    xunfeiPreparing.value = false
+    clearTimeout(xunfeiReadyTimer)
+    releaseXunfeiPreparation?.()
   }
 }
 
@@ -889,6 +896,7 @@ onMounted(async () => {
     armBaiduAvatarReadyTimer()
   }
 
+  if (isXunfeiSession.value) window.addEventListener('pagehide', handleXunfeiPageHide)
   window.addEventListener('resize', keepVisualPreviewInBounds)
   window.addEventListener('resize', keepChatSidebarWidthInBounds)
   window.addEventListener('pointerdown', handleAvatarFallbackGlobalPointerDown)
@@ -896,6 +904,10 @@ onMounted(async () => {
     window.addEventListener('pagehide', handleViduPageHide)
   }
 
+  if (isXunfeiSession.value) {
+    xunfeiReadyTimer = setTimeout(() => { xunfeiAvatarError.value = '数字人准备超时，请结束后重试 / Avatar timed out. End and retry.' }, 45000)
+    await xunfeiPreparation
+  }
   if (flowactRequested || aliyunRequested) await flowactPreparation
   if (sessionDisposed) return
   const startedAt = Date.now()
@@ -904,7 +916,7 @@ onMounted(async () => {
   notifyViduRTCReady()
 
   // Load conversation history for this character
-  if (characterId.value) {
+  if (characterId.value && !isXunfeiSession.value) {
     loadHistory(characterId.value)
   }
 
@@ -938,6 +950,8 @@ onMounted(async () => {
 })
 
 onUnmounted(() => {
+  clearTimeout(xunfeiReadyTimer)
+  releaseXunfeiPreparation?.()
   sessionDisposed = true
   releaseFlowactPreparation?.()
   if (timer) clearInterval(timer)
@@ -951,6 +965,8 @@ onUnmounted(() => {
   window.removeEventListener('resize', keepChatSidebarWidthInBounds)
   window.removeEventListener('pointerdown', handleAvatarFallbackGlobalPointerDown)
   window.removeEventListener('pagehide', handleViduPageHide)
+  window.removeEventListener('pagehide', handleXunfeiPageHide)
+  if (isXunfeiSession.value) handleXunfeiPageHide()
   if (isViduSession.value) {
     viduPlayerRef.value?.disconnect()
     void requestViduSessionTeardown(true)
@@ -965,12 +981,20 @@ function requestViduSessionTeardown(keepalive: boolean): Promise<void> {
   return deleteSession(sessionId.value, keepalive).catch(() => {})
 }
 
+function handleXunfeiPageHide() {
+  void deleteSession(sessionId.value, true).catch(() => {})
+  clearSessionLaunchState(sessionId.value)
+}
+
 function handleViduPageHide() {
   viduPlayerRef.value?.disconnect()
   void requestViduSessionTeardown(true)
 }
 
 async function handleDisconnect() {
+  sessionDisposed = true
+  releaseXunfeiPreparation?.()
+  clearTimeout(xunfeiReadyTimer)
   visualInput.stop(undefined, true)
   if (shouldUseMediaPeer.value) {
     webrtcDisconnect()
@@ -992,7 +1016,7 @@ async function handleDisconnect() {
 }
 
 function handleLoadMore() {
-  if (characterId.value) {
+  if (characterId.value && !isXunfeiSession.value) {
     loadHistory(characterId.value)
   }
 }
@@ -1068,6 +1092,13 @@ function micDockBarHeight(level: number): string {
   <div class="session-page" :class="{ 'chat-collapsed': isChatCollapsed, 'chat-resizing': isChatResizing }">
     <!-- Left: Video area (60%) -->
     <div ref="sessionVideoShellRef" class="session-video-shell">
+      <button v-if="isXunfeiSession && !xunfeiPreparing" style="position:fixed;z-index:90;bottom:100px;left:24px;padding:12px" @click="xunfeiPlayerRef?.interrupt(); sendWSMessage({ type: 'interrupt' })">停止播报 / Stop speaking</button>
+      <div v-if="isXunfeiSession && xunfeiPreparing" style="position:fixed;z-index:100;inset:0;background:#f4f0e7;color:#304d3b;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:24px;text-align:center">
+        <h2>{{ xunfeiAvatarError || '正在准备数字人画面 / Preparing avatar video…' }}</h2>
+        <p>等待期间麦克风关闭 / Your microphone stays off while waiting.</p>
+        <button @click="xunfeiPlayerRef?.playVideo(true)">播放画面 / Play video</button>
+        <button @click="handleDisconnect">取消 / Cancel</button>
+      </div>
       <AliyunPlayer v-if="aliyunRequested" ref="aliyunRef" :session-id="sessionId" @ready="handleFlowactReady" @voice="continueWithVoice" @cancel="handleDisconnect" />
       <FlowactPlayer v-else-if="flowactRequested" ref="flowactRef" :session-id="sessionId" :preparing="flowactPreparing" @voice="continueWithVoice" @cancel="handleDisconnect" @ready="handleFlowactReady" />
       <BaiduXilingPlayer

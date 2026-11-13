@@ -1001,7 +1001,7 @@ func TestCreateSessionXunfeiCharacterReturnsAvatarConfig(t *testing.T) {
 	if resp.BaiduXiling != nil {
 		t.Fatalf("expected no Baidu config for Xunfei session, got %+v", resp.BaiduXiling)
 	}
-	if resp.Xunfei.StreamURL != "https://example.test/live/avatar.flv" || resp.Xunfei.AvatarID != "avatar-1" {
+	if resp.Xunfei.StreamURL != "" || resp.Xunfei.AvatarID != "avatar-1" {
 		t.Fatalf("unexpected Xunfei config: %+v", resp.Xunfei)
 	}
 	if resp.Xunfei.Protocol != "flv" || resp.Xunfei.Width != 720 || resp.Xunfei.Height != 1280 {
@@ -1011,7 +1011,7 @@ func TestCreateSessionXunfeiCharacterReturnsAvatarConfig(t *testing.T) {
 	if resp.Xunfei.PlaybackURL != expectedPlaybackURL {
 		t.Fatalf("expected proxied FLV playback URL %q, got %+v", expectedPlaybackURL, resp.Xunfei)
 	}
-	if resp.Xunfei.AudioSampleRate != 16000 || resp.Xunfei.AudioMaxPCMBytes != 10240 {
+	if resp.Xunfei.AudioSampleRate != 16000 || resp.Xunfei.AudioMaxPCMBytes != 1280 {
 		t.Fatalf("unexpected Xunfei audio limits: %+v", resp.Xunfei)
 	}
 	if resp.IdleImageURL != "https://example.com/xunfei-thumb.png" {

@@ -13,6 +13,11 @@ os.replace(config_temp,ROOT/'config/cyberverse.yaml')
 env=os.environ.copy()
 for line in (PRIVATE/'bailian.env').read_text().splitlines():
     key,value=line.split('=',1);env[key]=value
+xfyun_file=PRIVATE/'xfyun-avatar.json'
+if xfyun_file.exists():
+    credentials=json.loads(xfyun_file.read_text())
+    for field in ('app_id','api_key','api_secret','scene_id'):
+        env['XUNFEI_AVATAR_'+field.upper()]=credentials[field]
 env['MINNA_VOICE_TEST']='true'
 env['MINNA_FLOWACT_TAP']='true'
 env['OPENAI_BASE_URL']='http://127.0.0.1:18100/v1'

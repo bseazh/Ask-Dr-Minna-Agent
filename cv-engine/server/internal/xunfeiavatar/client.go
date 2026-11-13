@@ -35,7 +35,7 @@ const (
 	defaultReconnectTimeout = 10 * time.Second
 	defaultAudioFrameDelay  = 40 * time.Millisecond
 	defaultAudioSampleRate  = 16000
-	defaultAudioMaxBytes    = 10 * 1024
+	defaultAudioMaxBytes    = 1280
 	defaultAudioEndBytes    = 1024
 	defaultVCN              = "x7_yachen_pro"
 )
@@ -353,6 +353,28 @@ func (s *Session) SendPCMStream(ctx context.Context, chunks <-chan []byte) (err 
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	defer func() {
+		if ctx.Err() != nil && !s.stopped.Load() {
+			resetCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer cancel()
+			rid := uuid.NewString()
+			_ = s.conn.SetWriteDeadline(time.Now().Add(3 * time.Second))
+			resetErr := s.conn.WriteJSON(map[string]any{"header": s.client.requestHeader("reset", rid)})
+			_ = s.conn.SetWriteDeadline(time.Time{})
+			if resetErr == nil {
+				resetErr = s.waitForEvent(resetCtx, rid, "reset")
+			}
+			log.Printf("xunfei_diagnostic event=reset ok=%t", resetErr == nil)
+			if resetErr != nil {
+				s.stopped.Store(true)
+				if s.pingCancel != nil {
+					s.pingCancel()
+				}
+				_ = s.conn.Close()
+				err = fmt.Errorf("Xunfei reset failed")
+			}
+		}
+	}()
 	if s.stopped.Load() {
 		return fmt.Errorf("Xunfei avatar session is stopped")
 	}
@@ -375,7 +397,7 @@ func (s *Session) SendPCMStream(ctx context.Context, chunks <-chan []byte) (err 
 				return &ReconnectExhaustedError{Attempts: reconnectAttempts, Err: err}
 			}
 			reconnectAttempts++
-			log.Printf("Xunfei avatar audio_driver reconnect attempt=%d max=%d session=%s avatar_id=%s err=%v", reconnectAttempts, defaultReconnectMax, s.session, s.avatarID, err)
+			log.Printf("Xunfei avatar audio_driver reconnect attempt=%d max=%d session=%s avatar_id=%s err=%s", reconnectAttempts, defaultReconnectMax, s.session, s.avatarID, SafeError(err))
 			if reconnectErr := s.reconnectLocked(ctx, reconnectAttempts); reconnectErr != nil {
 				if ctx.Err() != nil {
 					return ctx.Err()
@@ -392,6 +414,7 @@ func (s *Session) sendPCMStreamAttemptLocked(ctx context.Context, chunks <-chan 
 	requestID := uuid.NewString()
 	startedAt := time.Now()
 	started := false
+	driverDone := false
 	sourceChunks := 0
 	sourceBytes := 0
 	driverPackets := 0
@@ -402,7 +425,7 @@ func (s *Session) sendPCMStreamAttemptLocked(ctx context.Context, chunks <-chan 
 	debugAudio := strings.EqualFold(strings.TrimSpace(os.Getenv("XUNFEI_AVATAR_DEBUG_AUDIO")), "1")
 	defer func() {
 		log.Printf(
-			"Xunfei audio_driver summary: session=%s request_id=%s avatar_id=%s source_chunks=%d source_bytes=%d driver_packets=%d driver_bytes=%d min_packet_bytes=%d max_packet_bytes=%d last_packet_bytes=%d elapsed_ms=%d err=%v",
+			"Xunfei audio_driver summary: session=%s request_id=%s avatar_id=%s source_chunks=%d source_bytes=%d driver_packets=%d driver_bytes=%d min_packet_bytes=%d max_packet_bytes=%d last_packet_bytes=%d elapsed_ms=%d ok=%t err=%v",
 			s.session,
 			requestID,
 			s.avatarID,
@@ -414,7 +437,8 @@ func (s *Session) sendPCMStreamAttemptLocked(ctx context.Context, chunks <-chan 
 			maxDriverBytes,
 			lastDriverBytes,
 			time.Since(startedAt).Milliseconds(),
-			err,
+			err == nil,
+			SafeError(err),
 		)
 	}()
 	send := func(status int, pcm []byte) error {
@@ -422,11 +446,12 @@ func (s *Session) sendPCMStreamAttemptLocked(ctx context.Context, chunks <-chan 
 			"header": s.client.requestHeader("audio_driver", requestID),
 			"parameter": map[string]any{
 				"avatar_dispatch": map[string]any{
-					"audio_mode": 0,
+					"audio_mode": 1,
 				},
 			},
 			"payload": map[string]any{
 				"audio": map[string]any{
+					"encoding": "raw", "sample_rate": 16000, "channels": 1, "bit_depth": 16, "seq": driverPackets,
 					"status": status,
 					"audio":  base64.StdEncoding.EncodeToString(pcm),
 				},
@@ -450,9 +475,11 @@ func (s *Session) sendPCMStreamAttemptLocked(ctx context.Context, chunks <-chan 
 				log.Printf("Xunfei audio_driver packet: session=%s request_id=%s status=%d bytes=%d packet_index=%d", s.session, requestID, status, packetBytes, driverPackets)
 			}
 		}
-		if _, err := s.drainResponses(requestID); err != nil {
+		done, err := s.drainResponses(requestID)
+		if err != nil {
 			return err
 		}
+		driverDone = driverDone || done
 		if status != 2 {
 			timer := time.NewTimer(audioDriverPacketDelay(pcm))
 			select {
@@ -528,6 +555,9 @@ func (s *Session) sendPCMStreamAttemptLocked(ctx context.Context, chunks <-chan 
 				if err := send(2, make([]byte, defaultAudioEndBytes)); err != nil {
 					return err
 				}
+				if driverDone {
+					return nil
+				}
 				return s.waitForDriverDone(ctx, requestID)
 			}
 			if len(pcm) == 0 {
@@ -579,7 +609,7 @@ func (s *Session) reconnectLocked(ctx context.Context, attempt int) error {
 	s.responses = responses
 	s.readErrCh = readErrCh
 	go s.readLoop(conn, responses, readErrCh)
-	log.Printf("Xunfei avatar reconnected session=%s avatar_id=%s attempt=%d stream_url=%s", s.session, s.avatarID, attempt, s.streamURL)
+	log.Printf("Xunfei avatar reconnected session=%s avatar_id=%s attempt=%d stream_present=%t", s.session, s.avatarID, attempt, s.streamURL != "")
 	return nil
 }
 
@@ -656,10 +686,9 @@ func (s *Session) Stop(ctx context.Context) error {
 	}
 	waitCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	if err := s.waitForEvent(waitCtx, requestID, "stop"); err != nil && !isWaitTimeout(waitCtx) {
-		return err
-	}
-	return nil
+	err := s.waitForEvent(waitCtx, requestID, "stop")
+	log.Printf("xunfei_diagnostic event=stop ok=%t", err == nil)
+	return err
 }
 
 func (s *Session) Ping(ctx context.Context) error {
@@ -751,7 +780,7 @@ func (s *Session) waitForDriverDone(ctx context.Context, requestID string) error
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
-			return nil
+			return fmt.Errorf("Xunfei driver completion timeout")
 		case err := <-s.readErrCh:
 			return readLoopError(err)
 		case resp, ok := <-s.responses:
@@ -798,10 +827,10 @@ func (s *Session) waitForEvent(ctx context.Context, requestID, eventType string)
 
 func responseError(resp responseEnvelope, ctrl string) error {
 	if resp.Header.Code != 0 {
-		return fmt.Errorf("Xunfei avatar %s failed: code=%d message=%s", ctrl, resp.Header.Code, resp.Header.Message)
+		return &providerError{Code: resp.Header.Code}
 	}
 	if resp.Payload.Avatar != nil && resp.Payload.Avatar.ErrorCode != 0 {
-		return fmt.Errorf("Xunfei avatar %s failed: code=%d message=%s", ctrl, resp.Payload.Avatar.ErrorCode, resp.Payload.Avatar.ErrorMessage)
+		return &providerError{Code: resp.Payload.Avatar.ErrorCode}
 	}
 	return nil
 }
@@ -922,4 +951,44 @@ func firstNonEmpty(values ...string) string {
 		}
 	}
 	return ""
+}
+
+type providerError struct{ Code int }
+
+func (e *providerError) Error() string { return fmt.Sprintf("Xunfei provider_code_%d", e.Code) }
+
+// SafeError never includes provider text, signed URLs, or user content.
+func SafeError(err error) string {
+	if err == nil {
+		return "none"
+	}
+	if errors.Is(err, context.Canceled) {
+		return "cancelled"
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return "timeout"
+	}
+	var provider *providerError
+	if errors.As(err, &provider) {
+		return provider.Error()
+	}
+	return "provider_error"
+}
+
+// Reset clears queued cloud speech even if the local audio sender already completed.
+func (s *Session) Reset(ctx context.Context) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.stopped.Load() {
+		return fmt.Errorf("Xunfei session stopped")
+	}
+	rid := uuid.NewString()
+	_ = s.conn.SetWriteDeadline(time.Now().Add(3 * time.Second))
+	defer s.conn.SetWriteDeadline(time.Time{})
+	err := s.conn.WriteJSON(map[string]any{"header": s.client.requestHeader("reset", rid)})
+	if err == nil {
+		err = s.waitForEvent(ctx, rid, "reset")
+	}
+	log.Printf("xunfei_diagnostic event=reset ok=%t", err == nil)
+	return err
 }

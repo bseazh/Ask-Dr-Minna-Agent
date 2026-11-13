@@ -13,6 +13,10 @@ from datetime import datetime, timezone
 AVATAR_REASONS = {'STARTING','CONNECTED','INITIALIZATION_FAILED','INIT_REJECTED','INTERRUPTED_VOICE_FALLBACK','TIME_LIMIT_VOICE_FALLBACK','ENGINE_DISCONNECTED','PROVIDER_DISCONNECTED','CLIENT_ENDED','PROVIDER_ERROR','CONNECTION_FAILED','AUDIO_PACKET_GAP','AUDIO_FORMAT_INVALID','AUDIO_QUEUE_LIMIT','CLIENT_PCM_FORBIDDEN','SESSION_NOT_FOUND'}
 
 RULES = [
+ ('xunfei_diagnostic event=reset', 'xunfei_reset'),
+ ('xunfei_diagnostic event=stop', 'xunfei_stop'),
+ ('Xunfei audio_driver summary:', 'xunfei_audio_summary'),
+ ('Xunfei stream proxy connected', 'xunfei_stream_connected'),
  ('voice_timing ', 'voice_timing'),
  ('avatar_diagnostic ', 'avatar_diagnostic'),
  ('volc_session_starting', 'avatar_session_starting'),
@@ -55,6 +59,13 @@ def normalize(service, line):
     if match: result['session_id'] = match.group(1)
     for code in ('401','403','429','500','502','503'):
         if re.search(r'\b'+code+r'\b',line): result['status_code']=int(code);break
+    if event in {'xunfei_reset','xunfei_stop','xunfei_audio_summary'}:
+        for field in ('elapsed_ms','source_bytes','driver_packets','driver_bytes'):
+            match=re.search(r'\b'+field+r'=(\d{1,10})\b',line)
+            if match: result[field]=int(match.group(1))
+        result['ok']='ok=true' in line
+        result['outcome']='completed' if result['ok'] else 'cancelled' if 'err=cancelled' in line else 'failed'
+        result['level']='error' if result['outcome']=='failed' else 'info'
     if event == 'avatar_diagnostic':
         reason = re.search(r'\breason=([A-Z_]+)\b',line)
         result['reason'] = reason.group(1) if reason and reason.group(1) in AVATAR_REASONS else 'UNKNOWN'

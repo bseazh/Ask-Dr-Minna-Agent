@@ -35,3 +35,11 @@ def test_avatar_reason_allowlist_and_elapsed_without_sensitive_payload():
 def test_provider_error_code_is_numeric_only():
     r=module.normalize("volcengine","avatar_diagnostic reason=INIT_REJECTED provider_code=4000 token=private")
     assert r["provider_code"]==4000 and "private" not in json.dumps(r)
+
+
+def test_xunfei_logs_are_allowlisted():
+    from minna_log import normalize
+    row=normalize('engine','Xunfei audio_driver summary: source_bytes=3200 driver_packets=3 elapsed_ms=150 err=https://private/?token=secret user text')
+    assert row['source_bytes']==3200
+    assert 'secret' not in str(row) and 'user text' not in str(row)
+    assert normalize('engine','xunfei_diagnostic event=reset ok=true secret=hidden')['ok'] is True

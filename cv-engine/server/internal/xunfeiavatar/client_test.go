@@ -184,7 +184,7 @@ func TestInteractStartAndAudioDriverUseSignedWebSocket(t *testing.T) {
 		if fmt.Sprint(result.statuses) != "[0 1 2]" {
 			t.Fatalf("expected audio status sequence [0 1 2], got %v", result.statuses)
 		}
-		if fmt.Sprint(result.audioLengths) != "[10240 10240]" {
+		if fmt.Sprint(result.audioLengths) != "[1280 1280]" {
 			t.Fatalf("expected small upstream chunks to be coalesced, got audio lengths %v", result.audioLengths)
 		}
 	case <-time.After(2 * time.Second):
@@ -193,8 +193,8 @@ func TestInteractStartAndAudioDriverUseSignedWebSocket(t *testing.T) {
 }
 
 func TestAudioDriverPacketDelayUsesPCMDuration(t *testing.T) {
-	if got := audioDriverPacketDelay(make([]byte, defaultAudioMaxBytes)); got != 320*time.Millisecond {
-		t.Fatalf("expected 10KiB PCM packet delay to be 320ms, got %s", got)
+	if got := audioDriverPacketDelay(make([]byte, defaultAudioMaxBytes)); got != 40*time.Millisecond {
+		t.Fatalf("expected 1280-byte PCM packet delay to be 40ms, got %s", got)
 	}
 	if got := audioDriverPacketDelay(make([]byte, 640)); got != defaultAudioFrameDelay {
 		t.Fatalf("expected small PCM packet delay to keep frame minimum, got %s", got)
@@ -486,4 +486,92 @@ func extractAuthValue(auth, key string) (string, bool) {
 		return "", false
 	}
 	return auth[start : start+end], true
+}
+
+// A cancelled stream must clear the cloud queue before another turn can acquire the session.
+func TestCancelledStreamResetsCloudQueue(t *testing.T) {
+	resetReceived := make(chan struct{}, 1)
+	firstAudio := make(chan struct{}, 1)
+	upgrader := websocket.Upgrader{}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := upgrader.Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		for {
+			var p map[string]any
+			if conn.ReadJSON(&p) != nil {
+				return
+			}
+			h := p["header"].(map[string]any)
+			ctrl := h["ctrl"].(string)
+			a := map[string]any{"request_id": h["request_id"], "event_type": ctrl}
+			if ctrl == "start" {
+				a["stream_url"] = "https://example.invalid/live.flv"
+				a["event_type"] = "stream_info"
+			}
+			if ctrl == "audio_driver" {
+				params := p["parameter"].(map[string]any)["avatar_dispatch"].(map[string]any)
+				audio := p["payload"].(map[string]any)["audio"].(map[string]any)
+				if params["audio_mode"] != float64(1) || audio["sample_rate"] != float64(16000) || audio["encoding"] != "raw" {
+					t.Error("invalid streaming audio contract")
+				}
+				select {
+				case firstAudio <- struct{}{}:
+				default:
+				}
+				continue
+			}
+			if ctrl == "reset" {
+				resetReceived <- struct{}{}
+			}
+			_ = conn.WriteJSON(map[string]any{"header": map[string]any{"code": 0, "session": "test"}, "payload": map[string]any{"avatar": a}})
+		}
+	}))
+	defer server.Close()
+	client := &Client{appID: "test", apiKey: "test", apiSecret: "test", sceneID: "test", interactURL: "ws" + strings.TrimPrefix(server.URL, "http") + "/v1/interact"}
+	session, err := client.Start(context.Background(), &character.XunfeiAvatar{AvatarID: "test", VCN: "test", Protocol: "flv"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Stop(context.Background())
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	chunks := make(chan []byte, 1)
+	chunks <- make([]byte, 1280)
+	done := make(chan error, 1)
+	go func() { done <- session.SendPCMStream(ctx, chunks) }()
+	select {
+	case <-firstAudio:
+	case <-time.After(time.Second):
+		t.Fatal("first packet not sent")
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("expected cancellation, got %v", err)
+		}
+	case <-time.After(4 * time.Second):
+		t.Fatal("cancel blocked")
+	}
+	select {
+	case <-resetReceived:
+	default:
+		t.Fatal("cloud reset was not sent")
+	}
+}
+
+func TestProviderErrorsDoNotExposeCredentialsOrMessages(t *testing.T) {
+	var response responseEnvelope
+	response.Header.Code = 22106
+	response.Header.Message = "secret-token https://example.invalid/?authorization=secret user dialogue"
+	err := responseError(response, "start")
+	if strings.Contains(err.Error(), "secret") || strings.Contains(err.Error(), "dialogue") {
+		t.Fatal("raw provider text exposed")
+	}
+	if SafeError(fmt.Errorf("https://example.invalid/?secret=token")) != "provider_error" {
+		t.Fatal("unsafe error classification")
+	}
 }

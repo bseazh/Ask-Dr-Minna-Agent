@@ -1,7 +1,6 @@
 package api
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -102,8 +101,7 @@ func (r *Router) proxyXunfeiRTMPStream(w http.ResponseWriter, req *http.Request,
 		writeJSON(w, http.StatusInternalServerError, ErrorResponse{Error: "failed to prepare Xunfei stream proxy"})
 		return
 	}
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
+	cmd.Stderr = io.Discard
 	if err := cmd.Start(); err != nil {
 		logXunfeiStreamError(id, xunfeiStreamTransportRTMP, err)
 		writeJSON(w, http.StatusBadGateway, ErrorResponse{Error: "failed to start Xunfei stream proxy"})
@@ -120,10 +118,6 @@ func (r *Router) proxyXunfeiRTMPStream(w http.ResponseWriter, req *http.Request,
 		return
 	}
 	if waitErr != nil {
-		errText := strings.TrimSpace(stderr.String())
-		if errText != "" {
-			waitErr = fmt.Errorf("%w: %s", waitErr, errText)
-		}
 		logXunfeiStreamError(id, xunfeiStreamTransportRTMP, waitErr)
 	}
 }
@@ -141,7 +135,7 @@ func (r *Router) proxyXunfeiHTTPStream(w http.ResponseWriter, req *http.Request,
 	resp, err := xunfeiStreamHTTPClient().Do(upstreamReq)
 	if err != nil {
 		logXunfeiStreamError(id, xunfeiStreamTransportHTTPFLV, err)
-		writeJSON(w, http.StatusBadGateway, ErrorResponse{Error: "failed to connect Xunfei HTTP-FLV stream: " + err.Error()})
+		writeJSON(w, http.StatusBadGateway, ErrorResponse{Error: "failed to connect Xunfei HTTP-FLV stream"})
 		return
 	}
 	defer resp.Body.Close()
@@ -236,7 +230,7 @@ func logXunfeiStreamError(sessionID string, transport xunfeiStreamTransport, err
 	if err == nil {
 		return
 	}
-	log.Printf("Xunfei stream proxy error session=%s transport=%s err=%v", sessionID, transport, err)
+	log.Printf("Xunfei stream proxy error session=%s transport=%s err=upstream_error", sessionID, transport)
 }
 
 func logXunfeiStreamStats(sessionID string, transport xunfeiStreamTransport, final bool, totalBytes, totalChunks, windowBytes, windowChunks int64, startedAt, windowStartedAt, now time.Time, windowMaxReadGap time.Duration, windowSlowReads int) {

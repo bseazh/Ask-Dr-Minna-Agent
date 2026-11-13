@@ -1540,7 +1540,7 @@ func (o *Orchestrator) stopXunfeiAvatarSession(sessionID string) xunfeiAvatarRun
 	if runtime != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		if err := runtime.Stop(ctx); err != nil {
-			log.Printf("Xunfei avatar stop failed session=%s: %v", sessionID, err)
+			log.Printf("Xunfei avatar stop failed session=%s: %v", sessionID, xunfeiavatar.SafeError(err))
 		}
 		cancel()
 	}
@@ -1564,7 +1564,7 @@ func (o *Orchestrator) stopAllXunfeiAvatarSessions() {
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		if err := runtime.Stop(ctx); err != nil {
-			log.Printf("Xunfei avatar stop failed session=%s: %v", sessionID, err)
+			log.Printf("Xunfei avatar stop failed session=%s: %v", sessionID, xunfeiavatar.SafeError(err))
 		}
 		cancel()
 	}
@@ -3055,7 +3055,7 @@ func (o *Orchestrator) runStandardPipeline(ctx context.Context, session *Session
 			if errors.Is(err, context.Canceled) || ctx.Err() != nil {
 				return
 			}
-			log.Printf("Xunfei avatar audio stream error for session %s: %v", sessionID, err)
+			log.Printf("Xunfei avatar audio stream error for session %s: %v", sessionID, xunfeiavatar.SafeError(err))
 			o.handleXunfeiAvatarAudioError(sessionID, err)
 			return
 		}
@@ -4152,7 +4152,7 @@ func (o *Orchestrator) runVoiceLLMPipelineWithConfig(
 			currentTurnDone = nil
 			if result.err != nil && !turn.aborted {
 				if o.isXunfeiAvatarSession(session) {
-					log.Printf("Xunfei avatar audio stream error for session %s (omni): %v", sessionID, result.err)
+					log.Printf("Xunfei avatar audio stream error for session %s (omni): %v", sessionID, xunfeiavatar.SafeError(result.err))
 				} else {
 					log.Printf("Avatar stream error for session %s (omni): %v", sessionID, result.err)
 				}
@@ -4551,6 +4551,15 @@ func (o *Orchestrator) Interrupt(sessionID string) error {
 	turnSeq := session.MarkTurnStarted()
 	o.advancePlaybackEpoch(sessionID, turnSeq)
 	o.cancelPipeline(session)
+	if runtime, ok := o.xunfeiAvatarSession(sessionID).(interface{ Reset(context.Context) error }); ok {
+		session.WaitPipelineDone(3 * time.Second)
+		resetCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		err := runtime.Reset(resetCtx)
+		cancel()
+		if err != nil {
+			o.broadcastError(sessionID, "Xunfei interrupt failed; end and retry")
+		}
+	}
 
 	// Also interrupt the omni model on the inference side
 	if session.Mode == ModeOmni {
@@ -4797,7 +4806,7 @@ func (o *Orchestrator) runAssistantSpeechPipeline(ctx context.Context, session *
 			if errors.Is(err, context.Canceled) || ctx.Err() != nil {
 				return
 			}
-			log.Printf("Xunfei avatar assistant speech error for session %s: %v", sessionID, err)
+			log.Printf("Xunfei avatar assistant speech error for session %s: %v", sessionID, xunfeiavatar.SafeError(err))
 			o.handleXunfeiAvatarAudioError(sessionID, err)
 		}
 		return

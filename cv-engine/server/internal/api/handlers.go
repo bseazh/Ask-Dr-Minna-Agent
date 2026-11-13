@@ -324,13 +324,14 @@ func (r *Router) handleCreateSession(w http.ResponseWriter, req *http.Request) {
 		xunfeiRuntime, xunfeiConfig, err := startXunfeiAvatarSession(startCtx, sessionCharacter)
 		if err != nil {
 			r.sessionMgr.Delete(sessionID)
-			writeJSON(w, http.StatusServiceUnavailable, ErrorResponse{Error: err.Error()})
+			writeJSON(w, http.StatusServiceUnavailable, ErrorResponse{Error: "Xunfei avatar could not start"})
 			return
 		}
 		r.orch.RegisterXunfeiAvatarSession(sessionID, xunfeiRuntime)
 		if detectXunfeiStreamTransport(xunfeiConfig.StreamURL) != xunfeiStreamTransportUnknown {
 			xunfeiConfig.PlaybackURL = "/api/v1/xunfei/sessions/" + sessionID + "/stream.flv"
 		}
+		xunfeiConfig.StreamURL = "" // Keep signed provider URLs on the server.
 		resp.Xunfei = xunfeiConfig
 		resp.IdleImageURL = characterStandbyImageURL(sessionCharacter)
 	} else if isViduCharacter {
