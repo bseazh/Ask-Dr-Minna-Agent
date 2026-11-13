@@ -1089,10 +1089,10 @@ function micDockBarHeight(level: number): string {
 </script>
 
 <template>
-  <div class="session-page" :class="{ 'chat-collapsed': isChatCollapsed, 'chat-resizing': isChatResizing }">
+  <div class="session-page" :class="{ 'chat-collapsed': isChatCollapsed, 'chat-resizing': isChatResizing, 'xunfei-session': isXunfeiSession }">
     <!-- Left: Video area (60%) -->
     <div ref="sessionVideoShellRef" class="session-video-shell">
-      <button v-if="isXunfeiSession && !xunfeiPreparing" style="position:fixed;z-index:90;bottom:100px;left:24px;padding:12px" @click="xunfeiPlayerRef?.interrupt(); sendWSMessage({ type: 'interrupt' })">停止播报 / Stop speaking</button>
+      <button v-if="isXunfeiSession && !xunfeiPreparing" style="position:absolute;z-index:90;bottom:100px;left:24px;padding:12px" @click="xunfeiPlayerRef?.interrupt(); sendWSMessage({ type: 'interrupt' })">停止播报 / Stop speaking</button>
       <div v-if="isXunfeiSession && xunfeiPreparing" style="position:fixed;z-index:100;inset:0;background:#f4f0e7;color:#304d3b;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:24px;text-align:center">
         <h2>{{ xunfeiAvatarError || '正在准备数字人画面 / Preparing avatar video…' }}</h2>
         <p>等待期间麦克风关闭 / Your microphone stays off while waiting.</p>
@@ -1113,6 +1113,7 @@ function micDockBarHeight(level: number): string {
         v-else-if="isXunfeiSession && xunfeiConfig"
         ref="xunfeiPlayerRef"
         :config="xunfeiConfig"
+        :upper-body="characterId === 'minna-xunfei'"
         class="w-full flex-1 min-h-0"
         @state-changed="handleXunfeiStateChanged"
         @render-error="handleXunfeiRenderError"
@@ -1859,6 +1860,12 @@ function micDockBarHeight(level: number): string {
 }
 
 @media (max-width: 900px) {
+  .xunfei-session { flex-direction: column; height: 100dvh; }
+  .xunfei-session .session-video-shell { flex: 1 1 65%; }
+  .xunfei-session .session-chat-sidebar { flex: 0 0 35%; width: 100% !important; min-height: 0; }
+  .xunfei-session.chat-collapsed .session-chat-sidebar { flex-basis: 0; }
+  .xunfei-session .chat-resize-handle { display: none; }
+
   .session-chat-sidebar {
     flex-basis: var(--chat-sidebar-width, min(82vw, 420px));
     width: var(--chat-sidebar-width, min(82vw, 420px));

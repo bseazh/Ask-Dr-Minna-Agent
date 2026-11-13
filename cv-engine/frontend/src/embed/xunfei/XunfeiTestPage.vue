@@ -31,9 +31,9 @@ async function start(avatar: boolean) {
     <h1>与 Minna 面对面聊聊</h1>
     <p>Face-to-face with Minna</p>
     <section>
-      <h2>官方形象 · 昭昭</h2>
+      <h2>官方形象 · 昭昭 · 上半身</h2>
       <p>保留 Minna 的回答与 Maia 女声，由讯飞呈现数字人画面。</p>
-      <p>Minna’s responses and Maia’s voice, with an iFLYTEK avatar.</p>
+      <p>Minna’s responses and Maia’s voice, with an upper-body iFLYTEK avatar.</p>
       <p>画面就绪后开启麦克风。建议戴耳机，可随时停止播报或结束通话。</p>
       <p>Your microphone starts after video is ready. Use headphones; stop speech or end the call at any time.</p>
       <button :disabled="busy" @click="start(true)">{{ busy ? '正在连接，请稍候 / Connecting…' : '开始讯飞数字人通话 / Start iFLYTEK call' }}</button>

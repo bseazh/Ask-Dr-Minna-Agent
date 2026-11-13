@@ -6,6 +6,7 @@ import type { XunfeiSessionConfig } from '../utils/sessionLaunchState'
 
 const props = defineProps<{
   config: XunfeiSessionConfig
+  upperBody?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -468,7 +469,7 @@ defineExpose({
 </script>
 
 <template>
-  <div class="xunfei-avatar-player">
+  <div class="xunfei-avatar-player" :class="{ 'upper-body': upperBody }">
     <video
       ref="videoRef"
       class="xunfei-avatar-video"
@@ -498,6 +499,12 @@ defineExpose({
   object-position: center center;
   display: block;
   background: #000;
+}
+
+.upper-body .xunfei-avatar-video {
+  object-position: center top;
+  transform: scale(2.1);
+  transform-origin: center 7%;
 }
 
 .xunfei-avatar-status {
