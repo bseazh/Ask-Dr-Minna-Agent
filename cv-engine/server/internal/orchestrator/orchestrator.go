@@ -2599,6 +2599,111 @@ func (o *Orchestrator) runXunfeiAvatarSpeechAudio(
 	return nil
 }
 
+// runViduS2SpeechAudio streams TTS audio into a Vidu S2-Avatar component
+// session for text-initiated turns. TTS chunks arrive at 16 kHz and are
+// resampled to the 24 kHz mono PCM the component WebSocket requires.
+func (o *Orchestrator) runViduS2SpeechAudio(
+	ctx context.Context,
+	session *Session,
+	sessionID string,
+	turnSeq uint64,
+	ttsAudioCh <-chan *pb.AudioChunk,
+	ttsErrCh <-chan error,
+) error {
+	runtime := o.viduS2Session(sessionID)
+	if runtime == nil {
+		return fmt.Errorf("Vidu S2 avatar session is not started")
+	}
+
+	sendCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	pcmCh := make(chan []byte, 64)
+	defer func() {
+		if pcmCh != nil {
+			close(pcmCh)
+		}
+	}()
+	sendErrCh := make(chan error, 1)
+	go func() {
+		sendErrCh <- runtime.SendPCMStream(sendCtx, pcmCh)
+	}()
+
+	speakingBroadcasted := false
+	chunkCount := 0
+	pushedBytes := 0
+	sendPCM := func(pcm []byte) error {
+		if len(pcm) == 0 {
+			return nil
+		}
+		if !speakingBroadcasted {
+			speakingBroadcasted = true
+			session.SetState(StateSpeaking)
+			o.broadcastStatusTurn(sessionID, "speaking", turnSeq)
+		}
+		select {
+		case pcmCh <- pcm:
+			pushedBytes += len(pcm)
+			return nil
+		case err := <-sendErrCh:
+			if err != nil {
+				return err
+			}
+			return fmt.Errorf("Vidu S2 avatar audio stream stopped")
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+
+	for ttsAudioCh != nil || ttsErrCh != nil {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case err := <-sendErrCh:
+			if err != nil {
+				return err
+			}
+			return fmt.Errorf("Vidu S2 avatar audio stream stopped")
+		case chunk, ok := <-ttsAudioCh:
+			if !ok {
+				ttsAudioCh = nil
+				continue
+			}
+			chunkCount++
+			pcm, sampleRate := audioChunkToPCM16(chunk)
+			if len(pcm) == 0 {
+				continue
+			}
+			if channels := int(chunk.GetChannels()); channels > 1 {
+				pcm = downmixPCM16ToMono(pcm, channels)
+			}
+			if sampleRate <= 0 {
+				sampleRate = viduAvatarAudioSampleRate
+			}
+			if sampleRate != viduAvatarAudioSampleRate {
+				pcm = resamplePCM16Linear(pcm, sampleRate, viduAvatarAudioSampleRate)
+			}
+			if err := sendPCM(pcm); err != nil {
+				return err
+			}
+		case err, ok := <-ttsErrCh:
+			if !ok {
+				ttsErrCh = nil
+				continue
+			}
+			if err != nil {
+				return err
+			}
+		}
+	}
+	log.Printf("Vidu S2 assistant speech push summary session=%s turn=%d chunks=%d pushed_bytes=%d", sessionID, turnSeq, chunkCount, pushedBytes)
+	close(pcmCh)
+	pcmCh = nil
+	if err := <-sendErrCh; err != nil {
+		return err
+	}
+	return nil
+}
+
 func (o *Orchestrator) handleVoiceLLMTextInput(ctx context.Context, session *Session, sessionID string, text string) error {
 	turnSeq := session.MarkTurnStarted()
 	o.advancePlaybackEpoch(sessionID, turnSeq)
@@ -3156,6 +3261,20 @@ func (o *Orchestrator) runStandardPipeline(ctx context.Context, session *Session
 			o.handleXunfeiAvatarAudioError(sessionID, err)
 			return
 		}
+		return
+	}
+
+	if o.isViduS2AvatarSession(session) {
+		log.Printf("Vidu S2 assistant speech branch entered session=%s turn=%d", sessionID, turnSeq)
+		if err := o.runViduS2SpeechAudio(ctx, session, sessionID, turnSeq, ttsAudioCh, ttsErrCh); err != nil {
+			if errors.Is(err, context.Canceled) || ctx.Err() != nil {
+				return
+			}
+			log.Printf("Vidu S2 avatar audio stream error for session %s: %v", sessionID, err)
+			o.broadcastError(sessionID, "Vidu S2 audio push failed")
+			return
+		}
+		log.Printf("Vidu S2 assistant speech branch completed session=%s turn=%d", sessionID, turnSeq)
 		return
 	}
 
@@ -5021,6 +5140,17 @@ func (o *Orchestrator) runAssistantSpeechPipeline(ctx context.Context, session *
 			}
 			log.Printf("Xunfei avatar assistant speech error for session %s: %v", sessionID, xunfeiavatar.SafeError(err))
 			o.handleXunfeiAvatarAudioError(sessionID, err)
+		}
+		return
+	}
+
+	if o.isViduS2AvatarSession(session) {
+		if err := o.runViduS2SpeechAudio(ctx, session, sessionID, turnSeq, ttsAudioCh, ttsErrCh); err != nil {
+			if errors.Is(err, context.Canceled) || ctx.Err() != nil {
+				return
+			}
+			log.Printf("Vidu S2 avatar assistant speech error for session %s: %v", sessionID, err)
+			o.broadcastError(sessionID, "Vidu S2 audio push failed")
 		}
 		return
 	}
