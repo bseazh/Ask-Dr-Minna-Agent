@@ -128,6 +128,18 @@ function sectionHasRestartPending(section: ConfigSection): boolean {
 
 const restartBadgeHint = computed(() => t('launch.restartHint'))
 
+const avatarBackendLabel = computed(() => {
+  const backend = store.current?.avatar_backend || ''
+  const labels: Record<string, string> = {
+    local_image: t('characterEdit.localAvatar'),
+    baidu_xiling: t('characterEdit.baiduDigitalHuman'),
+    xunfei: t('characterEdit.xunfeiDigitalHuman'),
+    vidu: t('characterEdit.viduS1'),
+    vidu_s2: t('characterEdit.viduS2'),
+  }
+  return labels[backend] || backend
+})
+
 function launchSectionTitle(section: ConfigSection): string {
   const key = section.key || ''
   return key ? t(`launch.sections.${key}`) : section.title
@@ -264,7 +276,7 @@ async function launch() {
               <span>{{ t('launch.voice') }}</span>
               <strong>{{ formatVoiceTypeDisplay(store.current.voice_type, t, locale) }}</strong>
               <span>{{ t('offlineVideo.avatarSource') }}</span>
-              <strong>{{ store.current.avatar_backend }}</strong>
+              <strong>{{ avatarBackendLabel }}</strong>
             </div>
             <button
               class="cv-pi-button cv-pi-button--compact"

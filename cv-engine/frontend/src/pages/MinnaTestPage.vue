@@ -35,6 +35,7 @@ async function start(withAvatar = false) {
     <p><a href="/minna/aliyun" target="_blank" rel="noopener">阿里数字人独立通道（新页面）/ Alibaba channel (new tab)</a></p>
     <p><a href="/minna/xunfei" target="_blank" rel="noopener">讯飞数字人独立通话 / iFLYTEK avatar call</a></p>
     <p><a href="/minna/vidu" target="_blank" rel="noopener">Vidu 数字人独立通话 / Vidu avatar call</a></p>
+    <p><a href="/minna/baidu" target="_blank" rel="noopener">百度曦灵独立通话（需组件凭据）/ Baidu Xiling call (needs component creds)</a></p>
     <p role="alert">{{ error }}</p>
   </main>
 </template>
