@@ -8,6 +8,7 @@ import VideoPlayer from '../components/VideoPlayer.vue'
 import BaiduXilingPlayer from '../components/BaiduXilingPlayer.vue'
 import XunfeiAvatarPlayer from '../components/XunfeiAvatarPlayer.vue'
 import ViduS1Player from '../components/ViduS1Player.vue'
+import ViduS2AvatarPlayer from '../components/ViduS2AvatarPlayer.vue'
 import ChatPanel from '../components/ChatPanel.vue'
 import { useWebRTC } from '../composables/useWebRTC'
 import { useDirectWebRTC } from '../composables/useDirectWebRTC'
@@ -46,6 +47,7 @@ const videoPlayerRef = ref<InstanceType<typeof VideoPlayer> | null>(null)
 const baiduPlayerRef = ref<InstanceType<typeof BaiduXilingPlayer> | null>(null)
 const xunfeiPlayerRef = ref<InstanceType<typeof XunfeiAvatarPlayer> | null>(null)
 const viduPlayerRef = ref<InstanceType<typeof ViduS1Player> | null>(null)
+const viduS2PlayerRef = ref<InstanceType<typeof ViduS2AvatarPlayer> | null>(null)
 const pendingBaiduAudioEvents: BaiduXilingAudioEvent[] = []
 const sessionVideoShellRef = ref<HTMLElement | null>(null)
 const avatarFallbackBadgeRef = ref<HTMLElement | null>(null)
@@ -87,7 +89,9 @@ const xunfeiPreparation = new Promise<void>(resolve => { releaseXunfeiPreparatio
 const xunfeiPreparing = ref(!!launchState.value?.xunfei)
 let xunfeiReadyTimer: ReturnType<typeof setTimeout> | undefined
 const isViduSession = computed(() => !!viduConfig.value)
-const isExternalAvatarSession = computed(() => isBaiduXilingSession.value || isXunfeiSession.value || isViduSession.value)
+const viduS2Config = computed(() => launchState.value?.vidu_s2)
+const isViduS2Session = computed(() => !!viduS2Config.value)
+const isExternalAvatarSession = computed(() => isBaiduXilingSession.value || isXunfeiSession.value || isViduSession.value || isViduS2Session.value)
 const audioInputConfig = computed(() => launchState.value?.audio_input)
 const hasAudioInputCapability = computed(() => isViduSession.value || (audioInputConfig.value?.enabled ?? true))
 const usesMediaPeerOutput = computed(() => !isExternalAvatarSession.value)
@@ -555,6 +559,15 @@ function handleViduRenderError(payload: { message: string }) {
   viduAvatarError.value = payload.message || t('session.viduConnectionError')
 }
 
+function handleViduS2RTCFailed(payload: { message: string }) {
+  viduAvatarError.value = payload.message || t('session.viduS2ConnectionError')
+  void requestViduS2SessionTeardown(true)
+}
+
+function handleViduS2RenderError(payload: { message: string }) {
+  viduAvatarError.value = payload.message || t('session.viduS2ConnectionError')
+}
+
 function markBaiduSessionActive() {
   if (!isBaiduXilingSession.value || !characterId.value || !sessionId.value) return
   try {
@@ -903,6 +916,9 @@ onMounted(async () => {
   if (isViduSession.value) {
     window.addEventListener('pagehide', handleViduPageHide)
   }
+  if (isViduS2Session.value) {
+    window.addEventListener('pagehide', handleViduS2PageHide)
+  }
 
   if (isXunfeiSession.value) {
     xunfeiReadyTimer = setTimeout(() => { xunfeiAvatarError.value = '数字人准备超时，请结束后重试 / Avatar timed out. End and retry.' }, 45000)
@@ -965,11 +981,16 @@ onUnmounted(() => {
   window.removeEventListener('resize', keepChatSidebarWidthInBounds)
   window.removeEventListener('pointerdown', handleAvatarFallbackGlobalPointerDown)
   window.removeEventListener('pagehide', handleViduPageHide)
+  window.removeEventListener('pagehide', handleViduS2PageHide)
   window.removeEventListener('pagehide', handleXunfeiPageHide)
   if (isXunfeiSession.value) handleXunfeiPageHide()
   if (isViduSession.value) {
     viduPlayerRef.value?.disconnect()
     void requestViduSessionTeardown(true)
+  }
+  if (isViduS2Session.value) {
+    viduS2PlayerRef.value?.disconnect()
+    void requestViduS2SessionTeardown(true)
   }
   visualInput.stop(undefined, true)
 })
@@ -979,6 +1000,20 @@ function requestViduSessionTeardown(keepalive: boolean): Promise<void> {
   viduSessionTeardownRequested = true
   clearSessionLaunchState(sessionId.value)
   return deleteSession(sessionId.value, keepalive).catch(() => {})
+}
+
+let viduS2SessionTeardownRequested = false
+
+function requestViduS2SessionTeardown(keepalive: boolean): Promise<void> {
+  if (!isViduS2Session.value || !sessionId.value || viduS2SessionTeardownRequested) return Promise.resolve()
+  viduS2SessionTeardownRequested = true
+  clearSessionLaunchState(sessionId.value)
+  return deleteSession(sessionId.value, keepalive).catch(() => {})
+}
+
+function handleViduS2PageHide() {
+  viduS2PlayerRef.value?.disconnect()
+  void requestViduS2SessionTeardown(true)
 }
 
 function handleXunfeiPageHide() {
@@ -1003,10 +1038,15 @@ async function handleDisconnect() {
   if (isViduSession.value) {
     viduPlayerRef.value?.disconnect()
   }
+  if (isViduS2Session.value) {
+    viduS2PlayerRef.value?.disconnect()
+  }
   const returnPath = launchState.value?.return_path || '/characters'
   if (sessionId.value) {
     if (isViduSession.value) {
       await requestViduSessionTeardown(false)
+    } else if (isViduS2Session.value) {
+      await requestViduS2SessionTeardown(false)
     } else {
       await deleteSession(sessionId.value).catch(() => {})
     }
@@ -1127,6 +1167,14 @@ function micDockBarHeight(level: number): string {
         @rtc-ready="handleViduRTCReady"
         @rtc-failed="handleViduRTCFailed"
         @render-error="handleViduRenderError"
+      />
+      <ViduS2AvatarPlayer
+        v-else-if="isViduS2Session && viduS2Config"
+        ref="viduS2PlayerRef"
+        :config="viduS2Config"
+        class="w-full flex-1 min-h-0"
+        @rtc-failed="handleViduS2RTCFailed"
+        @render-error="handleViduS2RenderError"
       />
       <VideoPlayer
         v-else

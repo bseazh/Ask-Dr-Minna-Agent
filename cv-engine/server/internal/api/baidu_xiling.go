@@ -325,10 +325,16 @@ func buildBaiduXilingSessionConfig(c *character.Character) (*baiduXilingSessionC
 	}, nil
 }
 
-func baiduXilingAuthorization(appID, appKey, expireTime string) string {
+// baiduXilingSignature computes the Signature part of the Xiling open
+// platform auth: HMAC-SHA256(appKey, appID + expireTime) hex encoded.
+func baiduXilingSignature(appID, appKey, expireTime string) string {
 	mac := hmac.New(sha256.New, []byte(appKey))
 	_, _ = mac.Write([]byte(appID + expireTime))
-	return appID + "/" + hex.EncodeToString(mac.Sum(nil)) + "/" + expireTime
+	return hex.EncodeToString(mac.Sum(nil))
+}
+
+func baiduXilingAuthorization(appID, appKey, expireTime string) string {
+	return appID + "/" + baiduXilingSignature(appID, appKey, expireTime) + "/" + expireTime
 }
 
 func maxInt(a, b int) int {

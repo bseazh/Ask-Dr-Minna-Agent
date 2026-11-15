@@ -629,6 +629,11 @@ func (r *Router) buildLaunchSections(modelName string) []launchConfigSectionJSON
 	if len(gpuSection.Params) > 0 {
 		sections = append(sections, gpuSection)
 	}
+	if sections == nil {
+		// External avatar backends (e.g. vidu_s2) have no local inference
+		// sections; return an empty array so clients never see null.
+		sections = make([]launchConfigSectionJSON, 0)
+	}
 	return sections
 }
 

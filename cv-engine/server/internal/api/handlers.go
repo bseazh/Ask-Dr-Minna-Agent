@@ -34,6 +34,7 @@ type CreateSessionResponse struct {
 	BaiduXiling   *baiduXilingSessionConfig  `json:"baidu_xiling,omitempty"`
 	Xunfei        *xunfeiAvatarSessionConfig `json:"xunfei,omitempty"`
 	Vidu          *viduSessionConfig         `json:"vidu,omitempty"`
+	ViduS2        *viduS2SessionConfig       `json:"vidu_s2,omitempty"`
 	LiveKitURL    string                     `json:"livekit_url,omitempty"`
 	Token         string                     `json:"livekit_token,omitempty"`
 	IdleVideoURL  string                     `json:"idle_video_url,omitempty"`
@@ -228,10 +229,17 @@ func (r *Router) handleCreateSession(w http.ResponseWriter, req *http.Request) {
 			return
 		}
 	}
+	if sessionCharacter != nil && sessionCharacter.AvatarBackend == character.AvatarBackendViduS2 {
+		if strings.TrimSpace(sessionCharacter.ActiveImage) == "" && strings.TrimSpace(sessionCharacter.AvatarImage) == "" {
+			writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: "Vidu S2 avatar requires an uploaded character image"})
+			return
+		}
+	}
 
 	isBaiduXilingCharacter := sessionCharacter != nil && sessionCharacter.AvatarBackend == character.AvatarBackendBaiduXiling
 	isXunfeiCharacter := sessionCharacter != nil && sessionCharacter.AvatarBackend == character.AvatarBackendXunfei
 	isViduCharacter := sessionCharacter != nil && sessionCharacter.AvatarBackend == character.AvatarBackendVidu
+	isViduS2Character := sessionCharacter != nil && sessionCharacter.AvatarBackend == character.AvatarBackendViduS2
 
 	if r.orch != nil && body.CharacterID != "" && r.orch.AvatarEnabled() && !isBaiduXilingCharacter && !isXunfeiCharacter && !isViduCharacter {
 		activeModel, err := r.activeAvatarModel(req.Context())
@@ -296,6 +304,11 @@ func (r *Router) handleCreateSession(w http.ResponseWriter, req *http.Request) {
 	if isViduCharacter {
 		resp.VisualInput = nil
 		resp.AudioInput = &AudioInputResponse{Enabled: false}
+	}
+	if isViduS2Character {
+		// Visual input stays off; voice input uses the shared pipeline
+		// (browser mic -> ASR -> brain -> TTS -> Vidu PCM push).
+		resp.VisualInput = nil
 	}
 
 	useCachedIdleVideo := resp.IdleStrategy != config.AvatarIdleStrategySilentInference
@@ -364,6 +377,30 @@ func (r *Router) handleCreateSession(w http.ResponseWriter, req *http.Request) {
 				r.sessionMgr.Delete(sessionID)
 			}
 		}()
+	} else if isViduS2Character {
+		if r.orch == nil {
+			r.sessionMgr.Delete(sessionID)
+			writeJSON(w, http.StatusServiceUnavailable, ErrorResponse{Error: "Vidu S2 avatar sessions require the orchestrator"})
+			return
+		}
+		startCtx, cancel := context.WithTimeout(req.Context(), 2*time.Minute)
+		defer cancel()
+		viduS2Runtime, viduS2Config, err := r.startViduS2Session(startCtx, sessionCharacter)
+		if err != nil {
+			r.sessionMgr.Delete(sessionID)
+			writeJSON(w, http.StatusServiceUnavailable, ErrorResponse{Error: err.Error()})
+			return
+		}
+		viduS2Runtime.SetOnLost(func(reason string) {
+			log.Printf("Vidu S2 avatar session lost session=%s reason=%s", sessionID, reason)
+			r.sessionMgr.Delete(sessionID)
+		})
+		r.orch.RegisterViduS2Session(sessionID, viduS2Runtime)
+		if err := viduS2Runtime.Connect(startCtx); err != nil {
+			log.Printf("Vidu S2 avatar stream connect failed session=%s: %v", sessionID, err)
+		}
+		resp.ViduS2 = viduS2Config
+		resp.IdleImageURL = characterStandbyImageURL(sessionCharacter)
 	} else if r.orch != nil && body.CharacterID != "" && useCachedIdleVideo && (sessionCharacter == nil || sessionCharacter.AvatarBackend == character.AvatarBackendLocalImage) {
 		target := r.currentIdleVideoTarget(req.Context())
 		// Return any already-cached idle video URLs immediately; generation happens in background.
@@ -517,7 +554,20 @@ func (r *Router) handleDeleteSession(w http.ResponseWriter, req *http.Request) {
 	id := req.PathValue("id")
 	session, err := r.sessionMgr.Get(id)
 	if err != nil {
-		writeJSON(w, http.StatusNotFound, ErrorResponse{Error: err.Error()})
+		// The session may already have been removed by an avatar OnLost
+		// cleanup (e.g. a Vidu live that auto-ended after its RTC client
+		// timed out). Still stop any orchestrator-side avatar runtime so
+		// nothing keeps consuming provider concurrency.
+		stopped := false
+		if r.orch != nil {
+			stopped = r.orch.TeardownSessionRuntimes(id)
+		}
+		if !stopped {
+			writeJSON(w, http.StatusNotFound, ErrorResponse{Error: err.Error()})
+			return
+		}
+		log.Printf("Session %s already removed from manager; stopped leftover avatar runtime", id)
+		w.WriteHeader(http.StatusNoContent)
 		return
 	}
 	if !r.authorizeKanshanSessionAccess(w, req, session) {

@@ -107,6 +107,7 @@ const AvatarBackendLocalImage = "local_image"
 const AvatarBackendBaiduXiling = "baidu_xiling"
 const AvatarBackendXunfei = "xunfei"
 const AvatarBackendVidu = "vidu"
+const AvatarBackendViduS2 = "vidu_s2"
 
 func DefaultComponents() Components {
 	return Components{LLM: "qwen", ASR: "qwen", TTS: "qwen"}
@@ -160,6 +161,8 @@ func normalizeAvatarBackend(backend string) string {
 		return AvatarBackendXunfei
 	case AvatarBackendVidu:
 		return AvatarBackendVidu
+	case AvatarBackendViduS2:
+		return AvatarBackendViduS2
 	default:
 		return AvatarBackendLocalImage
 	}

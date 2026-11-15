@@ -64,6 +64,7 @@ const (
 	baiduXilingAudioSampleRate   = 16000
 	baiduXilingAudioMaxPCMBytes  = 48000
 	xunfeiAvatarAudioSampleRate  = 16000
+	viduAvatarAudioSampleRate    = 24000
 )
 
 const standardGlobalSystemPrompt = `你需要遵守以下通用回复规范，这些规范优先于角色设定。
@@ -113,6 +114,16 @@ type viduSessionRuntime interface {
 	Connect(context.Context) error
 	SendText(string) error
 	Close(context.Context) error
+	Ready() bool
+}
+
+// viduS2Runtime is the Vidu S2-Avatar component stream: PCM audio push plus
+// control signals, following the same shape as xunfeiAvatarRuntime.
+type viduS2Runtime interface {
+	Connect(context.Context) error
+	SendPCMStream(context.Context, <-chan []byte) error
+	Interrupt(context.Context) error
+	Stop(context.Context) error
 	Ready() bool
 }
 
@@ -261,6 +272,12 @@ type voicePipelineTurn struct {
 	xunfeiPCMCh         chan []byte
 	xunfeiCtx           context.Context
 	xunfeiCancel        context.CancelFunc
+	viduS2AudioStarted  bool
+	viduS2Speaking      bool
+	viduS2InputClosed   bool
+	viduS2PCMCh         chan []byte
+	viduS2Ctx           context.Context
+	viduS2Cancel        context.CancelFunc
 	avatarCtx           context.Context
 	avatarCancel        context.CancelFunc
 	doneCh              chan voicePipelineTurnResult
@@ -672,6 +689,7 @@ type Orchestrator struct {
 	silentRuntimes map[string]*silentAvatarRuntime
 	xunfeiSessions map[string]xunfeiAvatarRuntime
 	viduSessions   map[string]viduSessionRuntime
+	viduS2Sessions map[string]viduS2Runtime
 	mu             sync.RWMutex
 }
 
@@ -687,6 +705,7 @@ func New(inferenceClient inference.InferenceService, hub *ws.Hub, sessionMgr *Se
 		silentRuntimes: make(map[string]*silentAvatarRuntime),
 		xunfeiSessions: make(map[string]xunfeiAvatarRuntime),
 		viduSessions:   make(map[string]viduSessionRuntime),
+		viduS2Sessions: make(map[string]viduS2Runtime),
 		recorder:       recorder,
 	}
 	if len(pipelineCfg) > 0 {
@@ -1478,6 +1497,14 @@ func (o *Orchestrator) isXunfeiAvatarSession(session *Session) bool {
 	return err == nil && c.AvatarBackend == character.AvatarBackendXunfei
 }
 
+func (o *Orchestrator) isViduS2AvatarSession(session *Session) bool {
+	if o == nil || o.charStore == nil || session == nil || session.CharacterID == "" {
+		return false
+	}
+	c, err := o.charStore.Get(session.CharacterID)
+	return err == nil && c.AvatarBackend == character.AvatarBackendViduS2
+}
+
 func (o *Orchestrator) broadcastBaiduXilingAudioChunk(sessionID string, turnSeq uint64, requestID string, audio []byte, first bool, last bool) {
 	if len(audio) == 0 && !last {
 		return
@@ -1669,6 +1696,76 @@ func (o *Orchestrator) stopAllViduSessions() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		if err := runtime.Close(ctx); err != nil {
 			log.Printf("Vidu S1 stop failed session=%s: %v", sessionID, err)
+		}
+		cancel()
+	}
+}
+
+// RegisterViduS2Session stores the Vidu S2-Avatar component runtime for a
+// session, stopping any previously registered runtime for the same session.
+func (o *Orchestrator) RegisterViduS2Session(sessionID string, runtime viduS2Runtime) {
+	if o == nil || strings.TrimSpace(sessionID) == "" || runtime == nil {
+		return
+	}
+	o.mu.Lock()
+	if o.viduS2Sessions == nil {
+		o.viduS2Sessions = make(map[string]viduS2Runtime)
+	}
+	previous := o.viduS2Sessions[sessionID]
+	o.viduS2Sessions[sessionID] = runtime
+	o.mu.Unlock()
+	if previous != nil && previous != runtime {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		_ = previous.Stop(ctx)
+		cancel()
+	}
+}
+
+func (o *Orchestrator) viduS2Session(sessionID string) viduS2Runtime {
+	if o == nil {
+		return nil
+	}
+	o.mu.RLock()
+	defer o.mu.RUnlock()
+	return o.viduS2Sessions[sessionID]
+}
+
+func (o *Orchestrator) stopViduS2Session(sessionID string) viduS2Runtime {
+	if o == nil {
+		return nil
+	}
+	o.mu.Lock()
+	runtime := o.viduS2Sessions[sessionID]
+	delete(o.viduS2Sessions, sessionID)
+	o.mu.Unlock()
+	if runtime != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		if err := runtime.Stop(ctx); err != nil {
+			log.Printf("Vidu S2 avatar stop failed session=%s: %v", sessionID, err)
+		}
+		cancel()
+	}
+	return runtime
+}
+
+func (o *Orchestrator) stopAllViduS2Sessions() {
+	if o == nil {
+		return
+	}
+	o.mu.Lock()
+	runtimes := make(map[string]viduS2Runtime, len(o.viduS2Sessions))
+	for sessionID, runtime := range o.viduS2Sessions {
+		runtimes[sessionID] = runtime
+	}
+	o.viduS2Sessions = make(map[string]viduS2Runtime)
+	o.mu.Unlock()
+	for sessionID, runtime := range runtimes {
+		if runtime == nil {
+			continue
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		if err := runtime.Stop(ctx); err != nil {
+			log.Printf("Vidu S2 avatar stop failed session=%s: %v", sessionID, err)
 		}
 		cancel()
 	}
@@ -3720,6 +3817,81 @@ func (o *Orchestrator) runVoiceLLMPipelineWithConfig(
 		}
 	}
 
+	startViduS2VoiceAudioWorker := func(turn *voicePipelineTurn) {
+		if turn == nil || turn.aborted || turn.viduS2AudioStarted {
+			return
+		}
+		turn.viduS2AudioStarted = true
+		turn.doneCh = make(chan voicePipelineTurnResult, 1)
+		turn.viduS2PCMCh = make(chan []byte, 64)
+		turn.viduS2Ctx, turn.viduS2Cancel = context.WithCancel(ctx)
+		currentTurnDone = turn.doneCh
+		runtime := o.viduS2Session(sessionID)
+		go func(turn *voicePipelineTurn) {
+			result := voicePipelineTurnResult{turn: turn}
+			defer func() {
+				turn.doneCh <- result
+			}()
+			if runtime == nil {
+				result.err = errors.New("Vidu S2 avatar session is not started")
+				return
+			}
+			if err := runtime.SendPCMStream(turn.viduS2Ctx, turn.viduS2PCMCh); err != nil && !errors.Is(err, context.Canceled) {
+				result.err = err
+			}
+		}(turn)
+	}
+
+	sendViduS2VoiceAudio := func(turn *voicePipelineTurn, audio *pb.AudioChunk) {
+		if turn == nil || audio == nil || len(audio.GetData()) == 0 {
+			return
+		}
+		if !turn.viduS2AudioStarted {
+			startViduS2VoiceAudioWorker(turn)
+		}
+		if turn.viduS2PCMCh == nil || turn.viduS2Ctx == nil {
+			return
+		}
+		pcm, sampleRate := audioChunkToPCM16(audio)
+		if len(pcm) == 0 {
+			return
+		}
+		if channels := int(audio.GetChannels()); channels > 1 {
+			pcm = downmixPCM16ToMono(pcm, channels)
+		}
+		if sampleRate <= 0 {
+			sampleRate = viduAvatarAudioSampleRate
+		}
+		if sampleRate != viduAvatarAudioSampleRate {
+			pcm = resamplePCM16Linear(pcm, sampleRate, viduAvatarAudioSampleRate)
+		}
+		if len(pcm) == 0 {
+			return
+		}
+		if !turn.viduS2Speaking && session.IsCurrentPipeline(pipelineSeq) && session.IsCurrentTurn(turn.seq) {
+			turn.viduS2Speaking = true
+			session.SetState(StateSpeaking)
+			o.broadcastStatusTurn(sessionID, "speaking", turn.seq)
+		}
+		select {
+		case turn.viduS2PCMCh <- pcm:
+		case <-turn.viduS2Ctx.Done():
+		case <-ctx.Done():
+		}
+	}
+
+	closeViduS2VoiceAudio := func(turn *voicePipelineTurn) {
+		if turn == nil || !turn.viduS2AudioStarted || turn.viduS2InputClosed {
+			return
+		}
+		close(turn.viduS2PCMCh)
+		turn.viduS2InputClosed = true
+		turn.avatarInputClosedAt = time.Now()
+		if turn.firstVideoAt.IsZero() {
+			logVoiceTrace("go_vidu_s2_audio_input_closed", sessionID, turn.seq, turn.replyID, turn.questionID, turn.userFinalAt)
+		}
+	}
+
 	startTurn := func(key string) *voicePipelineTurn {
 		seq := pendingTurnSeq
 		if seq == 0 {
@@ -4380,6 +4552,8 @@ func (o *Orchestrator) runVoiceLLMPipelineWithConfig(
 					sendBaiduVoiceAudio(currentTurn, audio, false)
 				} else if o.isXunfeiAvatarSession(session) {
 					sendXunfeiVoiceAudio(currentTurn, audio)
+				} else if o.isViduS2AvatarSession(session) {
+					sendViduS2VoiceAudio(currentTurn, audio)
 				} else if !o.AvatarEnabled() {
 					if len(pcm) > 0 {
 						if !currentTurn.audioOnlyStarted && session.IsCurrentPipeline(pipelineSeq) && session.IsCurrentTurn(currentTurn.seq) {
@@ -4442,12 +4616,18 @@ func (o *Orchestrator) runVoiceLLMPipelineWithConfig(
 			if o.isXunfeiAvatarSession(session) {
 				closeXunfeiVoiceAudio(currentTurn)
 			}
+			if o.isViduS2AvatarSession(session) {
+				closeViduS2VoiceAudio(currentTurn)
+			}
 
 			if currentTurn.avatarStarted {
 				closeTurnInput(currentTurn)
 				continue
 			}
 			if currentTurn.xunfeiAudioStarted {
+				continue
+			}
+			if currentTurn.viduS2AudioStarted {
 				continue
 			}
 
@@ -4560,6 +4740,13 @@ func (o *Orchestrator) Interrupt(sessionID string) error {
 			o.broadcastError(sessionID, "Xunfei interrupt failed; end and retry")
 		}
 	}
+	if runtime := o.viduS2Session(sessionID); runtime != nil {
+		interruptCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		if err := runtime.Interrupt(interruptCtx); err != nil {
+			log.Printf("Vidu S2 avatar interrupt failed session=%s: %v", sessionID, err)
+		}
+		cancel()
+	}
 
 	// Also interrupt the omni model on the inference side
 	if session.Mode == ModeOmni {
@@ -4589,6 +4776,30 @@ func (o *Orchestrator) TeardownEndedSession(session *Session) error {
 	return o.teardownSessionResources(session.ID, session)
 }
 
+// TeardownSessionRuntimes stops avatar runtimes registered for a session even
+// when the session itself is no longer tracked by the SessionManager — for
+// example a Vidu live that auto-ended after losing its RTC client and already
+// fired its OnLost cleanup. Returns true when any runtime was found and stopped.
+func (o *Orchestrator) TeardownSessionRuntimes(sessionID string) bool {
+	if o == nil {
+		return false
+	}
+	stopped := false
+	if runtime := o.stopViduS2Session(sessionID); runtime != nil {
+		stopped = true
+	}
+	if runtime := o.stopViduSession(sessionID); runtime != nil {
+		stopped = true
+	}
+	if runtime := o.stopXunfeiAvatarSession(sessionID); runtime != nil {
+		stopped = true
+	}
+	if runtime := o.stopSilentAvatarRuntime(sessionID); runtime != nil {
+		stopped = true
+	}
+	return stopped
+}
+
 func (o *Orchestrator) teardownSessionResources(sessionID string, session *Session) error {
 	o.cancelPipeline(session)
 
@@ -4600,6 +4811,7 @@ func (o *Orchestrator) teardownSessionResources(sessionID string, session *Sessi
 	}
 	o.stopXunfeiAvatarSession(sessionID)
 	o.stopViduSession(sessionID)
+	o.stopViduS2Session(sessionID)
 
 	// Disconnect media peer
 	o.mu.Lock()
@@ -4629,6 +4841,7 @@ func (o *Orchestrator) TeardownAll() {
 	o.stopAllSilentAvatarRuntimes()
 	o.stopAllXunfeiAvatarSessions()
 	o.stopAllViduSessions()
+	o.stopAllViduS2Sessions()
 
 	o.mu.Lock()
 	peers := make(map[string]mediapeer.MediaPeer, len(o.peers))

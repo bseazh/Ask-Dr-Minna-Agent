@@ -74,6 +74,16 @@ export interface CreateSessionResponse {
     token_expire_at: number
     live_duration: number
   }
+  vidu_s2?: {
+    live_id: string
+    provider: string
+    app_id: string
+    channel_id: string
+    user_id: string
+    token: string
+    token_expire_at: number
+    resolution: string
+  }
   livekit_url?: string
   livekit_token?: string
   idle_video_url?: string

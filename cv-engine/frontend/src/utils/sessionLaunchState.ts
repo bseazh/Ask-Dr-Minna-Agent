@@ -7,6 +7,7 @@ export type AvatarIdleStrategy = NonNullable<CreateSessionResponse['idle_strateg
 export type BaiduXilingSessionConfig = NonNullable<CreateSessionResponse['baidu_xiling']>
 export type XunfeiSessionConfig = NonNullable<CreateSessionResponse['xunfei']>
 export type ViduSessionConfig = NonNullable<CreateSessionResponse['vidu']>
+export type ViduS2SessionConfig = NonNullable<CreateSessionResponse['vidu_s2']>
 
 export interface SessionLaunchState {
   session_id: string
@@ -20,6 +21,7 @@ export interface SessionLaunchState {
   baidu_xiling?: BaiduXilingSessionConfig
   xunfei?: XunfeiSessionConfig
   vidu?: ViduSessionConfig
+  vidu_s2?: ViduS2SessionConfig
   livekit_url?: string
   livekit_token?: string
   idle_video_url?: string
@@ -92,6 +94,7 @@ export function buildSessionLaunchState(
     baidu_xiling: response.baidu_xiling,
     xunfei: response.xunfei,
     vidu: response.vidu,
+    vidu_s2: response.vidu_s2,
     livekit_url: response.livekit_url,
     livekit_token: response.livekit_token,
     idle_video_url: response.idle_video_url,
@@ -128,6 +131,7 @@ export function loadSessionLaunchState(sessionId: string): SessionLaunchState | 
     baidu_xiling: parsed.baidu_xiling,
     xunfei: parsed.xunfei,
     vidu: parsed.vidu,
+    vidu_s2: parsed.vidu_s2,
     livekit_url: parsed.livekit_url,
     livekit_token: parsed.livekit_token,
     idle_video_url: parsed.idle_video_url,
@@ -161,10 +165,11 @@ export function sessionLaunchStateFromQuery(
   const baiduXiling = parseJSON<BaiduXilingSessionConfig>(firstQueryValue(query.baidu_xiling))
   const xunfei = parseJSON<XunfeiSessionConfig>(firstQueryValue(query.xunfei))
   const vidu = parseJSON<ViduSessionConfig>(firstQueryValue(query.vidu))
+  const viduS2 = parseJSON<ViduS2SessionConfig>(firstQueryValue(query.vidu_s2))
   const visualInput = parseJSON<SessionVisualInputConfig>(firstQueryValue(query.visual_input))
   const returnPath = normalizeReturnPath(firstQueryValue(query.return_path))
 
-  if (!streamingMode && !mode && !avatarEnabled && !idleStrategy && !characterId && !livekitUrl && !livekitToken && !idleVideoUrl && !idleVideoUrls && !idleImageUrl && !audioInput && !baiduXiling && !xunfei && !vidu && !visualInput && !returnPath) {
+  if (!streamingMode && !mode && !avatarEnabled && !idleStrategy && !characterId && !livekitUrl && !livekitToken && !idleVideoUrl && !idleVideoUrls && !idleImageUrl && !audioInput && !baiduXiling && !xunfei && !vidu && !viduS2 && !visualInput && !returnPath) {
     return null
   }
 
@@ -179,6 +184,7 @@ export function sessionLaunchStateFromQuery(
     baidu_xiling: baiduXiling,
     xunfei,
     vidu,
+    vidu_s2: viduS2,
     livekit_url: livekitUrl || undefined,
     livekit_token: livekitToken || undefined,
     idle_video_url: idleVideoUrl || undefined,

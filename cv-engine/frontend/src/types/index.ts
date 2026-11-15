@@ -32,7 +32,7 @@ export interface KnowledgeUploadSkippedFile {
 }
 
 // Character data model
-export type AvatarBackend = 'local_image' | 'baidu_xiling' | 'xunfei' | 'vidu'
+export type AvatarBackend = 'local_image' | 'baidu_xiling' | 'xunfei' | 'vidu' | 'vidu_s2'
 
 export interface BaiduXilingCharacterConfig {
   figure_id: string

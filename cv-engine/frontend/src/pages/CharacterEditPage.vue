@@ -106,7 +106,10 @@ const visibleImages = computed(() =>
 const isBaiduXilingAvatar = computed(() => form.value.avatar_backend === 'baidu_xiling')
 const isLocalAvatar = computed(() => form.value.avatar_backend === 'local_image')
 const isViduAvatar = computed(() => form.value.avatar_backend === 'vidu')
-const usesUploadedAvatar = computed(() => isLocalAvatar.value || isViduAvatar.value)
+const isViduS2Avatar = computed(() => form.value.avatar_backend === 'vidu_s2')
+// Vidu S2 pushes our own TTS audio to the provider, so it keeps the standard
+// voice pipeline; it only shares the image-upload requirement with Vidu S1.
+const usesUploadedAvatar = computed(() => isLocalAvatar.value || isViduAvatar.value || isViduS2Avatar.value)
 const baiduFigureId = computed({
   get: () => form.value.baidu_xiling?.figure_id || '',
   set: (value: string) => {
@@ -175,6 +178,9 @@ const hasRequiredAvatarConfig = computed(() => {
   if (form.value.avatar_backend === 'vidu') {
     return isEdit.value ? visibleImages.value.length > 0 : pendingFiles.value.length > 0
   }
+  if (form.value.avatar_backend === 'vidu_s2') {
+    return isEdit.value ? visibleImages.value.length > 0 : pendingFiles.value.length > 0
+  }
   return true
 })
 const avatarBackendModel = computed({
@@ -186,6 +192,7 @@ const avatarBackendOptions = computed(() => [
   { label: t('characterEdit.baiduDigitalHuman'), value: 'baidu_xiling' },
   { label: t('characterEdit.xunfeiDigitalHuman'), value: 'xunfei' },
   { label: t('characterEdit.viduS1'), value: 'vidu' },
+  { label: t('characterEdit.viduS2'), value: 'vidu_s2' },
 ])
 const trimmedCustomVoiceType = computed(() => customVoiceType.value.trim())
 const selectedTTS = computed(() => form.value.components?.tts || DEFAULT_COMPONENTS.tts)
@@ -392,6 +399,7 @@ function normalizeAvatarBackend(backend?: string): AvatarBackend {
   if (backend === 'baidu_xiling') return 'baidu_xiling'
   if (backend === 'xunfei') return 'xunfei'
   if (backend === 'vidu') return 'vidu'
+  if (backend === 'vidu_s2') return 'vidu_s2'
   return 'local_image'
 }
 
@@ -1016,7 +1024,7 @@ async function save() {
       await deleteCharacterImage(id, filename)
     }
 
-    if (payload.avatar_backend === 'local_image' || payload.avatar_backend === 'vidu') {
+    if (payload.avatar_backend === 'local_image' || payload.avatar_backend === 'vidu' || payload.avatar_backend === 'vidu_s2') {
       // Upload all pending files
       for (const file of pendingFiles.value) {
         await uploadAvatar(id, file)

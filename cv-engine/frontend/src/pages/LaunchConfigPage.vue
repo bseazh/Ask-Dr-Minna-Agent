@@ -40,7 +40,8 @@ const runtimeConfigMismatch = computed(() =>
 const isBaiduXilingCharacter = computed(() => store.current?.avatar_backend === 'baidu_xiling')
 const isXunfeiCharacter = computed(() => store.current?.avatar_backend === 'xunfei')
 const isViduCharacter = computed(() => store.current?.avatar_backend === 'vidu')
-const isExternalAvatarCharacter = computed(() => isBaiduXilingCharacter.value || isXunfeiCharacter.value || isViduCharacter.value)
+const isViduS2Character = computed(() => store.current?.avatar_backend === 'vidu_s2')
+const isExternalAvatarCharacter = computed(() => isBaiduXilingCharacter.value || isXunfeiCharacter.value || isViduCharacter.value || isViduS2Character.value)
 const canLaunch = computed(() => {
   if (isBaiduXilingCharacter.value) {
     return !!store.current?.baidu_xiling?.figure_id
@@ -48,7 +49,7 @@ const canLaunch = computed(() => {
   if (isXunfeiCharacter.value) {
     return !!store.current?.xunfei?.avatar_id
   }
-  if (isViduCharacter.value) {
+  if (isViduCharacter.value || isViduS2Character.value) {
     return !!store.current?.active_image || !!store.current?.avatar_image
   }
   return !!activeAvatarModel.value
@@ -141,7 +142,7 @@ onMounted(async () => {
     try {
       avatarModelInfo.value = await getAvatarModelInfo()
       const config = await getLaunchConfig()
-      configSections.value = config.sections.map(s => ({ ...s, collapsed: false }))
+      configSections.value = (config.sections ?? []).map(s => ({ ...s, collapsed: false }))
       originalSections.value = cloneSections(configSections.value)
     } catch (e) {
       errorMessage.value = e instanceof Error ? e.message : t('launch.loadConfigFailed')
@@ -224,8 +225,8 @@ async function launch() {
         <button
           class="cv-pi-segment-item"
           type="button"
-          :disabled="isViduCharacter"
-          :title="isViduCharacter ? t('offlineVideo.viduUnsupported') : ''"
+          :disabled="isViduCharacter || isViduS2Character"
+          :title="(isViduCharacter || isViduS2Character) ? t('offlineVideo.viduUnsupported') : ''"
           @click="router.push(`/launch/${characterId}/offline`)"
         >
           {{ t('offlineVideo.offlineMode') }}
@@ -305,6 +306,10 @@ async function launch() {
 
             <div v-else-if="isViduCharacter" class="notice success">
               {{ t('launch.viduNativeRuntime') }}
+            </div>
+
+            <div v-else-if="isViduS2Character" class="notice success">
+              {{ t('launch.viduS2Runtime') }}
             </div>
 
             <div v-for="section in configSections" :key="section.title" class="config-card">
