@@ -1,0 +1,57 @@
+<script setup lang="ts">
+import { ref } from 'vue'
+import { useRouter } from 'vue-router'
+import { createSession, deleteSession, getCharacters } from '../../services/api'
+import { buildSessionLaunchState, saveSessionLaunchState } from '../../utils/sessionLaunchState'
+
+const router = useRouter()
+const busy = ref(false)
+const error = ref('')
+
+async function start(avatar: boolean) {
+  if (busy.value) return
+  busy.value = true
+  error.value = ''
+  let id = ''
+  try {
+    let character = ''
+    if (avatar) {
+      const characters = await getCharacters()
+      const match = characters.find(c => c.avatar_backend === 'vidu_s2')
+      if (!match) throw new Error('Vidu S2 character missing')
+      character = match.id
+    }
+    const session = await createSession(character, 'standard')
+    id = session.session_id
+    if (avatar && !session.vidu_s2) throw new Error('Avatar unavailable')
+    saveSessionLaunchState(buildSessionLaunchState(session, character, 'standard', '/minna/vidu'))
+    await router.push(`/session/${id}`)
+  } catch {
+    if (id) await deleteSession(id).catch(() => {})
+    error.value = '暂时无法连接，请结束其他通话后重试。 / Unable to connect. End other calls and retry.'
+  } finally { busy.value = false }
+}
+</script>
+<template>
+  <main class="vd-page">
+    <a href="/minna">← 返回 / Back</a>
+    <p class="eyebrow">ASK DR MINNA · VIDU S2</p>
+    <h1>与 Minna 面对面聊聊</h1>
+    <p>Face-to-face with Minna</p>
+    <section>
+      <h2>Vidu S2 组件版 · 自有声音</h2>
+      <p>保留 Minna 的回答与千问合成音色，回答音频实时推送给 Vidu 驱动口型与动作。</p>
+      <p>Minna’s responses and Qwen TTS voice are streamed to Vidu, which renders the talking avatar.</p>
+      <p>画面就绪后开启麦克风。建议戴耳机，可随时停止播报或结束通话。</p>
+      <p>Your microphone starts after video is ready. Use headphones; stop speech or end the call at any time.</p>
+      <button :disabled="busy" @click="start(true)">{{ busy ? '正在连接，请稍候 / Connecting…' : '开始 Vidu 数字人通话 / Start Vidu call' }}</button>
+      <button class="secondary" :disabled="busy" @click="start(false)">仅语音 / Voice only</button>
+      <p v-if="busy" role="status">正在申请数字人连接，请勿重复打开通话。 / Preparing your avatar connection.</p>
+      <p v-if="error" role="alert">{{ error }}</p>
+    </section>
+    <small>技术测试 · 请使用虚构内容，不提供医疗诊断。会话按 Vidu 用量计费，结束请点挂断。<br>Technical preview · Use fictional scenarios. No medical diagnosis. Vidu bills per second; hang up when done.</small>
+  </main>
+</template>
+<style scoped>
+.vd-page{max-width:760px;margin:5vh auto;padding:28px;color:#23364d}.eyebrow{margin-top:40px;font-size:13px;letter-spacing:2px}h1{font-size:clamp(28px,5vw,42px)}section{background:#eef2f7;border-radius:24px;padding:28px;margin:28px 0}p{line-height:1.7}button{display:block;width:100%;padding:16px;margin-top:14px;border:0;border-radius:14px;background:#2f4a6b;color:white;font-size:16px;cursor:pointer}button:disabled{opacity:.6;cursor:wait}.secondary{background:white;color:#2f4a6b;border:1px solid #2f4a6b}small{line-height:1.8}a{color:inherit}
+</style>

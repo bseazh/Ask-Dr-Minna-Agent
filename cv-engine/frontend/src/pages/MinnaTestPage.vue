@@ -34,6 +34,7 @@ async function start(withAvatar = false) {
     <p><a href="/minna/tencent" target="_blank" rel="noopener">腾讯数字人接入检查（新页面）/ Tencent connection check</a></p>
     <p><a href="/minna/aliyun" target="_blank" rel="noopener">阿里数字人独立通道（新页面）/ Alibaba channel (new tab)</a></p>
     <p><a href="/minna/xunfei" target="_blank" rel="noopener">讯飞数字人独立通话 / iFLYTEK avatar call</a></p>
+    <p><a href="/minna/vidu" target="_blank" rel="noopener">Vidu 数字人独立通话 / Vidu avatar call</a></p>
     <p role="alert">{{ error }}</p>
   </main>
 </template>
