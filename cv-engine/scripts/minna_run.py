@@ -13,6 +13,12 @@ os.replace(config_temp,ROOT/'config/cyberverse.yaml')
 env=os.environ.copy()
 for line in (PRIVATE/'bailian.env').read_text().splitlines():
     key,value=line.split('=',1);env[key]=value
+vidu_file=PRIVATE/'vidu.env'
+if vidu_file.exists():
+    for line in vidu_file.read_text().splitlines():
+        line=line.strip()
+        if line and not line.startswith('#') and '=' in line:
+            key,value=line.split('=',1);env[key]=value
 xfyun_file=PRIVATE/'xfyun-avatar.json'
 if xfyun_file.exists():
     credentials=json.loads(xfyun_file.read_text())
