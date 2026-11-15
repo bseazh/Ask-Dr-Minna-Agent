@@ -13,6 +13,9 @@ var envMu sync.Mutex
 
 // LoadDotenv reads a .env file and sets each KEY=VALUE pair into the process
 // environment via os.Setenv. Lines starting with # and blank lines are skipped.
+// Keys already present in the process environment are NOT overwritten, so
+// values exported by the caller (or loaded from an earlier file) win over
+// later env files such as the checked-in infra template placeholders.
 // Returns nil if the file does not exist.
 func LoadDotenv(path string) error {
 	f, err := os.Open(path)
@@ -41,6 +44,9 @@ func LoadDotenv(path string) error {
 			((value[0] == '"' && value[len(value)-1] == '"') ||
 				(value[0] == '\'' && value[len(value)-1] == '\'')) {
 			value = value[1 : len(value)-1]
+		}
+		if _, exists := os.LookupEnv(key); exists {
+			continue
 		}
 		os.Setenv(key, value)
 	}

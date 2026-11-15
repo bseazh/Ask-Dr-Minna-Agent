@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"net/http"
 	"net/url"
 	"strings"
@@ -648,11 +649,10 @@ func (s *BaiduXilingLiveSession) CompleteAudioStream(ctx context.Context, stream
 	events, unsubscribe := s.subscribe()
 	defer unsubscribe()
 
-	id, err := s.sendUpMessage(ctx, baiduXilingUpAudioStream, map[string]any{
+	if _, err := s.sendUpMessage(ctx, baiduXilingUpAudioStream, map[string]any{
 		"streamId": streamID,
 		"event":    baiduXilingEventComplete,
-	})
-	if err != nil {
+	}); err != nil {
 		return err
 	}
 	deadline := time.NewTimer(baiduXilingLiveDefaultTimeout)
@@ -666,14 +666,19 @@ func (s *BaiduXilingLiveSession) CompleteAudioStream(ctx context.Context, stream
 		case <-s.done:
 			return s.checkFatal()
 		case down := <-events:
-			if down.ID != id || down.Type != baiduXilingUpAudioStream {
+			log.Printf("Baidu Xiling down event while awaiting COMPLETE: id=%d type=%s code=%d body=%v", down.ID, down.Type, down.Code, map[string]any(down.Body))
+			if down.Type != baiduXilingUpAudioStream {
 				continue
 			}
+			// Baidu echoes the COMPLETE with type=AUDIO_STREAM but does not
+			// reliably echo the up-message id (observed id=1 regardless of
+			// the up sequence), so match on type + event instead.
 			if down.Code != 0 {
 				return fmt.Errorf("Baidu Xiling AUDIO_STREAM COMPLETE rejected: code=%d message=%s", down.Code, down.Message)
 			}
 			switch down.Body.string("event") {
 			case baiduXilingEventComplete:
+				log.Printf("Baidu Xiling AUDIO_STREAM COMPLETE confirmed streamId=%s", streamID)
 				return nil
 			case baiduXilingEventError:
 				return fmt.Errorf("Baidu Xiling AUDIO_STREAM COMPLETE returned ERROR event: %s", down.Message)
