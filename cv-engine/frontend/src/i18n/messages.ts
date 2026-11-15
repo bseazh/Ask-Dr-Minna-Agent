@@ -325,6 +325,8 @@ export const baseMessages = {
     },
     session: {
       back: '← 返回',
+      hangUp: '挂断',
+      hangUpTitle: '挂断并结束本次通话（停止计费）',
       expandChat: '展开对话',
       closeVisualInput: '关闭视频输入',
       cameraOff: '关闭摄像头输入',
@@ -796,6 +798,8 @@ export const baseMessages = {
     },
     session: {
       back: '← Back',
+      hangUp: 'Hang up',
+      hangUpTitle: 'Hang up and end billing for this call',
       expandChat: 'Expand chat',
       closeVisualInput: 'Close video input',
       cameraOff: 'Disable camera input',

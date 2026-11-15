@@ -1456,10 +1456,13 @@ function micDockBarHeight(level: number): string {
 
         <!-- Disconnect -->
         <button @click="handleDisconnect"
-                class="relative z-10 w-10 h-10 rounded-full bg-cv-danger flex items-center justify-center text-white hover:bg-red-600 transition-colors cursor-pointer">
+                :title="t('session.hangUpTitle')"
+                :aria-label="t('session.hangUpTitle')"
+                class="relative z-10 h-10 px-3 rounded-full bg-cv-danger flex items-center justify-center gap-1.5 text-white hover:bg-red-600 transition-colors cursor-pointer">
           <svg class="w-4 h-4" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2">
             <path d="M4 4l8 8M12 4l-8 8" stroke-linecap="round" />
           </svg>
+          <span class="text-[12px] font-medium">{{ t('session.hangUp') }}</span>
         </button>
       </div>
     </div>
