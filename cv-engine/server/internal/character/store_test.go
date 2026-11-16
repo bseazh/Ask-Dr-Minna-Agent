@@ -321,6 +321,39 @@ func TestUpdatePreservesAgentExtensionsWhenPayloadOmitsField(t *testing.T) {
 	}
 }
 
+func TestUpdatePreservesAvatarBackendAndBaiduConfigOnPartialUpdate(t *testing.T) {
+	store, err := NewStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	char, err := store.Create(&Character{
+		Name:          "Baidu Role",
+		AvatarBackend: AvatarBackendBaiduXiling,
+		BaiduXiling:   &BaiduXiling{FigureID: "3546221"},
+		VoiceType:     "Cherry",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Partial update: change only the voice — backend and Baidu config must
+	// survive, otherwise digital-human sessions break silently.
+	updated, err := store.Update(char.ID, &Character{Name: char.Name, VoiceType: "Maia"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updated.AvatarBackend != AvatarBackendBaiduXiling {
+		t.Fatalf("avatar backend reset to %q on partial update", updated.AvatarBackend)
+	}
+	if updated.BaiduXiling == nil || updated.BaiduXiling.FigureID != "3546221" {
+		t.Fatalf("expected Baidu config preserved, got %#v", updated.BaiduXiling)
+	}
+	if updated.VoiceType != "Maia" {
+		t.Fatalf("voice not updated, got %q", updated.VoiceType)
+	}
+}
+
 func TestActivateImageMovesImageFirstAndUpdatesAvatarCover(t *testing.T) {
 	store, err := NewStore(t.TempDir())
 	if err != nil {

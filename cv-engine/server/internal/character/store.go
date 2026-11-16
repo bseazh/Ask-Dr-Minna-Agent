@@ -473,6 +473,24 @@ func (s *Store) Update(id string, c *Character) (*Character, error) {
 	} else {
 		c.AgentExtensions = NormalizeAgentExtensions(c.AgentExtensions)
 	}
+	// Preserve the avatar backend when the caller omits it: partial updates
+	// (e.g. a voice-only change) must not silently reset the configured
+	// digital-human provider. Must run BEFORE normalizeAvatarFields, which
+	// would normalize the empty backend into local_image.
+	partialBackend := strings.TrimSpace(c.AvatarBackend) == ""
+	wasBaiduXiling := existing.AvatarBackend == AvatarBackendBaiduXiling
+	wasXunfei := existing.AvatarBackend == AvatarBackendXunfei
+	if partialBackend && wasBaiduXiling {
+		c.AvatarBackend = AvatarBackendBaiduXiling
+		if c.BaiduXiling == nil {
+			c.BaiduXiling = existing.BaiduXiling
+		}
+	} else if partialBackend && wasXunfei {
+		c.AvatarBackend = AvatarBackendXunfei
+		if c.Xunfei == nil {
+			c.Xunfei = existing.Xunfei
+		}
+	}
 	normalizeAvatarFields(c, existing)
 	if c.OfflineVideoTTS == nil {
 		c.OfflineVideoTTS = NormalizeOfflineVideoTTS(existing.OfflineVideoTTS)
