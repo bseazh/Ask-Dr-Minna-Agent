@@ -707,7 +707,7 @@ onMounted(async () => {
     console.warn('Failed to load components:', err)
   }
   await store.fetchOne(characterId.value).catch(() => {})
-  if (store.current?.avatar_backend === 'vidu') {
+  if (store.current?.avatar_backend === 'vidu' || store.current?.avatar_backend === 'duix') {
     saveLaunchWorkspaceMode('live')
     await router.replace(`/launch/${characterId.value}/live`)
     return

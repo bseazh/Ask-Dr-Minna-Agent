@@ -36,6 +36,7 @@ async function start(withAvatar = false) {
     <p><a href="/minna/xunfei" target="_blank" rel="noopener">讯飞数字人独立通话 / iFLYTEK avatar call</a></p>
     <p><a href="/minna/vidu" target="_blank" rel="noopener">Vidu 数字人独立通话 / Vidu avatar call</a></p>
     <p><a href="/minna/baidu" target="_blank" rel="noopener">百度曦灵独立通话（需组件凭据）/ Baidu Xiling call (needs component creds)</a></p>
+    <p><a href="/minna/duix" target="_blank" rel="noopener">硅基智能 DUIX 独立通话（需 duix.com 凭据）/ GUIJI DUIX call (needs duix.com creds)</a></p>
     <p role="alert">{{ error }}</p>
   </main>
 </template>

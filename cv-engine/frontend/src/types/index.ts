@@ -32,7 +32,7 @@ export interface KnowledgeUploadSkippedFile {
 }
 
 // Character data model
-export type AvatarBackend = 'local_image' | 'baidu_xiling' | 'xunfei' | 'vidu' | 'vidu_s2'
+export type AvatarBackend = 'local_image' | 'baidu_xiling' | 'xunfei' | 'vidu' | 'vidu_s2' | 'duix'
 
 export interface BaiduXilingCharacterConfig {
   figure_id: string
@@ -42,6 +42,15 @@ export interface BaiduXilingCharacterConfig {
   preview_video_url?: string
   source_image_url?: string
   status?: string
+  width?: number
+  height?: number
+}
+
+export interface DuixCharacterConfig {
+  conversation_id: string
+  avatar_name?: string
+  thumbnail_url?: string
+  preview_video_url?: string
   width?: number
   height?: number
 }
@@ -87,6 +96,7 @@ export interface Character {
   avatar_backend: AvatarBackend
   baidu_xiling?: BaiduXilingCharacterConfig | null
   xunfei?: XunfeiAvatarConfig | null
+  duix?: DuixCharacterConfig | null
   offline_video_tts?: OfflineVideoTTSConfig | null
   idle_video_url?: string
   idle_video_urls?: string[]

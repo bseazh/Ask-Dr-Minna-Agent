@@ -32,6 +32,7 @@ type Character struct {
 	AvatarBackend   string           `json:"avatar_backend"`
 	BaiduXiling     *BaiduXiling     `json:"baidu_xiling,omitempty"`
 	Xunfei          *XunfeiAvatar    `json:"xunfei,omitempty"`
+	Duix            *Duix            `json:"duix,omitempty"`
 	OfflineVideoTTS *OfflineVideoTTS `json:"offline_video_tts,omitempty"`
 	UseFaceCrop     bool             `json:"use_face_crop"`
 	Mode            string           `json:"mode"`
@@ -102,12 +103,22 @@ type XunfeiAvatar struct {
 	Air             int    `json:"air,omitempty"`
 }
 
+type Duix struct {
+	ConversationID  string `json:"conversation_id"`
+	AvatarName      string `json:"avatar_name,omitempty"`
+	ThumbnailURL    string `json:"thumbnail_url,omitempty"`
+	PreviewVideoURL string `json:"preview_video_url,omitempty"`
+	Width           int    `json:"width,omitempty"`
+	Height          int    `json:"height,omitempty"`
+}
+
 const DefaultIdleVideoProfile = "breathing10s_v1"
 const AvatarBackendLocalImage = "local_image"
 const AvatarBackendBaiduXiling = "baidu_xiling"
 const AvatarBackendXunfei = "xunfei"
 const AvatarBackendVidu = "vidu"
 const AvatarBackendViduS2 = "vidu_s2"
+const AvatarBackendDuix = "duix"
 
 func DefaultComponents() Components {
 	return Components{LLM: "qwen", ASR: "qwen", TTS: "qwen"}
@@ -163,6 +174,8 @@ func normalizeAvatarBackend(backend string) string {
 		return AvatarBackendVidu
 	case AvatarBackendViduS2:
 		return AvatarBackendViduS2
+	case AvatarBackendDuix:
+		return AvatarBackendDuix
 	default:
 		return AvatarBackendLocalImage
 	}
@@ -314,6 +327,24 @@ func defaultVoiceTypeForComponents(components Components) string {
 	}
 }
 
+func normalizeDuixConfig(cfg *Duix) *Duix {
+	if cfg == nil {
+		return nil
+	}
+	out := *cfg
+	out.ConversationID = strings.TrimSpace(out.ConversationID)
+	out.AvatarName = strings.TrimSpace(out.AvatarName)
+	out.ThumbnailURL = strings.TrimSpace(out.ThumbnailURL)
+	out.PreviewVideoURL = strings.TrimSpace(out.PreviewVideoURL)
+	if out.Width < 0 {
+		out.Width = 0
+	}
+	if out.Height < 0 {
+		out.Height = 0
+	}
+	return &out
+}
+
 func normalizeAvatarFields(c *Character, fallback *Character) {
 	c.AvatarBackend = normalizeAvatarBackend(c.AvatarBackend)
 	if c.AvatarBackend == AvatarBackendBaiduXiling {
@@ -322,6 +353,7 @@ func normalizeAvatarFields(c *Character, fallback *Character) {
 			c.BaiduXiling = normalizeBaiduXilingConfig(fallback.BaiduXiling)
 		}
 		c.Xunfei = nil
+		c.Duix = nil
 		return
 	}
 	if c.AvatarBackend == AvatarBackendXunfei {
@@ -330,15 +362,27 @@ func normalizeAvatarFields(c *Character, fallback *Character) {
 			c.Xunfei = normalizeXunfeiConfig(fallback.Xunfei)
 		}
 		c.BaiduXiling = nil
+		c.Duix = nil
 		return
 	}
 	if c.AvatarBackend == AvatarBackendVidu {
+		c.BaiduXiling = nil
+		c.Xunfei = nil
+		c.Duix = nil
+		return
+	}
+	if c.AvatarBackend == AvatarBackendDuix {
+		c.Duix = normalizeDuixConfig(c.Duix)
+		if c.Duix == nil && fallback != nil && fallback.AvatarBackend == AvatarBackendDuix {
+			c.Duix = normalizeDuixConfig(fallback.Duix)
+		}
 		c.BaiduXiling = nil
 		c.Xunfei = nil
 		return
 	}
 	c.BaiduXiling = nil
 	c.Xunfei = nil
+	c.Duix = nil
 }
 
 type Store struct {
@@ -480,6 +524,7 @@ func (s *Store) Update(id string, c *Character) (*Character, error) {
 	partialBackend := strings.TrimSpace(c.AvatarBackend) == ""
 	wasBaiduXiling := existing.AvatarBackend == AvatarBackendBaiduXiling
 	wasXunfei := existing.AvatarBackend == AvatarBackendXunfei
+	wasDuix := existing.AvatarBackend == AvatarBackendDuix
 	if partialBackend && wasBaiduXiling {
 		c.AvatarBackend = AvatarBackendBaiduXiling
 		if c.BaiduXiling == nil {
@@ -489,6 +534,11 @@ func (s *Store) Update(id string, c *Character) (*Character, error) {
 		c.AvatarBackend = AvatarBackendXunfei
 		if c.Xunfei == nil {
 			c.Xunfei = existing.Xunfei
+		}
+	} else if partialBackend && wasDuix {
+		c.AvatarBackend = AvatarBackendDuix
+		if c.Duix == nil {
+			c.Duix = existing.Duix
 		}
 	}
 	normalizeAvatarFields(c, existing)

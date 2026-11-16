@@ -53,6 +53,7 @@ const form = ref<CharacterForm>({
   avatar_backend: 'local_image',
   baidu_xiling: null,
   xunfei: null,
+  duix: null,
   offline_video_tts: null,
   use_face_crop: false,
   image_mode: 'fixed',
@@ -107,9 +108,30 @@ const isBaiduXilingAvatar = computed(() => form.value.avatar_backend === 'baidu_
 const isLocalAvatar = computed(() => form.value.avatar_backend === 'local_image')
 const isViduAvatar = computed(() => form.value.avatar_backend === 'vidu')
 const isViduS2Avatar = computed(() => form.value.avatar_backend === 'vidu_s2')
+const isDuixAvatar = computed(() => form.value.avatar_backend === 'duix')
 // Vidu S2 pushes our own TTS audio to the provider, so it keeps the standard
 // voice pipeline; it only shares the image-upload requirement with Vidu S1.
+// Duix keeps its own conversation id instead of an uploaded image.
 const usesUploadedAvatar = computed(() => isLocalAvatar.value || isViduAvatar.value || isViduS2Avatar.value)
+const duixConversationId = computed({
+  get: () => form.value.duix?.conversation_id || '',
+  set: (value: string) => {
+    form.value.duix = {
+      ...(form.value.duix || { conversation_id: '' }),
+      conversation_id: value,
+    }
+  },
+})
+const duixAvatarName = computed({
+  get: () => form.value.duix?.avatar_name || '',
+  set: (value: string) => {
+    form.value.duix = {
+      ...(form.value.duix || { conversation_id: '' }),
+      conversation_id: form.value.duix?.conversation_id || '',
+      avatar_name: value,
+    }
+  },
+})
 const baiduFigureId = computed({
   get: () => form.value.baidu_xiling?.figure_id || '',
   set: (value: string) => {
@@ -181,6 +203,9 @@ const hasRequiredAvatarConfig = computed(() => {
   if (form.value.avatar_backend === 'vidu_s2') {
     return isEdit.value ? visibleImages.value.length > 0 : pendingFiles.value.length > 0
   }
+  if (form.value.avatar_backend === 'duix') {
+    return !!duixConversationId.value.trim()
+  }
   return true
 })
 const avatarBackendModel = computed({
@@ -193,6 +218,7 @@ const avatarBackendOptions = computed(() => [
   { label: t('characterEdit.xunfeiDigitalHuman'), value: 'xunfei' },
   { label: t('characterEdit.viduS1'), value: 'vidu' },
   { label: t('characterEdit.viduS2'), value: 'vidu_s2' },
+  { label: t('characterEdit.duixDigitalHuman'), value: 'duix' },
 ])
 const trimmedCustomVoiceType = computed(() => customVoiceType.value.trim())
 const selectedTTS = computed(() => form.value.components?.tts || DEFAULT_COMPONENTS.tts)
@@ -400,6 +426,7 @@ function normalizeAvatarBackend(backend?: string): AvatarBackend {
   if (backend === 'xunfei') return 'xunfei'
   if (backend === 'vidu') return 'vidu'
   if (backend === 'vidu_s2') return 'vidu_s2'
+  if (backend === 'duix') return 'duix'
   return 'local_image'
 }
 
@@ -442,6 +469,9 @@ function selectAvatarBackend(backend: AvatarBackend) {
   }
   if (backend === 'xunfei' && !form.value.xunfei) {
     form.value.xunfei = emptyXunfeiConfig()
+  }
+  if (backend === 'duix' && !form.value.duix) {
+    form.value.duix = { conversation_id: '' }
   }
 }
 
@@ -840,6 +870,7 @@ onMounted(async () => {
           avatar_backend: normalizeAvatarBackend(c.avatar_backend),
           baidu_xiling: c.baidu_xiling ? { ...c.baidu_xiling } : null,
           xunfei: c.xunfei ? { ...emptyXunfeiConfig(), ...c.xunfei } : null,
+          duix: c.duix ? { ...c.duix } : null,
           offline_video_tts: c.offline_video_tts ? { ...c.offline_video_tts } : null,
           use_face_crop: c.use_face_crop,
           image_mode: c.image_mode || 'fixed',
@@ -1005,9 +1036,20 @@ async function save() {
       payload.baidu_xiling = null
       payload.use_face_crop = false
       payload.image_mode = 'fixed'
+    } else if (payload.avatar_backend === 'duix') {
+      payload.duix = {
+        ...(payload.duix || { conversation_id: '' }),
+        conversation_id: (payload.duix?.conversation_id || '').trim(),
+        avatar_name: (payload.duix?.avatar_name || '').trim(),
+      }
+      payload.baidu_xiling = null
+      payload.xunfei = null
+      payload.use_face_crop = false
+      payload.image_mode = 'fixed'
     } else {
       payload.baidu_xiling = null
       payload.xunfei = null
+      payload.duix = null
     }
 
     let id: string
@@ -1090,6 +1132,9 @@ const pageTitle = computed(() =>
               </svg>
             </a>
           </p>
+          <p v-else-if="isDuixAvatar" class="mt-2 text-[11px] leading-5 text-cv-text-muted">
+            {{ t('characterEdit.duixAvatarBackendHint') }}
+          </p>
           <p v-else class="mt-2 text-[11px] leading-5 text-cv-text-muted">
             {{ t('characterEdit.xunfeiAvatarBackendHint') }}
           </p>
@@ -1150,6 +1195,32 @@ const pageTitle = computed(() =>
                 <path d="M15.5 8.5h.01" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" />
               </svg>
             </div>
+          </div>
+        </div>
+
+        <div v-else-if="isDuixAvatar" class="rounded-cv-lg border border-cv-border bg-cv-surface p-4">
+          <div class="space-y-3">
+            <label class="flex h-11 overflow-hidden rounded-cv-md border border-cv-border bg-cv-elevated transition-all focus-within:border-cv-accent focus-within:shadow-[0_0_0_2px_rgba(59,130,246,0.15)]">
+              <span class="flex h-full w-[74px] shrink-0 items-center border-r border-cv-border px-3 text-[13px] font-medium text-cv-text-secondary">{{ t('characterEdit.duixConversationId') }}</span>
+              <input
+                id="duix-conversation-id-input"
+                v-model="duixConversationId"
+                type="text"
+                :placeholder="t('characterEdit.duixConversationIdPlaceholder')"
+                class="h-full min-w-0 flex-1 border-0 bg-transparent px-3 text-sm text-cv-text placeholder:text-cv-text-muted focus:outline-none"
+              />
+            </label>
+            <label class="flex h-11 overflow-hidden rounded-cv-md border border-cv-border bg-cv-elevated transition-all focus-within:border-cv-accent focus-within:shadow-[0_0_0_2px_rgba(59,130,246,0.15)]">
+              <span class="flex h-full w-[74px] shrink-0 items-center border-r border-cv-border px-3 text-[13px] font-medium text-cv-text-secondary">{{ t('characterEdit.duixAvatarName') }}</span>
+              <input
+                id="duix-avatar-name-input"
+                v-model="duixAvatarName"
+                type="text"
+                :placeholder="t('characterEdit.duixAvatarNamePlaceholder')"
+                class="h-full min-w-0 flex-1 border-0 bg-transparent px-3 text-sm text-cv-text placeholder:text-cv-text-muted focus:outline-none"
+              />
+            </label>
+            <p class="text-[11px] leading-5 text-cv-text-muted">{{ t('characterEdit.duixConfigHint') }}</p>
           </div>
         </div>
 

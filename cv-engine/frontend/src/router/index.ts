@@ -16,6 +16,7 @@ const router = createRouter({
     { path: '/minna/xunfei', component: () => import('../embed/xunfei/XunfeiTestPage.vue') },
     { path: '/minna/vidu', component: () => import('../embed/vidu/ViduS2TestPage.vue') },
     { path: '/minna/baidu', component: () => import('../embed/baidu/BaiduTestPage.vue') },
+    { path: '/minna/duix', component: () => import('../embed/duix/DuixTestPage.vue') },
     { path: '/minna/tencent', component: () => import('../pages/TencentAvatarTestPage.vue') },
     { path: '/minna/volcengine', component: () => import('../pages/VolcengineAvatarTestPage.vue') },
     { path: '/minna/aliyun', component: () => import('../pages/AliyunAvatarTestPage.vue') },

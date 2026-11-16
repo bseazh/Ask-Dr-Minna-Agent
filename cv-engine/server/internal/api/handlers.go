@@ -35,6 +35,7 @@ type CreateSessionResponse struct {
 	Xunfei        *xunfeiAvatarSessionConfig `json:"xunfei,omitempty"`
 	Vidu          *viduSessionConfig         `json:"vidu,omitempty"`
 	ViduS2        *viduS2SessionConfig       `json:"vidu_s2,omitempty"`
+	Duix          *duixSessionConfig         `json:"duix,omitempty"`
 	LiveKitURL    string                     `json:"livekit_url,omitempty"`
 	Token         string                     `json:"livekit_token,omitempty"`
 	IdleVideoURL  string                     `json:"idle_video_url,omitempty"`
@@ -235,13 +236,20 @@ func (r *Router) handleCreateSession(w http.ResponseWriter, req *http.Request) {
 			return
 		}
 	}
+	if sessionCharacter != nil && sessionCharacter.AvatarBackend == character.AvatarBackendDuix {
+		if sessionCharacter.Duix == nil || strings.TrimSpace(sessionCharacter.Duix.ConversationID) == "" {
+			writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: "Duix conversation_id is required (copy it from the duix.com avatar card)"})
+			return
+		}
+	}
 
 	isBaiduXilingCharacter := sessionCharacter != nil && sessionCharacter.AvatarBackend == character.AvatarBackendBaiduXiling
 	isXunfeiCharacter := sessionCharacter != nil && sessionCharacter.AvatarBackend == character.AvatarBackendXunfei
 	isViduCharacter := sessionCharacter != nil && sessionCharacter.AvatarBackend == character.AvatarBackendVidu
 	isViduS2Character := sessionCharacter != nil && sessionCharacter.AvatarBackend == character.AvatarBackendViduS2
+	isDuixCharacter := sessionCharacter != nil && sessionCharacter.AvatarBackend == character.AvatarBackendDuix
 
-	if r.orch != nil && body.CharacterID != "" && r.orch.AvatarEnabled() && !isBaiduXilingCharacter && !isXunfeiCharacter && !isViduCharacter {
+	if r.orch != nil && body.CharacterID != "" && r.orch.AvatarEnabled() && !isBaiduXilingCharacter && !isXunfeiCharacter && !isViduCharacter && !isDuixCharacter {
 		activeModel, err := r.activeAvatarModel(req.Context())
 		if err != nil {
 			writeJSON(w, http.StatusServiceUnavailable, ErrorResponse{Error: err.Error()})
@@ -400,8 +408,17 @@ func (r *Router) handleCreateSession(w http.ResponseWriter, req *http.Request) {
 			log.Printf("Vidu S2 avatar stream connect failed session=%s: %v", sessionID, err)
 		}
 		resp.ViduS2 = viduS2Config
-		resp.IdleImageURL = characterStandbyImageURL(sessionCharacter)
-	} else if r.orch != nil && body.CharacterID != "" && useCachedIdleVideo && (sessionCharacter == nil || sessionCharacter.AvatarBackend == character.AvatarBackendLocalImage) {
+			resp.IdleImageURL = characterStandbyImageURL(sessionCharacter)
+		} else if isDuixCharacter {
+			duixConfig, err := buildDuixSessionConfig(sessionCharacter)
+			if err != nil {
+				r.sessionMgr.Delete(sessionID)
+				writeJSON(w, http.StatusServiceUnavailable, ErrorResponse{Error: err.Error()})
+				return
+			}
+			resp.Duix = duixConfig
+			resp.IdleImageURL = characterStandbyImageURL(sessionCharacter)
+		} else if r.orch != nil && body.CharacterID != "" && useCachedIdleVideo && (sessionCharacter == nil || sessionCharacter.AvatarBackend == character.AvatarBackendLocalImage) {
 		target := r.currentIdleVideoTarget(req.Context())
 		// Return any already-cached idle video URLs immediately; generation happens in background.
 		if char, err := r.charStore.Get(body.CharacterID); err == nil {
@@ -572,6 +589,21 @@ func (r *Router) handleDeleteSession(w http.ResponseWriter, req *http.Request) {
 	}
 	if !r.authorizeKanshanSessionAccess(w, req, session) {
 		return
+	}
+
+	// Duix sessions live in the vendor's cloud: ask them to close the remote
+	// session so the app's concurrency slot is released. The browser SDK's
+	// stop() is the primary path; this covers a vanished tab.
+	if duixUUID := strings.TrimSpace(req.URL.Query().Get("duix_uuid")); duixUUID != "" {
+		stopCtx, stopCancel := context.WithTimeout(context.Background(), 10*time.Second)
+		go func() {
+			defer stopCancel()
+			if err := duixStopRemoteSession(stopCtx, duixUUID); err != nil {
+				log.Printf("Duix remote sessionStop failed session=%s uuid=%s: %v", id, duixUUID, err)
+			} else {
+				log.Printf("Duix remote session stopped session=%s uuid=%s", id, duixUUID)
+			}
+		}()
 	}
 
 	// Teardown orchestrator resources

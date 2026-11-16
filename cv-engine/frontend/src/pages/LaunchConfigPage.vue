@@ -41,7 +41,8 @@ const isBaiduXilingCharacter = computed(() => store.current?.avatar_backend === 
 const isXunfeiCharacter = computed(() => store.current?.avatar_backend === 'xunfei')
 const isViduCharacter = computed(() => store.current?.avatar_backend === 'vidu')
 const isViduS2Character = computed(() => store.current?.avatar_backend === 'vidu_s2')
-const isExternalAvatarCharacter = computed(() => isBaiduXilingCharacter.value || isXunfeiCharacter.value || isViduCharacter.value || isViduS2Character.value)
+const isDuixCharacter = computed(() => store.current?.avatar_backend === 'duix')
+const isExternalAvatarCharacter = computed(() => isBaiduXilingCharacter.value || isXunfeiCharacter.value || isViduCharacter.value || isViduS2Character.value || isDuixCharacter.value)
 const canLaunch = computed(() => {
   if (isBaiduXilingCharacter.value) {
     return !!store.current?.baidu_xiling?.figure_id
@@ -51,6 +52,9 @@ const canLaunch = computed(() => {
   }
   if (isViduCharacter.value || isViduS2Character.value) {
     return !!store.current?.active_image || !!store.current?.avatar_image
+  }
+  if (isDuixCharacter.value) {
+    return !!store.current?.duix?.conversation_id
   }
   return !!activeAvatarModel.value
 })
@@ -136,6 +140,7 @@ const avatarBackendLabel = computed(() => {
     xunfei: t('characterEdit.xunfeiDigitalHuman'),
     vidu: t('characterEdit.viduS1'),
     vidu_s2: t('characterEdit.viduS2'),
+    duix: t('characterEdit.duixDigitalHuman'),
   }
   return labels[backend] || backend
 })
@@ -322,6 +327,10 @@ async function launch() {
 
             <div v-else-if="isViduS2Character" class="notice success">
               {{ t('launch.viduS2Runtime') }}
+            </div>
+
+            <div v-else-if="isDuixCharacter" class="notice success">
+              {{ t('launch.duixRuntime') }}
             </div>
 
             <div v-for="section in configSections" :key="section.title" class="config-card">

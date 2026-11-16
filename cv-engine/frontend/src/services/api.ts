@@ -84,6 +84,13 @@ export interface CreateSessionResponse {
     token_expire_at: number
     resolution: string
   }
+  duix?: {
+    sign: string
+    app_id: string
+    conversation_id: string
+    platform: string
+    avatar_name?: string
+  }
   livekit_url?: string
   livekit_token?: string
   idle_video_url?: string
@@ -126,8 +133,9 @@ export async function getComponents(): Promise<ComponentsResponse> {
   return request('/components')
 }
 
-export async function deleteSession(sessionId: string, keepalive = false): Promise<void> {
-  const res = await fetch(`${API_BASE}/sessions/${sessionId}`, { method: 'DELETE', keepalive })
+export async function deleteSession(sessionId: string, keepalive = false, duixUuid = ''): Promise<void> {
+  const query = duixUuid ? `?duix_uuid=${encodeURIComponent(duixUuid)}` : ''
+  const res = await fetch(`${API_BASE}/sessions/${sessionId}${query}`, { method: 'DELETE', keepalive })
   if (!res.ok && res.status !== 404) throw new Error(`Failed to delete session: ${res.status}`)
 }
 

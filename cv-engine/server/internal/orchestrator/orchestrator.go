@@ -3252,6 +3252,18 @@ func (o *Orchestrator) runStandardPipeline(ctx context.Context, session *Session
 		return
 	}
 
+	if o.isDuixSession(session) {
+		if err := o.runDuixSpeechAudio(ctx, session, sessionID, turnSeq, ttsAudioCh, ttsErrCh, appendRecAudio, ""); err != nil {
+			if errors.Is(err, context.Canceled) || ctx.Err() != nil {
+				return
+			}
+			log.Printf("Duix audio render error for session %s: %v", sessionID, err)
+			o.broadcastError(sessionID, "Duix audio render failed")
+			return
+		}
+		return
+	}
+
 	if o.isXunfeiAvatarSession(session) {
 		if err := o.runXunfeiAvatarSpeechAudio(ctx, session, sessionID, turnSeq, ttsAudioCh, ttsErrCh, appendRecAudio); err != nil {
 			if errors.Is(err, context.Canceled) || ctx.Err() != nil {
@@ -5128,6 +5140,18 @@ func (o *Orchestrator) runAssistantSpeechPipeline(ctx context.Context, session *
 			}
 			log.Printf("Baidu Xiling assistant speech error for session %s: %v", sessionID, err)
 			o.broadcastError(sessionID, "Baidu Xiling audio render failed")
+			return
+		}
+		return
+	}
+
+	if o.isDuixSession(session) {
+		if err := o.runDuixSpeechAudio(ctx, session, sessionID, turnSeq, ttsAudioCh, ttsErrCh, nil, text); err != nil {
+			if errors.Is(err, context.Canceled) || ctx.Err() != nil {
+				return
+			}
+			log.Printf("Duix assistant speech error for session %s: %v", sessionID, err)
+			o.broadcastError(sessionID, "Duix audio render failed")
 			return
 		}
 		return

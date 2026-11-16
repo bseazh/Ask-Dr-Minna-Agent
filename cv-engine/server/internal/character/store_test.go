@@ -405,3 +405,50 @@ func TestActivateImageMovesImageFirstAndUpdatesAvatarCover(t *testing.T) {
 		t.Fatalf("expected active image first in list response, got %#v", imgs)
 	}
 }
+
+func TestDuixBackendNormalizeAndPartialUpdatePreservation(t *testing.T) {
+	store, err := NewStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	char, err := store.Create(&Character{
+		Name:          "DUIX",
+		AvatarBackend: AvatarBackendDuix,
+		Duix:          &Duix{ConversationID: "conv-123", AvatarName: "Demo"},
+		VoiceType:     "Maia",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if char.AvatarBackend != AvatarBackendDuix {
+		t.Fatalf("expected duix backend, got %q", char.AvatarBackend)
+	}
+	if char.Duix == nil || char.Duix.ConversationID != "conv-123" {
+		t.Fatalf("expected duix config stored, got %#v", char.Duix)
+	}
+
+	// Partial update (voice-only change) must keep the duix backend and config.
+	updated, err := store.Update(char.ID, &Character{Name: "DUIX", VoiceType: "Cherry"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updated.AvatarBackend != AvatarBackendDuix {
+		t.Fatalf("partial update reset backend, got %q", updated.AvatarBackend)
+	}
+	if updated.Duix == nil || updated.Duix.ConversationID != "conv-123" {
+		t.Fatalf("partial update dropped duix config, got %#v", updated.Duix)
+	}
+	if updated.VoiceType != "Cherry" {
+		t.Fatalf("voice not updated, got %q", updated.VoiceType)
+	}
+
+	// Switching away clears the duix config.
+	switched, err := store.Update(char.ID, &Character{Name: "DUIX", AvatarBackend: AvatarBackendLocalImage, VoiceType: "Cherry"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if switched.AvatarBackend != AvatarBackendLocalImage || switched.Duix != nil {
+		t.Fatalf("expected local_image with cleared duix config, got backend=%q duix=%#v", switched.AvatarBackend, switched.Duix)
+	}
+}
