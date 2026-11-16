@@ -2204,6 +2204,9 @@ func (o *Orchestrator) standardCharacterConfig(session *Session) (character.Comp
 	if voice == "" && components.TTS == "qwen" {
 		voice = "Momo"
 	}
+	if language == "" {
+		language = strings.TrimSpace(session.Language)
+	}
 	return components, voice, speakingStyle, language
 }
 

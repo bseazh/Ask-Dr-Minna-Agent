@@ -78,6 +78,8 @@ type DialogContextItem struct {
 type Session struct {
 	ID             string `json:"id"`
 	CharacterID    string `json:"character_id"`
+	// Language pins TTS synthesis language ("yue"/"en"); "" lets the TTS plugin auto-detect per sentence.
+	Language string `json:"language,omitempty"`
 	OwnerID        string `json:"-"`
 	state          SessionState
 	Mode           PipelineMode        `json:"mode"`

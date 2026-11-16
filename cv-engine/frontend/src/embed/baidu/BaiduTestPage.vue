@@ -6,6 +6,13 @@ import { buildSessionLaunchState, saveSessionLaunchState } from '../../utils/ses
 const router = useRouter()
 const busy = ref(false)
 const error = ref('')
+const language = ref<'auto' | 'zh' | 'yue' | 'en'>('auto')
+const languageOptions = [
+  { value: 'auto', label: '自动 / Auto' },
+  { value: 'zh', label: '普通话 / Mandarin' },
+  { value: 'yue', label: '粤语 / Cantonese' },
+  { value: 'en', label: '英语 / English' },
+] as const
 async function start(avatar: boolean) {
   if (busy.value) return
   busy.value = true
@@ -19,7 +26,7 @@ async function start(avatar: boolean) {
       if (!match) throw new Error('Baidu character missing')
       character = match.id
     }
-    const session = await createSession(character, 'standard')
+    const session = await createSession(character, 'standard', language.value === 'auto' ? undefined : language.value)
     id = session.session_id
     if (avatar && !session.baidu_xiling) throw new Error('Avatar unavailable')
     saveSessionLaunchState(buildSessionLaunchState(session, character, 'standard', '/minna/baidu'))
@@ -38,8 +45,14 @@ async function start(avatar: boolean) {
     <p>Face-to-face with Minna</p>
     <section>
       <h2>曦灵 2D 小样本 · 直播推流</h2>
-      <p>保留 Minna 的回答与千问合成音色，回答音频经 AUDIO_STREAM 推给曦灵驱动口型，画面走 BRTC。</p>
-      <p>Minna’s responses and Qwen TTS voice stream into Xiling via AUDIO_STREAM; video arrives over BRTC.</p>
+      <p>保留 Minna 的回答与 MiniMax 克隆音色，回答音频经 AUDIO_STREAM 推给曦灵驱动口型，画面走 BRTC。</p>
+      <p>Minna’s responses and MiniMax cloned voice stream into Xiling via AUDIO_STREAM; video arrives over BRTC.</p>
+      <label class="lang-row">
+        <span>TTS 语言 / Voice language</span>
+        <select v-model="language" :disabled="busy">
+          <option v-for="opt in languageOptions" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
+        </select>
+      </label>
       <p>画面就绪后开启麦克风。建议戴耳机，可随时停止播报或结束通话。</p>
       <p>Your microphone starts after video is ready. Use headphones; stop speech or end the call at any time.</p>
       <button :disabled="busy" @click="start(true)">{{ busy ? '正在连接，请稍候 / Connecting…' : '开始曦灵数字人通话 / Start Xiling call' }}</button>
@@ -51,5 +64,5 @@ async function start(avatar: boolean) {
   </main>
 </template>
 <style scoped>
-.bd-page{max-width:760px;margin:5vh auto;padding:28px;color:#1e3a5f}.eyebrow{margin-top:40px;font-size:13px;letter-spacing:2px}h1{font-size:clamp(28px,5vw,42px)}section{background:#eef4fb;border-radius:24px;padding:28px;margin:28px 0}p{line-height:1.7}button{display:block;width:100%;padding:16px;margin-top:14px;border:0;border-radius:14px;background:#29528a;color:white;font-size:16px;cursor:pointer}button:disabled{opacity:.6;cursor:wait}.secondary{background:white;color:#29528a;border:1px solid #29528a}small{line-height:1.8}a{color:inherit}
+.bd-page{max-width:760px;margin:5vh auto;padding:28px;color:#1e3a5f}.eyebrow{margin-top:40px;font-size:13px;letter-spacing:2px}h1{font-size:clamp(28px,5vw,42px)}section{background:#eef4fb;border-radius:24px;padding:28px;margin:28px 0}p{line-height:1.7}button{display:block;width:100%;padding:16px;margin-top:14px;border:0;border-radius:14px;background:#29528a;color:white;font-size:16px;cursor:pointer}button:disabled{opacity:.6;cursor:wait}.secondary{background:white;color:#29528a;border:1px solid #29528a}.lang-row{display:flex;align-items:center;gap:12px;margin-top:14px}.lang-row span{font-size:14px;font-weight:600}.lang-row select{flex:1;padding:10px 12px;border:1px solid #29528a;border-radius:10px;background:white;color:#1e3a5f;font-size:14px}small{line-height:1.8}a{color:inherit}
 </style>

@@ -122,10 +122,10 @@ export interface HealthResponse {
   error?: string
 }
 
-export async function createSession(characterId: string, mode: PipelineMode = 'standard'): Promise<CreateSessionResponse> {
+export async function createSession(characterId: string, mode: PipelineMode = 'standard', language?: string): Promise<CreateSessionResponse> {
   return request('/sessions', {
     method: 'POST',
-    body: JSON.stringify({ character_id: characterId, mode }),
+    body: JSON.stringify({ character_id: characterId, mode, ...(language ? { language } : {}) }),
   })
 }
 

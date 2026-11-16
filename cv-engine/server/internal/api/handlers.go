@@ -22,6 +22,9 @@ import (
 type CreateSessionRequest struct {
 	Mode        string `json:"mode"`         // "omni" or "standard" ("voice_llm" accepted as a legacy alias)
 	CharacterID string `json:"character_id"` // which character this session is for
+	// Language pins TTS synthesis language for the whole session ("yue"/"en"/"zh").
+	// Empty lets the TTS plugin auto-detect per reply.
+	Language string `json:"language,omitempty"`
 }
 
 type CreateSessionResponse struct {
@@ -74,6 +77,21 @@ func modeString(mode orchestrator.PipelineMode) string {
 		return "standard"
 	}
 	return "omni"
+}
+
+// normalizeSessionLanguage maps UI language picks to TTS language tags.
+// Accepts zh/mandarin, yue/cantonese, en/english; empty/unknown means auto-detect.
+func normalizeSessionLanguage(lang string) string {
+	switch strings.ToLower(strings.TrimSpace(lang)) {
+	case "zh", "zh-cn", "mandarin", "chinese":
+		return "zh"
+	case "yue", "zh-yue", "cantonese":
+		return "yue"
+	case "en", "en-us", "english":
+		return "en"
+	default:
+		return ""
+	}
 }
 
 func parsePipelineMode(modeName string) orchestrator.PipelineMode {
@@ -273,6 +291,9 @@ func (r *Router) handleCreateSession(w http.ResponseWriter, req *http.Request) {
 	}
 	if ownerID != "" {
 		session.SetOwnerID(ownerID)
+	}
+	if lang := normalizeSessionLanguage(body.Language); lang != "" {
+		session.Language = lang
 	}
 	if r.orch != nil {
 		if err := r.orch.HydrateVoiceDialogContext(session); err != nil {
