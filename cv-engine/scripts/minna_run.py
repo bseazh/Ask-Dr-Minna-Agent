@@ -25,6 +25,12 @@ if vidu_file.exists():
         line=line.strip()
         if line and not line.startswith('#') and '=' in line:
             key,value=line.split('=',1);env[key]=value
+duix_file=PRIVATE/'duix.env'
+if duix_file.exists():
+    for line in duix_file.read_text().splitlines():
+        line=line.strip()
+        if line and not line.startswith('#') and '=' in line:
+            key,value=line.split('=',1);env[key]=value
 xfyun_file=PRIVATE/'xfyun-avatar.json'
 if xfyun_file.exists():
     credentials=json.loads(xfyun_file.read_text())
