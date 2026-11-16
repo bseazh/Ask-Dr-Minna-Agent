@@ -25,6 +25,38 @@ _LANGUAGE_BOOST_MAP = {
     "en": "English",
 }
 
+# Strongly Cantonese-specific characters (never standard Mandarin phrasing);
+# seeing any of them anchors the synthesis to the Cantonese pronunciation system.
+_CANTONESE_MARKS = tuple("唔嘅咗喺哋嚟咁啲乜冇嗰嘢噉咩諗攞冧畀冚")
+
+# Explicit language aliases accepted in TTSRequestConfig.language / character config.
+_LANGUAGE_ALIASES = {
+    "mandarin": "Chinese",
+    "putonghua": "Chinese",
+    "cantonese": "Chinese,Yue",
+    "yue": "Chinese,Yue",
+    "english": "English",
+    "en": "English",
+    "zh": "Chinese",
+    "zh-cn": "Chinese",
+    "zh-yue": "Chinese,Yue",
+}
+
+
+def _detect_language_boost(text: str, default: str) -> str:
+    """Pick the language_boost tag from the text itself.
+
+    Cantonese marks win first (they only appear in written Cantonese),
+    then any CJK falls back to Mandarin, otherwise Latin text reads as English.
+    """
+    if any(mark in text for mark in _CANTONESE_MARKS):
+        return "Chinese,Yue"
+    if any("\u4e00" <= ch <= "\u9fff" for ch in text):
+        return "Chinese"
+    if any(ch.isascii() and ch.isalpha() for ch in text):
+        return "English"
+    return default
+
 
 class MiniMaxTTSPlugin(TTSPlugin):
     """MiniMax T2A v2 REST plugin (cloned or preset voices).
@@ -88,13 +120,12 @@ class MiniMaxTTSPlugin(TTSPlugin):
             chunk_samples=3200,
             sample_rate=self.sample_rate,
         )
-        language_boost = (
-            (request_config.language if request_config else "").strip()
-            or self.language_boost
-        )
-        language_boost = _LANGUAGE_BOOST_MAP.get(
-            language_boost.lower(), language_boost
-        )
+        default_boost = self.language_boost
+        if request_config and request_config.language.strip():
+            default_boost = _LANGUAGE_ALIASES.get(
+                request_config.language.strip().lower(),
+                request_config.language.strip(),
+            )
 
         headers = {
             "Authorization": f"Bearer {self.api_key}",
@@ -110,7 +141,7 @@ class MiniMaxTTSPlugin(TTSPlugin):
                     "model": model,
                     "text": text,
                     "stream": False,
-                    "language_boost": language_boost,
+                    "language_boost": _detect_language_boost(text, default_boost),
                     "voice_setting": {
                         "voice_id": voice,
                         "speed": self.speech_rate,
