@@ -136,6 +136,8 @@ func defaultTTSVoice(provider string) string {
 		return "zh_female_xiaohe_uranus_bigtts"
 	case "openai":
 		return "nova"
+	case "minimax":
+		return "minna_cn_clone01"
 	default:
 		return ""
 	}
@@ -232,6 +234,8 @@ func displayComponentName(id string) string {
 		return "Cheaper Inference"
 	case "whisper":
 		return "Whisper"
+	case "minimax":
+		return "MiniMax"
 	default:
 		if id == "" {
 			return "Qwen"

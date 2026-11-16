@@ -27,6 +27,12 @@ inference:
       voice: Cherry
       target_sample_rate: 16000
       rechunk_samples: 3200
+    minimax:
+      plugin_class: inference.plugins.tts.minimax_tts_plugin.MiniMaxTTSPlugin
+      api_key: ${MINIMAX_API_KEY}
+      model: speech-2.8-hd
+      voice: minna_cn_clone01
+      sample_rate: 16000
   llm:
     default: openai
     openai:

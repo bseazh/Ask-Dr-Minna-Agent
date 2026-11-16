@@ -117,9 +117,9 @@ class InferenceServer:
     def _configured_plugin_entries(self, category: str) -> list[tuple[str, dict]]:
         section = self.config.get("inference", {}).get(category, {})
         if os.environ.get("MINNA_VOICE_TEST") == "true":
-            allowed = {"llm": "openai", "asr": "qwen", "tts": "qwen"}
-            name = allowed.get(category)
-            return [(name, section[name])] if name and name in section else []
+            allowed = {"llm": ["openai"], "asr": ["qwen"], "tts": ["qwen", "minimax"]}
+            names = allowed.get(category, [])
+            return [(name, section[name]) for name in names if name in section]
         if not isinstance(section, dict):
             return []
         if category == "persona" and section.get("plugin_class"):

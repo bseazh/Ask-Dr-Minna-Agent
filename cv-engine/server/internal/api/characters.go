@@ -305,7 +305,7 @@ func (r *Router) handleTestCharacterVoice(w http.ResponseWriter, req *http.Reque
 		writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: "voice_type is required"})
 		return
 	}
-	if provider == "qwen" || provider == "openai" || (provider == "doubao" && isDoubaoTTSModel(model)) {
+	if provider == "qwen" || provider == "openai" || provider == "minimax" || (provider == "doubao" && isDoubaoTTSModel(model)) {
 		if provider == "qwen" && model == "" {
 			writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: "model is required for qwen voice check"})
 			return

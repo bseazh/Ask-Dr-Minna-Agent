@@ -1,0 +1,149 @@
+import asyncio
+import logging
+import os
+from math import gcd
+from typing import AsyncIterator
+
+import httpx
+import numpy as np
+
+from inference.core.types import AudioChunk, PluginConfig, TTSRequestConfig
+from inference.plugins.tts.base import AudioRechunker, TTSPlugin
+
+logger = logging.getLogger(__name__)
+
+DEFAULT_MINIMAX_TTS_URL = "https://api.minimax.cn/v1/t2a_v2"
+DEFAULT_MINIMAX_MODEL = "speech-2.8-hd"
+DEFAULT_MINIMAX_VOICE = "minna_cn_clone01"
+
+# Orchestrator sends BCP-47-ish codes ("zh", "en"); MiniMax wants boost tags.
+_LANGUAGE_BOOST_MAP = {
+    "zh": "Chinese",
+    "zh-cn": "Chinese",
+    "zh-yue": "Chinese,Yue",
+    "yue": "Chinese,Yue",
+    "en": "English",
+}
+
+
+class MiniMaxTTSPlugin(TTSPlugin):
+    """MiniMax T2A v2 REST plugin (cloned or preset voices).
+
+    Synthesizes per text segment and streams fixed-size PCM chunks aligned
+    with the shared audio pipeline (16 kHz mono Int16).
+    """
+
+    name = "tts.minimax"
+
+    def __init__(self) -> None:
+        self.api_key = ""
+        self.base_url = DEFAULT_MINIMAX_TTS_URL
+        self.model = DEFAULT_MINIMAX_MODEL
+        self.voice = DEFAULT_MINIMAX_VOICE
+        self.sample_rate = 16000
+        self.language_boost = "Chinese"
+        self.speech_rate = 1.0
+        self.volume = 1.0
+        self.pitch = 0
+        self.request_timeout = 60.0
+
+    async def initialize(self, config: PluginConfig) -> None:
+        params = config.params
+        self.api_key = str(
+            params.get("api_key") or os.environ.get("MINIMAX_API_KEY") or ""
+        )
+        self.base_url = str(
+            params.get("base_url")
+            or os.environ.get("MINIMAX_TTS_URL")
+            or DEFAULT_MINIMAX_TTS_URL
+        )
+        self.model = str(params.get("model", self.model))
+        self.voice = str(params.get("voice", self.voice))
+        self.sample_rate = int(params.get("sample_rate", self.sample_rate))
+        self.language_boost = str(params.get("language_boost", self.language_boost))
+        self.speech_rate = float(params.get("speech_rate", self.speech_rate))
+        self.volume = float(params.get("volume", self.volume))
+        self.pitch = int(params.get("pitch", self.pitch))
+        self.request_timeout = float(params.get("request_timeout", self.request_timeout))
+        if not self.api_key:
+            raise ValueError(
+                "MiniMax TTS api_key is required (config api_key or MINIMAX_API_KEY)"
+            )
+
+    async def synthesize_stream(
+        self,
+        text_stream: AsyncIterator[str],
+        request_config: TTSRequestConfig | None = None,
+    ) -> AsyncIterator[AudioChunk]:
+        model = (
+            (request_config.model if request_config else "") or self.model
+        ).strip()
+        voice = ((request_config.voice if request_config else "") or self.voice).strip()
+        if not voice:
+            raise ValueError(
+                "MiniMax TTS voice is required; use a cloned or preset voice ID."
+            )
+
+        rechunker = AudioRechunker(
+            chunk_samples=3200,
+            sample_rate=self.sample_rate,
+        )
+        language_boost = (
+            (request_config.language if request_config else "").strip()
+            or self.language_boost
+        )
+        language_boost = _LANGUAGE_BOOST_MAP.get(
+            language_boost.lower(), language_boost
+        )
+
+        headers = {
+            "Authorization": f"Bearer {self.api_key}",
+            "Content-Type": "application/json",
+        }
+        async with httpx.AsyncClient(timeout=self.request_timeout) as client:
+            async for text in text_stream:
+                text = text.strip()
+                if not text:
+                    continue
+
+                payload = {
+                    "model": model,
+                    "text": text,
+                    "stream": False,
+                    "language_boost": language_boost,
+                    "voice_setting": {
+                        "voice_id": voice,
+                        "speed": self.speech_rate,
+                        "vol": self.volume,
+                        "pitch": self.pitch,
+                    },
+                    "audio_setting": {
+                        "sample_rate": self.sample_rate,
+                        "format": "pcm",
+                        "channel": 1,
+                    },
+                }
+                resp = await client.post(self.base_url, headers=headers, json=payload)
+                body = resp.json()
+                base_resp = body.get("base_resp", {})
+                if base_resp.get("status_code") not in (0, None):
+                    raise RuntimeError(
+                        f"MiniMax TTS error {base_resp.get('status_code')}: "
+                        f"{base_resp.get('status_msg')}"
+                    )
+                audio_hex = body.get("data", {}).get("audio") or ""
+                if not audio_hex:
+                    logger.warning("MiniMax TTS returned empty audio for: %s", text[:50])
+                    continue
+
+                pcm = bytes.fromhex(audio_hex)
+                audio = np.frombuffer(pcm, dtype=np.int16).astype(np.float32) / 32768.0
+                for chunk in rechunker.feed(audio):
+                    yield chunk
+
+        final_chunk = rechunker.flush()
+        if final_chunk:
+            yield final_chunk
+
+    async def shutdown(self) -> None:
+        return None
