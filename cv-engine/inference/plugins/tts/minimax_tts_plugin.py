@@ -131,7 +131,11 @@ class MiniMaxTTSPlugin(TTSPlugin):
             "Authorization": f"Bearer {self.api_key}",
             "Content-Type": "application/json",
         }
-        async with httpx.AsyncClient(timeout=self.request_timeout) as client:
+        # trust_env=False: api.minimax.cn is a domestic endpoint; local HTTP proxies
+        # (VPN/TUN fake-IP) intermittently hijack the TLS handshake and break synthesis.
+        async with httpx.AsyncClient(
+            timeout=self.request_timeout, trust_env=False
+        ) as client:
             async for text in text_stream:
                 text = text.strip()
                 if not text:
