@@ -120,9 +120,10 @@ class MiniMaxTTSPlugin(TTSPlugin):
             chunk_samples=3200,
             sample_rate=self.sample_rate,
         )
-        default_boost = self.language_boost
+        # Explicit session language wins outright; auto-detect only runs when unset.
+        pinned_boost = ""
         if request_config and request_config.language.strip():
-            default_boost = _LANGUAGE_ALIASES.get(
+            pinned_boost = _LANGUAGE_ALIASES.get(
                 request_config.language.strip().lower(),
                 request_config.language.strip(),
             )
@@ -145,7 +146,8 @@ class MiniMaxTTSPlugin(TTSPlugin):
                     "model": model,
                     "text": text,
                     "stream": False,
-                    "language_boost": _detect_language_boost(text, default_boost),
+                    "language_boost": pinned_boost
+                    or _detect_language_boost(text, self.language_boost),
                     "voice_setting": {
                         "voice_id": voice,
                         "speed": self.speech_rate,

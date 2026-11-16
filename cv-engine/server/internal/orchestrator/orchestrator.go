@@ -2210,6 +2210,37 @@ func (o *Orchestrator) standardCharacterConfig(session *Session) (character.Comp
 	return components, voice, speakingStyle, language
 }
 
+// languageInstruction returns an inline hint appended to the last user message
+// so the LLM replies in the session-pinned language ("yue"/"en"/"zh").
+func languageInstruction(language string) string {
+	switch strings.ToLower(strings.TrimSpace(language)) {
+	case "yue":
+		return "\n\n（请用粤语口语回复，使用粤语书面字，例如「係」「嘅」「唔」。）"
+	case "en":
+		return "\n\n(Please reply in English only.)"
+	case "zh":
+		return "\n\n（请用普通话回复。）"
+	default:
+		return ""
+	}
+}
+
+// applyLanguageInstruction appends the language hint to the last user message
+// copy sent to the LLM; stored history stays untouched.
+func applyLanguageInstruction(messages []inference.ChatMessage, language string) []inference.ChatMessage {
+	hint := languageInstruction(language)
+	if hint == "" || len(messages) == 0 {
+		return messages
+	}
+	for i := len(messages) - 1; i >= 0; i-- {
+		if messages[i].Role == "user" {
+			messages[i].Content += hint
+			break
+		}
+	}
+	return messages
+}
+
 func (o *Orchestrator) standardSystemPrompt(session *Session) string {
 	if session.CharacterID == "" || o.charStore == nil {
 		return composeSystemPrompt(o.globalSystemPrompt(), "")
@@ -3149,6 +3180,7 @@ func (o *Orchestrator) runStandardPipeline(ctx context.Context, session *Session
 	}
 
 	// 1. Start LLM stream
+	messages = applyLanguageInstruction(messages, language)
 	llmCh, llmErrCh := o.inference.GenerateLLMStream(ctx, sessionID, messages, inference.LLMConfig{
 		Temperature: 0.7,
 		Provider:    components.LLM,
