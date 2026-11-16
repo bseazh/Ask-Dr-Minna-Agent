@@ -19,6 +19,10 @@ inference:
     enabled: false
   asr:
     default: qwen
+    qwen:
+      plugin_class: inference.plugins.asr.qwen_asr_plugin.QwenASRPlugin
+      api_key: ${DASHSCOPE_API_KEY}
+      vad_silence_duration_ms: 2500
   tts:
     default: qwen
     qwen:

@@ -38,7 +38,7 @@ class QwenASRPlugin(ASRPlugin):
         self.language = "auto"
         self.sample_rate = 16000
         self.vad_threshold = 0.5
-        self.vad_silence_duration_ms = 1000
+        self.vad_silence_duration_ms = 2500
         self.max_session_seconds = 540.0
         self.rollover_drain_seconds = 5.0
         self.audio_queue_maxsize = 64
