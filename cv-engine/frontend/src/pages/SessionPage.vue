@@ -308,7 +308,10 @@ const visualPreviewStyle = computed(() => {
 
 const VISUAL_PREVIEW_MARGIN = 12
 const BAIDU_ACTIVE_SESSION_PREFIX = 'cyberverse.baidu_xiling.active.'
-const BAIDU_AVATAR_READY_TIMEOUT_MS = 15000
+// Xiling H5 loads its SDK, model and RTC stream inside the iframe; the full
+// handshake can take well over 15s on a cold start. 45s matches the xunfei
+// ready timer and avoids spurious voice-agent fallbacks.
+const BAIDU_AVATAR_READY_TIMEOUT_MS = 45000
 const BAIDU_FALLBACK_AUDIO_SAMPLE_RATE = 16000
 
 type VisualPreviewDragState = {
