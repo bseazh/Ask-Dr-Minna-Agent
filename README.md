@@ -21,7 +21,7 @@ flowchart LR
 ```
 
 **怎样驱动数字人**：引擎把 TTS 合成好的 PCM（16kHz/16bit/单声道）按厂商协议推过去——
-- **百度曦灵**：`AUDIO_STREAM` 二进制帧推 WS（`server/internal/api/baidu_xiling_live.go`）
+- **百度曦灵（云渲染交互-2D）**：iframe H5 渲染，前端经 `AUDIO_STREAM_RENDER` 中继 PCM（`server/internal/api/baidu_xiling.go` + `BaiduXilingPlayer.vue`；直播组件直推路线代码就绪备用）
 - **Vidu S2 组件版**：WS 推 24kHz PCM（引擎自动重采样，`server/internal/viduavatar/client.go`）
 - **讯飞**：`audio_driver` 指令分包推送（`server/internal/xunfeiavatar/client.go`）
 
@@ -62,7 +62,7 @@ flowchart LR
 
 | 通道 | 状态 | 边界 |
 |---|---|---|
-| **百度曦灵** | **已接通上生产**（试用组件至 11-22，2 并发） | 正式采购 2,000 元/路/月起 |
+| **百度曦灵·云渲染交互-2D** | **已接通上生产**（试用组件至 11-22，2 并发） | 正式采购 2,400 元/路/月起（直播组件 2,000 备选路线，代码就绪） |
 | 讯飞 | 已接通 | 活动价 3,500 元/路/月，试用至 12-13 |
 | Vidu S2 | 已接通、余额 26 积分冻结 | 组件版 1.875 元/分钟；充值 500 元=178 分钟 |
 | DUIX / 小冰 / Kasamila | 代码/冒烟就绪 | 等账号权益（DUIX 时长/小冰并发/Kasamila 注册） |
