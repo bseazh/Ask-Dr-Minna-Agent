@@ -16,6 +16,9 @@ DEFAULT_MINIMAX_TTS_URL = "https://api.minimax.cn/v1/t2a_v2"
 DEFAULT_MINIMAX_MODEL = "speech-2.8-hd"
 DEFAULT_MINIMAX_VOICE = "minna_cn_clone01"
 
+# Emotion tags accepted by t2a_v2 voice_setting (verified on cloned voices).
+_MINIMAX_EMOTIONS = {"happy", "sad", "angry", "fearful", "disgusted", "surprised", "neutral"}
+
 # Orchestrator sends BCP-47-ish codes ("zh", "en"); MiniMax wants boost tags.
 _LANGUAGE_BOOST_MAP = {
     "zh": "Chinese",
@@ -77,6 +80,8 @@ class MiniMaxTTSPlugin(TTSPlugin):
         self.speech_rate = 1.0
         self.volume = 1.0
         self.pitch = 0
+        self.emotion = ""
+        self.emotion_intensity: int | None = None
         self.request_timeout = 60.0
 
     async def initialize(self, config: PluginConfig) -> None:
@@ -96,6 +101,11 @@ class MiniMaxTTSPlugin(TTSPlugin):
         self.speech_rate = float(params.get("speech_rate", self.speech_rate))
         self.volume = float(params.get("volume", self.volume))
         self.pitch = int(params.get("pitch", self.pitch))
+        self.emotion = str(params.get("emotion", "")).strip().lower() or ""
+        raw_intensity = params.get("emotion_intensity", None)
+        self.emotion_intensity = (
+            int(raw_intensity) if raw_intensity not in (None, "") else None
+        )
         self.request_timeout = float(params.get("request_timeout", self.request_timeout))
         if not self.api_key:
             raise ValueError(
@@ -115,6 +125,22 @@ class MiniMaxTTSPlugin(TTSPlugin):
             raise ValueError(
                 "MiniMax TTS voice is required; use a cloned or preset voice ID."
             )
+
+        # Emotion: config defaults, overridable per request via speaking_style.
+        # Accepted style formats: "happy", "happy:70", "neutral:30", "none" (clears).
+        emotion, emotion_intensity = self.emotion, self.emotion_intensity
+        style = (request_config.speaking_style if request_config else "").strip()
+        if style:
+            tag, _, raw_level = style.partition(":")
+            tag = tag.strip().lower()
+            if tag == "none":
+                emotion, emotion_intensity = "", None
+            elif tag in _MINIMAX_EMOTIONS:
+                emotion = tag
+                if raw_level.strip():
+                    emotion_intensity = int(raw_level.strip())
+            else:
+                logger.warning("Unknown MiniMax emotion in speaking_style: %s", style)
 
         rechunker = AudioRechunker(
             chunk_samples=3200,
@@ -142,18 +168,23 @@ class MiniMaxTTSPlugin(TTSPlugin):
                 if not text:
                     continue
 
+                voice_setting = {
+                    "voice_id": voice,
+                    "speed": self.speech_rate,
+                    "vol": self.volume,
+                    "pitch": self.pitch,
+                }
+                if emotion:
+                    voice_setting["emotion"] = emotion
+                if emotion_intensity is not None:
+                    voice_setting["emotion_intensity"] = emotion_intensity
                 payload = {
                     "model": model,
                     "text": text,
                     "stream": False,
                     "language_boost": pinned_boost
                     or _detect_language_boost(text, self.language_boost),
-                    "voice_setting": {
-                        "voice_id": voice,
-                        "speed": self.speech_rate,
-                        "vol": self.volume,
-                        "pitch": self.pitch,
-                    },
+                    "voice_setting": voice_setting,
                     "audio_setting": {
                         "sample_rate": self.sample_rate,
                         "format": "pcm",
