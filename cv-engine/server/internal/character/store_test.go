@@ -452,3 +452,52 @@ func TestDuixBackendNormalizeAndPartialUpdatePreservation(t *testing.T) {
 		t.Fatalf("expected local_image with cleared duix config, got backend=%q duix=%#v", switched.AvatarBackend, switched.Duix)
 	}
 }
+
+func TestUpdatePreservesVoiceTypeAndSpeakingStyleOnPartialUpdate(t *testing.T) {
+	store, err := NewStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	char, err := store.Create(&Character{
+		Name:          "Minna Clone",
+		AvatarBackend: AvatarBackendBaiduXiling,
+		BaiduXiling:   &BaiduXiling{FigureID: "3546221"},
+		Components:    Components{LLM: "openai", ASR: "qwen", TTS: "minimax", TTSModel: "speech-2.8-hd"},
+		VoiceType:     "minna_cn_clone01",
+		SpeakingStyle: "happy:50",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Style-only update must not wipe the configured clone voice.
+	updated, err := store.Update(char.ID, &Character{Name: char.Name, SpeakingStyle: "happy:70"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updated.VoiceType != "minna_cn_clone01" {
+		t.Fatalf("voice_type reset to %q on style-only partial update", updated.VoiceType)
+	}
+	if updated.SpeakingStyle != "happy:70" {
+		t.Fatalf("speaking_style not updated, got %q", updated.SpeakingStyle)
+	}
+	if updated.AvatarBackend != AvatarBackendBaiduXiling {
+		t.Fatalf("avatar backend reset to %q on partial update", updated.AvatarBackend)
+	}
+
+	// Components-only update must preserve both voice fields as well.
+	updated, err = store.Update(char.ID, &Character{
+		Name:       char.Name,
+		Components: Components{LLM: "openai", ASR: "qwen", TTS: "minimax", TTSModel: "speech-2.8-hd"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updated.VoiceType != "minna_cn_clone01" {
+		t.Fatalf("voice_type reset to %q on components-only partial update", updated.VoiceType)
+	}
+	if updated.SpeakingStyle != "happy:70" {
+		t.Fatalf("speaking_style reset to %q on components-only partial update", updated.SpeakingStyle)
+	}
+}

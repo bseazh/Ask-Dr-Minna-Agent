@@ -552,8 +552,18 @@ func (s *Store) Update(id string, c *Character) (*Character, error) {
 	if c.VoiceProvider == "" {
 		c.VoiceProvider = c.Components.TTS
 	}
+	// Preserve voice fields on partial updates: an empty voice_type/speaking_style
+	// means "not provided" (same semantics as the backend preserve block above),
+	// so a style-only PUT cannot wipe the configured clone voice. Clearing a
+	// speaking_style is done explicitly with "none" (see MiniMax plugin).
+	if c.VoiceType == "" {
+		c.VoiceType = existing.VoiceType
+	}
 	if c.VoiceType == "" {
 		c.VoiceType = defaultVoiceTypeForComponents(c.Components)
+	}
+	if c.SpeakingStyle == "" {
+		c.SpeakingStyle = existing.SpeakingStyle
 	}
 	// Preserve avatar_image if caller sent empty (e.g. frontend strips blob: URLs)
 	if c.AvatarImage == "" && existing.AvatarImage != "" {
