@@ -2207,6 +2207,9 @@ func (o *Orchestrator) standardCharacterConfig(session *Session) (character.Comp
 	if language == "" {
 		language = strings.TrimSpace(session.Language)
 	}
+	if style := strings.TrimSpace(session.SpeakingStyle); style != "" {
+		speakingStyle = style
+	}
 	return components, voice, speakingStyle, language
 }
 

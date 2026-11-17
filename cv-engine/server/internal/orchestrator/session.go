@@ -80,6 +80,8 @@ type Session struct {
 	CharacterID    string `json:"character_id"`
 	// Language pins TTS synthesis language ("yue"/"en"); "" lets the TTS plugin auto-detect per sentence.
 	Language string `json:"language,omitempty"`
+	// SpeakingStyle pins the TTS emotion override ("happy:70"/"none"); "" uses the character default.
+	SpeakingStyle string `json:"speaking_style,omitempty"`
 	OwnerID        string `json:"-"`
 	state          SessionState
 	Mode           PipelineMode        `json:"mode"`

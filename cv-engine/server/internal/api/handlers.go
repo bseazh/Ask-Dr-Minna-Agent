@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -25,6 +27,9 @@ type CreateSessionRequest struct {
 	// Language pins TTS synthesis language for the whole session ("yue"/"en"/"zh").
 	// Empty lets the TTS plugin auto-detect per reply.
 	Language string `json:"language,omitempty"`
+	// SpeakingStyle pins the TTS emotion for the whole session, e.g. "happy",
+	// "happy:70" or "none" (clears). Empty falls back to the character default.
+	SpeakingStyle string `json:"speaking_style,omitempty"`
 }
 
 type CreateSessionResponse struct {
@@ -92,6 +97,31 @@ func normalizeSessionLanguage(lang string) string {
 	default:
 		return ""
 	}
+}
+
+// normalizeSpeakingStyle validates the per-session TTS emotion override.
+// Accepted: "" (unset), "none" (clears), "<emotion>" or "<emotion>:<0-100>"
+// with emotion in the MiniMax tag set; anything else is rejected so typos
+// fail loudly instead of silently altering the voice.
+func normalizeSpeakingStyle(style string) (string, error) {
+	style = strings.ToLower(strings.TrimSpace(style))
+	if style == "" || style == "none" {
+		return style, nil
+	}
+	tag, level, _ := strings.Cut(style, ":")
+	switch tag {
+	case "happy", "sad", "angry", "fearful", "disgusted", "surprised", "neutral":
+	default:
+		return "", fmt.Errorf("unsupported speaking_style emotion: %q", tag)
+	}
+	if level == "" {
+		return tag, nil
+	}
+	n, err := strconv.Atoi(level)
+	if err != nil || n < 0 || n > 100 {
+		return "", fmt.Errorf("speaking_style intensity must be 0-100, got %q", level)
+	}
+	return tag + ":" + level, nil
 }
 
 func parsePipelineMode(modeName string) orchestrator.PipelineMode {
@@ -213,6 +243,14 @@ func (r *Router) handleCreateSession(w http.ResponseWriter, req *http.Request) {
 	}
 	mode := parsePipelineMode(modeName)
 
+	// Validate the style override before any session is created so a bad
+	// payload cannot leave an orphan session behind.
+	sessionStyle, styleErr := normalizeSpeakingStyle(body.SpeakingStyle)
+	if styleErr != nil {
+		writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: styleErr.Error()})
+		return
+	}
+
 	ownerID := ""
 	if isKanshanCharacter(body.CharacterID) {
 		var ownerErr error
@@ -294,6 +332,9 @@ func (r *Router) handleCreateSession(w http.ResponseWriter, req *http.Request) {
 	}
 	if lang := normalizeSessionLanguage(body.Language); lang != "" {
 		session.Language = lang
+	}
+	if sessionStyle != "" {
+		session.SpeakingStyle = sessionStyle
 	}
 	if r.orch != nil {
 		if err := r.orch.HydrateVoiceDialogContext(session); err != nil {

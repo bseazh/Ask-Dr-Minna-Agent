@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { ref, computed } from 'vue'
 import { useRouter } from 'vue-router'
 import { createSession, deleteSession, getCharacters } from '../../services/api'
 import { buildSessionLaunchState, saveSessionLaunchState } from '../../utils/sessionLaunchState'
@@ -13,6 +13,35 @@ const languageOptions = [
   { value: 'yue', label: '粤语 / Cantonese' },
   { value: 'en', label: '英语 / English' },
 ] as const
+
+// Emotion presets tuned for a child-counseling persona; the slider lets the
+// caller fine-tune intensity (0-100). Presets without intensity (calm) hide it.
+const emotionPresets = [
+  { value: 'happy:30', label: '温柔关怀 / Gentle', intensity: 30, base: 'happy' },
+  { value: 'happy:65', label: '活泼开朗 / Lively', intensity: 65, base: 'happy' },
+  { value: 'neutral', label: '平静沉稳 / Calm', intensity: null, base: 'neutral' },
+  { value: 'sad:20', label: '柔和共情 / Soft empathy', intensity: 20, base: 'sad' },
+] as const
+const emotionPreset = ref(0)
+const emotionIntensity = ref(30)
+const emotionCustom = ref(false)
+function pickPreset(index: number) {
+  emotionPreset.value = index
+  const preset = emotionPresets[index]
+  emotionIntensity.value = preset.intensity ?? 0
+  emotionCustom.value = false
+}
+function onIntensityInput() {
+  emotionCustom.value = true
+}
+const emotionStyle = computed(() => {
+  const preset = emotionPresets[emotionPreset.value]
+  if (preset.intensity === null) return preset.value
+  const base = emotionCustom.value ? preset.base : preset.base
+  return `${base}:${emotionIntensity.value}`
+})
+const emotionLabel = computed(() => emotionCustom.value ? `自定义 / Custom · ${emotionStyle.value}` : emotionStyle.value)
+
 async function start(avatar: boolean) {
   if (busy.value) return
   busy.value = true
@@ -26,7 +55,12 @@ async function start(avatar: boolean) {
       if (!match) throw new Error('Baidu character missing')
       character = match.id
     }
-    const session = await createSession(character, 'standard', language.value === 'auto' ? undefined : language.value)
+    const session = await createSession(
+      character,
+      'standard',
+      language.value === 'auto' ? undefined : language.value,
+      emotionStyle.value,
+    )
     id = session.session_id
     if (avatar && !session.baidu_xiling) throw new Error('Avatar unavailable')
     saveSessionLaunchState(buildSessionLaunchState(session, character, 'standard', '/minna/baidu'))
@@ -53,6 +87,25 @@ async function start(avatar: boolean) {
           <option v-for="opt in languageOptions" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
         </select>
       </label>
+      <div class="emotion-block">
+        <p class="lang-row"><span>语音情感 / Voice emotion</span><code class="emotion-tag">{{ emotionLabel }}</code></p>
+        <div class="emotion-presets">
+          <button
+            v-for="(preset, index) in emotionPresets"
+            :key="preset.value"
+            type="button"
+            class="preset"
+            :class="{ active: emotionPreset === index && !emotionCustom }"
+            :disabled="busy"
+            @click="pickPreset(index)"
+          >{{ preset.label }}</button>
+        </div>
+        <label v-if="emotionPresets[emotionPreset].intensity !== null" class="lang-row slider-row">
+          <span>情感强度 / Intensity</span>
+          <input type="range" min="0" max="100" step="5" v-model.number="emotionIntensity" :disabled="busy" @input="onIntensityInput" />
+          <span class="intensity-value">{{ emotionIntensity }}</span>
+        </label>
+      </div>
       <p>画面就绪后开启麦克风。建议戴耳机，可随时停止播报或结束通话。</p>
       <p>Your microphone starts after video is ready. Use headphones; stop speech or end the call at any time.</p>
       <button :disabled="busy" @click="start(true)">{{ busy ? '正在连接，请稍候 / Connecting…' : '开始曦灵数字人通话 / Start Xiling call' }}</button>
@@ -64,5 +117,5 @@ async function start(avatar: boolean) {
   </main>
 </template>
 <style scoped>
-.bd-page{max-width:760px;margin:5vh auto;padding:28px;color:#1e3a5f}.eyebrow{margin-top:40px;font-size:13px;letter-spacing:2px}h1{font-size:clamp(28px,5vw,42px)}section{background:#eef4fb;border-radius:24px;padding:28px;margin:28px 0}p{line-height:1.7}button{display:block;width:100%;padding:16px;margin-top:14px;border:0;border-radius:14px;background:#29528a;color:white;font-size:16px;cursor:pointer}button:disabled{opacity:.6;cursor:wait}.secondary{background:white;color:#29528a;border:1px solid #29528a}.lang-row{display:flex;align-items:center;gap:12px;margin-top:14px}.lang-row span{font-size:14px;font-weight:600}.lang-row select{flex:1;padding:10px 12px;border:1px solid #29528a;border-radius:10px;background:white;color:#1e3a5f;font-size:14px}small{line-height:1.8}a{color:inherit}
+.bd-page{max-width:760px;margin:5vh auto;padding:28px;color:#1e3a5f}.eyebrow{margin-top:40px;font-size:13px;letter-spacing:2px}h1{font-size:clamp(28px,5vw,42px)}section{background:#eef4fb;border-radius:24px;padding:28px;margin:28px 0}p{line-height:1.7}button{display:block;width:100%;padding:16px;margin-top:14px;border:0;border-radius:14px;background:#29528a;color:white;font-size:16px;cursor:pointer}button:disabled{opacity:.6;cursor:wait}.secondary{background:white;color:#29528a;border:1px solid #29528a}.lang-row{display:flex;align-items:center;gap:12px;margin-top:14px}.lang-row span{font-size:14px;font-weight:600}.lang-row select{flex:1;padding:10px 12px;border:1px solid #29528a;border-radius:10px;background:white;color:#1e3a5f;font-size:14px}.emotion-block{margin-top:6px}.emotion-tag{margin-left:auto;font-size:12px;background:#dce9f8;border-radius:8px;padding:4px 10px;color:#29528a}.emotion-presets{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}.emotion-presets .preset{width:auto;flex:1;min-width:120px;padding:10px 8px;margin-top:0;font-size:13px;border-radius:10px;background:white;color:#29528a;border:1px solid #b9cfe8}.emotion-presets .preset.active{background:#29528a;color:white;border-color:#29528a}.slider-row input[type=range]{flex:1;accent-color:#29528a}.intensity-value{min-width:32px;text-align:right;font-variant-numeric:tabular-nums}small{line-height:1.8}a{color:inherit}
 </style>
