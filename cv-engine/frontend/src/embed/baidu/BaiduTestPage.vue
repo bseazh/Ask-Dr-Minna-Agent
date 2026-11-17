@@ -14,9 +14,12 @@ const languageOptions = [
   { value: 'en', label: '英语 / English' },
 ] as const
 
-// Emotion presets tuned for a child-counseling persona; the slider lets the
-// caller fine-tune intensity (0-100). Presets without intensity (calm) hide it.
+// Emotion presets tuned for a child-counseling persona. "Auto" (default)
+// sends no emotion pin: the MiniMax bidi transport lets speech-2.8 pick the
+// most natural emotion per sentence from the text itself. The slider tunes
+// intensity (0-100) for the pinned presets.
 const emotionPresets = [
+  { value: '', label: '自动（按内容）/ Auto', intensity: null, base: '' },
   { value: 'happy:30', label: '温柔关怀 / Gentle', intensity: 30, base: 'happy' },
   { value: 'happy:65', label: '活泼开朗 / Lively', intensity: 65, base: 'happy' },
   { value: 'neutral', label: '平静沉稳 / Calm', intensity: null, base: 'neutral' },
@@ -37,10 +40,12 @@ function onIntensityInput() {
 const emotionStyle = computed(() => {
   const preset = emotionPresets[emotionPreset.value]
   if (preset.intensity === null) return preset.value
-  const base = emotionCustom.value ? preset.base : preset.base
-  return `${base}:${emotionIntensity.value}`
+  return `${preset.base}:${emotionIntensity.value}`
 })
-const emotionLabel = computed(() => emotionCustom.value ? `自定义 / Custom · ${emotionStyle.value}` : emotionStyle.value)
+const emotionLabel = computed(() => {
+  if (!emotionStyle.value) return '模型按内容自动 / auto by model'
+  return emotionCustom.value ? `自定义 / Custom · ${emotionStyle.value}` : emotionStyle.value
+})
 
 async function start(avatar: boolean) {
   if (busy.value) return

@@ -38,6 +38,7 @@ inference:
       api_key: ${MINIMAX_API_KEY}
       model: speech-2.8-hd
       voice: minna_cn_clone01
+      transport: bidi
       sample_rate: 16000
   llm:
     default: openai

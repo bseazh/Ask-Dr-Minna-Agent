@@ -1,4 +1,5 @@
 import asyncio
+import json
 import logging
 import os
 from math import gcd
@@ -13,6 +14,7 @@ from inference.plugins.tts.base import AudioRechunker, TTSPlugin
 logger = logging.getLogger(__name__)
 
 DEFAULT_MINIMAX_TTS_URL = "https://api.minimax.cn/v1/t2a_v2"
+DEFAULT_MINIMAX_BIDI_WS_URL = "wss://api.minimax.cn/ws/v1/t2a_v2_bidi"
 DEFAULT_MINIMAX_MODEL = "speech-2.8-hd"
 DEFAULT_MINIMAX_VOICE = "minna_cn_clone01"
 
@@ -73,6 +75,8 @@ class MiniMaxTTSPlugin(TTSPlugin):
     def __init__(self) -> None:
         self.api_key = ""
         self.base_url = DEFAULT_MINIMAX_TTS_URL
+        self.bidi_ws_url = DEFAULT_MINIMAX_BIDI_WS_URL
+        self.transport = "bidi"  # "bidi" (streaming, auto emotion) | "rest"
         self.model = DEFAULT_MINIMAX_MODEL
         self.voice = DEFAULT_MINIMAX_VOICE
         self.sample_rate = 16000
@@ -94,6 +98,14 @@ class MiniMaxTTSPlugin(TTSPlugin):
             or os.environ.get("MINIMAX_TTS_URL")
             or DEFAULT_MINIMAX_TTS_URL
         )
+        self.bidi_ws_url = str(
+            params.get("bidi_ws_url")
+            or os.environ.get("MINIMAX_TTS_BIDI_WS_URL")
+            or DEFAULT_MINIMAX_BIDI_WS_URL
+        )
+        self.transport = str(params.get("transport", self.transport)).strip().lower()
+        if self.transport not in ("bidi", "rest"):
+            self.transport = "bidi"
         self.model = str(params.get("model", self.model))
         self.voice = str(params.get("voice", self.voice))
         self.sample_rate = int(params.get("sample_rate", self.sample_rate))
@@ -126,6 +138,14 @@ class MiniMaxTTSPlugin(TTSPlugin):
                 "MiniMax TTS voice is required; use a cloned or preset voice ID."
             )
 
+        # Explicit session language wins outright; auto-detect only runs when unset.
+        pinned_boost = ""
+        if request_config and request_config.language.strip():
+            pinned_boost = _LANGUAGE_ALIASES.get(
+                request_config.language.strip().lower(),
+                request_config.language.strip(),
+            )
+
         # Emotion: config defaults, overridable per request via speaking_style.
         # Accepted style formats: "happy", "happy:70", "neutral:30", "none" (clears).
         emotion, emotion_intensity = self.emotion, self.emotion_intensity
@@ -142,17 +162,17 @@ class MiniMaxTTSPlugin(TTSPlugin):
             else:
                 logger.warning("Unknown MiniMax emotion in speaking_style: %s", style)
 
+        if self.transport == "bidi":
+            async for audio in self._synthesize_bidi_stream(
+                text_stream, model, voice, pinned_boost, emotion, emotion_intensity
+            ):
+                yield audio
+            return
+
         rechunker = AudioRechunker(
             chunk_samples=3200,
             sample_rate=self.sample_rate,
         )
-        # Explicit session language wins outright; auto-detect only runs when unset.
-        pinned_boost = ""
-        if request_config and request_config.language.strip():
-            pinned_boost = _LANGUAGE_ALIASES.get(
-                request_config.language.strip().lower(),
-                request_config.language.strip(),
-            )
 
         headers = {
             "Authorization": f"Bearer {self.api_key}",
@@ -212,6 +232,165 @@ class MiniMaxTTSPlugin(TTSPlugin):
         final_chunk = rechunker.flush()
         if final_chunk:
             yield final_chunk
+
+    async def _synthesize_bidi_stream(
+        self,
+        text_stream,
+        model: str,
+        voice: str,
+        pinned_boost: str,
+        emotion: str,
+        emotion_intensity,
+    ):
+        """Bidirectional streaming transport (/ws/v1/t2a_v2_bidi).
+
+        Text goes out at any granularity; the server buffers sentences and
+        streams audio back (hex PCM inside task_continued events). When no
+        emotion is pinned the field is omitted and speech-2.8 picks the most
+        natural emotion per sentence from the text itself; language_boost
+        falls back to "auto" the same way.
+        """
+        import websockets
+
+        headers = {"Authorization": f"Bearer {self.api_key}"}
+        ws = None
+        # Rapid successive connects occasionally get reset by the server;
+        # retry with backoff instead of failing the whole utterance.
+        for attempt in range(3):
+            try:
+                try:
+                    ws = await websockets.connect(
+                        self.bidi_ws_url, additional_headers=headers
+                    )
+                except TypeError:
+                    ws = await websockets.connect(
+                        self.bidi_ws_url, extra_headers=headers
+                    )
+                break
+            except Exception as exc:
+                if attempt == 2:
+                    raise
+                logger.warning(
+                    "MiniMax bidi connect failed (attempt %d): %s", attempt + 1, exc
+                )
+                await asyncio.sleep(0.6 * (attempt + 1))
+        assert ws is not None
+
+        rechunker = AudioRechunker(
+            chunk_samples=3200,
+            sample_rate=self.sample_rate,
+        )
+        audio_q: asyncio.Queue = asyncio.Queue()
+        started = asyncio.Event()
+
+        async def reader() -> None:
+            try:
+                while True:
+                    msg = await ws.recv()
+                    if isinstance(msg, bytes):
+                        continue
+                    event = json.loads(msg)
+                    ev = event.get("event", "")
+                    status = (event.get("base_resp") or {}).get("status_code")
+                    if status == 2205:
+                        # Soft failure: too much queued text; keep the session.
+                        logger.warning("MiniMax bidi 2205 backpressure")
+                        continue
+                    if status not in (0, None):
+                        await audio_q.put(
+                            RuntimeError(
+                                f"MiniMax bidi error {status}: "
+                                f"{(event.get('base_resp') or {}).get('status_msg')}"
+                            )
+                        )
+                        return
+                    if ev == "task_started":
+                        started.set()
+                    elif ev == "task_continued":
+                        audio_hex = (event.get("data") or {}).get("audio") or ""
+                        if audio_hex:
+                            await audio_q.put(bytes.fromhex(audio_hex))
+                    elif ev == "task_finished":
+                        await audio_q.put(None)
+                        return
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                await audio_q.put(exc)
+
+        async def sender() -> None:
+            await asyncio.wait_for(started.wait(), timeout=15)
+            async for text in text_stream:
+                text = text.strip()
+                if not text:
+                    continue
+                await ws.send(json.dumps({"event": "task_continue", "text": text}))
+            await ws.send(json.dumps({"event": "task_finish"}))
+
+        reader_task = asyncio.create_task(reader())
+        # The server greets with connected_success on connect; the reader task
+        # consumes it, so task_start can be sent immediately (WS ordering).
+        try:
+            voice_setting = {
+                "voice_id": voice,
+                "speed": self.speech_rate,
+                "vol": self.volume,
+                "pitch": self.pitch,
+            }
+            # Omitted emotion lets speech-2.8 pick the most natural one per
+            # sentence from the text; language_boost "auto" does the same.
+            if emotion:
+                voice_setting["emotion"] = emotion
+            if emotion_intensity is not None:
+                voice_setting["emotion_intensity"] = emotion_intensity
+            await ws.send(
+                json.dumps(
+                    {
+                        "event": "task_start",
+                        "model": model,
+                        "voice_setting": voice_setting,
+                        "audio_setting": {
+                            "sample_rate": self.sample_rate,
+                            "format": "pcm",
+                            "channel": 1,
+                        },
+                        "language_boost": pinned_boost or "auto",
+                    }
+                )
+            )
+        except Exception:
+            reader_task.cancel()
+            await ws.close()
+            raise
+
+        sender_task = asyncio.create_task(sender())
+        try:
+            while True:
+                item = await audio_q.get()
+                if item is None:
+                    break
+                if isinstance(item, Exception):
+                    raise item
+                audio = np.frombuffer(item, dtype=np.int16).astype(np.float32) / 32768.0
+                for chunk in rechunker.feed(audio):
+                    yield chunk
+            if not sender_task.done():
+                sender_task.cancel()
+            try:
+                await sender_task
+            except asyncio.CancelledError:
+                pass
+            final_chunk = rechunker.flush()
+            if final_chunk:
+                yield final_chunk
+        finally:
+            if not reader_task.done():
+                reader_task.cancel()
+                try:
+                    await reader_task
+                except asyncio.CancelledError:
+                    pass
+            await ws.close()
 
     async def shutdown(self) -> None:
         return None
