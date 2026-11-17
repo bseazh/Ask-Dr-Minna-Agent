@@ -13,13 +13,9 @@ const router = createRouter({
     return { left: 0, top: 0 }
   },
   routes: [
-    { path: '/minna/xunfei', component: () => import('../embed/xunfei/XunfeiTestPage.vue') },
-    { path: '/minna/vidu', component: () => import('../embed/vidu/ViduS2TestPage.vue') },
+    // 厂商测试页：仅保留百度（定版数字人）。其余厂商（讯飞/Vidu/DUIX/腾讯/火山/阿里）
+    // 已按 2026-11-18 决策移出定版，页面归档于仓库 archive/frontend-test-pages/。
     { path: '/minna/baidu', component: () => import('../embed/baidu/BaiduTestPage.vue') },
-    { path: '/minna/duix', component: () => import('../embed/duix/DuixTestPage.vue') },
-    { path: '/minna/tencent', component: () => import('../pages/TencentAvatarTestPage.vue') },
-    { path: '/minna/volcengine', component: () => import('../pages/VolcengineAvatarTestPage.vue') },
-    { path: '/minna/aliyun', component: () => import('../pages/AliyunAvatarTestPage.vue') },
     { path: '/minna', component: () => import('../pages/MinnaTestPage.vue') },
     {
       path: '/',

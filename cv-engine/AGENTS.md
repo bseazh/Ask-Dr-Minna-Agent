@@ -46,8 +46,8 @@
 | `server/internal/viduavatar/client.go` | Vidu S2 组件版客户端（WS 推 24kHz PCM；握手完成后才启动 readLoop） |
 | `server/internal/vidus1/client.go` | Vidu S1（内置 TTS 路线） |
 | `frontend/src/components/{XunfeiAvatarPlayer,ViduS2AvatarPlayer,DuixAvatarPlayer}.vue` | 各家播放器（FLV 代理/托管 RTC/浏览器 SDK） |
-| `frontend/src/pages/MinnaTestPage.vue` | `/minna` 测试主页（全部厂商入口） |
-| `server/cmd/{vidu_s2_smoke,xunfei-avatar-smoke,kasamila_smoke}/` | 各厂商冒烟工具 |
+| `frontend/src/pages/MinnaTestPage.vue` | `/minna` 测试框架页（定版厂商入口；历史厂商测试页归档于仓库根 `archive/frontend-test-pages/`） |
+| `archive/go-smoke/{vidu_s2_smoke,xunfei-avatar-smoke,kasamila_smoke}/` | 历史厂商冒烟工具（已移出定版，不参与编译） |
 
 ### 配置与部署
 | 文件 | 职责 |
