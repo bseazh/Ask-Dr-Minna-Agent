@@ -44,3 +44,4 @@ playwright-report/
 test-results/
 
 .deploy-cache/
+.venv

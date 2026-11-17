@@ -5,6 +5,69 @@
 3. When modifying code, follow the minimum-change principle and keep edits narrowly scoped.
 
 
+## 数字人接入文件索引（总入口，2026-11-17）
+
+架构一句话：**数字人厂商只收音频**——ASR→brain→TTS 全部自建，引擎把合成 PCM 推给厂商驱动口型；换厂商不动语音栈。
+
+### 会话与编排（引擎核心）
+| 文件 | 职责 |
+|---|---|
+| `server/internal/orchestrator/orchestrator.go` | 总编排：标准管道（LLM→TTS→Avatar）、语音管道、各家语音分支（`runBaiduXilingSpeechAudio`/`runViduS2SpeechAudio` 等）、语言指令注入（`applyLanguageInstruction`） |
+| `server/internal/orchestrator/session.go` | Session 结构（含 `Language` 语言 pin）、SessionManager、空闲清理 |
+| `server/internal/orchestrator/duix_audio.go` | DUIX 整句 WAV 落盘+URL 下发（该厂商只收音频 URL） |
+| `server/internal/character/store.go` | 角色 CRUD；`Components{llm,asr,tts,tts_model}`、`voice_type`、`avatar_backend`；**部分更新保留逻辑**（防字段重置） |
+| `server/internal/api/handlers.go` | `POST /api/v1/sessions`（含 `language` 字段→`normalizeSessionLanguage`）、`DELETE` 兜底清理 |
+| `server/internal/api/characters.go` | 角色 API + `test-voice` 音色检测（provider 白名单含 minimax） |
+| `server/internal/api/components.go` | 组件选项（从运行时 yaml 读取）、`defaultTTSVoice` |
+
+### 语音栈（inference 插件制，`inference/plugins/`）
+| 文件 | 职责 |
+|---|---|
+| `tts/minimax_tts_plugin.py` | **现役主力**：MiniMax t2a_v2 REST 按句合成、16kHz PCM 直出、克隆音色 `minna_cn_clone01`、三语（显式 pin 优先/自动检测）、`trust_env=False` 防代理劫持 |
+| `tts/qwen_tts_plugin.py` | 千问 TTS（DashScope WS，备用；Vidu S1 场景要求 QwenOmni 音色） |
+| `asr/qwen_asr_plugin.py` | 百炼 ASR；**VAD 断句参数在这**（`vad_silence_duration_ms`，现 2500ms） |
+| `inference/services/tts_service.py` | gRPC TTS 服务：按 `provider` 路由到 `tts.<name>` 插件 |
+| `inference/server.py` | 插件注册；**`MINNA_VOICE_TEST` 白名单**（tts 允许 qwen+minimax） |
+
+### 百度曦灵通道（当前主力，参照实现）
+| 文件 | 职责 |
+|---|---|
+| `server/internal/api/baidu_xiling_live.go` | 厂商协议核心：liveRooms 开房、WS 鉴权、AUDIO_STREAM 二进制推 PCM、INTERRUPT 打断、关房 |
+| `server/internal/api/baidu_xiling.go` | 会话配置组装（签名 iframe_url、figureId） |
+| `server/cmd/baidu_xiling_smoke/main.go` | 一键真机冒烟：`go run ./cmd/baidu_xiling_smoke -seconds 4` |
+| `frontend/src/embed/baidu/BaiduTestPage.vue` | **独立测试页 `/minna/baidu`（接入范本）**：找角色→建会话→launch state→跳会话页；含语言选择器 |
+| `frontend/src/components/BaiduXilingPlayer.vue` | H5 iframe 播放器：就绪信号检测（45s 超时）、事件桥 |
+
+### 其他数字人通道（同构复制即可）
+| 文件 | 职责 |
+|---|---|
+| `server/internal/xunfeiavatar/client.go` | 讯飞协议参考实现（audio_driver 分包/reset/stop，994 行） |
+| `server/internal/viduavatar/client.go` | Vidu S2 组件版客户端（WS 推 24kHz PCM；握手完成后才启动 readLoop） |
+| `server/internal/vidus1/client.go` | Vidu S1（内置 TTS 路线） |
+| `frontend/src/components/{XunfeiAvatarPlayer,ViduS2AvatarPlayer,DuixAvatarPlayer}.vue` | 各家播放器（FLV 代理/托管 RTC/浏览器 SDK） |
+| `frontend/src/pages/MinnaTestPage.vue` | `/minna` 测试主页（全部厂商入口） |
+| `server/cmd/{vidu_s2_smoke,xunfei-avatar-smoke,kasamila_smoke}/` | 各厂商冒烟工具 |
+
+### 配置与部署
+| 文件 | 职责 |
+|---|---|
+| `infra/config/minna-voice.yaml` | 本地运行时配置模板（asr/tts 插件注册、VAD 参数；`${ENV_VAR}` 引用凭据） |
+| `deploy/tencent-voice.yaml`（仓库根 deploy/） | **服务器运行时配置**（systemd `MINNA_CONFIG_SOURCE` 指向；改动要同步这份） |
+| `scripts/minna_run.py` | 本地服务启动器：从 `private-workspace/*.env` 注入凭据（bailian/vidu/baidu/duix/minimax），写 `config/cyberverse.yaml` |
+| `scripts/minna_log.py` | 脱敏日志监督器（白名单事件→jsonl，**不留 raw 输出**） |
+| `../minna-core/minna/brain/app.py` | brain：qwen-flash 通用问答+医疗安全栏+紧急话术+额度耗尽降级 |
+
+### 踩坑高发区（问题通常在哪）
+1. **整体替换语义**：角色部分 PUT 不带字段曾清掉 backend/voice——改 Store.Update 时先看保留逻辑
+2. **前端不认识新 backend**：新 avatar 后端要同步 LaunchConfigPage/CharacterEditPage/settings.go 三处，否则启动页崩或编辑重置
+3. **网络代理**：本机代理劫持国内 API TLS——httpx 插件一律 `trust_env=False`；调 API 失败先 `env -u HTTP_PROXY...` 对照
+4. **凭据注入链**：dotenv 模板占位符可能覆盖真实值（加载顺序最后一个赢）
+5. **协议想当然**：厂商回执不回显上行 id（百度 COMPLETE 固定 id=1）、握手与读循环竞态（Vidu）、心跳不发 60s 超时
+6. **计费/超时默认值**：Vidu 按连接时长计费且 billed 懒更新、百度 H5 冷启动>15s（已放宽 45s）、ASR 断句 1s 太激进（已 2500ms）
+7. **语言链路三层**：选择器→Session.Language→（LLM 指令注入 + TTS pinned boost），漏任何一层语言就不生效
+
+
+
 Behavioral guidelines to reduce common LLM coding mistakes. Merge with project-specific instructions as needed.
 
 **Tradeoff:** These guidelines bias toward caution over speed. For trivial tasks, use judgment.

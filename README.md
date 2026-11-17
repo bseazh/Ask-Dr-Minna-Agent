@@ -1,168 +1,105 @@
 # Ask Dr Minna Agent
 
-面向家长的实时语音与数字人互动原型。在 CyberVerse 的媒体与语音能力上进行二次开发，让家长通过自然对话获得育儿支持，并逐步形成“交流 → 主动保存行动计划 → 下次继续”的业务闭环。系统定位是辅导与支持，不替代医疗诊断。
+面向家长（儿童心理咨询场景）的实时语音与数字人互动原型。在 CyberVerse 的媒体与语音能力上进行二次开发，让家长通过自然对话获得育儿支持。系统定位是辅导与支持，不替代医疗诊断。
 
-**当前进展（2026-11-13）：腾讯云已跑通讯飞官方形象的完整技术链路：百炼 ASR → Minna brain → 千问 TTS → 讯飞音频驱动 → 网页音视频。** 已验证合成麦克风输入、回复、手动打断、后续恢复和结束释放；尚不代表真人长通话、正式家长 UI 或生产安全体系完成验收。
+**当前进展（2026-11-17）：三条数字人通道上生产可测——百度曦灵（主力，怡宁形象）、讯飞、Vidu S2（余额冻结待充值）。语音链路：百炼 ASR（VAD 断句 2500ms）→ Minna brain（qwen-flash，通用问答+医疗安全栏）→ MiniMax TTS（用户声音克隆 `minna_cn_clone01`，普通话/粤语/英语三语）。** 已验证文字/语音双输入、三语切换、打断恢复、干净挂断；真人长通话与正式家长 UI 仍待验收。
 
-## 技术框架图：当前运行链路
+## 接入逻辑：一条链路讲清楚
 
-下图实线表示当前讯飞通道，虚线表示其他适配或后续模块；这些模块不是全部已上线。
-
-```mermaid
-flowchart TB
-  subgraph CLIENT[浏览器]
-    UI[CyberVerse Vue 通话页：人物、字幕、文字输入、打断]
-    MIC[麦克风]
-    PLAYER[mpegts.js 音视频播放器]
-  end
-  subgraph CLOUD[腾讯云测试环境]
-    GATE[Caddy：HTTPS、测试访问认证、反向代理]
-    ENGINE[CyberVerse Go：会话、WebRTC、WebSocket、编排]
-    INFER[Python 推理服务：ASR / LLM / TTS 适配]
-    BRAIN[Minna brain：FastAPI / 安全检查 / 回答]
-    AVATAR[讯飞 WebAPI 适配：分包、reset、stop]
-    PROXY[同域 FLV 流代理]
-    LOG[脱敏 JSONL：阶段耗时、包数、错误码、释放确认]
-  end
-  subgraph PROVIDERS[外部模型与数字人服务]
-    ASR[百炼 Qwen ASR]
-    LLM[百炼 qwen-plus]
-    TTS[千问 qwen3-tts-flash-realtime：Maia]
-    XF[讯飞云渲染：官方昭昭 / 音频驱动口型]
-    OTHER[其他适配：火山、腾讯、阿里、百度、Vidu]
-  end
-  UI <-->|HTTPS / 信令与控制| GATE
-  GATE <--> ENGINE
-  MIC -->|WebRTC 音频| ENGINE
-  ENGINE <-->|gRPC| INFER
-  INFER <-->|识别| ASR
-  INFER <-->|OpenAI 兼容接口| BRAIN
-  BRAIN <-->|模型请求| LLM
-  INFER <-->|检查后的回答合成| TTS
-  ENGINE -->|PCM 16kHz / 16bit / 单声道| AVATAR
-  AVATAR <-->|签名 WebSocket / audio_driver| XF
-  XF -->|音视频流| PROXY
-  PROXY --> GATE
-  GATE -->|同域 FLV| PLAYER
-  PLAYER --> UI
-  ENGINE --> LOG
-  AVATAR --> LOG
-  ENGINE -.-> OTHER
-```
-
-浏览器媒体使用 WebRTC；控制与事件走 WebSocket；讯飞输出通过同域 FLV 代理播放。Caddy 不代理 WebRTC 的 UDP 媒体流，部署还需按配置处理 ICE/TURN 与网络端口。
-
-**声音和形象来自不同供应商。** 当前声音是千问 Maia（四月），语速 `1.15`；讯飞接收已合成的 PCM 音频，用 `audio_driver` 驱动口型并输出视频，不承担本链路的语义问答。当前未接入按回答语义编排身体动作。上半身效果是前端裁切，源视频仍为 720×1280，不意味着云端渲染费用降低。
-
-## 整体业务框架：当前底座与后续建设
+**核心原则：数字人厂商只负责"把声音变成会动的脸"，听和想都是我们自己的。**
 
 ```mermaid
-flowchart TB
-  P[家长 UI：正式界面待对齐原型]
-  A[管理 UI：网盘式上传、预览、审核；预留]
-  SESSION[会话管理：准入、防重复、计时、暂停、重连]
-  CALL[已验证技术底座：CyberVerse + Minna brain + 语音 + 讯飞]
-  ACCOUNT[用户管理：Email / 手机 / 微信、同意与权限]
-  PLAN[行动计划：家长主动保存、修改、删除、下次接续]
-  ASSET[素材管理：PDF / 音频 / 视频、提取、版本、审核]
-  KB[知识库：审核后检索 / RAG；待接通]
-  CONTENT[面向家长的内容库：独立发布]
-  SAFETY[安全与数据：诊断边界、紧急转介、受控留存与删除]
-  DATA[规划存储：PostgreSQL、对象存储、缓存、密钥管理]
-  P --> ACCOUNT --> SESSION --> CALL
-  P --> PLAN
-  PLAN -.-> CALL
-  A --> ASSET
-  ASSET --> KB
-  ASSET --> CONTENT --> P
-  KB -.-> CALL
-  CALL --> SAFETY
-  SAFETY --> SESSION
-  PLAN --> DATA
-  ASSET --> DATA
-  SAFETY --> DATA
+flowchart LR
+  MIC[浏览器麦克风] -->|WebRTC| ENGINE[CyberVerse Go 引擎]
+  ENGINE -->|gRPC| INFER[Python 推理服务]
+  INFER -->|流式识别| ASR[百炼 Qwen ASR<br/>server_vad 2500ms]
+  ASR -->|文字| BRAIN[Minna brain<br/>qwen-flash + 安全栏]
+  BRAIN -->|检查后回复| TTS[MiniMax TTS<br/>克隆音色·三语]
+  TTS -->|PCM 16kHz| ENGINE
+  ENGINE -->|音频驱动| AVATAR[数字人厂商<br/>曦灵/Vidu/讯飞]
+  AVATAR -->|视频流| PLAYER[浏览器播放]
 ```
 
-当前核心优先级是完整数字人通话。正式会话计费/恢复状态机、账户体系、行动计划持久化和内容后台仍需实施，不能用引擎内存会话替代业务账本。知识检索与公开内容分开审核发布；安全记录不进入 RAG 或训练。当前配置关闭录制、视觉输入和引擎 RAG；后台完整功能不作为通话原型的前置条件。
+**怎样驱动数字人**：引擎把 TTS 合成好的 PCM（16kHz/16bit/单声道）按厂商协议推过去——
+- **百度曦灵**：`AUDIO_STREAM` 二进制帧推 WS（`server/internal/api/baidu_xiling_live.go`）
+- **Vidu S2 组件版**：WS 推 24kHz PCM（引擎自动重采样，`server/internal/viduavatar/client.go`）
+- **讯飞**：`audio_driver` 指令分包推送（`server/internal/xunfeiavatar/client.go`）
+
+换厂商=换"插座形状"，语音栈（ASR/brain/TTS）不动；换音色=改角色 `voice_type` 字段。
+
+## 怎样在 CyberVerse 里保持通话（百度页为范本）
+
+[`/minna/baidu` 独立测试页](https://call-minna.hehaizhao.site/minna/baidu)（`frontend/src/embed/baidu/BaiduTestPage.vue`）是接入范本，完整生命周期五步：
+
+1. **选语言**（可选）：页面下拉选 普通话/粤语/英语/自动——会话级 pin，brain 跟着用该语言回复
+2. **建会话**：`POST /api/v1/sessions`（`character_id` + `language`）→ 返回签名 iframe_url
+3. **进会话页**：launch state 存 sessionStorage → `/session/{id}` → iframe 渲染数字人（冷启动最长 45s）
+4. **对话**：麦克风→ASR→brain→TTS→PCM 推流；打字走 `POST /api/v1/sessions/{id}/message`；可随时打断
+5. **挂断**：点红色「挂断」→ `DELETE /api/v1/sessions/{id}` → 引擎向厂商发关房，**计费即停**
+
+| 关键接口 | 职责 |
+|---|---|
+| `POST /api/v1/sessions` | 建会话（`character_id`/`mode`/`language`） |
+| `WS /ws/chat/{session_id}` | 信令、识别/回答事件、`text_input`、`interrupt` |
+| `DELETE /api/v1/sessions/{session_id}` | 挂断并释放厂商并发（**记费通道必点**） |
+
+空闲 300 秒自动兜底挂断。**Vidu 按连接时长计费（1.875元/分钟）且 `billed` 结束才落账**——中途查到 0 别误判。
+
+## 测试入口矩阵
+
+| 入口 | 状态 | 说明 |
+|---|---|---|
+| [`/minna/baidu`](https://call-minna.hehaizhao.site/minna/baidu) | ✅ **主力** | 怡宁形象+克隆音色+三语选择器 |
+| [`/minna/xunfei`](https://call-minna.hehaizhao.site/minna/xunfei) | ✅ 可测 | 官方形象昭昭（qwen Maia 音色） |
+| [`/minna/vidu`](https://call-minna.hehaizhao.site/minna/vidu) | 🔒 余额冻结 | 组件版已接通，待充值 |
+| `/minna/volcengine` `/tencent` `/aliyun` `/duix` | 历史/待权益 | 各厂商验证入口 |
+
+页面沿用测试访问认证，仓库不提供密码。冒烟工具（不进浏览器直接验厂商协议）：`go run ./cmd/baidu_xiling_smoke`（`vidu_s2_smoke`/`xunfei-avatar-smoke`/`kasamila_smoke` 同构）。
+
+## 数字人供应商状态（2026-11-17）
+
+完整调研（18 家、价格、并发、四件套文档）见飞书总表与本地 `private-workspace/vendor-docs/`。生产相关：
+
+| 通道 | 状态 | 边界 |
+|---|---|---|
+| **百度曦灵** | **已接通上生产**（试用组件至 11-22，2 并发） | 正式采购 2,000 元/路/月起 |
+| 讯飞 | 已接通 | 活动价 3,500 元/路/月，试用至 12-13 |
+| Vidu S2 | 已接通、余额 26 积分冻结 | 组件版 1.875 元/分钟；充值 500 元=178 分钟 |
+| DUIX / 小冰 / Kasamila | 代码/冒烟就绪 | 等账号权益（DUIX 时长/小冰并发/Kasamila 注册） |
+| 火山/腾讯/阿里 | 暂缓 | 贵/无免费/停售 |
 
 ## 当前技术栈
 
-| 层 | 已使用技术 | 用途与边界 |
-| --- | --- | --- |
-| 通话前端 | Vue 3、TypeScript、Vite、Pinia、Vue Router、vue-i18n、Tailwind CSS | 当前运行的是 CyberVerse 测试 UI；React 家长 UI 尚未完成对接 |
-| 浏览器媒体 | WebRTC、WebSocket、mpegts.js | 麦克风上行、信令/字幕/控制、讯飞 FLV 音视频播放 |
-| 实时引擎 | Go 1.25、Pion WebRTC、gRPC / Protobuf | 会话与媒体编排、推理服务调用、供应商适配 |
-| 推理与业务 brain | Python、FastAPI、OpenAI 兼容接口 | ASR/LLM/TTS 适配；Minna 回答与安全检查 |
-| 语音与语言模型 | 阿里云百炼 Qwen ASR、qwen-plus、qwen3-tts-flash-realtime | TTS 音色 Maia；模型配置与数字人供应商解耦 |
-| 当前数字人 | 讯飞 WebAPI、HMAC-SHA256 鉴权、PCM 音频驱动 | 官方昭昭；实时分包、reset 打断、stop 释放 |
-| 部署运维 | 腾讯云 Linux、Caddy、systemd、SSH / rsync | HTTPS、服务运行与代码同步；TCCLI 用于云资源管理，不是媒体协议 |
-| 可观测性 | 白名单 JSONL、轮转日志、阶段耗时与包统计 | 不记录真实对话、原始音频、密钥或签名 URL |
-| 验证 | Go test、pytest、vue-tsc、Playwright | 单元/协议、构建、浏览器生命周期及合成音频端到端 |
-| 后续业务栈（规划） | React、PostgreSQL、对象存储、缓存与任务队列 | 家长/管理 UI、行动计划、知识处理与安全数据体系；未整体上线 |
-
-## 数字人供应商状态
-
-状态依据截至 2026-11-13 的项目测试，不代表供应商当前可用性承诺；完整证据和失败记录见 [验收文档](docs/03_实施计划与验收.md)。
-
-| 通道 | 项目当前状态 | 主要边界 |
-| --- | --- | --- |
-| **讯飞** | **真实端到端通过**：千问外部音频、视频/声音、打断及恢复、结束释放 | 单路试用；真人长通话、真机 Safari、弱网仍待验收 |
-| 火山 FlowAct | 曾跑通外部音频原型，保留适配 | 后续出现初始化服务分配 `NO_ENDPOINTS`；不能据此断言欠费或保证当前可用 |
-| 腾讯数字人 | 独立页面、SDK 与签名检查已完成 | 创建会话返回 `100014` 并发配额不足；尚未验证真实音视频 |
-| 阿里数字人 | 独立入口与模拟生命周期测试已完成 | 官方试用探针未获首帧；正式 API 权益与真实通话待验证 |
-| 百度曦灵 | 已有引擎适配，确认文档支持外部 PCM | 实时交互 API 应用/权益待补齐；视频制作额度不等于实时 API 额度 |
-| Vidu | 独立探针与适配探索 | 未接入 Minna 正式问答链；需确认外部音频与安全检查链兼容性 |
-
-TEN Framework、Pipecat、real-time-voice-sdk 等作为调研参考，不能将参考源码存在视为项目已采用这些运行框架。
-
-## 测试入口与通话生命周期
-
-- [讯飞独立页面](https://call-minna.hehaizhao.site/minna/xunfei)：当前优先测试通道。
-- [原通话入口](https://call-minna.hehaizhao.site/minna)、[腾讯检查页](https://call-minna.hehaizhao.site/minna/tencent)、[阿里检查页](https://call-minna.hehaizhao.site/minna/aliyun)：保留不同供应商的验证入口。
-
-页面沿用测试访问认证，仓库不提供密码。页面存在不代表相应供应商已联通；试用会话可能消耗分钟和并发。
-
-| 接口 / 消息 | 职责 |
-| --- | --- |
-| `POST /api/v1/sessions` | 使用 `character_id=minna-xunfei`、`mode=standard` 创建会话 |
-| `WS /ws/chat/{session_id}` | 信令、识别/回答事件、`text_input` 和 `interrupt` 控制 |
-| `GET /api/v1/xunfei/sessions/{session_id}/stream.flv` | 返回同域音视频；不向浏览器暴露上游签名流 URL |
-| `DELETE /api/v1/sessions/{session_id}` | 结束并触发供应商 `stop`，释放资源 |
-| 讯飞 WebSocket `ctrl` | 同一连接发送 `start`、`audio_driver`、`reset`、`stop`；不是四个 HTTP API |
-
-画面就绪前不启用麦克风；打断需同时取消服务端音频任务、清理供应商队列及本地播放缓冲。两次合成测试初始视频约 10–12 秒，仅为观测样本，不是时延 SLA。当前 40ms 音频分包也不意味着 40ms 端到端响应。
+| 层 | 技术 | 说明 |
+|---|---|---|
+| 引擎 | Go（cv-engine/server） | 会话、WebRTC、编排、厂商适配 |
+| 推理 | Python（cv-engine/inference） | 插件制 ASR/LLM/TTS（gRPC 15051） |
+| ASR | 百炼 qwen3-asr-flash-realtime | server_vad，`vad_silence_duration_ms=2500`（防抢话） |
+| LLM | qwen-flash（经 Minna brain） | 通用问答+儿童心理场景安全栏；额度耗尽降级说话 |
+| TTS | MiniMax speech-2.8-hd | 克隆音色 `minna_cn_clone01`，9.9 元克隆/7 天保活，≈0.15 元/分钟 |
+| 数字人 | 百度曦灵/讯飞/Vidu S2 | 全部音频驱动模式 |
+| 验证 | Go test、pytest、vue-tsc、Playwright | 单元/协议/构建/浏览器生命周期 |
 
 ## 仓库结构与启动
 
 ```text
 Ask-Dr-Minna-Agent/
-├── minna-core/          Minna Python brain 与业务代码
+├── minna-core/          Minna brain（FastAPI：安全栏+LLM 代理）
 ├── cv-engine/           CyberVerse 完整源码及本项目改动（非子模块）
-│   ├── frontend/       Vue 通话页与供应商播放器
-│   ├── server/         Go 媒体服务、会话及供应商适配
-│   ├── inference/      Python 推理服务
-│   └── scripts/        启动、诊断与脱敏测试脚本
-├── deploy/             本地入口、腾讯云配置、Caddy、systemd、同步脚本
+│   ├── frontend/       Vue 通话页、各厂商播放器、/minna/* 测试页
+│   ├── server/         Go 引擎：编排、厂商适配、会话 API
+│   ├── inference/      Python 推理：tts/asr/llm 插件
+│   ├── scripts/        minna_run.py 启动器、冒烟、脱敏日志
+│   └── AGENTS.md       ★ 数字人接入文件索引（总入口）
+├── deploy/             腾讯云配置（tencent-voice.yaml/systemd/Caddy/sync）
 └── docs/               三份统一维护的正式文档
 ```
 
-普通 `git clone` 即包含引擎源码，不需要拉取子模块。`parent-web/` 和 `admin-web/` 是后续工程规划，不列为已交付目录。
-
-1. 阅读 [开发与接口规范](docs/02_开发与接口规范.md) 及 [引擎说明](cv-engine/README.md)，安装 Node.js、Go、Python 和音频原生依赖。
-2. 编译 Go 服务、准备 Python 环境及私有供应商配置；所需数字人权限和形象必须有效。参考 `deploy/tencent-voice.yaml`，不要把真实密钥填入已跟踪文件。
-3. 本地使用 `deploy/启动本地语音.command`；腾讯云部署参考 `deploy/minna-tencent@.service`、`deploy/call-minna.caddy` 与 `deploy/sync-tencent.sh`。这些入口依赖已准备的运行环境，不是全新机器一键安装器。
-4. 验证服务健康、视频首帧、语音回复、打断、结束释放，并将结果更新至统一验收文档；问题跟踪使用 GitHub Issues，脱敏运行日志留在私有目录。
-
-私有配置默认使用被 Git 忽略的 `private-workspace/`，也可通过 `MINNA_PRIVATE_DIR` 指向仓库外目录。原始客户素材、凭据、媒体和运行日志不随源码发布。
+1. 阅读 [开发与接口规范](docs/02_开发与接口规范.md) 与 [cv-engine/AGENTS.md 文件索引](cv-engine/AGENTS.md)。
+2. 编译 Go、准备 Python 环境；凭据放 `private-workspace/*.env`（git 忽略，`minna_run.py` 自动注入；服务器在仓库外私有目录）。
+3. 本地 `deploy/启动本地语音.command`；腾讯云用 `deploy/sync-tencent.sh`（git bundle 绕过 GitHub 直连超时）+ systemd 重启。
+4. 验证：健康检查→建会话→语音/文字→打断→挂断；结果更新至 [验收文档](docs/03_实施计划与验收.md)，踩坑登记 GitHub Issues。
 
 ## 文档、验证与开发边界
 
-正式资料持续维护以下三份，不新增平行版本：
-
-1. [产品与整体架构](docs/01_产品与整体架构.md)：业务目标、模块、家长/管理 UI 与需求。
-2. [开发与接口规范](docs/02_开发与接口规范.md)：代码组织、协议、配置与安全边界。
-3. [实施计划与验收](docs/03_实施计划与验收.md)：测试、供应商状态、已知问题与后续工作。
-
-已经完成的讯飞技术验证包括后端相关 Go 测试、日志测试、前端类型检查/构建、真实浏览器合成语音链路，以及桌面/手机视口上半身显示。真实手机浏览器、长时通话、网络抖动、主观口型同步和正式身份/同意/安全数据留存仍待验收。开发测试使用虚构数据，不能据此宣布真实家长服务已具备上线条件。
-
-CyberVerse 原 GPL-3.0 许可证与第三方声明保留在 `cv-engine/`。引擎源码直接纳入仓库，但业务服务仍通过独立进程接口调用；分进程并不自动免除适用的开源许可证义务。
+正式资料三份（[01 产品架构](docs/01_产品与整体架构.md) / [02 开发规范](docs/02_开发与接口规范.md) / [03 实施验收](docs/03_实施计划与验收.md)）+ 本 README + cv-engine 索引，不新增平行版本。历史问题与修复记录在 GitHub Issues（closed 含修复 commit）。真实手机浏览器、长时通话、弱网、正式身份/安全数据体系仍待验收；开发测试使用虚构数据。CyberVerse 原 GPL-3.0 许可证保留在 `cv-engine/`。
