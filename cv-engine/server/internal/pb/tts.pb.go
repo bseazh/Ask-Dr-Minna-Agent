@@ -88,6 +88,9 @@ type TTSConfig struct {
 	SpeakingStyle string                 `protobuf:"bytes,3,opt,name=speaking_style,json=speakingStyle,proto3" json:"speaking_style,omitempty"`
 	Language      string                 `protobuf:"bytes,4,opt,name=language,proto3" json:"language,omitempty"`
 	SessionId     string                 `protobuf:"bytes,5,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	// SpeechRate overrides the TTS speaking rate for the whole session
+	// (MiniMax voice_setting.speed range 0.5-2.0). 0 uses the configured default.
+	SpeechRate    float64 `protobuf:"fixed64,6,opt,name=speech_rate,json=speechRate,proto3" json:"speech_rate,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -155,6 +158,13 @@ func (x *TTSConfig) GetSessionId() string {
 		return x.SessionId
 	}
 	return ""
+}
+
+func (x *TTSConfig) GetSpeechRate() float64 {
+	if x != nil {
+		return x.SpeechRate
+	}
+	return 0
 }
 
 type ListVoicesRequest struct {
@@ -306,14 +316,16 @@ const file_tts_proto_rawDesc = "" +
 	"\tTextChunk\x12\x12\n" +
 	"\x04text\x18\x01 \x01(\tR\x04text\x12\x19\n" +
 	"\bis_final\x18\x02 \x01(\bR\aisFinal\x12-\n" +
-	"\x06config\x18\x03 \x01(\v2\x15.cyberverse.TTSConfigR\x06config\"\x9f\x01\n" +
+	"\x06config\x18\x03 \x01(\v2\x15.cyberverse.TTSConfigR\x06config\"\xc0\x01\n" +
 	"\tTTSConfig\x12\x1a\n" +
 	"\bprovider\x18\x01 \x01(\tR\bprovider\x12\x14\n" +
 	"\x05voice\x18\x02 \x01(\tR\x05voice\x12%\n" +
 	"\x0espeaking_style\x18\x03 \x01(\tR\rspeakingStyle\x12\x1a\n" +
 	"\blanguage\x18\x04 \x01(\tR\blanguage\x12\x1d\n" +
 	"\n" +
-	"session_id\x18\x05 \x01(\tR\tsessionId\"\x13\n" +
+	"session_id\x18\x05 \x01(\tR\tsessionId\x12\x1f\n" +
+	"\vspeech_rate\x18\x06 \x01(\x01R\n" +
+	"speechRate\"\x13\n" +
 	"\x11ListVoicesRequest\"C\n" +
 	"\x12ListVoicesResponse\x12-\n" +
 	"\x06voices\x18\x01 \x03(\v2\x15.cyberverse.VoiceInfoR\x06voices\"K\n" +

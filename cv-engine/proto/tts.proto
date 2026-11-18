@@ -22,6 +22,9 @@ message TTSConfig {
   string speaking_style = 3;
   string language = 4;
   string session_id = 5;
+  // SpeechRate overrides the TTS speaking rate for the whole session
+  // (MiniMax voice_setting.speed range 0.5-2.0). 0 uses the configured default.
+  double speech_rate = 6;
 }
 
 message ListVoicesRequest {}

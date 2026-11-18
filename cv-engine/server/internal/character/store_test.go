@@ -464,7 +464,7 @@ func TestUpdatePreservesVoiceTypeAndSpeakingStyleOnPartialUpdate(t *testing.T) {
 		AvatarBackend: AvatarBackendBaiduXiling,
 		BaiduXiling:   &BaiduXiling{FigureID: "3546221"},
 		Components:    Components{LLM: "openai", ASR: "qwen", TTS: "minimax", TTSModel: "speech-2.8-hd"},
-		VoiceType:     "minna_cn_clone01",
+		VoiceType:     "minna_cn_clone02",
 		SpeakingStyle: "happy:50",
 	})
 	if err != nil {
@@ -476,7 +476,7 @@ func TestUpdatePreservesVoiceTypeAndSpeakingStyleOnPartialUpdate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if updated.VoiceType != "minna_cn_clone01" {
+	if updated.VoiceType != "minna_cn_clone02" {
 		t.Fatalf("voice_type reset to %q on style-only partial update", updated.VoiceType)
 	}
 	if updated.SpeakingStyle != "happy:70" {
@@ -494,7 +494,7 @@ func TestUpdatePreservesVoiceTypeAndSpeakingStyleOnPartialUpdate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if updated.VoiceType != "minna_cn_clone01" {
+	if updated.VoiceType != "minna_cn_clone02" {
 		t.Fatalf("voice_type reset to %q on components-only partial update", updated.VoiceType)
 	}
 	if updated.SpeakingStyle != "happy:70" {

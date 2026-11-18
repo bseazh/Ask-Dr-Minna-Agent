@@ -38,6 +38,8 @@ type TTSConfig struct {
 	SpeakingStyle string
 	Language      string
 	SessionID     string
+	// SpeechRate overrides the configured speaking rate (MiniMax 0.5-2.0); 0 = default.
+	SpeechRate    float64
 }
 
 type ASRConfig struct {

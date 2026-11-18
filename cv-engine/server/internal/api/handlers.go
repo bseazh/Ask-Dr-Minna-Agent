@@ -30,6 +30,10 @@ type CreateSessionRequest struct {
 	// SpeakingStyle pins the TTS emotion for the whole session, e.g. "happy",
 	// "happy:70" or "none" (clears). Empty falls back to the character default.
 	SpeakingStyle string `json:"speaking_style,omitempty"`
+	// SpeechRate pins the TTS speaking rate for the whole session, e.g. "1.1"
+	// (MiniMax voice_setting.speed, 0.5-2.0). Empty falls back to the
+	// character default.
+	SpeechRate string `json:"speech_rate,omitempty"`
 }
 
 type CreateSessionResponse struct {
@@ -122,6 +126,21 @@ func normalizeSpeakingStyle(style string) (string, error) {
 		return "", fmt.Errorf("speaking_style intensity must be 0-100, got %q", level)
 	}
 	return tag + ":" + level, nil
+}
+
+// normalizeSpeechRate validates the per-session TTS rate override.
+// Accepted: "" (unset), "auto" (unset), or a number in [0.5, 2.0]; anything
+// else is rejected so typos fail loudly instead of silently altering the voice.
+func normalizeSpeechRate(rate string) (float64, error) {
+	rate = strings.ToLower(strings.TrimSpace(rate))
+	if rate == "" || rate == "auto" {
+		return 0, nil
+	}
+	value, err := strconv.ParseFloat(rate, 64)
+	if err != nil || value < 0.5 || value > 2.0 {
+		return 0, fmt.Errorf("speech_rate must be a number between 0.5 and 2.0, got %q", rate)
+	}
+	return value, nil
 }
 
 func parsePipelineMode(modeName string) orchestrator.PipelineMode {
@@ -250,6 +269,11 @@ func (r *Router) handleCreateSession(w http.ResponseWriter, req *http.Request) {
 		writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: styleErr.Error()})
 		return
 	}
+	sessionRate, rateErr := normalizeSpeechRate(body.SpeechRate)
+	if rateErr != nil {
+		writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: rateErr.Error()})
+		return
+	}
 
 	ownerID := ""
 	if isKanshanCharacter(body.CharacterID) {
@@ -335,6 +359,9 @@ func (r *Router) handleCreateSession(w http.ResponseWriter, req *http.Request) {
 	}
 	if sessionStyle != "" {
 		session.SpeakingStyle = sessionStyle
+	}
+	if sessionRate > 0 {
+		session.SpeechRate = sessionRate
 	}
 	if r.orch != nil {
 		if err := r.orch.HydrateVoiceDialogContext(session); err != nil {

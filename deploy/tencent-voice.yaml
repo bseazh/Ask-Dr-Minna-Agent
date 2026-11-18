@@ -37,9 +37,9 @@ inference:
       plugin_class: inference.plugins.tts.minimax_tts_plugin.MiniMaxTTSPlugin
       api_key: ${MINIMAX_API_KEY}
       model: speech-2.8-hd
-      voice: minna_cn_clone01
+      voice: minna_cn_clone02
       transport: bidi
-      speech_rate: 1.2
+      speech_rate: 1.0  # 2026-11-18 定版 1.0（勿随意改动）
       sample_rate: 16000
   llm:
     default: openai

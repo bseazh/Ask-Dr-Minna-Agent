@@ -3269,6 +3269,7 @@ func (o *Orchestrator) runStandardPipeline(ctx context.Context, session *Session
 		Voice:         voice,
 		SpeakingStyle: speakingStyle,
 		Language:      language,
+		SpeechRate:    session.SpeechRate,
 		SessionID:     sessionID,
 	})
 
@@ -5162,6 +5163,7 @@ func (o *Orchestrator) runAssistantSpeechPipeline(ctx context.Context, session *
 		Voice:         voice,
 		SpeakingStyle: speakingStyle,
 		Language:      language,
+		SpeechRate:    session.SpeechRate,
 		SessionID:     sessionID,
 	})
 

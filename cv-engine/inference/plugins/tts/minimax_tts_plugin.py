@@ -16,7 +16,7 @@ logger = logging.getLogger(__name__)
 DEFAULT_MINIMAX_TTS_URL = "https://api.minimax.cn/v1/t2a_v2"
 DEFAULT_MINIMAX_BIDI_WS_URL = "wss://api.minimax.cn/ws/v1/t2a_v2_bidi"
 DEFAULT_MINIMAX_MODEL = "speech-2.8-hd"
-DEFAULT_MINIMAX_VOICE = "minna_cn_clone01"
+DEFAULT_MINIMAX_VOICE = "minna_cn_clone02"
 
 # Emotion tags accepted by t2a_v2 voice_setting (verified on cloned voices).
 _MINIMAX_EMOTIONS = {"happy", "sad", "angry", "fearful", "disgusted", "surprised", "neutral"}
@@ -138,6 +138,15 @@ class MiniMaxTTSPlugin(TTSPlugin):
                 "MiniMax TTS voice is required; use a cloned or preset voice ID."
             )
 
+        # Per-session rate override (session.SpeechRate via gRPC); 0 keeps the
+        # configured default. MiniMax accepts 0.5-2.0.
+        speed = self.speech_rate
+        if request_config is not None and request_config.speech_rate:
+            try:
+                speed = max(0.5, min(2.0, float(request_config.speech_rate)))
+            except (TypeError, ValueError):
+                logger.warning("Ignoring invalid speech_rate %r", request_config.speech_rate)
+
         # Explicit session language wins outright; auto-detect only runs when unset.
         pinned_boost = ""
         if request_config and request_config.language.strip():
@@ -164,7 +173,7 @@ class MiniMaxTTSPlugin(TTSPlugin):
 
         if self.transport == "bidi":
             async for audio in self._synthesize_bidi_stream(
-                text_stream, model, voice, pinned_boost, emotion, emotion_intensity
+                text_stream, model, voice, pinned_boost, emotion, emotion_intensity, speed
             ):
                 yield audio
             return
@@ -190,7 +199,7 @@ class MiniMaxTTSPlugin(TTSPlugin):
 
                 voice_setting = {
                     "voice_id": voice,
-                    "speed": self.speech_rate,
+                    "speed": speed,
                     "vol": self.volume,
                     "pitch": self.pitch,
                 }
@@ -241,6 +250,7 @@ class MiniMaxTTSPlugin(TTSPlugin):
         pinned_boost: str,
         emotion: str,
         emotion_intensity,
+        speed,
     ):
         """Bidirectional streaming transport (/ws/v1/t2a_v2_bidi).
 
@@ -333,7 +343,7 @@ class MiniMaxTTSPlugin(TTSPlugin):
         try:
             voice_setting = {
                 "voice_id": voice,
-                "speed": self.speech_rate,
+                "speed": speed,
                 "vol": self.volume,
                 "pitch": self.pitch,
             }

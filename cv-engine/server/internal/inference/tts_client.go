@@ -37,6 +37,7 @@ func (c *Client) SynthesizeSpeechStream(ctx context.Context, textCh <-chan strin
 					SpeakingStyle: config.SpeakingStyle,
 					Language:      config.Language,
 					SessionId:     config.SessionID,
+					SpeechRate:    config.SpeechRate,
 				},
 			}); err != nil {
 				sendDone <- err

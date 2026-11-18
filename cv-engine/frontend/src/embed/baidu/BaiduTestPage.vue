@@ -47,6 +47,16 @@ const emotionLabel = computed(() => {
   return emotionCustom.value ? `自定义 / Custom · ${emotionStyle.value}` : emotionStyle.value
 })
 
+// Speech rate is pinned to 1.0 as the production default (2026-11-18 call).
+// "auto" tracks whatever the character config says; the selector opens on 1.0.
+const speechRate = ref<'auto' | '1.0' | '1.1' | '1.2'>('1.0')
+const speechRateOptions = [
+  { value: '1.0', label: '1.0×（默认）/ 1.0× (default)' },
+  { value: '1.1', label: '1.1×' },
+  { value: '1.2', label: '1.2×' },
+  { value: 'auto', label: '跟随角色默认 / Follow character default' },
+] as const
+
 async function start(avatar: boolean) {
   if (busy.value) return
   busy.value = true
@@ -65,6 +75,7 @@ async function start(avatar: boolean) {
       'standard',
       language.value === 'auto' ? undefined : language.value,
       emotionStyle.value,
+      speechRate.value === 'auto' ? undefined : speechRate.value,
     )
     id = session.session_id
     if (avatar && !session.baidu_xiling) throw new Error('Avatar unavailable')
@@ -111,6 +122,12 @@ async function start(avatar: boolean) {
           <span class="intensity-value">{{ emotionIntensity }}</span>
         </label>
       </div>
+      <label class="lang-row">
+        <span>语速 / Speech rate</span>
+        <select v-model="speechRate" :disabled="busy">
+          <option v-for="opt in speechRateOptions" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
+        </select>
+      </label>
       <p>画面就绪后开启麦克风。建议戴耳机，可随时停止播报或结束通话。</p>
       <p>Your microphone starts after video is ready. Use headphones; stop speech or end the call at any time.</p>
       <button :disabled="busy" @click="start(true)">{{ busy ? '正在连接，请稍候 / Connecting…' : '开始曦灵数字人通话 / Start Xiling call' }}</button>

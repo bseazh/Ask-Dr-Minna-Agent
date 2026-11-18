@@ -73,6 +73,7 @@ class TTSGRPCService(tts_pb2_grpc.TTSServiceServicer):
             voice=config.voice,
             speaking_style=config.speaking_style,
             language=config.language,
+            speech_rate=config.speech_rate,
             session_id=config.session_id,
         )
 

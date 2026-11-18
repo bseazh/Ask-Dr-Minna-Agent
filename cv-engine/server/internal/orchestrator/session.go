@@ -82,6 +82,8 @@ type Session struct {
 	Language string `json:"language,omitempty"`
 	// SpeakingStyle pins the TTS emotion override ("happy:70"/"none"); "" uses the character default.
 	SpeakingStyle string `json:"speaking_style,omitempty"`
+	// SpeechRate pins the TTS speaking rate override (MiniMax 0.5-2.0); 0 uses the character default.
+	SpeechRate float64 `json:"speech_rate,omitempty"`
 	OwnerID        string `json:"-"`
 	state          SessionState
 	Mode           PipelineMode        `json:"mode"`

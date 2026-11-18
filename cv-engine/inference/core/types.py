@@ -69,6 +69,7 @@ class TTSRequestConfig:
     voice: str = ""
     speaking_style: str = ""
     language: str = ""
+    speech_rate: float = 0.0
     session_id: str = ""
 
 
