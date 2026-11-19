@@ -140,9 +140,128 @@ flowchart TB
 
 ---
 
-## 5. 文件框架（4 分钟）
+## 5. 文件框架（6 分钟，含目录树走读）
 
-### 5.1 功能 → 文件速查（展开版：docs/13 §5，念三行示范）
+### 5.0 仓库总览（展开版：docs/13 §1）
+
+```text
+Ask-Dr-Minna-Agent/
+├── cv-engine/              [原] Go + Python + Vue：实时语音与数字人（生产主力）
+├── minna-core/             [原/拟] brain 已有，业务 API/内容/worker 待建设
+├── admin-web/              [拟] 审核与视频管理扩展页（React）
+├── deploy/                 [原/拟] 运行配置、服务、网关、知识服务部署
+├── frontend-prototype/     [拟/待] 原型原件与页面接线表，不作生产源码
+├── docs/                   [原] 定版文档 01-08 + 执行方案 09-14
+├── devpack/                [原] 开发实施说明包（本页在此）
+└── archive/                [备] 其他厂商历史页面/脚本/客户端
+```
+
+标记口径：**[原]** 已存在 ｜ **[拟]** 规划新建 ｜ **[备]** 备用历史 ｜ **[待]** 待资料。**文档说有 ≠ 源码审计过**，T01 干的就是核实。
+
+### 5.1 cv-engine 目录树（讲「媒体链路在哪、新增功能往哪放」）
+
+```text
+cv-engine/
+├── server/
+│   ├── cmd/
+│   │   ├── cyberverse-server/              [原] Go 服务启动入口（生产跑的就是它）
+│   │   └── baidu_xiling_smoke/             [原] 百度开房/推流/打断/关房验证
+│   └── internal/
+│       ├── api/
+│       │   ├── router.go                   [原] HTTP/WS 路由注册
+│       │   ├── handlers.go                 [原] 会话创建、接入与结束
+│       │   ├── baidu_xiling.go             [原] 百度会话参数和签名 iframe URL
+│       │   ├── baidu_xiling_live.go        [备] 直播组件服务端推流（非当前 H5 主线）
+│       │   ├── knowledge.go               [原] 旧上传/索引 API 骨架（只作兼容）
+│       │   ├── characters.go / components.go / settings.go   [原] 角色/组件/配置
+│       │   └── conversations.go           [原] 历史查询（禁普通正文持久化）
+│       ├── orchestrator/
+│       │   ├── orchestrator.go            [原] ASR→brain→TTS→数字人编排与打断（最核心）
+│       │   ├── session.go                 [原] 会话生命周期、空闲回收 300s
+│       │   └── minna_audio.go             [原] 音频重采样、分块
+│       ├── minna/                         [拟] 业务准入/事件/控制最小适配层
+│       ├── character/store.go             [原] 角色存储（部分更新保留旧配置——踩过坑）
+│       ├── inference/  ws/  config/       [原] gRPC 客户端 / WS / 配置加载
+│       └── rag/                           [备] 内置检索入口，非本轮生产主线
+├── inference/
+│   ├── server.py                          [原] Python gRPC 服务与插件注册（:15051）
+│   ├── plugins/
+│   │   ├── asr/qwen_asr_plugin.py          [原] 实时识别（VAD 2500ms）
+│   │   ├── tts/minimax_tts_plugin.py       [原] 克隆音色 TTS（bidi 流式）
+│   │   └── llm/                           [原] LLM 适配（正式回答必须指向 brain）
+│   └── rag/ engine.py + vector_store.py   [备] 内置切片/pgvector，保持关闭
+├── frontend/src/
+│   ├── pages/
+│   │   ├── SessionPage.vue                [原] 通话页（扩展来源卡片/视频入口）
+│   │   ├── VideoLibraryPage.vue           [拟] 教学视频分类列表
+│   │   └── VideoDetailPage.vue            [拟] 视频详情/字幕/提问入口
+│   ├── embed/baidu/BaiduTestPage.vue       [原] 百度测试入口（非正式准入）
+│   ├── components/
+│   │   ├── BaiduXilingPlayer.vue          [原] iframe 就绪/音频中继/事件桥
+│   │   ├── AnswerSources.vue              [拟] 回答来源卡片
+│   │   └── ContentVideoPlayer.vue         [拟] 教学视频播放器（与数字人播放器分开！）
+│   ├── services/  api.ts [原] · knowledge.ts [拟] · videos.ts [拟]
+│   ├── stores/    settings.ts [原] · mediaSession.ts [拟] 通话/视频暂停协调
+│   ├── router/index.ts  i18n/messages.ts  [原] 路由 / 中英文案
+├── proto/                                 [原] 服务协议（改动后两端重新生成）
+├── scripts/
+│   ├── minna_run.py                       [原] 生产启动器（凭据注入）
+│   ├── minna_log.py                       [原] 结构化事件过滤（脱敏红线组件）
+│   └── voice_chain_connectivity_quick.py  [原] 全链路连通冒烟
+└── infra/config/minna-voice.yaml          [原] 本地运行配置模板
+```
+
+**两个容易改错的点（讲给 Leader 听 = 写给 AI 看）**：
+- `BaiduXilingPlayer.vue` 播**数字人**；新增 `ContentVideoPlayer.vue` 播**教学视频**——`baidu_xiling_video.go` 不是现成的视频内容管理，不能看名字像就接
+- `knowledge.go` 旧骨架不许长出审批/账号/视频权限——业务一律转 minna-core，不两边各存一份发布状态
+
+### 5.2 minna-core 目录树（讲「业务层怎么长」）
+
+```text
+minna-core/minna/
+├── brain/
+│   ├── app.py                   [原] FastAPI 入口（安全分级+生成+输出检查）
+│   ├── service.py               [拟] 一轮问答统一编排
+│   ├── contracts.py             [拟] 问题/证据/回答/状态数据结构
+│   ├── retrieval.py             [拟] 调知识 adapter（过滤范围/控制证据量）
+│   ├── grounding.py             [拟] 引用存在性、版本核验
+│   └── safety.py                [拟] 从 app.py 拆出输入分级与输出检查
+├── api/routers/
+│   ├── knowledge.py             [拟] 上传/任务/审批/发布后台接口
+│   ├── videos.py                [拟] 视频目录/播放授权
+│   ├── citations.py             [拟] 家长查看来源（重新验权）
+│   └── sessions.py              [拟] 业务会话准入/暂停/恢复/结束
+├── domain/
+│   ├── content.py               [拟] 版本/审批/发布下架规则唯一入口
+│   ├── video.py                 [拟] 视频可见性与播放资格
+│   └── session.py               [拟] 业务会话状态
+├── vendors/
+│   ├── knowledge_provider.py    [拟] 知识服务统一接口（ingest/status/retrieve/disable）
+│   ├── ragflow.py / openviking.py  [拟/条件] T03 二选一，只建选定的
+│   ├── file_asr.py              [拟] 离线长文件转写（区别于实时 ASR）
+│   └── object_store.py          [拟] 原件/视频/封面对象存储封装
+├── knowledge/
+│   ├── normalize.py             [拟] 可审核文本/规范 MD
+│   └── source_map.py            [拟] 段落→原件页码/视频时间点映射
+├── worker/
+│   ├── ingest.py                [拟] 导入编排、状态同步（不复制平台解析队列）
+│   ├── transcribe.py            [拟] 离线转写任务、失败重试
+│   └── publication.py           [拟] 发布同步、下架清理、幂等补偿
+└── db/ + migrations/            [拟] 审批事实与平台 ID 映射
+```
+
+一句话原则：`domain` 不依赖前端、`brain` 不碰后台审核、`vendors` 不决定谁能看什么；已有同职责文件优先复用，**不机械创建全部文件**。
+
+### 5.3 admin-web / deploy / 原型（半分钟带过）
+
+```text
+admin-web/src/features/   assets 原件 · knowledge 审核发布 · videos 视频管理   [拟]
+deploy/                   tencent-voice.yaml [原] 服务器实际配置 · call-minna.caddy [原] 网关白名单
+                          + knowledge/ [拟] 知识后端配置 · content-worker.service [拟] 内容任务进程
+frontend-prototype/       original/ 原件 [待] · page-mapping.md 页面映射 [待]（docs/14 有模板）
+```
+
+### 5.4 功能 → 文件速查（展开版：docs/13 §5，念三行示范）
 
 | 想改什么 | 先找的文件 | 配套验证 |
 | --- | --- | --- |
@@ -151,11 +270,9 @@ flowchart TB
 | 新 API 线上 404 | 业务 router 或 `api/router.go` + `deploy/call-minna.caddy` | 分清业务 /api 与媒体 /rt |
 | 知识上传审核 | `api/routers/knowledge.py` + `domain/content.py` | 旧 `knowledge.go` 只作兼容不双写 |
 
-### 5.2 一次改动穿过文件（docs/13 §6，三条线挑一条讲）
+### 5.5 一次改动穿过文件（docs/13 §6，三条线挑一条讲）
 
 **问一个知识问题**：SessionPage → ASR → brain/app.py → service.py → retrieval.py → 选定 adapter → grounding/safety → 前端来源卡片 + TTS + 百度播放器。每一跳有文件名、有验证，AI 照此施工不会乱。
-
-目录四态标记：[原] 已存在 / [拟] 规划新建 / [备] 备用历史 / [待] 待资料——**文档说有 ≠ 源码审计过**，T01 就是干这个的。
 
 ---
 
@@ -199,7 +316,7 @@ flowchart TB
 
 ---
 
-## 8. Leader 五问速答卡（贴桌角）
+## 8. 五问速答卡
 
 | 追问 | 一句话答 |
 | --- | --- |
