@@ -89,7 +89,8 @@ Ask-Dr-Minna-Agent/
 │   └── AGENTS.md       ★ 数字人接入文件索引（总入口）
 ├── deploy/             腾讯云配置（tencent-voice.yaml/systemd/Caddy/sync）
 ├── archive/            已移出定版的厂商测试页/smoke/调试脚本 + index.md 说明
-└── docs/               01-08 定版文档（无 04，编号保留 git 历史）
+├── devpack/            给 leader/Agent 的开发实施说明包
+└── docs/               定版文档 01-08 + 执行方案 09-14（开发按 docs/10/11 跑）
 ```
 
 1. 阅读 [开发与接口规范](docs/02_开发与接口规范.md) 与 [cv-engine/AGENTS.md 文件索引](cv-engine/AGENTS.md)。
@@ -99,4 +100,4 @@ Ask-Dr-Minna-Agent/
 
 ## 文档、验证与开发边界
 
-正式文档七份（[01 产品架构](docs/01_产品与整体架构.md) / [02 开发规范](docs/02_开发与接口规范.md) / [03 实施验收](docs/03_实施计划与验收.md) / [05 知识库指南](docs/05_知识库与后台管理建设指南.md) / [06 架构定版](docs/06_技术选型定版与原型模块架构.md) / [07 验收对照](docs/07_验收对照表.md) / [08 部署入口](docs/08_部署与测试入口.md)）+ 本 README + cv-engine 索引。历史问题与修复记录在 GitHub Issues（closed 含修复 commit）。真实手机浏览器、长时通话、弱网、正式身份/安全数据体系仍待验收；开发测试使用虚构数据。CyberVerse 原 GPL-3.0 许可证保留在 `cv-engine/`。
+文档分三层（总索引见 [docs/README](docs/README.md)）：**定版口径**（[01 产品架构](docs/01_产品与整体架构.md) / [02 开发规范](docs/02_开发与接口规范.md) / [06 架构定版](docs/06_技术选型定版与原型模块架构.md)）、**执行方案**（[09 整体框架](docs/09_整体框架与模块职责.md) / [10 任务卡](docs/10_开发任务卡.md) / [11 施工明细](docs/11_任务施工明细.md) / [12 知识库选型验证](docs/12_知识库选型验证.md) / [13 文件地图](docs/13_项目目录与文件功能地图.md) / [14 原型接入](docs/14_前端原型接入指引.md)）、**验收运维**（[03 计划验收](docs/03_实施计划与验收.md) / [05 知识库实施](docs/05_知识库与后台管理建设指南.md) / [07 验收对照](docs/07_验收对照表.md) / [08 部署入口](docs/08_部署与测试入口.md)）+ devpack/（leader/Agent 说明包）+ cv-engine 索引。历史问题与修复记录在 GitHub Issues（closed 含修复 commit）。真实手机浏览器、长时通话、弱网、正式身份/安全数据体系仍待验收；开发测试使用虚构数据。CyberVerse 原 GPL-3.0 许可证保留在 `cv-engine/`。
