@@ -3,17 +3,14 @@ call-minna.hehaizhao.site {
     route {
     @foreign expression `{http.request.header.Origin} != "" && {http.request.header.Origin} != "https://call-minna.hehaizhao.site"`
     respond @foreign 403
-    handle /volc-test/standard {
-        reverse_proxy 127.0.0.1:18101
-    }
-    @session_api path /api/v1/sessions /api/v1/sessions/* /api/v1/health /api/v1/xunfei/sessions/*/stream.flv
+    @session_api path /api/v1/sessions /api/v1/sessions/* /api/v1/health
     handle @session_api {
         reverse_proxy 127.0.0.1:18080
     }
     handle /ws/chat/* {
         reverse_proxy 127.0.0.1:18080
     }
-    @blocked path /api/* /ws/* /volc-test/*
+    @blocked path /api/* /ws/*
     respond @blocked 404
     handle {
         root * /srv/minna-test

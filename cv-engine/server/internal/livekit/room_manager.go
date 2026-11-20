@@ -4,26 +4,26 @@ import (
 	"context"
 	"fmt"
 
-	lksdk "github.com/livekit/server-sdk-go/v2"
 	lkproto "github.com/livekit/protocol/livekit"
+	lksdk "github.com/livekit/server-sdk-go/v2"
 )
 
 // RoomManager handles LiveKit room lifecycle.
 type RoomManager struct {
-	client *lksdk.RoomServiceClient
-	url        string
-	apiKey     string
-	apiSecret  string
+	client    *lksdk.RoomServiceClient
+	url       string
+	apiKey    string
+	apiSecret string
 }
 
 // NewRoomManager creates a new room manager connected to the LiveKit server.
 func NewRoomManager(host, apiKey, apiSecret string) *RoomManager {
 	client := lksdk.NewRoomServiceClient(host, apiKey, apiSecret)
 	return &RoomManager{
-		client:     client,
-		url:        host,
-		apiKey:     apiKey,
-		apiSecret:  apiSecret,
+		client:    client,
+		url:       host,
+		apiKey:    apiKey,
+		apiSecret: apiSecret,
 	}
 }
 

@@ -37,24 +37,20 @@ type CreateSessionRequest struct {
 }
 
 type CreateSessionResponse struct {
-	SessionID     string                     `json:"session_id"`
-	Mode          string                     `json:"mode"`
-	StreamingMode string                     `json:"streaming_mode"`
-	AvatarEnabled bool                       `json:"avatar_enabled"`
-	IdleStrategy  string                     `json:"idle_strategy"`
-	AudioInput    *AudioInputResponse        `json:"audio_input,omitempty"`
-	BaiduXiling   *baiduXilingSessionConfig  `json:"baidu_xiling,omitempty"`
-	Xunfei        *xunfeiAvatarSessionConfig `json:"xunfei,omitempty"`
-	Vidu          *viduSessionConfig         `json:"vidu,omitempty"`
-	ViduS2        *viduS2SessionConfig       `json:"vidu_s2,omitempty"`
-	Duix          *duixSessionConfig         `json:"duix,omitempty"`
-	LiveKitURL    string                     `json:"livekit_url,omitempty"`
-	Token         string                     `json:"livekit_token,omitempty"`
-	IdleVideoURL  string                     `json:"idle_video_url,omitempty"`
-	IdleVideoURLs []string                   `json:"idle_video_urls,omitempty"`
-	IdleImageURL  string                     `json:"idle_image_url,omitempty"`
-	Warnings      []string                   `json:"warnings,omitempty"`
-	VisualInput   *VisualInputResponse       `json:"visual_input,omitempty"`
+	SessionID     string                    `json:"session_id"`
+	Mode          string                    `json:"mode"`
+	StreamingMode string                    `json:"streaming_mode"`
+	AvatarEnabled bool                      `json:"avatar_enabled"`
+	IdleStrategy  string                    `json:"idle_strategy"`
+	AudioInput    *AudioInputResponse       `json:"audio_input,omitempty"`
+	BaiduXiling   *baiduXilingSessionConfig `json:"baidu_xiling,omitempty"`
+	LiveKitURL    string                    `json:"livekit_url,omitempty"`
+	Token         string                    `json:"livekit_token,omitempty"`
+	IdleVideoURL  string                    `json:"idle_video_url,omitempty"`
+	IdleVideoURLs []string                  `json:"idle_video_urls,omitempty"`
+	IdleImageURL  string                    `json:"idle_image_url,omitempty"`
+	Warnings      []string                  `json:"warnings,omitempty"`
+	VisualInput   *VisualInputResponse      `json:"visual_input,omitempty"`
 }
 
 type AudioInputResponse struct {
@@ -298,38 +294,10 @@ func (r *Router) handleCreateSession(w http.ResponseWriter, req *http.Request) {
 			return
 		}
 	}
-	if sessionCharacter != nil && sessionCharacter.AvatarBackend == character.AvatarBackendXunfei {
-		if sessionCharacter.Xunfei == nil || strings.TrimSpace(sessionCharacter.Xunfei.AvatarID) == "" {
-			writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: "Xunfei avatar_id is required"})
-			return
-		}
-	}
-	if sessionCharacter != nil && sessionCharacter.AvatarBackend == character.AvatarBackendVidu {
-		if strings.TrimSpace(sessionCharacter.ActiveImage) == "" && strings.TrimSpace(sessionCharacter.AvatarImage) == "" {
-			writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: "Vidu S1 requires an uploaded character image"})
-			return
-		}
-	}
-	if sessionCharacter != nil && sessionCharacter.AvatarBackend == character.AvatarBackendViduS2 {
-		if strings.TrimSpace(sessionCharacter.ActiveImage) == "" && strings.TrimSpace(sessionCharacter.AvatarImage) == "" {
-			writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: "Vidu S2 avatar requires an uploaded character image"})
-			return
-		}
-	}
-	if sessionCharacter != nil && sessionCharacter.AvatarBackend == character.AvatarBackendDuix {
-		if sessionCharacter.Duix == nil || strings.TrimSpace(sessionCharacter.Duix.ConversationID) == "" {
-			writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: "Duix conversation_id is required (copy it from the duix.com avatar card)"})
-			return
-		}
-	}
 
 	isBaiduXilingCharacter := sessionCharacter != nil && sessionCharacter.AvatarBackend == character.AvatarBackendBaiduXiling
-	isXunfeiCharacter := sessionCharacter != nil && sessionCharacter.AvatarBackend == character.AvatarBackendXunfei
-	isViduCharacter := sessionCharacter != nil && sessionCharacter.AvatarBackend == character.AvatarBackendVidu
-	isViduS2Character := sessionCharacter != nil && sessionCharacter.AvatarBackend == character.AvatarBackendViduS2
-	isDuixCharacter := sessionCharacter != nil && sessionCharacter.AvatarBackend == character.AvatarBackendDuix
 
-	if r.orch != nil && body.CharacterID != "" && r.orch.AvatarEnabled() && !isBaiduXilingCharacter && !isXunfeiCharacter && !isViduCharacter && !isDuixCharacter {
+	if r.orch != nil && body.CharacterID != "" && r.orch.AvatarEnabled() && !isBaiduXilingCharacter {
 		activeModel, err := r.activeAvatarModel(req.Context())
 		if err != nil {
 			writeJSON(w, http.StatusServiceUnavailable, ErrorResponse{Error: err.Error()})
@@ -398,15 +366,6 @@ func (r *Router) handleCreateSession(w http.ResponseWriter, req *http.Request) {
 	}
 	resp.VisualInput = r.visualInputResponseForSession(session)
 	resp.AudioInput = r.audioInputResponseForSession(session)
-	if isViduCharacter {
-		resp.VisualInput = nil
-		resp.AudioInput = &AudioInputResponse{Enabled: false}
-	}
-	if isViduS2Character {
-		// Visual input stays off; voice input uses the shared pipeline
-		// (browser mic -> ASR -> brain -> TTS -> Vidu PCM push).
-		resp.VisualInput = nil
-	}
 
 	useCachedIdleVideo := resp.IdleStrategy != config.AvatarIdleStrategySilentInference
 	if isBaiduXilingCharacter {
@@ -423,91 +382,7 @@ func (r *Router) handleCreateSession(w http.ResponseWriter, req *http.Request) {
 				resp.IdleVideoURL = resp.IdleVideoURLs[0]
 			}
 		}
-	} else if isXunfeiCharacter {
-		if r.orch == nil {
-			r.sessionMgr.Delete(sessionID)
-			writeJSON(w, http.StatusServiceUnavailable, ErrorResponse{Error: "Xunfei avatar sessions require the orchestrator"})
-			return
-		}
-		startCtx, cancel := context.WithTimeout(req.Context(), 30*time.Second)
-		defer cancel()
-		xunfeiRuntime, xunfeiConfig, err := startXunfeiAvatarSession(startCtx, sessionCharacter)
-		if err != nil {
-			r.sessionMgr.Delete(sessionID)
-			writeJSON(w, http.StatusServiceUnavailable, ErrorResponse{Error: "Xunfei avatar could not start"})
-			return
-		}
-		r.orch.RegisterXunfeiAvatarSession(sessionID, xunfeiRuntime)
-		if detectXunfeiStreamTransport(xunfeiConfig.StreamURL) != xunfeiStreamTransportUnknown {
-			xunfeiConfig.PlaybackURL = "/api/v1/xunfei/sessions/" + sessionID + "/stream.flv"
-		}
-		xunfeiConfig.StreamURL = "" // Keep signed provider URLs on the server.
-		resp.Xunfei = xunfeiConfig
-		resp.IdleImageURL = characterStandbyImageURL(sessionCharacter)
-	} else if isViduCharacter {
-		if r.orch == nil {
-			r.sessionMgr.Delete(sessionID)
-			writeJSON(w, http.StatusServiceUnavailable, ErrorResponse{Error: "Vidu S1 sessions require the orchestrator"})
-			return
-		}
-		startCtx, cancel := context.WithTimeout(req.Context(), 2*time.Minute)
-		defer cancel()
-		viduRuntime, viduConfig, err := r.startViduSession(startCtx, sessionCharacter)
-		if err != nil {
-			r.sessionMgr.Delete(sessionID)
-			writeJSON(w, http.StatusServiceUnavailable, ErrorResponse{Error: err.Error()})
-			return
-		}
-		viduRuntime.SetOnLost(func(reason string) {
-			log.Printf("Vidu S1 session lost session=%s reason=%s", sessionID, reason)
-			r.sessionMgr.Delete(sessionID)
-		})
-		r.orch.RegisterViduSession(sessionID, viduRuntime)
-		resp.Vidu = viduConfig
-		resp.IdleImageURL = characterStandbyImageURL(sessionCharacter)
-		go func() {
-			timer := time.NewTimer(45 * time.Second)
-			defer timer.Stop()
-			<-timer.C
-			if !r.orch.ViduSessionReady(sessionID) {
-				log.Printf("Vidu S1 client RTC readiness timeout session=%s", sessionID)
-				r.sessionMgr.Delete(sessionID)
-			}
-		}()
-	} else if isViduS2Character {
-		if r.orch == nil {
-			r.sessionMgr.Delete(sessionID)
-			writeJSON(w, http.StatusServiceUnavailable, ErrorResponse{Error: "Vidu S2 avatar sessions require the orchestrator"})
-			return
-		}
-		startCtx, cancel := context.WithTimeout(req.Context(), 2*time.Minute)
-		defer cancel()
-		viduS2Runtime, viduS2Config, err := r.startViduS2Session(startCtx, sessionCharacter)
-		if err != nil {
-			r.sessionMgr.Delete(sessionID)
-			writeJSON(w, http.StatusServiceUnavailable, ErrorResponse{Error: err.Error()})
-			return
-		}
-		viduS2Runtime.SetOnLost(func(reason string) {
-			log.Printf("Vidu S2 avatar session lost session=%s reason=%s", sessionID, reason)
-			r.sessionMgr.Delete(sessionID)
-		})
-		r.orch.RegisterViduS2Session(sessionID, viduS2Runtime)
-		if err := viduS2Runtime.Connect(startCtx); err != nil {
-			log.Printf("Vidu S2 avatar stream connect failed session=%s: %v", sessionID, err)
-		}
-		resp.ViduS2 = viduS2Config
-			resp.IdleImageURL = characterStandbyImageURL(sessionCharacter)
-		} else if isDuixCharacter {
-			duixConfig, err := buildDuixSessionConfig(sessionCharacter)
-			if err != nil {
-				r.sessionMgr.Delete(sessionID)
-				writeJSON(w, http.StatusServiceUnavailable, ErrorResponse{Error: err.Error()})
-				return
-			}
-			resp.Duix = duixConfig
-			resp.IdleImageURL = characterStandbyImageURL(sessionCharacter)
-		} else if r.orch != nil && body.CharacterID != "" && useCachedIdleVideo && (sessionCharacter == nil || sessionCharacter.AvatarBackend == character.AvatarBackendLocalImage) {
+	} else if r.orch != nil && body.CharacterID != "" && useCachedIdleVideo && (sessionCharacter == nil || sessionCharacter.AvatarBackend == character.AvatarBackendLocalImage) {
 		target := r.currentIdleVideoTarget(req.Context())
 		// Return any already-cached idle video URLs immediately; generation happens in background.
 		if char, err := r.charStore.Get(body.CharacterID); err == nil {
@@ -560,10 +435,7 @@ func (r *Router) handleCreateSession(w http.ResponseWriter, req *http.Request) {
 		streamingMode := r.orch.StreamingMode()
 		resp.StreamingMode = streamingMode
 		resp.AvatarEnabled = r.orch.AvatarEnabled()
-		if isViduCharacter {
-			resp.AvatarEnabled = true
-		}
-		setupMediaPeer := !isViduCharacter && resp.AudioInput != nil && resp.AudioInput.Enabled
+		setupMediaPeer := resp.AudioInput != nil && resp.AudioInput.Enabled
 		if setupMediaPeer {
 			// Generate LiveKit token only in livekit mode.
 			if streamingMode == "livekit" && r.roomMgr != nil && r.cfg != nil {
@@ -629,16 +501,6 @@ func baiduXilingPreviewImageURL(c *character.Character) string {
 	return strings.TrimSpace(c.BaiduXiling.SourceImageURL)
 }
 
-func xunfeiPreviewImageURL(c *character.Character) string {
-	if c == nil || c.Xunfei == nil {
-		return ""
-	}
-	if url := strings.TrimSpace(c.Xunfei.ThumbnailURL); url != "" {
-		return url
-	}
-	return strings.TrimSpace(c.Xunfei.SourceImageURL)
-}
-
 func characterStandbyImageURL(c *character.Character) string {
 	if c == nil {
 		return ""
@@ -649,8 +511,6 @@ func characterStandbyImageURL(c *character.Character) string {
 	switch c.AvatarBackend {
 	case character.AvatarBackendBaiduXiling:
 		return baiduXilingPreviewImageURL(c)
-	case character.AvatarBackendXunfei:
-		return xunfeiPreviewImageURL(c)
 	default:
 		return ""
 	}
@@ -661,7 +521,7 @@ func (r *Router) handleDeleteSession(w http.ResponseWriter, req *http.Request) {
 	session, err := r.sessionMgr.Get(id)
 	if err != nil {
 		// The session may already have been removed by an avatar OnLost
-		// cleanup (e.g. a Vidu live that auto-ended after its RTC client
+		// cleanup (e.g. an avatar live session that auto-ended after its RTC client
 		// timed out). Still stop any orchestrator-side avatar runtime so
 		// nothing keeps consuming provider concurrency.
 		stopped := false
@@ -678,21 +538,6 @@ func (r *Router) handleDeleteSession(w http.ResponseWriter, req *http.Request) {
 	}
 	if !r.authorizeKanshanSessionAccess(w, req, session) {
 		return
-	}
-
-	// Duix sessions live in the vendor's cloud: ask them to close the remote
-	// session so the app's concurrency slot is released. The browser SDK's
-	// stop() is the primary path; this covers a vanished tab.
-	if duixUUID := strings.TrimSpace(req.URL.Query().Get("duix_uuid")); duixUUID != "" {
-		stopCtx, stopCancel := context.WithTimeout(context.Background(), 10*time.Second)
-		go func() {
-			defer stopCancel()
-			if err := duixStopRemoteSession(stopCtx, duixUUID); err != nil {
-				log.Printf("Duix remote sessionStop failed session=%s uuid=%s: %v", id, duixUUID, err)
-			} else {
-				log.Printf("Duix remote session stopped session=%s uuid=%s", id, duixUUID)
-			}
-		}()
 	}
 
 	// Teardown orchestrator resources
@@ -732,15 +577,6 @@ func (r *Router) handleSendMessage(w http.ResponseWriter, req *http.Request) {
 
 	// Trigger the standard pipeline via orchestrator
 	if r.orch != nil {
-		if handled, err := r.orch.SendViduTextInput(id, body.Text); handled {
-			if err != nil {
-				log.Printf("Failed to handle Vidu S1 text input for session %s: %v", id, err)
-				writeJSON(w, http.StatusConflict, ErrorResponse{Error: err.Error()})
-				return
-			}
-			writeJSON(w, http.StatusAccepted, map[string]string{"status": "queued"})
-			return
-		}
 		if err := r.orch.HandleTextInput(context.Background(), id, body.Text); err != nil {
 			log.Printf("Failed to handle text input for session %s: %v", id, err)
 			writeJSON(w, http.StatusInternalServerError, ErrorResponse{Error: "failed to process message"})
@@ -805,41 +641,11 @@ func (r *Router) handleWebSocket(w http.ResponseWriter, req *http.Request) {
 			case "text_input":
 				if r.orch != nil && msg.Text != "" {
 					go func() {
-						if handled, err := r.orch.SendViduTextInput(sessionID, msg.Text); handled {
-							if err != nil {
-								log.Printf("Failed to handle Vidu S1 WS text input for session %s: %v", sessionID, err)
-								r.wsHub.BroadcastJSON(sessionID, map[string]any{"type": "vidu_error", "message": err.Error()})
-							}
-							return
-						}
 						// Detach from request context to avoid cancelling an in-flight text turn.
 						if err := r.orch.HandleTextInput(context.Background(), sessionID, msg.Text); err != nil {
 							log.Printf("Failed to handle WS text input for session %s: %v", sessionID, err)
 						}
 					}()
-				}
-			case "vidu_rtc_ready":
-				if r.orch != nil {
-					go func() {
-						ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
-						defer cancel()
-						handled, err := r.orch.ConnectViduSession(ctx, sessionID)
-						if !handled {
-							return
-						}
-						if err != nil {
-							log.Printf("Vidu S1 control connection failed session=%s: %v", sessionID, err)
-							r.wsHub.BroadcastJSON(sessionID, map[string]any{"type": "vidu_error", "message": err.Error()})
-							r.sessionMgr.Delete(sessionID)
-							return
-						}
-						r.wsHub.BroadcastJSON(sessionID, map[string]any{"type": "vidu_ready"})
-					}()
-				}
-			case "vidu_rtc_failed":
-				if r.orch != nil {
-					r.wsHub.BroadcastJSON(sessionID, map[string]any{"type": "vidu_error", "message": "Vidu S1 RTC connection failed"})
-					r.sessionMgr.Delete(sessionID)
 				}
 			case "interrupt":
 				if r.orch != nil {

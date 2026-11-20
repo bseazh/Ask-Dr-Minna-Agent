@@ -166,9 +166,6 @@ const characterCoverImage = computed(() => {
   if (character.avatar_backend === 'baidu_xiling') {
     return character.baidu_xiling?.thumbnail_url || character.baidu_xiling?.source_image_url || ''
   }
-  if (character.avatar_backend === 'xunfei') {
-    return character.xunfei?.thumbnail_url || character.xunfei?.source_image_url || ''
-  }
   return character.avatar_image || ''
 })
 const audioHint = computed(() =>
@@ -707,11 +704,6 @@ onMounted(async () => {
     console.warn('Failed to load components:', err)
   }
   await store.fetchOne(characterId.value).catch(() => {})
-  if (store.current?.avatar_backend === 'vidu' || store.current?.avatar_backend === 'duix') {
-    saveLaunchWorkspaceMode('live')
-    await router.replace(`/launch/${characterId.value}/live`)
-    return
-  }
   loadOutputSettings()
   loadOfflineTTSPreference()
   await loadLocalVideoOutputSettings()

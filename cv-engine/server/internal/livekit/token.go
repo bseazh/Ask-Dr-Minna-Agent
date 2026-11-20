@@ -15,9 +15,9 @@ func GenerateToken(apiKey, apiSecret, roomName, identity string, canPublish bool
 	*canSubscribePtr = true
 
 	grant := &auth.VideoGrant{
-		RoomJoin: true,
-		Room:     roomName,
-		CanPublish: canPublishPtr,
+		RoomJoin:     true,
+		Room:         roomName,
+		CanPublish:   canPublishPtr,
 		CanSubscribe: canSubscribePtr,
 	}
 

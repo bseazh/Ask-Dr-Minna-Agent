@@ -38,34 +38,17 @@ const runtimeConfigMismatch = computed(() =>
   activeAvatarModel.value !== configuredDefaultModel.value
 )
 const isBaiduXilingCharacter = computed(() => store.current?.avatar_backend === 'baidu_xiling')
-const isXunfeiCharacter = computed(() => store.current?.avatar_backend === 'xunfei')
-const isViduCharacter = computed(() => store.current?.avatar_backend === 'vidu')
-const isViduS2Character = computed(() => store.current?.avatar_backend === 'vidu_s2')
-const isDuixCharacter = computed(() => store.current?.avatar_backend === 'duix')
-const isExternalAvatarCharacter = computed(() => isBaiduXilingCharacter.value || isXunfeiCharacter.value || isViduCharacter.value || isViduS2Character.value || isDuixCharacter.value)
+const isExternalAvatarCharacter = computed(() => isBaiduXilingCharacter.value)
 const canLaunch = computed(() => {
   if (isBaiduXilingCharacter.value) {
     return !!store.current?.baidu_xiling?.figure_id
-  }
-  if (isXunfeiCharacter.value) {
-    return !!store.current?.xunfei?.avatar_id
-  }
-  if (isViduCharacter.value || isViduS2Character.value) {
-    return !!store.current?.active_image || !!store.current?.avatar_image
-  }
-  if (isDuixCharacter.value) {
-    return !!store.current?.duix?.conversation_id
-  }
-  return !!activeAvatarModel.value
+  }  return !!activeAvatarModel.value
 })
 const characterCoverImage = computed(() => {
   const character = store.current
   if (!character) return ''
   if (character.avatar_backend === 'baidu_xiling') {
     return character.baidu_xiling?.thumbnail_url || character.baidu_xiling?.source_image_url || ''
-  }
-  if (character.avatar_backend === 'xunfei') {
-    return character.xunfei?.thumbnail_url || character.xunfei?.source_image_url || ''
   }
   return character.avatar_image || ''
 })
@@ -81,15 +64,6 @@ const baiduXilingInfoRows = computed(() => {
     { label: t('launch.baiduResolution'), value: baiduXilingResolution.value },
   ]
 })
-const xunfeiInfoRows = computed(() => {
-  const config = store.current?.xunfei
-  return [
-    { label: t('launch.xunfeiAvatarId'), value: config?.avatar_id || t('common.emptyDash') },
-    { label: t('launch.xunfeiSceneId'), value: config?.scene_id || t('common.emptyDash') },
-    { label: t('launch.xunfeiVcn'), value: config?.vcn || t('common.emptyDash') },
-  ]
-})
-
 // Input width auto-sizing (in ch units)
 const INPUT_MIN_WIDTH_CH = 16
 const INPUT_MAX_WIDTH_CH = 48
@@ -137,10 +111,6 @@ const avatarBackendLabel = computed(() => {
   const labels: Record<string, string> = {
     local_image: t('characterEdit.localAvatar'),
     baidu_xiling: t('characterEdit.baiduDigitalHuman'),
-    xunfei: t('characterEdit.xunfeiDigitalHuman'),
-    vidu: t('characterEdit.viduS1'),
-    vidu_s2: t('characterEdit.viduS2'),
-    duix: t('characterEdit.duixDigitalHuman'),
   }
   return labels[backend] || backend
 })
@@ -242,8 +212,6 @@ async function launch() {
         <button
           class="cv-pi-segment-item"
           type="button"
-          :disabled="isViduCharacter || isViduS2Character"
-          :title="(isViduCharacter || isViduS2Character) ? t('offlineVideo.viduUnsupported') : ''"
           @click="router.push(`/launch/${characterId}/offline`)"
         >
           {{ t('offlineVideo.offlineMode') }}
@@ -310,28 +278,9 @@ async function launch() {
               </div>
             </div>
 
-            <div v-else-if="isXunfeiCharacter" class="config-card">
-              <div
-                v-for="row in xunfeiInfoRows"
-                :key="row.label"
-                class="config-row"
-              >
-                <p class="row-label">{{ row.label }}</p>
-                <p class="row-value" :title="row.value">{{ row.value }}</p>
-              </div>
-            </div>
 
-            <div v-else-if="isViduCharacter" class="notice success">
-              {{ t('launch.viduNativeRuntime') }}
-            </div>
 
-            <div v-else-if="isViduS2Character" class="notice success">
-              {{ t('launch.viduS2Runtime') }}
-            </div>
 
-            <div v-else-if="isDuixCharacter" class="notice success">
-              {{ t('launch.duixRuntime') }}
-            </div>
 
             <div v-for="section in configSections" :key="section.title" class="config-card">
               <button

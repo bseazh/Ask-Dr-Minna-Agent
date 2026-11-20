@@ -2,14 +2,8 @@
 import { ref, watch, watchEffect, unref, onUnmounted, computed, onMounted } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import AliyunPlayer from '../components/AliyunPlayer.vue'
-import FlowactPlayer from '../components/FlowactPlayer.vue'
 import VideoPlayer from '../components/VideoPlayer.vue'
 import BaiduXilingPlayer from '../components/BaiduXilingPlayer.vue'
-import XunfeiAvatarPlayer from '../components/XunfeiAvatarPlayer.vue'
-import ViduS1Player from '../components/ViduS1Player.vue'
-import ViduS2AvatarPlayer from '../components/ViduS2AvatarPlayer.vue'
-import DuixAvatarPlayer from '../components/DuixAvatarPlayer.vue'
 import ChatPanel from '../components/ChatPanel.vue'
 import { useWebRTC } from '../composables/useWebRTC'
 import { useDirectWebRTC } from '../composables/useDirectWebRTC'
@@ -26,31 +20,11 @@ import {
 const router = useRouter()
 const route = useRoute()
 const { t } = useI18n()
-const aliyunRequested = route.query.aliyun === '1'
-const aliyunRef = ref<InstanceType<typeof AliyunPlayer> | null>(null)
-const flowactRequested = !aliyunRequested && route.query.flowact === '1'
-const flowactReady = ref(false)
-const flowactPreparing = ref(flowactRequested || aliyunRequested)
-let releaseFlowactPreparation: (() => void) | undefined
-const flowactPreparation = new Promise<void>(resolve => { releaseFlowactPreparation = resolve })
 let sessionDisposed = false
-async function continueWithVoice() {
-  await flowactRef.value?.stop()
-  aliyunRef.value?.stop()
-  flowactPreparing.value = false
-  releaseFlowactPreparation?.()
-}
-const flowactMuted = ref(false)
-const flowactRef = ref<InstanceType<typeof FlowactPlayer> | null>(null)
 const sessionId = computed(() => route.params.id as string)
 
 const videoPlayerRef = ref<InstanceType<typeof VideoPlayer> | null>(null)
 const baiduPlayerRef = ref<InstanceType<typeof BaiduXilingPlayer> | null>(null)
-const xunfeiPlayerRef = ref<InstanceType<typeof XunfeiAvatarPlayer> | null>(null)
-const viduPlayerRef = ref<InstanceType<typeof ViduS1Player> | null>(null)
-const viduS2PlayerRef = ref<InstanceType<typeof ViduS2AvatarPlayer> | null>(null)
-const duixPlayerRef = ref<InstanceType<typeof DuixAvatarPlayer> | null>(null)
-const duixSessionUuid = ref('')
 const pendingBaiduAudioEvents: BaiduXilingAudioEvent[] = []
 const sessionVideoShellRef = ref<HTMLElement | null>(null)
 const avatarFallbackBadgeRef = ref<HTMLElement | null>(null)
@@ -83,24 +57,12 @@ if (queryLaunchState) {
 const launchState = ref(loadSessionLaunchState(sessionId.value) || queryLaunchState)
 const streamingMode = launchState.value?.streaming_mode || 'direct'
 const baiduXilingConfig = computed(() => launchState.value?.baidu_xiling)
-const xunfeiConfig = computed(() => launchState.value?.xunfei)
-const viduConfig = computed(() => launchState.value?.vidu)
 const isBaiduXilingSession = computed(() => !!baiduXilingConfig.value)
-const isXunfeiSession = computed(() => !!xunfeiConfig.value)
-let releaseXunfeiPreparation: (() => void) | undefined
-const xunfeiPreparation = new Promise<void>(resolve => { releaseXunfeiPreparation = resolve })
-const xunfeiPreparing = ref(!!launchState.value?.xunfei)
-let xunfeiReadyTimer: ReturnType<typeof setTimeout> | undefined
-const isViduSession = computed(() => !!viduConfig.value)
-const viduS2Config = computed(() => launchState.value?.vidu_s2)
-const isViduS2Session = computed(() => !!viduS2Config.value)
-const duixConfig = computed(() => launchState.value?.duix)
-const isDuixSession = computed(() => !!duixConfig.value)
-const isExternalAvatarSession = computed(() => isBaiduXilingSession.value || isXunfeiSession.value || isViduSession.value || isViduS2Session.value || isDuixSession.value)
+const isExternalAvatarSession = computed(() => isBaiduXilingSession.value)
 const audioInputConfig = computed(() => launchState.value?.audio_input)
-const hasAudioInputCapability = computed(() => isViduSession.value || (audioInputConfig.value?.enabled ?? true))
+const hasAudioInputCapability = computed(() => audioInputConfig.value?.enabled ?? true)
 const usesMediaPeerOutput = computed(() => !isExternalAvatarSession.value)
-const shouldUseMediaPeer = computed(() => !isViduSession.value && (usesMediaPeerOutput.value || hasAudioInputCapability.value))
+const shouldUseMediaPeer = computed(() => usesMediaPeerOutput.value || hasAudioInputCapability.value)
 
 function truthyDebugFlag(value: unknown): boolean {
   const raw = Array.isArray(value) ? value[0] : value
@@ -154,32 +116,11 @@ type BaiduXilingConnectionState = {
 const baiduOutputMuted = ref(false)
 const baiduXilingConnectionState = ref<BaiduXilingConnectionState>({ rtcReady: false, wsReady: false })
 const baiduAvatarError = ref('')
-const xunfeiConnectionState = ref({ streamReady: false, autoplayBlocked: false })
-const xunfeiAvatarError = ref('')
-const viduConnectionState = ref({
-  rtcReady: false,
-  streamReady: false,
-  audioReady: false,
-  autoplayBlocked: false,
-  microphoneEnabled: false,
-  cameraEnabled: false,
-  remoteSpeechDetected: false,
-})
-const viduControlReady = ref(false)
-const viduControlInitSent = ref(false)
-const viduRTCJoined = ref(false)
-const viduAvatarError = ref('')
 const showAvatarFallbackDetails = ref(false)
-const outputMutedVisual = computed(() => flowactReady.value ? flowactMuted.value : isExternalAvatarSession.value ? baiduOutputMuted.value : isOutputMuted.value)
-const outputButtonTitle = computed(() => {
-  if (isXunfeiSession.value && xunfeiConnectionState.value.autoplayBlocked) {
-    return t('session.xunfeiAutoplayBlocked')
-  }
-  if (isViduSession.value && viduConnectionState.value.autoplayBlocked) {
-    return t('session.viduEnableAudio')
-  }
-  return outputMutedVisual.value ? t('session.outputUnmute') : t('session.outputMute')
-})
+const outputMutedVisual = computed(() => isExternalAvatarSession.value ? baiduOutputMuted.value : isOutputMuted.value)
+const outputButtonTitle = computed(() =>
+  outputMutedVisual.value ? t('session.outputUnmute') : t('session.outputMute')
+)
 const baiduAvatarReady = computed(() =>
   isBaiduXilingSession.value
   && baiduXilingConnectionState.value.rtcReady
@@ -187,8 +128,7 @@ const baiduAvatarReady = computed(() =>
   && !baiduAvatarError.value
 )
 const baiduVoiceFallbackActive = computed(() => isBaiduXilingSession.value && !!baiduAvatarError.value)
-const xunfeiVoiceFallbackActive = computed(() => isXunfeiSession.value && !!xunfeiAvatarError.value)
-const externalAvatarFallbackActive = computed(() => baiduVoiceFallbackActive.value || xunfeiVoiceFallbackActive.value)
+const externalAvatarFallbackActive = computed(() => baiduVoiceFallbackActive.value)
 const baiduAvatarNotice = computed(() => {
   if (!isBaiduXilingSession.value) return ''
   if (baiduAvatarError.value) return baiduAvatarError.value
@@ -196,21 +136,9 @@ const baiduAvatarNotice = computed(() => {
   return ''
 })
 const mediaConnected = computed(() => {
-  if (isViduSession.value) {
-    return chatConnected.value
-      && viduConnectionState.value.rtcReady
-      && viduConnectionState.value.streamReady
-      && viduControlReady.value
-      && !viduAvatarError.value
-  }
   if (isBaiduXilingSession.value) {
     const voiceReady = !shouldUseMediaPeer.value || connectionState.value === 'connected'
     return chatConnected.value && voiceReady && (baiduAvatarReady.value || baiduVoiceFallbackActive.value)
-  }
-  if (isXunfeiSession.value) {
-    return chatConnected.value
-      && (xunfeiConnectionState.value.streamReady || xunfeiVoiceFallbackActive.value)
-      && (!shouldUseMediaPeer.value || connectionState.value === 'connected')
   }
   if (!shouldUseMediaPeer.value) return chatConnected.value
   return connectionState.value === 'connected'
@@ -243,33 +171,10 @@ const {
   loadHistory,
   registerSignalingHandler,
   registerBaiduXilingAudioHandler,
-  registerDuixSpeakHandler,
-  registerViduControlHandler,
   sendSignaling,
   sendWSMessage,
   isConnected: chatConnected,
-} = useChat(() => sessionId.value, event => aliyunRef.value?.pushAudio(event), () => { aliyunRef.value?.interrupt(); if (avatarStatus.value === 'speaking') xunfeiPlayerRef.value?.interrupt(); duixPlayerRef.value?.breakSpeech() })
-
-registerViduControlHandler((event) => {
-  if (event.type === 'vidu_ready') {
-    viduControlReady.value = true
-    viduAvatarError.value = ''
-    return
-  }
-  viduControlReady.value = false
-  viduAvatarError.value = event.message || (event.type === 'vidu_hangup'
-    ? t('session.viduDisconnected')
-    : t('session.viduConnectionError'))
-})
-
-function notifyViduRTCReady() {
-  if (!isViduSession.value || !chatConnected.value || !viduRTCJoined.value || viduControlInitSent.value) return
-  if (sendWSMessage({ type: 'vidu_rtc_ready' })) {
-    viduControlInitSent.value = true
-  }
-}
-
-watch(chatConnected, notifyViduRTCReady)
+} = useChat(() => sessionId.value)
 
 registerBaiduXilingAudioHandler((event) => {
   if (baiduVoiceFallbackActive.value) {
@@ -293,35 +198,6 @@ watch(baiduPlayerRef, (player) => {
   }
 })
 
-type DuixSpeakEvent = { audioUrl: string; content: string; turnSeq: number }
-const pendingDuixSpeakEvents: DuixSpeakEvent[] = []
-
-registerDuixSpeakHandler((event) => {
-  const player = duixPlayerRef.value
-  if (!player) {
-    // The SDK player may still be mounting; queue and replay on mount.
-    pendingDuixSpeakEvents.push(event)
-    return
-  }
-  void player.speak({ audioUrl: event.audioUrl, content: event.content, interrupt: true })
-})
-
-watch(duixPlayerRef, (player) => {
-  if (!player || pendingDuixSpeakEvents.length === 0) return
-  const events = pendingDuixSpeakEvents.splice(0)
-  for (const event of events) {
-    void player.speak({ audioUrl: event.audioUrl, content: event.content, interrupt: true })
-  }
-})
-
-function handleDuixSessionUuid({ uuid }: { uuid: string }) {
-  duixSessionUuid.value = uuid
-}
-
-function handleDuixError({ code, message }: { code?: string | number; message?: string }) {
-  console.warn('[CyberVerse] duix error', code, message)
-}
-
 const visualInput = useVisualInput(
   (msg) => sendWSMessage(msg),
   () => visualInputConfig.value,
@@ -344,8 +220,8 @@ const visualPreviewStyle = computed(() => {
 const VISUAL_PREVIEW_MARGIN = 12
 const BAIDU_ACTIVE_SESSION_PREFIX = 'cyberverse.baidu_xiling.active.'
 // Xiling H5 loads its SDK, model and RTC stream inside the iframe; the full
-// handshake can take well over 15s on a cold start. 45s matches the xunfei
-// ready timer and avoids spurious voice-agent fallbacks.
+// handshake can take well over 15s on a cold start. 45s avoids spurious
+// voice-agent fallbacks.
 const BAIDU_AVATAR_READY_TIMEOUT_MS = 45000
 const BAIDU_FALLBACK_AUDIO_SAMPLE_RATE = 16000
 
@@ -369,7 +245,6 @@ type ChatSidebarResizeState = {
 
 let chatSidebarResizeState: ChatSidebarResizeState | null = null
 let baiduAvatarReadyTimer: ReturnType<typeof window.setTimeout> | null = null
-let viduSessionTeardownRequested = false
 const baiduVoiceFallbackEvents: BaiduXilingAudioEvent[] = []
 let baiduVoiceAudioContext: AudioContext | null = null
 let baiduVoiceGainNode: GainNode | null = null
@@ -562,48 +437,6 @@ function handleBaiduStateChanged(state: BaiduXilingConnectionState) {
 function handleBaiduRenderError(payload: { code?: number; body?: unknown }) {
   const detail = readBaiduErrorDetail(payload.body) || (payload.code ? `code=${payload.code}` : '')
   markBaiduAvatarError(withBaiduErrorDetail(t('session.baiduRenderError'), detail))
-}
-
-function handleXunfeiStateChanged(state: { streamReady: boolean; autoplayBlocked: boolean }) {
-  xunfeiConnectionState.value = state
-  if (state.streamReady) {
-    xunfeiAvatarError.value = ''
-    xunfeiPreparing.value = false
-    clearTimeout(xunfeiReadyTimer)
-    releaseXunfeiPreparation?.()
-  }
-}
-
-function handleXunfeiRenderError(payload: { message?: string }) {
-  xunfeiAvatarError.value = payload.message || t('session.xunfeiRenderError')
-}
-
-function handleViduStateChanged(state: typeof viduConnectionState.value) {
-  viduConnectionState.value = state
-}
-
-function handleViduRTCReady() {
-  viduRTCJoined.value = true
-  notifyViduRTCReady()
-}
-
-function handleViduRTCFailed(payload: { message: string }) {
-  viduAvatarError.value = payload.message || t('session.viduConnectionError')
-  sendWSMessage({ type: 'vidu_rtc_failed' })
-  void requestViduSessionTeardown(true)
-}
-
-function handleViduRenderError(payload: { message: string }) {
-  viduAvatarError.value = payload.message || t('session.viduConnectionError')
-}
-
-function handleViduS2RTCFailed(payload: { message: string }) {
-  viduAvatarError.value = payload.message || t('session.viduS2ConnectionError')
-  void requestViduS2SessionTeardown(true)
-}
-
-function handleViduS2RenderError(payload: { message: string }) {
-  viduAvatarError.value = payload.message || t('session.viduS2ConnectionError')
 }
 
 function markBaiduSessionActive() {
@@ -947,33 +780,17 @@ onMounted(async () => {
     armBaiduAvatarReadyTimer()
   }
 
-  if (isXunfeiSession.value) window.addEventListener('pagehide', handleXunfeiPageHide)
   window.addEventListener('resize', keepVisualPreviewInBounds)
   window.addEventListener('resize', keepChatSidebarWidthInBounds)
   window.addEventListener('pointerdown', handleAvatarFallbackGlobalPointerDown)
-  if (isViduSession.value) {
-    window.addEventListener('pagehide', handleViduPageHide)
-  }
-  if (isViduS2Session.value) {
-    window.addEventListener('pagehide', handleViduS2PageHide)
-  }
-  if (isDuixSession.value) {
-    window.addEventListener('pagehide', handleDuixPageHide)
-  }
 
-  if (isXunfeiSession.value) {
-    xunfeiReadyTimer = setTimeout(() => { xunfeiAvatarError.value = '数字人准备超时，请结束后重试 / Avatar timed out. End and retry.' }, 45000)
-    await xunfeiPreparation
-  }
-  if (flowactRequested || aliyunRequested) await flowactPreparation
   if (sessionDisposed) return
   const startedAt = Date.now()
 
   await chatConnect()
-  notifyViduRTCReady()
 
   // Load conversation history for this character
-  if (characterId.value && !isXunfeiSession.value) {
+  if (characterId.value) {
     loadHistory(characterId.value)
   }
 
@@ -989,7 +806,6 @@ onMounted(async () => {
         avCalibration: avCalibrationEnabled,
       },
     )
-    if (flowactReady.value && !isOutputMuted.value) void toggleOutputMute()
   } else {
     // LiveKit mode
     const url = launchState.value?.livekit_url || ''
@@ -1007,10 +823,7 @@ onMounted(async () => {
 })
 
 onUnmounted(() => {
-  clearTimeout(xunfeiReadyTimer)
-  releaseXunfeiPreparation?.()
   sessionDisposed = true
-  releaseFlowactPreparation?.()
   if (timer) clearInterval(timer)
   stopVisualPreviewDragging()
   stopChatSidebarResize()
@@ -1021,98 +834,26 @@ onUnmounted(() => {
   window.removeEventListener('resize', keepVisualPreviewInBounds)
   window.removeEventListener('resize', keepChatSidebarWidthInBounds)
   window.removeEventListener('pointerdown', handleAvatarFallbackGlobalPointerDown)
-  window.removeEventListener('pagehide', handleViduPageHide)
-  window.removeEventListener('pagehide', handleViduS2PageHide)
-  window.removeEventListener('pagehide', handleXunfeiPageHide)
-  window.removeEventListener('pagehide', handleDuixPageHide)
-  if (isXunfeiSession.value) handleXunfeiPageHide()
-  if (isViduSession.value) {
-    viduPlayerRef.value?.disconnect()
-    void requestViduSessionTeardown(true)
-  }
-  if (isViduS2Session.value) {
-    viduS2PlayerRef.value?.disconnect()
-    void requestViduS2SessionTeardown(true)
-  }
-  if (isDuixSession.value) {
-    duixPlayerRef.value?.stopSession()
-    void deleteSession(sessionId.value, true, duixSessionUuid.value).catch(() => {})
-    clearSessionLaunchState(sessionId.value)
-  }
   visualInput.stop(undefined, true)
 })
 
-function requestViduSessionTeardown(keepalive: boolean): Promise<void> {
-  if (!isViduSession.value || !sessionId.value || viduSessionTeardownRequested) return Promise.resolve()
-  viduSessionTeardownRequested = true
-  clearSessionLaunchState(sessionId.value)
-  return deleteSession(sessionId.value, keepalive).catch(() => {})
-}
-
-let viduS2SessionTeardownRequested = false
-
-function requestViduS2SessionTeardown(keepalive: boolean): Promise<void> {
-  if (!isViduS2Session.value || !sessionId.value || viduS2SessionTeardownRequested) return Promise.resolve()
-  viduS2SessionTeardownRequested = true
-  clearSessionLaunchState(sessionId.value)
-  return deleteSession(sessionId.value, keepalive).catch(() => {})
-}
-
-function handleViduS2PageHide() {
-  viduS2PlayerRef.value?.disconnect()
-  void requestViduS2SessionTeardown(true)
-}
-
-function handleXunfeiPageHide() {
-  void deleteSession(sessionId.value, true).catch(() => {})
-  clearSessionLaunchState(sessionId.value)
-}
-
-function handleViduPageHide() {
-  viduPlayerRef.value?.disconnect()
-  void requestViduSessionTeardown(true)
-}
-
-function handleDuixPageHide() {
-  duixPlayerRef.value?.stopSession()
-  void deleteSession(sessionId.value, true, duixSessionUuid.value).catch(() => {})
-  clearSessionLaunchState(sessionId.value)
-}
-
 async function handleDisconnect() {
   sessionDisposed = true
-  releaseXunfeiPreparation?.()
-  clearTimeout(xunfeiReadyTimer)
   visualInput.stop(undefined, true)
   if (shouldUseMediaPeer.value) {
     webrtcDisconnect()
   }
   chatDisconnect()
-  if (isViduSession.value) {
-    viduPlayerRef.value?.disconnect()
-  }
-  if (isViduS2Session.value) {
-    viduS2PlayerRef.value?.disconnect()
-  }
-  if (isDuixSession.value) {
-    duixPlayerRef.value?.stopSession()
-  }
   const returnPath = launchState.value?.return_path || '/characters'
   if (sessionId.value) {
-    if (isViduSession.value) {
-      await requestViduSessionTeardown(false)
-    } else if (isViduS2Session.value) {
-      await requestViduS2SessionTeardown(false)
-    } else {
-      await deleteSession(sessionId.value, false, duixSessionUuid.value).catch(() => {})
-    }
+    await deleteSession(sessionId.value, false).catch(() => {})
     clearSessionLaunchState(sessionId.value)
   }
   router.push(returnPath)
 }
 
 function handleLoadMore() {
-  if (characterId.value && !isXunfeiSession.value) {
+  if (characterId.value) {
     loadHistory(characterId.value)
   }
 }
@@ -1122,12 +863,6 @@ function toggleChatPanel() {
 }
 
 async function handleOutputButtonClick() {
-  if (flowactReady.value) { flowactMuted.value = !flowactMuted.value; flowactRef.value?.muteAudio(flowactMuted.value); aliyunRef.value?.muteAudio(flowactMuted.value); return }
-  if (isViduSession.value) {
-    baiduOutputMuted.value = !baiduOutputMuted.value
-    viduPlayerRef.value?.muteAudio(baiduOutputMuted.value)
-    return
-  }
   if (isBaiduXilingSession.value) {
     baiduOutputMuted.value = !baiduOutputMuted.value
     applyBaiduVoiceOutputMuted()
@@ -1137,45 +872,19 @@ async function handleOutputButtonClick() {
     baiduPlayerRef.value?.muteAudio(baiduOutputMuted.value)
     return
   }
-  if (isXunfeiSession.value) {
-    if (!xunfeiConnectionState.value.streamReady || xunfeiConnectionState.value.autoplayBlocked) {
-      await xunfeiPlayerRef.value?.playVideo(true)
-      return
-    }
-    baiduOutputMuted.value = !baiduOutputMuted.value
-    xunfeiPlayerRef.value?.muteAudio(baiduOutputMuted.value)
-    return
-  }
   await toggleOutputMute()
 }
 
 function handleMicrophoneClick() {
-  if (isViduSession.value) {
-    viduPlayerRef.value?.toggleMicrophone()
-    return
-  }
   toggleMute()
 }
 
-function handleViduCameraClick() {
-  void viduPlayerRef.value?.toggleCamera()
-}
-
-const microphoneMutedVisual = computed(() =>
-  isViduSession.value ? !viduConnectionState.value.microphoneEnabled : isMuted.value
-)
+const microphoneMutedVisual = computed(() => isMuted.value)
 
 function formatTime(s: number): string {
   const m = Math.floor(s / 60)
   const sec = s % 60
   return `${String(m).padStart(2, '0')}:${String(sec).padStart(2, '0')}`
-}
-
-function handleFlowactReady(ready: boolean) {
-  flowactReady.value = ready
-  if (ready) { flowactPreparing.value = false; releaseFlowactPreparation?.() }
-  const shouldMute = ready || flowactMuted.value
-  if (isOutputMuted.value !== shouldMute) void toggleOutputMute()
 }
 
 function micDockBarHeight(level: number): string {
@@ -1185,60 +894,16 @@ function micDockBarHeight(level: number): string {
 </script>
 
 <template>
-  <div class="session-page" :class="{ 'chat-collapsed': isChatCollapsed, 'chat-resizing': isChatResizing, 'xunfei-session': isXunfeiSession }">
+  <div class="session-page" :class="{ 'chat-collapsed': isChatCollapsed, 'chat-resizing': isChatResizing }">
     <!-- Left: Video area (60%) -->
     <div ref="sessionVideoShellRef" class="session-video-shell">
-      <button v-if="isXunfeiSession && !xunfeiPreparing" style="position:absolute;z-index:90;bottom:100px;left:24px;padding:12px" @click="xunfeiPlayerRef?.interrupt(); sendWSMessage({ type: 'interrupt' })">停止播报 / Stop speaking</button>
-      <div v-if="isXunfeiSession && xunfeiPreparing" style="position:fixed;z-index:100;inset:0;background:#f4f0e7;color:#304d3b;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:24px;text-align:center">
-        <h2>{{ xunfeiAvatarError || '正在准备数字人画面 / Preparing avatar video…' }}</h2>
-        <p>等待期间麦克风关闭 / Your microphone stays off while waiting.</p>
-        <button @click="xunfeiPlayerRef?.playVideo(true)">播放画面 / Play video</button>
-        <button @click="handleDisconnect">取消 / Cancel</button>
-      </div>
-      <AliyunPlayer v-if="aliyunRequested" ref="aliyunRef" :session-id="sessionId" @ready="handleFlowactReady" @voice="continueWithVoice" @cancel="handleDisconnect" />
-      <FlowactPlayer v-else-if="flowactRequested" ref="flowactRef" :session-id="sessionId" :preparing="flowactPreparing" @voice="continueWithVoice" @cancel="handleDisconnect" @ready="handleFlowactReady" />
       <BaiduXilingPlayer
-        v-else-if="isBaiduXilingSession && baiduXilingConfig"
+        v-if="isBaiduXilingSession && baiduXilingConfig"
         ref="baiduPlayerRef"
         :config="baiduXilingConfig"
         class="w-full flex-1 min-h-0"
         @state-changed="handleBaiduStateChanged"
         @render-error="handleBaiduRenderError"
-      />
-      <XunfeiAvatarPlayer
-        v-else-if="isXunfeiSession && xunfeiConfig"
-        ref="xunfeiPlayerRef"
-        :config="xunfeiConfig"
-        :upper-body="characterId === 'minna-xunfei'"
-        class="w-full flex-1 min-h-0"
-        @state-changed="handleXunfeiStateChanged"
-        @render-error="handleXunfeiRenderError"
-      />
-      <ViduS1Player
-        v-else-if="isViduSession && viduConfig"
-        ref="viduPlayerRef"
-        :config="viduConfig"
-        class="w-full flex-1 min-h-0"
-        @state-changed="handleViduStateChanged"
-        @rtc-ready="handleViduRTCReady"
-        @rtc-failed="handleViduRTCFailed"
-        @render-error="handleViduRenderError"
-      />
-      <ViduS2AvatarPlayer
-        v-else-if="isViduS2Session && viduS2Config"
-        ref="viduS2PlayerRef"
-        :config="viduS2Config"
-        class="w-full flex-1 min-h-0"
-        @rtc-failed="handleViduS2RTCFailed"
-        @render-error="handleViduS2RenderError"
-      />
-      <DuixAvatarPlayer
-        v-else-if="isDuixSession && duixConfig"
-        ref="duixPlayerRef"
-        :config="duixConfig"
-        class="w-full flex-1 min-h-0"
-        @session-uuid="handleDuixSessionUuid"
-        @duix-error="handleDuixError"
       />
       <VideoPlayer
         v-else
@@ -1252,7 +917,7 @@ function micDockBarHeight(level: number): string {
       />
 
       <div
-        v-if="shouldShowVoiceAgentVisual && !flowactRequested && !aliyunRequested"
+        v-if="shouldShowVoiceAgentVisual"
         class="voice-agent-visual"
         aria-hidden="true"
       >
@@ -1387,10 +1052,6 @@ function micDockBarHeight(level: number): string {
         {{ baiduAvatarNotice }}
       </div>
 
-      <div v-if="isViduSession && viduAvatarError" class="baidu-avatar-status error">
-        {{ viduAvatarError }}
-      </div>
-
       <div
         v-if="hasVisualInputCapability && visualInput.error.value"
         class="absolute bottom-24 left-1/2 -translate-x-1/2 z-10 max-w-[min(90vw,28rem)] px-3 py-2 bg-black/80 border border-red-400/30 text-red-100 text-xs rounded-cv-md"
@@ -1441,7 +1102,7 @@ function micDockBarHeight(level: number): string {
 
       <!-- Control bar (bottom center, floating) -->
       <div class="absolute bottom-6 left-1/2 -translate-x-1/2 flex items-center gap-4 px-6 py-2.5 bg-black/70 backdrop-blur-xl rounded-2xl border border-white/10 shadow-[0_4px_16px_rgba(0,0,0,0.3)] z-10 overflow-hidden">
-        <div v-if="hasAudioInputCapability && !isViduSession" class="dock-waveform-background" aria-hidden="true">
+        <div v-if="hasAudioInputCapability" class="dock-waveform-background" aria-hidden="true">
           <span
             v-for="(level, index) in micBarLevels"
             :key="index"
@@ -1465,22 +1126,6 @@ function micDockBarHeight(level: number): string {
             <path d="M3.5 6.5A2.5 2.5 0 0 1 6 4h5a2.5 2.5 0 0 1 2.5 2.5v7A2.5 2.5 0 0 1 11 16H6a2.5 2.5 0 0 1-2.5-2.5v-7Z" />
             <path d="m13.5 8 3-2v8l-3-2" stroke-linecap="round" stroke-linejoin="round" />
             <path v-if="!visualInput.isCameraActive.value" d="M3 3l14 14" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
-          </svg>
-        </button>
-
-        <button
-          v-if="isViduSession"
-          type="button"
-          :title="viduConnectionState.cameraEnabled ? t('session.cameraOff') : t('session.cameraOn')"
-          :aria-label="viduConnectionState.cameraEnabled ? t('session.cameraOff') : t('session.cameraOn')"
-          class="relative z-10 w-12 h-12 rounded-full flex items-center justify-center transition-colors cursor-pointer"
-          :class="viduConnectionState.cameraEnabled ? 'bg-cv-accent text-white' : 'bg-white/10 text-cv-text hover:bg-white/16'"
-          @click="handleViduCameraClick"
-        >
-          <svg class="w-5 h-5" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6">
-            <path d="M3.5 6.5A2.5 2.5 0 0 1 6 4h5a2.5 2.5 0 0 1 2.5 2.5v7A2.5 2.5 0 0 1 11 16H6a2.5 2.5 0 0 1-2.5-2.5v-7Z" />
-            <path d="m13.5 8 3-2v8l-3-2" stroke-linecap="round" stroke-linejoin="round" />
-            <path v-if="!viduConnectionState.cameraEnabled" d="M3 3l14 14" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
           </svg>
         </button>
 
@@ -1975,11 +1620,6 @@ function micDockBarHeight(level: number): string {
 }
 
 @media (max-width: 900px) {
-  .xunfei-session { flex-direction: column; height: 100dvh; }
-  .xunfei-session .session-video-shell { flex: 1 1 65%; }
-  .xunfei-session .session-chat-sidebar { flex: 0 0 35%; width: 100% !important; min-height: 0; }
-  .xunfei-session.chat-collapsed .session-chat-sidebar { flex-basis: 0; }
-  .xunfei-session .chat-resize-handle { display: none; }
 
   .session-chat-sidebar {
     flex-basis: var(--chat-sidebar-width, min(82vw, 420px));

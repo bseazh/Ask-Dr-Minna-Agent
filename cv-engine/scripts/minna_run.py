@@ -13,24 +13,14 @@ os.replace(config_temp,ROOT/'config/cyberverse.yaml')
 env=os.environ.copy()
 for line in (PRIVATE/'bailian.env').read_text().splitlines():
     key,value=line.split('=',1);env[key]=value
-vidu_file=PRIVATE/'vidu.env'
-if vidu_file.exists():
-    for line in vidu_file.read_text().splitlines():
-        line=line.strip()
-        if line and not line.startswith('#') and '=' in line:
-            key,value=line.split('=',1);env[key]=value
+# (vidu.env loader removed 2026-11-20 vendor convergence)
 vidu_file=PRIVATE/'baidu.env'
 if vidu_file.exists():
     for line in vidu_file.read_text().splitlines():
         line=line.strip()
         if line and not line.startswith('#') and '=' in line:
             key,value=line.split('=',1);env[key]=value
-duix_file=PRIVATE/'duix.env'
-if duix_file.exists():
-    for line in duix_file.read_text().splitlines():
-        line=line.strip()
-        if line and not line.startswith('#') and '=' in line:
-            key,value=line.split('=',1);env[key]=value
+# (duix.env loader removed 2026-11-20 vendor convergence)
 minimax_file=PRIVATE/'minimax.env'
 if minimax_file.exists():
     for line in minimax_file.read_text().splitlines():

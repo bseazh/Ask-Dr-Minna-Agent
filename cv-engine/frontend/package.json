@@ -9,12 +9,7 @@
     "preview": "node ./node_modules/vite/bin/vite.js preview"
   },
   "dependencies": {
-    "@volcengine/rtc": "4.69.3",
-    "aliyun-rtc-sdk": "6.14.6",
-    "duix-guiji-light": "^0.4.0",
     "livekit-client": "^2.17.3",
-    "lm-avatar-chat-sdk": "1.1.4",
-    "mpegts.js": "1.7.3",
     "pinia": "^3.0.4",
     "vue": "^3.5.30",
     "vue-i18n": "^11.4.0",
