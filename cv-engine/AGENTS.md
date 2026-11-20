@@ -6,16 +6,15 @@
 2. Frontend changes must consider internationalization and include both Chinese and English user-facing text where applicable.
 3. When modifying code, follow the minimum-change principle and keep edits narrowly scoped.
 
-## 数字人接入文件索引（总入口，2026-11-17）
+## 数字人接入文件索引（总入口，2026-11-20 收敛后）
 
 架构一句话：**数字人厂商只收音频**——ASR→brain→TTS 全部自建，引擎把合成 PCM 推给厂商驱动口型；换厂商不动语音栈。
 
 ### 会话与编排（引擎核心）
 | 文件 | 职责 |
 |---|---|
-| `server/internal/orchestrator/orchestrator.go` | 总编排：标准管道（LLM→TTS→Avatar）、语音管道、各家语音分支（`runBaiduXilingSpeechAudio`/`runViduS2SpeechAudio` 等）、语言指令注入（`applyLanguageInstruction`） |
+| `server/internal/orchestrator/orchestrator.go` | 总编排：标准管道（LLM→TTS→Avatar）、语音管道、百度语音分支（`runBaiduXilingSpeechAudio`；讯飞/Vidu/DUIX 分支已随 2026-11-20 厂商收敛移除，历史见 tag pre-cleanup-20261120）、语言指令注入（`applyLanguageInstruction`） |
 | `server/internal/orchestrator/session.go` | Session 结构（含 `Language` 语言 pin）、SessionManager、空闲清理 |
-| `server/internal/orchestrator/duix_audio.go` | DUIX 整句 WAV 落盘+URL 下发（该厂商只收音频 URL） |
 | `server/internal/character/store.go` | 角色 CRUD；`Components{llm,asr,tts,tts_model}`、`voice_type`、`avatar_backend`；**部分更新保留逻辑**（防字段重置） |
 | `server/internal/api/handlers.go` | `POST /api/v1/sessions`（含 `language` 字段→`normalizeSessionLanguage`）、`DELETE` 兜底清理 |
 | `server/internal/api/characters.go` | 角色 API + `test-voice` 音色检测（provider 白名单含 minimax） |
@@ -25,7 +24,7 @@
 | 文件 | 职责 |
 |---|---|
 | `tts/minimax_tts_plugin.py` | **现役主力**：MiniMax t2a_v2 REST 按句合成、16kHz PCM 直出、克隆音色 `minna_cn_clone02`、三语（显式 pin 优先/自动检测）、`trust_env=False` 防代理劫持 |
-| `tts/qwen_tts_plugin.py` | 千问 TTS（DashScope WS，备用；Vidu S1 场景要求 QwenOmni 音色） |
+| `tts/qwen_tts_plugin.py` | 千问 TTS（DashScope WS，备用） |
 | `asr/qwen_asr_plugin.py` | 百炼 ASR；**VAD 断句参数在这**（`vad_silence_duration_ms`，现 2500ms） |
 | `inference/services/tts_service.py` | gRPC TTS 服务：按 `provider` 路由到 `tts.<name>` 插件 |
 | `inference/server.py` | 插件注册；**`MINNA_VOICE_TEST` 白名单**（tts 允许 qwen+minimax） |
@@ -39,22 +38,15 @@
 | `frontend/src/embed/baidu/BaiduTestPage.vue` | **独立测试页 `/minna/baidu`（接入范本）**：找角色→建会话→launch state→跳会话页；含语言选择器 |
 | `frontend/src/components/BaiduXilingPlayer.vue` | H5 iframe 播放器：就绪信号检测（45s 超时）、事件桥 |
 
-### 其他数字人通道（同构复制即可）
-| 文件 | 职责 |
-|---|---|
-| `server/internal/xunfeiavatar/client.go` | 讯飞协议参考实现（audio_driver 分包/reset/stop，994 行） |
-| `server/internal/viduavatar/client.go` | Vidu S2 组件版客户端（WS 推 24kHz PCM；握手完成后才启动 readLoop） |
-| `server/internal/vidus1/client.go` | Vidu S1（内置 TTS 路线） |
-| `frontend/src/components/{XunfeiAvatarPlayer,ViduS2AvatarPlayer,DuixAvatarPlayer}.vue` | 各家播放器（FLV 代理/托管 RTC/浏览器 SDK） |
-| `frontend/src/pages/MinnaTestPage.vue` | `/minna` 测试框架页（定版厂商入口；历史厂商测试页归档于仓库根 `archive/frontend-test-pages/`） |
-| `archive/go-smoke/{vidu_s2_smoke,xunfei-avatar-smoke,kasamila_smoke}/` | 历史厂商冒烟工具（已移出定版，不参与编译） |
+### 已退场厂商（2026-11-20 收敛）
+讯飞/Vidu(S1+S2)/DUIX/阿里/火山的客户端、API、播放器、测试页与 npm 依赖已**删除**（git tag `pre-cleanup-20261120` 可找回完整实现）；`archive/frontend-test-pages/`、`archive/go-smoke/` 保留第一轮归档的历史测试页与冒烟工具。未来接新厂商：从 tag 恢复任一客户端作参照实现，会话创建/编排分支照 `baidu_xiling` 模式复制。
 
 ### 配置与部署
 | 文件 | 职责 |
 |---|---|
 | `infra/config/minna-voice.yaml` | 本地运行时配置模板（asr/tts 插件注册、VAD 参数；`${ENV_VAR}` 引用凭据） |
 | `deploy/tencent-voice.yaml`（仓库根 deploy/） | **服务器运行时配置**（systemd `MINNA_CONFIG_SOURCE` 指向；改动要同步这份） |
-| `scripts/minna_run.py` | 本地服务启动器：从 `private-workspace/*.env` 注入凭据（bailian/vidu/baidu/duix/minimax），写 `config/cyberverse.yaml` |
+| `scripts/minna_run.py` | 本地服务启动器：从 `private-workspace/*.env` 注入凭据（bailian/baidu/minimax），写 `config/cyberverse.yaml` |
 | `scripts/minna_log.py` | 脱敏日志监督器（白名单事件→jsonl，**不留 raw 输出**） |
 | `../minna-core/minna/brain/app.py` | brain：qwen-flash 通用问答+医疗安全栏+紧急话术+额度耗尽降级 |
 
