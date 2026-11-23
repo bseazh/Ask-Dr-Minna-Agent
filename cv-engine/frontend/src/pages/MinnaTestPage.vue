@@ -30,6 +30,7 @@ async function start() {
     <p>请只使用虚构测试内容；允许麦克风后自然说话。可以打断，也可以通过文字测试回答。</p>
     <button :disabled="busy" @click="start()" style="padding:14px 24px;border:0;border-radius:18px;background:#4f7058;color:white;font-size:18px">{{ busy ? '连接中 / Connecting…' : '开始语音测试 / Start voice test' }}</button>
     <p><a href="/minna/baidu" target="_blank" rel="noopener">百度曦灵独立通话 / Baidu Xiling avatar call</a></p>
+    <p><a href="/minna/anam" target="_blank" rel="noopener">Anam 音频驱动通话 / Anam audio-driven avatar call</a></p>
     <p role="alert">{{ error }}</p>
   </main>
 </template>

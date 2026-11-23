@@ -9,6 +9,7 @@
     "preview": "node ./node_modules/vite/bin/vite.js preview"
   },
   "dependencies": {
+    "@anam-ai/js-sdk": "^4.29.3",
     "livekit-client": "^2.17.3",
     "pinia": "^3.0.4",
     "vue": "^3.5.30",

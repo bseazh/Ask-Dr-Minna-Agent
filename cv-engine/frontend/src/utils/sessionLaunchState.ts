@@ -5,6 +5,7 @@ export type SessionVisualInputConfig = NonNullable<CreateSessionResponse['visual
 export type SessionAudioInputConfig = NonNullable<CreateSessionResponse['audio_input']>
 export type AvatarIdleStrategy = NonNullable<CreateSessionResponse['idle_strategy']>
 export type BaiduXilingSessionConfig = NonNullable<CreateSessionResponse['baidu_xiling']>
+export type AnamSessionConfig = NonNullable<CreateSessionResponse['anam']>
 export interface SessionLaunchState {
   session_id: string
   character_id: string
@@ -15,6 +16,7 @@ export interface SessionLaunchState {
   idle_strategy?: AvatarIdleStrategy
   audio_input?: SessionAudioInputConfig
   baidu_xiling?: BaiduXilingSessionConfig
+  anam?: AnamSessionConfig
   livekit_url?: string
   livekit_token?: string
   idle_video_url?: string
@@ -85,6 +87,7 @@ export function buildSessionLaunchState(
     idle_strategy: normalizeIdleStrategy(response.idle_strategy || ''),
     audio_input: response.audio_input,
     baidu_xiling: response.baidu_xiling,
+    anam: response.anam,
     livekit_url: response.livekit_url,
     livekit_token: response.livekit_token,
     idle_video_url: response.idle_video_url,
@@ -119,6 +122,7 @@ export function loadSessionLaunchState(sessionId: string): SessionLaunchState | 
     idle_strategy: normalizeIdleStrategy(parsed.idle_strategy || ''),
     audio_input: parsed.audio_input,
     baidu_xiling: parsed.baidu_xiling,
+    anam: parsed.anam,
     livekit_url: parsed.livekit_url,
     livekit_token: parsed.livekit_token,
     idle_video_url: parsed.idle_video_url,
@@ -150,10 +154,11 @@ export function sessionLaunchStateFromQuery(
   const idleImageUrl = firstQueryValue(query.idle_image_url)
   const audioInput = parseJSON<SessionAudioInputConfig>(firstQueryValue(query.audio_input))
   const baiduXiling = parseJSON<BaiduXilingSessionConfig>(firstQueryValue(query.baidu_xiling))
+  const anam = parseJSON<AnamSessionConfig>(firstQueryValue(query.anam))
   const visualInput = parseJSON<SessionVisualInputConfig>(firstQueryValue(query.visual_input))
   const returnPath = normalizeReturnPath(firstQueryValue(query.return_path))
 
-  if (!streamingMode && !mode && !avatarEnabled && !idleStrategy && !characterId && !livekitUrl && !livekitToken && !idleVideoUrl && !idleVideoUrls && !idleImageUrl && !audioInput && !baiduXiling && !visualInput && !returnPath) {
+  if (!streamingMode && !mode && !avatarEnabled && !idleStrategy && !characterId && !livekitUrl && !livekitToken && !idleVideoUrl && !idleVideoUrls && !idleImageUrl && !audioInput && !baiduXiling && !anam && !visualInput && !returnPath) {
     return null
   }
 
@@ -166,6 +171,7 @@ export function sessionLaunchStateFromQuery(
     avatar_enabled: avatarEnabled ? avatarEnabled === 'true' : undefined,
     idle_strategy: normalizeIdleStrategy(idleStrategy),
     baidu_xiling: baiduXiling,
+    anam,
     livekit_url: livekitUrl || undefined,
     livekit_token: livekitToken || undefined,
     idle_video_url: idleVideoUrl || undefined,

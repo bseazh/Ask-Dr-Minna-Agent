@@ -621,7 +621,10 @@ export function useChat(sessionId: () => string, audioHandler?: (event: MinnaAud
           break
         }
 
-        case 'baidu_xiling_audio': {
+        // Frontend-relay avatar backends stream TTS PCM over these events;
+        // baidu_xiling_audio = Baidu iframe relay, anam_audio = Anam browser SDK.
+        case 'baidu_xiling_audio':
+        case 'anam_audio': {
           const turnSeq = parseTurnSeq(data)
           if (isOlderTurn(turnSeq)) break
           beginTurnSeq(turnSeq)

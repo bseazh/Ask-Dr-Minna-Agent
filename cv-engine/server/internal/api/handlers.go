@@ -44,6 +44,7 @@ type CreateSessionResponse struct {
 	IdleStrategy  string                    `json:"idle_strategy"`
 	AudioInput    *AudioInputResponse       `json:"audio_input,omitempty"`
 	BaiduXiling   *baiduXilingSessionConfig `json:"baidu_xiling,omitempty"`
+	Anam          *anamSessionConfig        `json:"anam,omitempty"`
 	LiveKitURL    string                    `json:"livekit_url,omitempty"`
 	Token         string                    `json:"livekit_token,omitempty"`
 	IdleVideoURL  string                    `json:"idle_video_url,omitempty"`
@@ -51,6 +52,14 @@ type CreateSessionResponse struct {
 	IdleImageURL  string                    `json:"idle_image_url,omitempty"`
 	Warnings      []string                  `json:"warnings,omitempty"`
 	VisualInput   *VisualInputResponse      `json:"visual_input,omitempty"`
+}
+
+// anamSessionConfig tells the browser this session renders via the Anam
+// audio-passthrough SDK; the session token itself is minted per-session via
+// POST /api/v1/sessions/{id}/anam/session-token.
+type anamSessionConfig struct {
+	AvatarID    string `json:"avatar_id"`
+	AvatarModel string `json:"avatar_model,omitempty"`
 }
 
 type AudioInputResponse struct {
@@ -294,10 +303,18 @@ func (r *Router) handleCreateSession(w http.ResponseWriter, req *http.Request) {
 			return
 		}
 	}
+	if sessionCharacter != nil && sessionCharacter.AvatarBackend == character.AvatarBackendAnam {
+		if sessionCharacter.Anam == nil || strings.TrimSpace(sessionCharacter.Anam.AvatarID) == "" {
+			writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: "Anam avatar_id is required"})
+			return
+		}
+	}
 
 	isBaiduXilingCharacter := sessionCharacter != nil && sessionCharacter.AvatarBackend == character.AvatarBackendBaiduXiling
+	isAnamCharacter := sessionCharacter != nil && sessionCharacter.AvatarBackend == character.AvatarBackendAnam
+	isExternalAvatarCharacter := isBaiduXilingCharacter || isAnamCharacter
 
-	if r.orch != nil && body.CharacterID != "" && r.orch.AvatarEnabled() && !isBaiduXilingCharacter {
+	if r.orch != nil && body.CharacterID != "" && r.orch.AvatarEnabled() && !isExternalAvatarCharacter {
 		activeModel, err := r.activeAvatarModel(req.Context())
 		if err != nil {
 			writeJSON(w, http.StatusServiceUnavailable, ErrorResponse{Error: err.Error()})
@@ -368,7 +385,13 @@ func (r *Router) handleCreateSession(w http.ResponseWriter, req *http.Request) {
 	resp.AudioInput = r.audioInputResponseForSession(session)
 
 	useCachedIdleVideo := resp.IdleStrategy != config.AvatarIdleStrategySilentInference
-	if isBaiduXilingCharacter {
+	if isAnamCharacter {
+		resp.Anam = &anamSessionConfig{
+			AvatarID:    strings.TrimSpace(sessionCharacter.Anam.AvatarID),
+			AvatarModel: strings.TrimSpace(sessionCharacter.Anam.AvatarModel),
+		}
+		resp.IdleImageURL = characterStandbyImageURL(sessionCharacter)
+	} else if isBaiduXilingCharacter {
 		baiduConfig, err := buildBaiduXilingSessionConfig(sessionCharacter)
 		if err != nil {
 			writeJSON(w, http.StatusServiceUnavailable, ErrorResponse{Error: err.Error()})

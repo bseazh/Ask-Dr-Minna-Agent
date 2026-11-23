@@ -32,7 +32,7 @@ export interface KnowledgeUploadSkippedFile {
 }
 
 // Character data model
-export type AvatarBackend = 'local_image' | 'baidu_xiling'
+export type AvatarBackend = 'local_image' | 'baidu_xiling' | 'anam'
 
 export interface BaiduXilingCharacterConfig {
   figure_id: string
@@ -44,6 +44,11 @@ export interface BaiduXilingCharacterConfig {
   status?: string
   width?: number
   height?: number
+}
+
+export interface AnamCharacterConfig {
+  avatar_id: string
+  avatar_model?: string
 }
 
 export interface OfflineVideoTTSConfig {
@@ -65,6 +70,7 @@ export interface Character {
   avatar_image: string
   avatar_backend: AvatarBackend
   baidu_xiling?: BaiduXilingCharacterConfig | null
+  anam?: AnamCharacterConfig | null
   offline_video_tts?: OfflineVideoTTSConfig | null
   idle_video_url?: string
   idle_video_urls?: string[]

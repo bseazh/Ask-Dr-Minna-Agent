@@ -38,17 +38,25 @@ const runtimeConfigMismatch = computed(() =>
   activeAvatarModel.value !== configuredDefaultModel.value
 )
 const isBaiduXilingCharacter = computed(() => store.current?.avatar_backend === 'baidu_xiling')
-const isExternalAvatarCharacter = computed(() => isBaiduXilingCharacter.value)
+const isAnamCharacter = computed(() => store.current?.avatar_backend === 'anam')
+const isExternalAvatarCharacter = computed(() => isBaiduXilingCharacter.value || isAnamCharacter.value)
 const canLaunch = computed(() => {
   if (isBaiduXilingCharacter.value) {
     return !!store.current?.baidu_xiling?.figure_id
-  }  return !!activeAvatarModel.value
+  }
+  if (isAnamCharacter.value) {
+    return !!store.current?.anam?.avatar_id
+  }
+  return !!activeAvatarModel.value
 })
 const characterCoverImage = computed(() => {
   const character = store.current
   if (!character) return ''
   if (character.avatar_backend === 'baidu_xiling') {
     return character.baidu_xiling?.thumbnail_url || character.baidu_xiling?.source_image_url || ''
+  }
+  if (character.avatar_backend === 'anam') {
+    return character.avatar_image || ''
   }
   return character.avatar_image || ''
 })
@@ -111,6 +119,7 @@ const avatarBackendLabel = computed(() => {
   const labels: Record<string, string> = {
     local_image: t('characterEdit.localAvatar'),
     baidu_xiling: t('characterEdit.baiduDigitalHuman'),
+    anam: t('characterEdit.anamDigitalHuman'),
   }
   return labels[backend] || backend
 })

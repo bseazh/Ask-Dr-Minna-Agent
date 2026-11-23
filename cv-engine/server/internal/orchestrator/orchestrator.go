@@ -1444,18 +1444,46 @@ func (o *Orchestrator) isBaiduXilingSession(session *Session) bool {
 	return err == nil && c.AvatarBackend == character.AvatarBackendBaiduXiling
 }
 
-func (o *Orchestrator) broadcastBaiduXilingAudioChunk(sessionID string, turnSeq uint64, requestID string, audio []byte, first bool, last bool) {
+func (o *Orchestrator) isAnamSession(session *Session) bool {
+	if o == nil || o.charStore == nil || session == nil || session.CharacterID == "" {
+		return false
+	}
+	c, err := o.charStore.Get(session.CharacterID)
+	return err == nil && c.AvatarBackend == character.AvatarBackendAnam
+}
+
+// relayAudioEventType returns the WebSocket event type used to stream
+// synthesized PCM to frontend-relay avatar backends (browser-side renderers).
+// An empty result means the session renders via local inference.
+func (o *Orchestrator) relayAudioEventType(session *Session) string {
+	if o.isBaiduXilingSession(session) {
+		return "baidu_xiling_audio"
+	}
+	if o.isAnamSession(session) {
+		return "anam_audio"
+	}
+	return ""
+}
+
+func (o *Orchestrator) broadcastRelayAudioChunk(eventType string, sessionID string, turnSeq uint64, requestID string, audio []byte, first bool, last bool) {
+	if eventType == "" {
+		return
+	}
 	if len(audio) == 0 && !last {
 		return
 	}
 	o.broadcastJSON(sessionID, map[string]any{
-		"type":       "baidu_xiling_audio",
+		"type":       eventType,
 		"request_id": requestID,
 		"audio":      base64.StdEncoding.EncodeToString(audio),
 		"first":      first,
 		"last":       last,
 		"turn_seq":   turnSeq,
 	})
+}
+
+func (o *Orchestrator) broadcastBaiduXilingAudioChunk(sessionID string, turnSeq uint64, requestID string, audio []byte, first bool, last bool) {
+	o.broadcastRelayAudioChunk("baidu_xiling_audio", sessionID, turnSeq, requestID, audio, first, last)
 }
 
 func (o *Orchestrator) setAvatarFromCharacterImage(ctx context.Context, sessionID, characterID, imageFilename string) error {
@@ -1617,7 +1645,7 @@ loop:
 // When roomMgr is nil (direct mode), a DirectPeer is created instead of a LiveKit Bot.
 func (o *Orchestrator) SetupSession(ctx context.Context, session *Session, roomMgr *livekit.RoomManager) (mediapeer.MediaPeer, []string, error) {
 	warnings := []string{}
-	isExternalAvatarSession := o.isBaiduXilingSession(session)
+	isExternalAvatarSession := o.isBaiduXilingSession(session) || o.isAnamSession(session)
 	if !isExternalAvatarSession && o.useSilentInference() && session != nil && o.hasOtherSilentAvatarRuntime(session.ID) {
 		return nil, warnings, errors.New("silent_inference currently supports one active avatar session")
 	}
@@ -2152,7 +2180,10 @@ func (o *Orchestrator) handleStandardTextInput(ctx context.Context, session *Ses
 	return nil
 }
 
-func (o *Orchestrator) runBaiduXilingSpeechAudio(
+// runRelaySpeechAudio streams TTS PCM to a frontend-relay avatar backend
+// (Baidu Xiling iframe or Anam browser SDK) over WebSocket JSON events.
+func (o *Orchestrator) runRelaySpeechAudio(
+	eventType string,
 	ctx context.Context,
 	session *Session,
 	sessionID string,
@@ -2172,7 +2203,7 @@ func (o *Orchestrator) runBaiduXilingSpeechAudio(
 			session.SetState(StateSpeaking)
 			o.broadcastStatusTurn(sessionID, "speaking", turnSeq)
 		}
-		o.broadcastBaiduXilingAudioChunk(sessionID, turnSeq, requestID, part, first, last)
+		o.broadcastRelayAudioChunk(eventType, sessionID, turnSeq, requestID, part, first, last)
 		first = false
 	}
 	for ttsAudioCh != nil || ttsErrCh != nil {
@@ -2220,6 +2251,30 @@ func (o *Orchestrator) runBaiduXilingSpeechAudio(
 		sendPart(pending, true)
 	}
 	return nil
+}
+
+func (o *Orchestrator) runBaiduXilingSpeechAudio(
+	ctx context.Context,
+	session *Session,
+	sessionID string,
+	turnSeq uint64,
+	ttsAudioCh <-chan *pb.AudioChunk,
+	ttsErrCh <-chan error,
+	appendRecAudio func([]byte, int),
+) error {
+	return o.runRelaySpeechAudio("baidu_xiling_audio", ctx, session, sessionID, turnSeq, ttsAudioCh, ttsErrCh, appendRecAudio)
+}
+
+func (o *Orchestrator) runAnamSpeechAudio(
+	ctx context.Context,
+	session *Session,
+	sessionID string,
+	turnSeq uint64,
+	ttsAudioCh <-chan *pb.AudioChunk,
+	ttsErrCh <-chan error,
+	appendRecAudio func([]byte, int),
+) error {
+	return o.runRelaySpeechAudio("anam_audio", ctx, session, sessionID, turnSeq, ttsAudioCh, ttsErrCh, appendRecAudio)
 }
 
 func (o *Orchestrator) handleVoiceLLMTextInput(ctx context.Context, session *Session, sessionID string, text string) error {
@@ -2772,6 +2827,18 @@ func (o *Orchestrator) runStandardPipeline(ctx context.Context, session *Session
 		return
 	}
 
+	if o.isAnamSession(session) {
+		if err := o.runAnamSpeechAudio(ctx, session, sessionID, turnSeq, ttsAudioCh, ttsErrCh, appendRecAudio); err != nil {
+			if errors.Is(err, context.Canceled) || ctx.Err() != nil {
+				return
+			}
+			log.Printf("Anam audio stream error for session %s: %v", sessionID, err)
+			o.broadcastError(sessionID, "Anam audio render failed")
+			return
+		}
+		return
+	}
+
 	if !o.AvatarEnabled() {
 		sendMinnaAudio, finishMinnaAudio := o.beginMinnaAudioTap(ctx, sessionID, turnSeq)
 		defer finishMinnaAudio()
@@ -3305,6 +3372,9 @@ func (o *Orchestrator) runVoiceLLMPipelineWithConfig(
 		o.broadcastStatusTurn(sessionID, "idle", turnSeq)
 	}
 
+	// Frontend-relay backends (Baidu Xiling iframe, Anam browser SDK) receive
+	// TTS PCM as WebSocket JSON events; the event type is per-backend.
+	relayAudioType := o.relayAudioEventType(session)
 	sendBaiduVoiceAudioPart := func(turn *voicePipelineTurn, part []byte, last bool) {
 		if turn == nil || len(part) == 0 {
 			return
@@ -3321,7 +3391,7 @@ func (o *Orchestrator) runVoiceLLMPipelineWithConfig(
 			session.SetState(StateSpeaking)
 			o.broadcastStatusTurn(sessionID, "speaking", turn.seq)
 		}
-		o.broadcastBaiduXilingAudioChunk(sessionID, turn.seq, turn.baiduAudioRequestID, part, first, last)
+		o.broadcastRelayAudioChunk(relayAudioType, sessionID, turn.seq, turn.baiduAudioRequestID, part, first, last)
 	}
 
 	sendBaiduVoiceAudio := func(turn *voicePipelineTurn, audio *pb.AudioChunk, final bool) {
@@ -3997,7 +4067,7 @@ func (o *Orchestrator) runVoiceLLMPipelineWithConfig(
 						currentTurn.recAudioSR = pcmSampleRate
 					}
 				}
-				if o.isBaiduXilingSession(session) {
+				if relayAudioType != "" {
 					sendBaiduVoiceAudio(currentTurn, audio, false)
 				} else if !o.AvatarEnabled() {
 					if len(pcm) > 0 {
@@ -4055,7 +4125,7 @@ func (o *Orchestrator) runVoiceLLMPipelineWithConfig(
 			saveTurnTranscript(currentTurn)
 			saveTurnConversation(currentTurn)
 
-			if o.isBaiduXilingSession(session) {
+			if relayAudioType != "" {
 				sendBaiduVoiceAudio(currentTurn, nil, true)
 			}
 
@@ -4400,6 +4470,18 @@ func (o *Orchestrator) runAssistantSpeechPipeline(ctx context.Context, session *
 			}
 			log.Printf("Baidu Xiling assistant speech error for session %s: %v", sessionID, err)
 			o.broadcastError(sessionID, "Baidu Xiling audio render failed")
+			return
+		}
+		return
+	}
+
+	if o.isAnamSession(session) {
+		if err := o.runAnamSpeechAudio(ctx, session, sessionID, turnSeq, ttsAudioCh, ttsErrCh, nil); err != nil {
+			if errors.Is(err, context.Canceled) || ctx.Err() != nil {
+				return
+			}
+			log.Printf("Anam assistant speech error for session %s: %v", sessionID, err)
+			o.broadcastError(sessionID, "Anam audio render failed")
 			return
 		}
 		return

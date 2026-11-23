@@ -31,6 +31,7 @@ type Character struct {
 	AvatarImage     string           `json:"avatar_image"`
 	AvatarBackend   string           `json:"avatar_backend"`
 	BaiduXiling     *BaiduXiling     `json:"baidu_xiling,omitempty"`
+	Anam            *Anam            `json:"anam,omitempty"`
 	OfflineVideoTTS *OfflineVideoTTS `json:"offline_video_tts,omitempty"`
 	UseFaceCrop     bool             `json:"use_face_crop"`
 	Mode            string           `json:"mode"`
@@ -81,9 +82,18 @@ type BaiduXiling struct {
 	Height          int    `json:"height"`
 }
 
+// Anam configures the Anam audio-passthrough avatar (browser WebRTC render).
+// The engine relays synthesized PCM to the browser, which feeds the Anam JS
+// SDK for lip-sync rendering; no server-side vendor runtime is involved.
+type Anam struct {
+	AvatarID    string `json:"avatar_id"`
+	AvatarModel string `json:"avatar_model,omitempty"`
+}
+
 const DefaultIdleVideoProfile = "breathing10s_v1"
 const AvatarBackendLocalImage = "local_image"
 const AvatarBackendBaiduXiling = "baidu_xiling"
+const AvatarBackendAnam = "anam"
 
 func DefaultComponents() Components {
 	return Components{LLM: "qwen", ASR: "qwen", TTS: "qwen"}
@@ -133,6 +143,8 @@ func normalizeAvatarBackend(backend string) string {
 	switch strings.TrimSpace(backend) {
 	case AvatarBackendBaiduXiling:
 		return AvatarBackendBaiduXiling
+	case AvatarBackendAnam:
+		return AvatarBackendAnam
 	default:
 		return AvatarBackendLocalImage
 	}
@@ -213,6 +225,19 @@ func defaultVoiceTypeForComponents(components Components) string {
 	}
 }
 
+func normalizeAnamConfig(cfg *Anam) *Anam {
+	if cfg == nil {
+		return nil
+	}
+	out := *cfg
+	out.AvatarID = strings.TrimSpace(out.AvatarID)
+	out.AvatarModel = strings.TrimSpace(out.AvatarModel)
+	if out.AvatarModel == "" {
+		out.AvatarModel = "cara-4"
+	}
+	return &out
+}
+
 func normalizeAvatarFields(c *Character, fallback *Character) {
 	c.AvatarBackend = normalizeAvatarBackend(c.AvatarBackend)
 	if c.AvatarBackend == AvatarBackendBaiduXiling {
@@ -220,9 +245,19 @@ func normalizeAvatarFields(c *Character, fallback *Character) {
 		if c.BaiduXiling == nil && fallback != nil && fallback.AvatarBackend == AvatarBackendBaiduXiling {
 			c.BaiduXiling = normalizeBaiduXilingConfig(fallback.BaiduXiling)
 		}
+		c.Anam = nil
+		return
+	}
+	if c.AvatarBackend == AvatarBackendAnam {
+		c.Anam = normalizeAnamConfig(c.Anam)
+		if c.Anam == nil && fallback != nil && fallback.AvatarBackend == AvatarBackendAnam {
+			c.Anam = normalizeAnamConfig(fallback.Anam)
+		}
+		c.BaiduXiling = nil
 		return
 	}
 	c.BaiduXiling = nil
+	c.Anam = nil
 }
 
 type Store struct {
@@ -367,6 +402,15 @@ func (s *Store) Update(id string, c *Character) (*Character, error) {
 		c.AvatarBackend = AvatarBackendBaiduXiling
 		if c.BaiduXiling == nil {
 			c.BaiduXiling = existing.BaiduXiling
+		}
+	}
+	// Same preservation semantics for the Anam backend: a partial PUT without
+	// avatar_backend must not reset an Anam character to local_image.
+	wasAnam := existing.AvatarBackend == AvatarBackendAnam
+	if partialBackend && wasAnam {
+		c.AvatarBackend = AvatarBackendAnam
+		if c.Anam == nil {
+			c.Anam = existing.Anam
 		}
 	}
 	normalizeAvatarFields(c, existing)

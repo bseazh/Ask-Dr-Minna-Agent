@@ -13,9 +13,11 @@ const router = createRouter({
     return { left: 0, top: 0 }
   },
   routes: [
-    // 厂商测试页：仅保留百度（定版数字人）。其余厂商（讯飞/Vidu/DUIX/腾讯/火山/阿里）
-    // 已按 2026-11-18 决策移出定版，页面归档于仓库 archive/frontend-test-pages/。
+    // 厂商测试页：保留百度（定版数字人）与 anam（音频驱动 MVP）。其余厂商
+    // （讯飞/Vidu/DUIX/腾讯/火山/阿里）已按 2026-11-18 决策移出定版，
+    // 页面归档于仓库 archive/frontend-test-pages/。
     { path: '/minna/baidu', component: () => import('../embed/baidu/BaiduTestPage.vue') },
+    { path: '/minna/anam', component: () => import('../embed/anam/AnamTestPage.vue') },
     { path: '/minna', component: () => import('../pages/MinnaTestPage.vue') },
     {
       path: '/',

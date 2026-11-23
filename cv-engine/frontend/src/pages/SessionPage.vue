@@ -4,12 +4,13 @@ import { useRouter, useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import VideoPlayer from '../components/VideoPlayer.vue'
 import BaiduXilingPlayer from '../components/BaiduXilingPlayer.vue'
+import AnamAvatarPlayer from '../components/AnamAvatarPlayer.vue'
 import ChatPanel from '../components/ChatPanel.vue'
 import { useWebRTC } from '../composables/useWebRTC'
 import { useDirectWebRTC } from '../composables/useDirectWebRTC'
 import { useChat, type BaiduXilingAudioEvent } from '../composables/useChat'
 import { useVisualInput, type VisualInputConfig } from '../composables/useVisualInput'
-import { deleteSession } from '../services/api'
+import { createAnamSessionToken, deleteSession } from '../services/api'
 import {
   clearSessionLaunchState,
   loadSessionLaunchState,
@@ -25,7 +26,9 @@ const sessionId = computed(() => route.params.id as string)
 
 const videoPlayerRef = ref<InstanceType<typeof VideoPlayer> | null>(null)
 const baiduPlayerRef = ref<InstanceType<typeof BaiduXilingPlayer> | null>(null)
+const anamPlayerRef = ref<InstanceType<typeof AnamAvatarPlayer> | null>(null)
 const pendingBaiduAudioEvents: BaiduXilingAudioEvent[] = []
+const pendingAnamAudioEvents: BaiduXilingAudioEvent[] = []
 const sessionVideoShellRef = ref<HTMLElement | null>(null)
 const avatarFallbackBadgeRef = ref<HTMLElement | null>(null)
 const avatarFallbackPopoverRef = ref<HTMLElement | null>(null)
@@ -58,7 +61,9 @@ const launchState = ref(loadSessionLaunchState(sessionId.value) || queryLaunchSt
 const streamingMode = launchState.value?.streaming_mode || 'direct'
 const baiduXilingConfig = computed(() => launchState.value?.baidu_xiling)
 const isBaiduXilingSession = computed(() => !!baiduXilingConfig.value)
-const isExternalAvatarSession = computed(() => isBaiduXilingSession.value)
+const anamConfig = computed(() => launchState.value?.anam)
+const isAnamSession = computed(() => !!anamConfig.value)
+const isExternalAvatarSession = computed(() => isBaiduXilingSession.value || isAnamSession.value)
 const audioInputConfig = computed(() => launchState.value?.audio_input)
 const hasAudioInputCapability = computed(() => audioInputConfig.value?.enabled ?? true)
 const usesMediaPeerOutput = computed(() => !isExternalAvatarSession.value)
@@ -116,6 +121,9 @@ type BaiduXilingConnectionState = {
 const baiduOutputMuted = ref(false)
 const baiduXilingConnectionState = ref<BaiduXilingConnectionState>({ rtcReady: false, wsReady: false })
 const baiduAvatarError = ref('')
+const anamSessionToken = ref('')
+const anamAvatarReady = ref(false)
+const anamAvatarError = ref('')
 const showAvatarFallbackDetails = ref(false)
 const outputMutedVisual = computed(() => isExternalAvatarSession.value ? baiduOutputMuted.value : isOutputMuted.value)
 const outputButtonTitle = computed(() =>
@@ -130,7 +138,12 @@ const baiduAvatarReady = computed(() =>
 const baiduVoiceFallbackActive = computed(() => isBaiduXilingSession.value && !!baiduAvatarError.value)
 const externalAvatarFallbackActive = computed(() => baiduVoiceFallbackActive.value)
 const baiduAvatarNotice = computed(() => {
-  if (!isBaiduXilingSession.value) return ''
+  if (!isExternalAvatarSession.value) return ''
+  if (isAnamSession.value) {
+    if (anamAvatarError.value) return anamAvatarError.value
+    if (!anamAvatarReady.value) return t('session.anamConnecting')
+    return ''
+  }
   if (baiduAvatarError.value) return baiduAvatarError.value
   if (!baiduAvatarReady.value) return t('session.baiduConnecting')
   return ''
@@ -139,6 +152,10 @@ const mediaConnected = computed(() => {
   if (isBaiduXilingSession.value) {
     const voiceReady = !shouldUseMediaPeer.value || connectionState.value === 'connected'
     return chatConnected.value && voiceReady && (baiduAvatarReady.value || baiduVoiceFallbackActive.value)
+  }
+  if (isAnamSession.value) {
+    const voiceReady = !shouldUseMediaPeer.value || connectionState.value === 'connected'
+    return chatConnected.value && voiceReady && anamAvatarReady.value
   }
   if (!shouldUseMediaPeer.value) return chatConnected.value
   return connectionState.value === 'connected'
@@ -177,6 +194,15 @@ const {
 } = useChat(() => sessionId.value)
 
 registerBaiduXilingAudioHandler((event) => {
+  if (isAnamSession.value) {
+    const anamPlayer = anamPlayerRef.value
+    if (!anamPlayer) {
+      pendingAnamAudioEvents.push(event)
+      return
+    }
+    anamPlayer.sendAudioEvent(event)
+    return
+  }
   if (baiduVoiceFallbackActive.value) {
     void playBaiduVoiceFallbackEvent(event)
     return
@@ -189,6 +215,24 @@ registerBaiduXilingAudioHandler((event) => {
   }
   player.sendAudioEvent(event)
 })
+
+watch(anamPlayerRef, (player) => {
+  if (!player || pendingAnamAudioEvents.length === 0) return
+  const events = pendingAnamAudioEvents.splice(0)
+  for (const event of events) {
+    player.sendAudioEvent(event)
+  }
+})
+
+function handleAnamStateChanged(state: { ready: boolean }) {
+  anamAvatarReady.value = state.ready
+  if (state.ready) anamAvatarError.value = ''
+}
+
+function handleAnamError(payload: { message: string }) {
+  anamAvatarError.value = t('session.anamErrorWithDetail', { detail: payload.message })
+  anamAvatarReady.value = false
+}
 
 watch(baiduPlayerRef, (player) => {
   if (!player || baiduAvatarError.value || pendingBaiduAudioEvents.length === 0) return
@@ -780,6 +824,16 @@ onMounted(async () => {
     armBaiduAvatarReadyTimer()
   }
 
+  if (isAnamSession.value && sessionId.value) {
+    try {
+      const tokenResp = await createAnamSessionToken(sessionId.value)
+      anamSessionToken.value = tokenResp.session_token
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error)
+      anamAvatarError.value = t('session.anamErrorWithDetail', { detail })
+    }
+  }
+
   window.addEventListener('resize', keepVisualPreviewInBounds)
   window.addEventListener('resize', keepChatSidebarWidthInBounds)
   window.addEventListener('pointerdown', handleAvatarFallbackGlobalPointerDown)
@@ -863,6 +917,11 @@ function toggleChatPanel() {
 }
 
 async function handleOutputButtonClick() {
+  if (isAnamSession.value) {
+    baiduOutputMuted.value = !baiduOutputMuted.value
+    anamPlayerRef.value?.setOutputMuted(baiduOutputMuted.value)
+    return
+  }
   if (isBaiduXilingSession.value) {
     baiduOutputMuted.value = !baiduOutputMuted.value
     applyBaiduVoiceOutputMuted()
@@ -904,6 +963,14 @@ function micDockBarHeight(level: number): string {
         class="w-full flex-1 min-h-0"
         @state-changed="handleBaiduStateChanged"
         @render-error="handleBaiduRenderError"
+      />
+      <AnamAvatarPlayer
+        v-else-if="isAnamSession && anamSessionToken"
+        ref="anamPlayerRef"
+        :session-token="anamSessionToken"
+        class="w-full flex-1 min-h-0"
+        @state-changed="handleAnamStateChanged"
+        @error="handleAnamError"
       />
       <VideoPlayer
         v-else
@@ -1047,7 +1114,7 @@ function micDockBarHeight(level: number): string {
       <div
         v-if="baiduAvatarNotice && !shouldShowVoiceAgentVisual"
         class="baidu-avatar-status"
-        :class="{ error: !!baiduAvatarError }"
+        :class="{ error: !!baiduAvatarError || !!anamAvatarError }"
       >
         {{ baiduAvatarNotice }}
       </div>

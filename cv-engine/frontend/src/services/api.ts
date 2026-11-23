@@ -50,6 +50,10 @@ export interface CreateSessionResponse {
     audio_sample_rate: number
     audio_max_pcm_bytes: number
   }
+  anam?: {
+    avatar_id: string
+    avatar_model?: string
+  }
   vidu?: {
     live_id: string
     app_id: string
@@ -135,6 +139,13 @@ export async function sendMessage(sessionId: string, text: string): Promise<void
     method: 'POST',
     body: JSON.stringify({ text }),
   })
+}
+
+// Mint an Anam audio-passthrough session token for an existing engine
+// session. The ANAM_API_KEY stays server-side; the browser only receives
+// the short-lived session token.
+export async function createAnamSessionToken(sessionId: string): Promise<{ session_token: string }> {
+  return request(`/sessions/${sessionId}/anam/session-token`, { method: 'POST' })
 }
 
 export async function listSessions(): Promise<SessionInfo[]> {

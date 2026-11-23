@@ -7,7 +7,7 @@ import AvatarUpload from '../components/AvatarUpload.vue'
 import CvSelect from '../components/CvSelect.vue'
 import KnowledgeSourceManager from '../components/KnowledgeSourceManager.vue'
 import { useCharacterStore } from '../stores/characters'
-import type { AgentExtensionConfig, AvatarBackend, BaiduXilingCharacterConfig, CharacterComponents, CharacterForm, ComponentOption, ComponentsResponse, ImageInfo } from '../types'
+import type { AgentExtensionConfig, AnamCharacterConfig, AvatarBackend, BaiduXilingCharacterConfig, CharacterComponents, CharacterForm, ComponentOption, ComponentsResponse, ImageInfo } from '../types'
 import { DOUBAO_TTS_VOICE_OPTIONS, GEMINI_LIVE_VOICE_OPTIONS, GROK_VOICE_OPTIONS, OPENAI_REALTIME_VOICE_OPTIONS, OPENAI_VOICE_OPTIONS, QWEN_OMNI_VOICE_OPTIONS, QWEN_TTS_MODEL_OPTIONS, QWEN_TTS_VOICE_OPTIONS, VOICE_OPTIONS } from '../types'
 import { uploadAvatar, getCharacterImages, deleteCharacterImage, activateCharacterImage, testCharacterVoice, getComponents, getBaiduXilingFigure } from '../services/api'
 import {
@@ -52,6 +52,7 @@ const form = ref<CharacterForm>({
   avatar_image: '',
   avatar_backend: 'local_image',
   baidu_xiling: null,
+  anam: null,
   offline_video_tts: null,
   use_face_crop: false,
   image_mode: 'fixed',
@@ -101,6 +102,7 @@ const visibleImages = computed(() =>
 )
 
 const isBaiduXilingAvatar = computed(() => form.value.avatar_backend === 'baidu_xiling')
+const isAnamAvatar = computed(() => form.value.avatar_backend === 'anam')
 const isLocalAvatar = computed(() => form.value.avatar_backend === 'local_image')
 
 const usesUploadedAvatar = computed(() => isLocalAvatar.value)
@@ -124,9 +126,21 @@ const baiduFigureLabel = computed(() =>
   || form.value.baidu_xiling?.figure_id
   || ''
 )
+const anamAvatarId = computed({
+  get: () => form.value.anam?.avatar_id || '',
+  set: (value: string) => {
+    form.value.anam = {
+      ...(form.value.anam || { avatar_id: '' }),
+      avatar_id: value,
+    }
+  },
+})
 const hasRequiredAvatarConfig = computed(() => {
   if (form.value.avatar_backend === 'baidu_xiling') {
     return !!baiduFigureId.value.trim()
+  }
+  if (form.value.avatar_backend === 'anam') {
+    return !!anamAvatarId.value.trim()
   }
   return true
 })
@@ -137,6 +151,7 @@ const avatarBackendModel = computed({
 const avatarBackendOptions = computed(() => [
   { label: t('characterEdit.localAvatar'), value: 'local_image' },
   { label: t('characterEdit.baiduDigitalHuman'), value: 'baidu_xiling' },
+  { label: t('characterEdit.anamDigitalHuman'), value: 'anam' },
 ])
 const trimmedCustomVoiceType = computed(() => customVoiceType.value.trim())
 const selectedTTS = computed(() => form.value.components?.tts || DEFAULT_COMPONENTS.tts)
@@ -339,6 +354,7 @@ function normalizeMode(mode?: string): CharacterForm['mode'] {
 
 function normalizeAvatarBackend(backend?: string): AvatarBackend {
   if (backend === 'baidu_xiling') return 'baidu_xiling'
+  if (backend === 'anam') return 'anam'
   return 'local_image'
 }
 
@@ -352,6 +368,13 @@ function selectAvatarBackend(backend: AvatarBackend) {
   if (backend === 'baidu_xiling' && !form.value.baidu_xiling) {
     form.value.baidu_xiling = emptyBaiduXilingConfig()
   }
+  if (backend === 'anam' && !form.value.anam) {
+    form.value.anam = emptyAnamConfig()
+  }
+}
+
+function emptyAnamConfig(avatarId = ''): AnamCharacterConfig {
+  return { avatar_id: avatarId }
 }
 
 function applyBaiduFigure(figure: BaiduXilingCharacterConfig) {
@@ -910,6 +933,9 @@ const pageTitle = computed(() =>
               </svg>
             </a>
           </p>
+          <p v-else-if="isAnamAvatar" class="mt-2 text-[11px] leading-5 text-cv-text-muted">
+            {{ t('characterEdit.anamAvatarBackendHint') }}
+          </p>
         </div>
 
         <AvatarUpload
@@ -968,6 +994,19 @@ const pageTitle = computed(() =>
               </svg>
             </div>
           </div>
+        </div>
+
+        <div v-else-if="isAnamAvatar" class="rounded-cv-lg border border-cv-border bg-cv-surface p-4">
+          <label class="flex h-11 overflow-hidden rounded-cv-md border border-cv-border bg-cv-elevated transition-all focus-within:border-cv-accent focus-within:shadow-[0_0_0_2px_rgba(59,130,246,0.15)]">
+            <span class="flex h-full w-[74px] shrink-0 items-center border-r border-cv-border px-3 text-[13px] font-medium text-cv-text-secondary">{{ t('characterEdit.anamAvatarId') }}</span>
+            <input
+              id="anam-avatar-id-input"
+              v-model="anamAvatarId"
+              type="text"
+              :placeholder="t('characterEdit.anamAvatarIdPlaceholder')"
+              class="h-full min-w-0 flex-1 border-0 bg-transparent px-3 text-sm text-cv-text placeholder:text-cv-text-muted focus:outline-none"
+            />
+          </label>
         </div>
 
         <button
