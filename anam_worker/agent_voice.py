@@ -17,6 +17,8 @@ import time
 
 import aiohttp
 import websockets
+
+from humanizer_zh import process as humanize_zh
 from livekit.agents import (
     Agent,
     AgentSession,
@@ -30,7 +32,7 @@ from livekit.agents import (
 )
 from livekit.agents.stt import SpeechData, SpeechEvent, SpeechEventType
 from livekit.agents.types import APIConnectOptions, NOT_GIVEN
-from livekit.plugins import anam, silero
+from livekit.plugins import anam
 from livekit.rtc import AudioFrame
 
 DASH_BASE = os.environ.get("DASHSCOPE_BASE_URL", "https://dashscope.aliyuncs.com/compatible-mode/v1")
@@ -52,6 +54,7 @@ class QwenStreamSTT(stt.STT):
         super().__init__(capabilities=stt.STTCapabilities(
             streaming=True,
             interim_results=True,
+            manual_flush=True,
             offline_recognize=False,
         ))
 
@@ -67,9 +70,13 @@ class QwenStreamSTT(stt.STT):
 
 
 class QwenRecognizeStream(stt.RecognizeStream):
+    """Continuous bidirectional pump: mic frames -> DashScope WS; transcripts
+    -> framework events. Segmentation is driven by DashScope server_vad
+    (same as the production pipeline): one completed event per utterance, and
+    the session stays open for the next utterance until the stream closes.
+    """
+
     async def _run(self):
-        t0 = time.time()
-        final = ""
         headers = {"Authorization": f"Bearer {DASH_KEY}"}
         try:
             try:
@@ -79,62 +86,74 @@ class QwenRecognizeStream(stt.RecognizeStream):
         except Exception as e:
             print("asr ws connect failed:", e, flush=True)
             return
+        await ws.send(json.dumps({
+            "type": "session.update",
+            "event_id": "session",
+            "session": {
+                "input_audio_format": "pcm",
+                "sample_rate": SAMPLE_RATE,
+                "input_audio_transcription": {},
+                "turn_detection": {"type": "server_vad", "threshold": 0.5, "silence_duration_ms": 1500},
+            },
+        }))
+        print("[qwen-asr] session ready", flush=True)
+
+        frame_task = asyncio.create_task(self._input_ch.recv())
+        recv_task = asyncio.create_task(ws.recv())
+        t0 = time.time()
+        transcript = ""
         try:
-            await ws.send(json.dumps({
-                "type": "session.update",
-                "event_id": "session",
-                "session": {
-                    "input_audio_format": "pcm",
-                    "sample_rate": SAMPLE_RATE,
-                    "input_audio_transcription": {},
-                    "turn_detection": {"type": "server_vad", "threshold": 0.5, "silence_duration_ms": 700},
-                },
-            }))
-            flushed = False
             while True:
-                msg = await self._input_ch.get()
-                if isinstance(msg, stt.RecognizeStream._FlushSentinel):
-                    await ws.send(json.dumps({"type": "session.finish", "event_id": "fin"}))
-                    flushed = True
-                    break
-                b64 = base64.b64encode(bytes(msg.data)).decode("ascii")
-                await ws.send(json.dumps({
-                    "type": "input_audio_buffer.append",
-                    "event_id": "a",
-                    "audio": b64,
-                }))
-            # read events until the final transcript lands
-            while True:
-                ev = json.loads(await asyncio.wait_for(ws.recv(), timeout=15))
-                et = ev.get("type", "")
-                if et == "error":
-                    raise RuntimeError(f"ASR error: {ev}")
-                if et == "conversation.item.input_audio_transcription.text":
-                    stash = ev.get("stash", "")
-                    if stash:
-                        self._event_ch.send_nowait(SpeechEvent(
-                            type=SpeechEventType.INTERIM_TRANSCRIPT,
-                            alternatives=[SpeechData(language="zh", text=stash)],
-                        ))
-                elif et == "conversation.item.input_audio_transcription.completed":
-                    final = ev.get("transcript", "")
-                    self._event_ch.send_nowait(SpeechEvent(
-                        type=SpeechEventType.FINAL_TRANSCRIPT,
-                        alternatives=[SpeechData(language="zh", text=final)],
-                    ))
-                    break
-                elif et == "session.finished":
-                    break
+                done, _pending = await asyncio.wait(
+                    {frame_task, recv_task}, return_when=asyncio.FIRST_COMPLETED
+                )
+                if frame_task in done:
+                    frame = frame_task.result()
+                    frame_task = asyncio.create_task(self._input_ch.recv())
+                    b64 = base64.b64encode(bytes(frame.data)).decode("ascii")
+                    await ws.send(json.dumps({
+                        "type": "input_audio_buffer.append",
+                        "event_id": "a",
+                        "audio": b64,
+                    }))
+                if recv_task in done:
+                    ev = json.loads(recv_task.result())
+                    recv_task = asyncio.create_task(ws.recv())
+                    et = ev.get("type", "")
+                    if et == "error":
+                        raise RuntimeError(f"ASR error: {ev}")
+                    if et == "conversation.item.input_audio_transcription.text":
+                        stash = ev.get("stash", "")
+                        if stash:
+                            self._event_ch.send_nowait(SpeechEvent(
+                                type=SpeechEventType.INTERIM_TRANSCRIPT,
+                                alternatives=[SpeechData(language="zh", text=stash)],
+                            ))
+                    elif et == "conversation.item.input_audio_transcription.completed":
+                        text = ev.get("transcript", "")
+                        ms = int((time.time() - t0) * 1000)
+                        print(f"[asr completed] +{ms}ms text={text!r}", flush=True)
+                        if text:
+                            self._event_ch.send_nowait(SpeechEvent(
+                                type=SpeechEventType.FINAL_TRANSCRIPT,
+                                alternatives=[SpeechData(language="zh", text=text)],
+                            ))
+                    elif et == "session.finished":
+                        break
         except Exception as e:
-            print("qwen asr stream error:", e, flush=True)
+            print("asr stream ended:", type(e).__name__, str(e)[:120], flush=True)
         finally:
+            for t in (frame_task, recv_task):
+                t.cancel()
             try:
                 await ws.close()
             except Exception:
                 pass
-        ms = int((time.time() - t0) * 1000)
-        print(f"[asr leg done] {ms}ms final={final!r}", flush=True)
 
+
+# ---------- LLM ----------
+
+# ---------- LLM ----------
 
 # ---------- LLM ----------
 class BrainLLM(llm.LLM):
@@ -199,7 +218,8 @@ class BrainLLMStream(llm.LLMStream):
             print("brain call failed:", e, flush=True)
         if not answer:
             answer = "现有资料还没有覆盖这个问题。我可以先听你说，但不能作诊断或治疗建议。"
-        print(f"[brain done] {(time.time()-t0)*1000:.0f}ms answer={answer[:60]!r}", flush=True)
+        answer = humanize_zh(answer)
+        print(f"[brain done+humanized] {(time.time()-t0)*1000:.0f}ms answer={answer[:60]!r}", flush=True)
         self._event_ch.send_nowait(
             llm.ChatChunk(id="brain", delta=llm.ChoiceDelta(content=answer))
         )
@@ -297,7 +317,7 @@ async def entrypoint(ctx: JobContext):
         stt=QwenStreamSTT(),
         llm=BrainLLM(),
         tts=MiniMaxTTS(),
-        vad=silero.VAD.load(),
+        turn_detection="stt",
         allow_interruptions=True,
     )
     avatar = anam.AvatarSession(
