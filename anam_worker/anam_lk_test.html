@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Anam LiveKit 集成测试 · Minna</title>
+<script src="https://cdn.jsdelivr.net/npm/livekit-client@2.13.3/dist/livekit-client.umd.min.js"></script>
+<style>
+*{box-sizing:border-box;margin:0;padding:0;font-family:-apple-system,"PingFang SC",sans-serif}
+body{background:#0f1620;color:#dce7f5;min-height:100vh;display:flex;flex-direction:column;align-items:center;padding:24px}
+h1{font-size:18px;margin-bottom:4px;color:#9cc3e8}
+p.sub{font-size:12px;color:#6f8ba8;margin-bottom:16px}
+#stage{background:#000;border-radius:16px;width:min(560px,92vw);aspect-ratio:3/4;max-height:62vh;overflow:hidden;display:flex;align-items:center;justify-content:center;position:relative}
+#stage video{width:100%;height:100%;object-fit:cover}
+#status{position:absolute;top:10px;left:10px;font-size:12px;background:rgba(0,0,0,.55);padding:4px 10px;border-radius:8px}
+#askbox{width:min(560px,92vw);margin-top:16px;display:flex;gap:8px}
+#askbox input{flex:1;padding:12px 14px;border-radius:10px;border:1px solid #37507a;background:#182536;color:#dce7f5;font-size:14px}
+#askbox button{padding:12px 20px;border-radius:10px;border:0;background:#29528a;color:#fff;font-size:14px;cursor:pointer}
+#log{width:min(560px,92vw);margin-top:14px;font-size:12px;color:#8aa2c0;max-height:150px;overflow:auto;background:#121b28;border-radius:10px;padding:10px}
+.qs{width:min(560px,92vw);margin-top:12px;display:flex;flex-wrap:wrap;gap:6px}
+.qs button{font-size:12px;padding:7px 10px;border-radius:8px;border:1px solid #37507a;background:#182536;color:#a9c4e2;cursor:pointer}
+</style>
+</head>
+<body>
+<h1>Anam LiveKit 集成测试 · Minna（cara-4 · clone02 音色）</h1>
+<p class="sub">音频/视频来自同一 Anam 引擎轨（LiveKit 房间内同步）· 输入框可发问题 · 问题走生产 brain（知识检索+qwen）+ MiniMax 克隆音色</p>
+<div id="stage"><div id="status">未连接</div></div>
+<div id="askbox">
+  <input id="q" placeholder="输入问题，回车或点发送（走 brain+知识库）">
+  <button onclick="ask()">发送</button>
+</div>
+<div class="qs">
+  <button onclick="quick('孩子发脾气摔东西，我第一步该做什么？')">发脾气怎么办</button>
+  <button onclick="quick('Time-out 限时隔离怎么做才有效？')">限时隔离</button>
+  <button onclick="quick('怎么教孩子认识和管理自己的情绪？')">教情绪管理</button>
+  <button onclick="quick('惩罚和管教有什么区别？')">惩罚vs管教</button>
+</div>
+<div id="log"></div>
+<script>
+const WS_URL = "ws://134.175.154.244:8080";
+const TOKEN = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJleHAiOjE3OTU2NzAxOTQsImlkZW50aXR5IjoiYnJvd3Nlci12aWV3ZXIiLCJpc3MiOiJBS2FuYW10ZXN0MDEiLCJuYmYiOjE3OTU1ODM3OTQsInN1YiI6ImJyb3dzZXItdmlld2VyIiwidmlkZW8iOnsiY2FuUHVibGlzaCI6dHJ1ZSwiY2FuU3Vic2NyaWJlIjp0cnVlLCJyb29tIjoiYW5hbS1sazUiLCJyb29tSm9pbiI6dHJ1ZX19.SZHP5Jm_-spjvtGCmbYWhpCSQtfTN8yRXr6Bwd53H9s";
+const logEl = document.getElementById('log');
+function log(m){ const d=document.createElement('div'); d.textContent=new Date().toLocaleTimeString()+' '+m; logEl.prepend(d); }
+async function main(){
+  document.getElementById('status').textContent='连接 LiveKit…';
+  const room = new LivekitClient.Room({ adaptiveStream:false, dynacast:false });
+  room.on(LivekitClient.RoomEvent.TrackSubscribed, (track)=>{
+    log('track subscribed: '+track.kind);
+    const el = track.attach();
+    if(track.kind==='video'){ el.style.width='100%'; el.style.height='100%'; document.getElementById('stage').appendChild(el); }
+    else { el.autoplay=true; el.style.display='none'; document.body.appendChild(el); }
+  });
+  room.on(LivekitClient.RoomEvent.TrackUnsubscribed, (track)=>{ track.detach().forEach(e=>e.remove()); });
+  room.on(LivekitClient.RoomEvent.ParticipantConnected, (p)=>log('participant: '+p.identity));
+  room.on(LivekitClient.RoomEvent.Disconnected, ()=>{ document.getElementById('status').textContent='已断开'; log('disconnected'); });
+  await room.connect(WS_URL, TOKEN);
+  document.getElementById('status').textContent='已连接，等待 Anam 渲染轨…';
+  log('connected');
+  room.on(LivekitClient.RoomEvent.DataReceived, (payload)=>{
+    try{ const d = JSON.parse(new TextDecoder().decode(payload)); if(d.type==='answer_start') log('回答开始: '+d.text); }catch(e){}
+  });
+  window.__room = room;
+}
+function ask(){
+  const v = document.getElementById('q').value.trim();
+  if(!v || !window.__room) return;
+  const enc = new TextEncoder();
+  window.__room.localParticipant.publishData(enc.encode(JSON.stringify({type:'ask', text:v})), {reliable:true});
+  document.getElementById('q').value='';
+  log('已发送: '+v);
+}
+function quick(t){ document.getElementById('q').value=t; ask(); }
+document.getElementById('q').addEventListener('keydown', e=>{ if(e.key==='Enter') ask(); });
+main().catch(e=>{ log('连接失败: '+e.message); document.getElementById('status').textContent='连接失败'; });
+</script>
+</body>
+</html>
