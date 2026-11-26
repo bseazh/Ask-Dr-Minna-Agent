@@ -1,0 +1,434 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Dr Chau v1 single-task ECS pilot in Sydney with persistent EFS and HTTPS CloudFront entry.
+
+Parameters:
+  VpcId:
+    Type: AWS::EC2::VPC::Id
+  SubnetA:
+    Type: AWS::EC2::Subnet::Id
+  SubnetB:
+    Type: AWS::EC2::Subnet::Id
+  CloudFrontPrefixListId:
+    Type: String
+  ImageUri:
+    Type: String
+  ProviderSecretArn:
+    Type: String
+    NoEcho: true
+  AdminSecretArn:
+    Type: String
+    NoEcho: true
+  MigrationBucketName:
+    Type: String
+
+Resources:
+  LoadBalancerSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: CloudFront origin access to the Dr Chau ALB
+      VpcId: !Ref VpcId
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 80
+          ToPort: 80
+          SourcePrefixListId: !Ref CloudFrontPrefixListId
+      Tags:
+        - Key: Project
+          Value: DrChauV1
+
+  TaskSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Only the ALB can reach the Dr Chau ECS task
+      VpcId: !Ref VpcId
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 8000
+          ToPort: 8000
+          SourceSecurityGroupId: !Ref LoadBalancerSecurityGroup
+      Tags:
+        - Key: Project
+          Value: DrChauV1
+
+  FileSystemSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: NFS from the Dr Chau ECS task only
+      VpcId: !Ref VpcId
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 2049
+          ToPort: 2049
+          SourceSecurityGroupId: !Ref TaskSecurityGroup
+      Tags:
+        - Key: Project
+          Value: DrChauV1
+
+  FileSystem:
+    Type: AWS::EFS::FileSystem
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      Encrypted: true
+      PerformanceMode: generalPurpose
+      ThroughputMode: elastic
+      BackupPolicy:
+        Status: ENABLED
+      FileSystemTags:
+        - Key: Name
+          Value: drchau-v1-data
+        - Key: Project
+          Value: DrChauV1
+
+  FileSystemAccessPoint:
+    Type: AWS::EFS::AccessPoint
+    Properties:
+      FileSystemId: !Ref FileSystem
+      PosixUser:
+        Uid: '10001'
+        Gid: '10001'
+      RootDirectory:
+        Path: /drchau
+        CreationInfo:
+          OwnerUid: '10001'
+          OwnerGid: '10001'
+          Permissions: '0750'
+
+  MountTargetA:
+    Type: AWS::EFS::MountTarget
+    Properties:
+      FileSystemId: !Ref FileSystem
+      SubnetId: !Ref SubnetA
+      SecurityGroups:
+        - !Ref FileSystemSecurityGroup
+
+  MountTargetB:
+    Type: AWS::EFS::MountTarget
+    Properties:
+      FileSystemId: !Ref FileSystem
+      SubnetId: !Ref SubnetB
+      SecurityGroups:
+        - !Ref FileSystemSecurityGroup
+
+  Cluster:
+    Type: AWS::ECS::Cluster
+    Properties:
+      ClusterName: drchau-v1
+      ClusterSettings:
+        - Name: containerInsights
+          Value: disabled
+
+  AppLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: /ecs/drchau-v1/app
+      RetentionInDays: 14
+
+  ImportLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: /ecs/drchau-v1/import
+      RetentionInDays: 7
+
+  AppExecutionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: ecs-tasks.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy
+      Policies:
+        - PolicyName: ReadDrChauRuntimeSecrets
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource:
+                  - !Ref ProviderSecretArn
+                  - !Ref AdminSecretArn
+
+  ImportRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: ecs-tasks.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: ReadMigrationObjects
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: s3:ListBucket
+                Resource: !Sub 'arn:aws:s3:::${MigrationBucketName}'
+              - Effect: Allow
+                Action: s3:GetObject
+                Resource: !Sub 'arn:aws:s3:::${MigrationBucketName}/*'
+
+  LoadBalancer:
+    Type: AWS::ElasticLoadBalancingV2::LoadBalancer
+    Properties:
+      Name: drchau-v1
+      Scheme: internet-facing
+      Type: application
+      Subnets:
+        - !Ref SubnetA
+        - !Ref SubnetB
+      SecurityGroups:
+        - !Ref LoadBalancerSecurityGroup
+
+  TargetGroup:
+    Type: AWS::ElasticLoadBalancingV2::TargetGroup
+    Properties:
+      Name: drchau-v1-app
+      VpcId: !Ref VpcId
+      Protocol: HTTP
+      Port: 8000
+      TargetType: ip
+      HealthCheckPath: /health/ready
+      HealthCheckProtocol: HTTP
+      HealthCheckIntervalSeconds: 30
+      HealthCheckTimeoutSeconds: 5
+      HealthyThresholdCount: 2
+      UnhealthyThresholdCount: 3
+      Matcher:
+        HttpCode: '200'
+
+  Listener:
+    Type: AWS::ElasticLoadBalancingV2::Listener
+    Properties:
+      LoadBalancerArn: !Ref LoadBalancer
+      Port: 80
+      Protocol: HTTP
+      DefaultActions:
+        - Type: forward
+          TargetGroupArn: !Ref TargetGroup
+
+  CloudFrontDistribution:
+    Type: AWS::CloudFront::Distribution
+    Properties:
+      DistributionConfig:
+        Enabled: true
+        Comment: Dr Chau v1 pilot HTTPS entry
+        Origins:
+          - Id: drchau-alb
+            DomainName: !GetAtt LoadBalancer.DNSName
+            CustomOriginConfig:
+              HTTPPort: 80
+              OriginProtocolPolicy: http-only
+              OriginReadTimeout: 60
+        DefaultCacheBehavior:
+          TargetOriginId: drchau-alb
+          ViewerProtocolPolicy: redirect-to-https
+          AllowedMethods:
+            - GET
+            - HEAD
+            - OPTIONS
+            - PUT
+            - POST
+            - PATCH
+            - DELETE
+          CachedMethods:
+            - GET
+            - HEAD
+          ForwardedValues:
+            QueryString: true
+            Cookies:
+              Forward: all
+            Headers:
+              - '*'
+          MinTTL: 0
+          DefaultTTL: 0
+          MaxTTL: 0
+          Compress: true
+        ViewerCertificate:
+          CloudFrontDefaultCertificate: true
+        Restrictions:
+          GeoRestriction:
+            RestrictionType: none
+
+  AppTaskDefinition:
+    Type: AWS::ECS::TaskDefinition
+    Properties:
+      Family: drchau-v1-app
+      RequiresCompatibilities:
+        - FARGATE
+      NetworkMode: awsvpc
+      Cpu: '1024'
+      Memory: '2048'
+      ExecutionRoleArn: !GetAtt AppExecutionRole.Arn
+      Volumes:
+        - Name: app-data
+          EFSVolumeConfiguration:
+            FilesystemId: !Ref FileSystem
+            TransitEncryption: ENABLED
+            AuthorizationConfig:
+              AccessPointId: !Ref FileSystemAccessPoint
+      ContainerDefinitions:
+        - Name: app
+          Image: !Ref ImageUri
+          Essential: true
+          PortMappings:
+            - ContainerPort: 8000
+              Protocol: tcp
+          MountPoints:
+            - SourceVolume: app-data
+              ContainerPath: /data
+              ReadOnly: false
+          Environment:
+            - Name: APP_ENV
+              Value: production
+            - Name: PROVIDER_MODE
+              Value: anam
+            - Name: PUBLIC_ORIGIN
+              Value: !Sub 'https://${CloudFrontDistribution.DomainName}'
+            - Name: ANAM_PERSONA_ID
+              Value: 52663c04-b810-4317-8c22-b7b0db31c3f6
+            - Name: ANAM_API_BASE_URL
+              Value: https://api.anam.ai
+            - Name: LLM_BASE_URL
+              Value: https://api.deepseek.com
+            - Name: LLM_MODEL
+              Value: deepseek-flash
+            - Name: ANAM_CUSTOM_LLM_RELAY_ONLY
+              Value: 'true'
+            - Name: DATABASE_URL
+              Value: sqlite:////data/app.db
+            - Name: VIDEO_MEDIA_DIR
+              Value: /data/video-media
+            - Name: LOG_PATH
+              Value: /data/logs/app.jsonl
+            - Name: DEV_RAW_TURN_LOG_ENABLED
+              Value: 'false'
+            - Name: RAG_TOP_K
+              Value: '3'
+            - Name: RAG_MIN_SCORE
+              Value: '0.12'
+            - Name: SESSION_TTL_MINUTES
+              Value: '10'
+          Secrets:
+            - Name: ADMIN_PASSWORD
+              ValueFrom: !Ref AdminSecretArn
+            - Name: ANAM_API_KEY
+              ValueFrom: !Sub '${ProviderSecretArn}:ANAM_API_KEY::'
+            - Name: LLM_API_KEY
+              ValueFrom: !Sub '${ProviderSecretArn}:LLM_API_KEY::'
+          LogConfiguration:
+            LogDriver: awslogs
+            Options:
+              awslogs-group: !Ref AppLogGroup
+              awslogs-region: !Ref AWS::Region
+              awslogs-stream-prefix: app
+          HealthCheck:
+            Command:
+              - CMD-SHELL
+              - python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/live', timeout=2)"
+            Interval: 30
+            Timeout: 5
+            Retries: 3
+            StartPeriod: 90
+
+  ImportTaskDefinition:
+    Type: AWS::ECS::TaskDefinition
+    Properties:
+      Family: drchau-v1-import
+      RequiresCompatibilities:
+        - FARGATE
+      NetworkMode: awsvpc
+      Cpu: '1024'
+      Memory: '2048'
+      ExecutionRoleArn: !GetAtt AppExecutionRole.Arn
+      TaskRoleArn: !GetAtt ImportRole.Arn
+      Volumes:
+        - Name: app-data
+          EFSVolumeConfiguration:
+            FilesystemId: !Ref FileSystem
+            TransitEncryption: ENABLED
+            AuthorizationConfig:
+              AccessPointId: !Ref FileSystemAccessPoint
+      ContainerDefinitions:
+        - Name: import
+          Image: public.ecr.aws/aws-cli/aws-cli:latest
+          Essential: true
+          EntryPoint:
+            - /bin/sh
+            - -c
+          Command:
+            - !Sub >-
+              aws s3 sync s3://${MigrationBucketName}/video-media/ /data/video-media/
+              --region ${AWS::Region} --only-show-errors &&
+              aws s3 cp s3://${MigrationBucketName}/app.db /data/app.db
+              --region ${AWS::Region} --only-show-errors &&
+              test -s /data/app.db &&
+              test "$(find /data/video-media -type f | wc -l)" -eq 21
+          MountPoints:
+            - SourceVolume: app-data
+              ContainerPath: /data
+              ReadOnly: false
+          LogConfiguration:
+            LogDriver: awslogs
+            Options:
+              awslogs-group: !Ref ImportLogGroup
+              awslogs-region: !Ref AWS::Region
+              awslogs-stream-prefix: import
+
+  AppService:
+    Type: AWS::ECS::Service
+    DependsOn:
+      - Listener
+      - MountTargetA
+      - MountTargetB
+    Properties:
+      ServiceName: drchau-v1-app
+      Cluster: !Ref Cluster
+      TaskDefinition: !Ref AppTaskDefinition
+      DesiredCount: 1
+      LaunchType: FARGATE
+      PlatformVersion: LATEST
+      HealthCheckGracePeriodSeconds: 180
+      DeploymentConfiguration:
+        MaximumPercent: 100
+        MinimumHealthyPercent: 0
+        DeploymentCircuitBreaker:
+          Enable: true
+          Rollback: true
+      NetworkConfiguration:
+        AwsvpcConfiguration:
+          AssignPublicIp: ENABLED
+          SecurityGroups:
+            - !Ref TaskSecurityGroup
+          Subnets:
+            - !Ref SubnetA
+            - !Ref SubnetB
+      LoadBalancers:
+        - ContainerName: app
+          ContainerPort: 8000
+          TargetGroupArn: !Ref TargetGroup
+
+Outputs:
+  CloudFrontUrl:
+    Value: !Sub 'https://${CloudFrontDistribution.DomainName}'
+  CloudFrontDistributionId:
+    Value: !Ref CloudFrontDistribution
+  ClusterName:
+    Value: !Ref Cluster
+  ServiceName:
+    Value: !GetAtt AppService.Name
+  AppTaskDefinitionArn:
+    Value: !Ref AppTaskDefinition
+  ImportTaskDefinitionArn:
+    Value: !Ref ImportTaskDefinition
+  TaskSecurityGroupId:
+    Value: !Ref TaskSecurityGroup
+  FileSystemId:
+    Value: !Ref FileSystem

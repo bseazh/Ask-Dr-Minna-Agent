@@ -17,6 +17,8 @@ BigApple输出/
 deploy-backups/
 backups/
 data/
+!minna-pilot/backend/app/data/
+!minna-pilot/backend/app/data/**
 uploads/
 logs/
 *.log
