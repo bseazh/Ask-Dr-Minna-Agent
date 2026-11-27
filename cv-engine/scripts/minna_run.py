@@ -1,9 +1,11 @@
 """Run isolated local voice services; credentials remain outside repositories."""
-import os,sys,subprocess,json,signal,shutil
+import os,sys,subprocess,signal,shutil
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1];PROJECT=ROOT.parent
 BUSINESS=PROJECT if (PROJECT/'minna-core').is_dir() else PROJECT/'github-repo'
-PRIVATE=Path(os.getenv('MINNA_PRIVATE_DIR',str(PROJECT/'private-workspace')))
+# MINNA_PRIVATE_DIR wins (the server unit sets it); otherwise use whichever private-workspace
+# exists, since this tree may sit at the project root or one level below it (github-repo/).
+PRIVATE=Path(os.getenv('MINNA_PRIVATE_DIR') or next((d for d in (PROJECT/'private-workspace',PROJECT.parent/'private-workspace') if d.is_dir()),PROJECT/'private-workspace'))
 RUN=ROOT/'private_runtime';RUN.mkdir(exist_ok=True)
 (ROOT/'config').mkdir(exist_ok=True)
 # Keep the runtime config away from upstream infra/config/env defaults.
@@ -13,14 +15,12 @@ os.replace(config_temp,ROOT/'config/cyberverse.yaml')
 env=os.environ.copy()
 for line in (PRIVATE/'bailian.env').read_text().splitlines():
     key,value=line.split('=',1);env[key]=value
-# (vidu.env loader removed 2026-11-20 vendor convergence)
-vidu_file=PRIVATE/'baidu.env'
-if vidu_file.exists():
-    for line in vidu_file.read_text().splitlines():
+baidu_file=PRIVATE/'baidu.env'
+if baidu_file.exists():
+    for line in baidu_file.read_text().splitlines():
         line=line.strip()
         if line and not line.startswith('#') and '=' in line:
             key,value=line.split('=',1);env[key]=value
-# (duix.env loader removed 2026-11-20 vendor convergence)
 minimax_file=PRIVATE/'minimax.env'
 if minimax_file.exists():
     for line in minimax_file.read_text().splitlines():
@@ -40,17 +40,13 @@ if ov_file.exists():
         if line and not line.startswith('#') and '=' in line:
             key,value=line.split('=',1);env[key]=value
 env['OV_LATENCY_LOG']=str(RUN/'logs'/'ov_knowledge_latency.log')
-xfyun_file=PRIVATE/'xfyun-avatar.json'
-if xfyun_file.exists():
-    credentials=json.loads(xfyun_file.read_text())
-    for field in ('app_id','api_key','api_secret','scene_id'):
-        env['XUNFEI_AVATAR_'+field.upper()]=credentials[field]
 env['MINNA_VOICE_TEST']='true'
+# Legacy name: despite "FLOWACT", this gates the voice-only audio tap in
+# orchestrator/minna_audio.go. It must stay 'true' or voice-only calls are silent.
 env['MINNA_FLOWACT_TAP']='true'
 env['OPENAI_BASE_URL']='http://127.0.0.1:18100/v1'
 env['NO_PROXY']=env['no_proxy']='localhost,127.0.0.1,::1'
 commands={
- 'volcengine':([str(ROOT/'.venv/bin/python'),'-m','uvicorn','minna_volcengine_bridge:app','--host','127.0.0.1','--port','18101','--no-access-log','--log-level','critical'],ROOT/'scripts'),
  'brain':([str(ROOT/'.venv/bin/python'),'-m','uvicorn','minna.brain.app:app','--host','127.0.0.1','--port','18100','--no-access-log'],BUSINESS/'minna-core'),
  'inference':([str(ROOT/'.venv/bin/python'),'-m','inference.server','--config',str(ROOT/'config/cyberverse.yaml')],ROOT),
  'engine':([str(ROOT/'bin/cyberverse-server'),'--config',str(ROOT/'config/cyberverse.yaml')],ROOT),
