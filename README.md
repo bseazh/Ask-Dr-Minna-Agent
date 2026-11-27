@@ -1,5 +1,7 @@
 # Ask Dr Minna Agent
 
+> **接手这个仓库先读 [HANDOFF.md](HANDOFF.md)**：阅读顺序、四个核心要素在哪、红线、本地怎么跑。现状与排期见 [docs/16](docs/16_模块技术栈与任务时间线.md)。
+
 面向家长（儿童心理咨询场景）的实时语音与数字人互动产品。在 CyberVerse 的媒体与语音能力上进行二次开发，让家长通过自然对话获得育儿支持。系统定位是辅导与支持，不替代医疗诊断。
 
 **当前定版（2026-11-18）：数字人 = 百度曦灵（怡宁形象，云渲染交互-2D），TTS = MiniMax 克隆音色 `minna_cn_clone02`（普通话/粤语/英语三语），ASR/LLM = 百炼 qwen，知识库 = OpenViking。** 讯飞、Vidu、火山、腾讯、阿里、DUIX、Kasamila 等通道已全部移出定版（源码归档于 `archive/`，见 `archive/index.md`）；已验证文字/语音双输入、三语切换、打断恢复、干净挂断；真人长通话与正式家长 UI 待验收。
@@ -55,7 +57,7 @@ flowchart LR
 
 ## 数字人供应商定版（2026-11-18）
 
-完整调研（18 家、价格、并发、四件套文档）见 `private-workspace/vendor-docs/` 与 docs/06。
+完整调研（18 家、价格、并发、四件套文档）见仓库外的 `../000-Assets/research/vendor-docs/` 与 docs/06；与定版相关的资料在 `docs/research/`。
 
 | 通道 | 状态 | 边界 |
 |---|---|---|
