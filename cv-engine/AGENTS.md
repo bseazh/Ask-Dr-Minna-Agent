@@ -41,14 +41,25 @@
 ### 已退场厂商（2026-11-20 收敛）
 讯飞/Vidu(S1+S2)/DUIX/阿里/火山的客户端、API、播放器、测试页与 npm 依赖已**删除**（git tag `pre-cleanup-20261120` 可找回完整实现）；`archive/frontend-test-pages/`、`archive/go-smoke/` 保留第一轮归档的历史测试页与冒烟工具。未来接新厂商：从 tag 恢复任一客户端作参照实现，会话创建/编排分支照 `baidu_xiling` 模式复制。
 
+### 运维与验证脚本（`scripts/`）
+| 文件 | 职责 |
+|---|---|
+| `generate_proto.sh` | 重新生成 `inference/generated/` 下的 pb2 文件。它们被 git 忽略，**全新克隆后必须先跑这个** |
+| `minna_minimax_voice_clone.py` | MiniMax 克隆音色全链路：列出音色、转写提示音、上传素材、克隆、试听、合成后 ASR 回读验收 |
+| `minna_minimax_speed_compare.py` | 不同语速的对照样音 |
+| `minna_minimax_pause_probe.py` | 合成语音里停顿时长的探测 |
+| `ov_cloud_upload.py` | 把 `000-Assets/Parenting books/` 下的 PDF 上传到 OpenViking 云端空间 |
+| `ov_cloud_poll.py` | 轮询上传后的解析状态 |
+| `ov_cloud_latency.py` | 知识库检索延迟基准（22 问，问题清单在 `../docs/eval/`） |
+
 ### 配置与部署
 | 文件 | 职责 |
 |---|---|
 | `infra/config/minna-voice.yaml` | 本地运行时配置模板（asr/tts 插件注册、VAD 参数；`${ENV_VAR}` 引用凭据） |
 | `deploy/tencent-voice.yaml`（仓库根 deploy/） | **服务器运行时配置**（systemd `MINNA_CONFIG_SOURCE` 指向；改动要同步这份） |
-| `scripts/minna_run.py` | 本地服务启动器：从 `private-workspace/*.env` 注入凭据（bailian/baidu/minimax），写 `config/cyberverse.yaml` |
+| `scripts/minna_run.py` | 本地服务启动器：从 `private-workspace/*.env` 注入凭据（bailian/baidu/minimax/openviking-cloud），写 `config/cyberverse.yaml`。凭据目录可用 `MINNA_PRIVATE_DIR` 指定（服务器的 systemd 单元设了）。它设置的 `MINNA_FLOWACT_TAP` 名字是历史遗留，实际控制纯语音模式的音频下发，必须保持 true |
 | `scripts/minna_log.py` | 脱敏日志监督器（白名单事件→jsonl，**不留 raw 输出**） |
-| `../minna-core/minna/brain/app.py` | brain：qwen-flash 通用问答+医疗安全栏+紧急话术+额度耗尽降级 |
+| `../minna-core/minna/brain/app.py` | brain：qwen-flash 通用问答+医疗安全栏+紧急话术+额度耗尽降级；已接 OpenViking 云端检索（环境变量开关），详见 `../docs/15_数据库与知识库接入总纲.md` |
 
 ### 踩坑高发区（问题通常在哪）
 1. **整体替换语义**：角色部分 PUT 不带字段曾清掉 backend/voice——改 Store.Update 时先看保留逻辑
