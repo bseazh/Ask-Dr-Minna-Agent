@@ -1,0 +1,4 @@
+livekit-agents==1.8.13
+livekit-plugins-anam==1.8.13
+websockets>=12
+aiohttp>=3.9

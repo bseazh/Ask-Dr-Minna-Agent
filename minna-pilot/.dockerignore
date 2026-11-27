@@ -1,0 +1,17 @@
+.git
+.env
+**/.DS_Store
+**/__pycache__
+**/*.py[cod]
+**/.pytest_cache
+**/.ruff_cache
+**/*.egg-info
+backend/.venv
+backend/data
+backend/logs
+frontend/node_modules
+frontend/dist
+frontend/*.tsbuildinfo
+coverage
+htmlcov
+*.log

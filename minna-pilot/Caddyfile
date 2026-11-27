@@ -1,0 +1,13 @@
+:80 {
+    encode zstd gzip
+
+    header {
+        X-Content-Type-Options "nosniff"
+        Referrer-Policy "strict-origin-when-cross-origin"
+        Permissions-Policy "camera=(), geolocation=(), microphone=(self)"
+        X-Frame-Options "DENY"
+        -Server
+    }
+
+    reverse_proxy app:8000
+}
