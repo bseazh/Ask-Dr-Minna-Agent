@@ -1,0 +1,68 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><style>
+*{margin:0;padding:0;box-sizing:border-box}
+body{width:1360px;height:800px;background:#f6f4ef;font-family:"PingFang SC","Microsoft YaHei",sans-serif;padding:34px 44px;color:#1e2a32}
+h1{font-size:29px;margin-bottom:6px}
+.sub{font-size:15px;color:#5a6b76;margin-bottom:18px}
+.main{display:flex;gap:24px;margin-bottom:16px}
+.card{flex:1.25;background:#fff;border-radius:14px;padding:20px 24px;box-shadow:0 2px 8px rgba(0,0,0,.06);border-top:6px solid #3d9a6c}
+.card h2{font-size:19px;margin-bottom:12px}
+.flow{display:flex;align-items:center;gap:10px;margin:10px 0}
+.box{border-radius:10px;padding:10px 14px;text-align:center;font-size:14px;font-weight:600;background:#e6f4ea;border:2px solid #3d9a6c;color:#137333}
+.box.w{background:#eef3f6;border-color:#b8c7d1;color:#1e2a32}
+.hop{flex:1;text-align:center;font-size:13px;color:#137333;font-weight:600}
+.flow .cut{font-size:12px;color:#888}
+.cmp{flex:1;background:#fff;border-radius:14px;padding:20px 24px;box-shadow:0 2px 8px rgba(0,0,0,.06);border-top:6px solid #2a7de1;font-size:14px;line-height:1.75}
+.cmp h2{font-size:19px;margin-bottom:10px}
+table{width:100%;border-collapse:collapse;font-size:13px;margin-top:6px}
+td,th{border:1px solid #ddd;padding:5px 8px;text-align:left}
+th{background:#f0ede6}
+.g{color:#137333;font-weight:700}.r{color:#b3261e;font-weight:700}
+.bottom{background:#fff;border-radius:14px;padding:16px 24px;box-shadow:0 2px 8px rgba(0,0,0,.06);font-size:14.5px;line-height:1.9}
+.bottom b.t{font-size:17px}
+.step{display:inline-block;background:#eef3f6;border-radius:8px;padding:4px 12px;margin:2px 4px 2px 0;font-size:13.5px}
+</style></head><body>
+<h1>现阶段方案：直连版已上线 —— 画面单跳直达，声音全国内</h1>
+<div class="sub">地址 minimax-minna.hehaizhao.site（腾讯云）。实测晚高峰：39 个采样点 0 冻结（SFU 版同期 5/12 秒塌陷）。</div>
+<div class="main">
+  <div class="card">
+    <h2>直连版拓扑（去掉 SFU 中转）</h2>
+    <div class="flow">
+      <div class="box w">家长浏览器</div>
+      <div class="hop">画面单跳直达<br>WebRTC 自适应</div>
+      <div class="box">Anam 引擎<br><small style="font-weight:400">美国 · 口型渲染</small></div>
+    </div>
+    <div class="flow">
+      <div class="box w">家长声音</div>
+      <div class="hop">Anam STT 转文字</div>
+      <div class="box">后端安全/共情</div>
+    </div>
+    <div class="flow">
+      <div class="box w">回答声音</div>
+      <div class="hop">MiniMax 国内合成<br>整段预取+匀速喂流</div>
+      <div class="box">Anam 对口型播出</div>
+    </div>
+    <div style="font-size:13.5px;color:#5a6b76;margin-top:8px">
+      变化点：画面不再经过广州 SFU 中转；台词音频全量预取后按实时节奏喂入，喂流节奏不受网络抖动影响 → <b>口型稳</b>；画面单跳自适应 → <b>不冻结</b>。
+    </div>
+  </div>
+  <div class="cmp">
+    <h2>两版实测对比（同为晚高峰）</h2>
+    <table>
+      <tr><th></th><th>SFU 中转版</th><th>直连版（新）</th></tr>
+      <tr><td>画面塌陷</td><td class="r">5/12 秒（最低 1 帧）</td><td class="g">39 采样 0 冻结</td></tr>
+      <tr><td>口型</td><td class="g">对</td><td class="g">对</td></tr>
+      <tr><td>三语克隆音色</td><td class="g">✓</td><td class="g">✓（同一套音色）</td></tr>
+      <tr><td>清晰度</td><td class="g">1152×768</td><td class="r">576×384（SDK 直连默认档）</td></tr>
+      <tr><td>结构</td><td>多 1 个 SFU + worker 组件</td><td class="g">无 SFU、无 worker，组件最少</td></tr>
+    </table>
+    <div style="margin-top:10px;color:#5a6b76">直连版牺牲画面清晰度换取流畅（SDK 直连默认省流档）；后续可向 Anam 申请直连高分辨率档位。</div>
+  </div>
+</div>
+<div class="bottom">
+  <b class="t">路线建议</b><br>
+  <span class="step">现阶段试点/演示：直连版（已上线）</span>
+  <span class="step">给大陆家宽家长规模使用：生产切百度渲染（¥2,400/月，国内渲染零跨境），第一验收项 = 当场演示「外接 TTS 音频驱动口型同步」</span>
+  <span class="step">有代理/海外家长：直连版或香港 SFU 均可</span><br>
+  底线共识：Anam 画面必然跨一次境（引擎在美国 CoreWeave），凡经中国国际出口的方案晚高峰必抖；这是选型时的硬约束，不是工程缺陷。
+</div>
+</body></html>

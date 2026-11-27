@@ -1,0 +1,56 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><style>
+*{margin:0;padding:0;box-sizing:border-box}
+body{width:1360px;height:780px;background:#f6f4ef;font-family:"PingFang SC","Microsoft YaHei",sans-serif;padding:36px 44px;color:#1e2a32}
+h1{font-size:30px;margin-bottom:6px}
+.sub{font-size:16px;color:#5a6b76;margin-bottom:22px}
+.row{display:flex;gap:24px;margin-bottom:20px}
+.card{flex:1;background:#fff;border-radius:14px;padding:18px 20px;border-top:6px solid #ccc;box-shadow:0 2px 8px rgba(0,0,0,.06)}
+.card.bad{border-top-color:#d9534f}
+.card.ok{border-top-color:#3d9a6c}
+.card h2{font-size:19px;margin-bottom:4px}
+.card .tag{display:inline-block;font-size:12px;padding:2px 10px;border-radius:10px;margin-bottom:10px}
+.bad .tag{background:#fdecea;color:#b3261e}
+.ok .tag{background:#e6f4ea;color:#137333}
+.chain{font-size:14px;line-height:2.05}
+.node{display:inline-block;background:#eef3f6;border:1px solid #b8c7d1;border-radius:6px;padding:2px 9px;margin:1px 0}
+.node.red{background:#fdecea;border-color:#e0a5a2;color:#8f1d1a}
+.node.green{background:#e6f4ea;border-color:#9ccb9a;color:#137333}
+.arrow{color:#8a97a0;margin:0 2px}
+.note{font-size:13px;color:#a04040;background:#fdf3f2;border-left:3px solid #d9534f;padding:6px 10px;margin-top:10px;border-radius:4px}
+.note.g{color:#137333;background:#f2f9f2;border-left-color:#3d9a6c}
+.big{font-size:15px;font-weight:600}
+</style></head><body>
+<h1>音画为什么会不同步 / 怎样才能同步 —— 口型的本质是「喂给渲染引擎的音频节奏」</h1>
+<div class="sub">渲染引擎按「到达的音频块」实时驱动口型：音频块到得匀，嘴型就对；块到得不匀或走了别的路，嘴型就错位。</div>
+<div class="row">
+  <div class="card bad">
+    <h2>① 旧透传 MVP（11-24）</h2><span class="tag">❌ 口型错位</span>
+    <div class="chain">
+      <span class="node">MiniMax PCM</span><span class="arrow">→</span>
+      <span class="node">家长浏览器</span><span class="arrow">→</span>
+      <span class="node red">跨境 WebSocket</span><span class="arrow">→</span>
+      <span class="node">Anam 引擎渲染</span>
+    </div>
+    <div class="note">喂流的最后一跳是「浏览器 → Anam」的跨境长连接：网络抖动直接打在音频块到达节奏上，嘴跟不上声音。代码里甚至要手工重置音频块序列号来补救。</div>
+  </div>
+  <div class="card bad">
+    <h2>② 百度曦灵测试页（最早）</h2><span class="tag">❌ 嘴型与音频无关</span>
+    <div class="chain">
+      <span class="node">MiniMax 音频</span><span class="arrow">→</span><span class="node">前端播放器（自己出声）</span>
+      <br><span class="node">百度云渲染</span><span class="arrow">→</span><span class="node">画面（口型靠百度"外接音频驱动"）</span>
+    </div>
+    <div class="note">音频和画面是两条路、两个厂商。百度"外接音频驱动"能力当时从未联调验证（汇报文档原文：仅核对形象展示，未启动收费会话），嘴型自然对不上。</div>
+  </div>
+  <div class="card ok">
+    <h2>③ 现行方案（worker / 直连版）</h2><span class="tag">✅ 口型对齐</span>
+    <div class="chain">
+      <span class="node green">MiniMax PCM</span><span class="arrow">→</span>
+      <span class="node green">稳定链路匀速喂入</span><span class="arrow">→</span>
+      <span class="node green">Anam 引擎</span><span class="arrow">→</span>
+      <span class="node green">音画同一条流输出</span>
+    </div>
+    <div class="note g">音频直接喂进渲染引擎，音画同源同流，口型天然对齐。服务器侧喂流（worker 版）或全量预取+匀速喂流（直连版）都把节奏控制权拿到了可控一侧。</div>
+  </div>
+</div>
+<div class="big">结论：口型同步 = 音频必须「匀速、闭环」地喂进渲染引擎。凡是音频走前端转发、或依赖跨境长连接喂流的方案，嘴型都会错。</div>
+</body></html>

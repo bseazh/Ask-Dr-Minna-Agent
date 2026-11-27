@@ -3,14 +3,14 @@ from __future__ import annotations
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException, status
+from fastapi import FastAPI, HTTPException, WebSocket, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.api.admin import router as admin_router
 from app.api.custom_llm import router as custom_llm_router
-from app.api.public import router as public_router
+from app.api.public import router as public_router, voice_asr_relay
 from app.container import Container
 from app.core.config import get_settings
 from app.repository import seed_if_empty, sync_approved_knowledge
@@ -144,3 +144,11 @@ if frontend_dist.exists():
         if path and candidate.is_file():
             return FileResponse(candidate)
         return FileResponse(frontend_dist / "index.html")
+
+
+# The ASR relay must be an app-level websocket route: the lazy included-router
+# wrapper does not match websocket scope, so a router-level websocket route
+# here would fall through to the catch-all and get rejected with 403.
+@app.websocket("/api/voice/asr")
+async def voice_asr_relay_ws(websocket: WebSocket) -> None:
+    await voice_asr_relay(websocket)

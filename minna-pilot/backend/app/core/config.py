@@ -47,6 +47,8 @@ class Settings(BaseSettings):
     minimax_voice_zh_en: str = "minna_cn_clone02"
     minimax_voice_yue: str = "minna_yue_clone01"
     minimax_tts_model: str = "speech-2.8-hd"
+    dashscope_api_key: str = ""
+    asr_silence_ms: int = Field(default=1000, ge=200, le=3000)
 
     database_url: str = "sqlite:///./data/app.db"
     placeholder_media_dir: str = "./data/placeholder-media"

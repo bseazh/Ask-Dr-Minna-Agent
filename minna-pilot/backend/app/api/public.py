@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import asyncio
+import json
+
 from time import perf_counter
 from uuid import uuid4
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Request, WebSocket, status
 from sqlalchemy.orm import Session
 
 from app.api.dependencies import get_container, get_db
@@ -27,6 +30,7 @@ from app.api.schemas import (
 )
 from app.container import Container
 from app.providers import ProviderError
+from app.providers.asr_relay import AsrRelaySession
 from app.services.rag import RetrievedItem
 from app.services.recommendations import no_match_text
 
@@ -123,6 +127,68 @@ async def start_round(
         roundEndsAt=conversation.round_deadline,
         roundDurationSeconds=container.settings.round_duration_seconds,
     )
+
+
+async def voice_asr_relay(websocket: WebSocket) -> None:
+    """Browser mic PCM (binary frames) in → DashScope ASR JSON events out.
+
+    One relay session per browser connection; the DashScope key never leaves
+    the server. Language is not sent to the engine — qwen3-asr auto-detects
+    zh/yue/en. NOTE: no Request-typed Depends here — WebSocket routes cannot
+    resolve Request dependencies and would reject before accept.
+    """
+    container = websocket.scope["app"].state.container
+    await websocket.accept()
+    settings = container.settings
+    if not settings.dashscope_api_key:
+        await websocket.close(code=4503, reason="ASR not configured")
+        return
+    relay = AsrRelaySession(settings.dashscope_api_key, settings.asr_silence_ms)
+    try:
+        await relay.open_dash()
+    except Exception:
+        await websocket.close(code=4502, reason="ASR upstream unavailable")
+        return
+
+    async def browser_to_dash() -> None:
+        while True:
+            msg = await websocket.receive()
+            if msg["type"] == "websocket.disconnect":
+                return
+            data = msg.get("bytes")
+            if data:
+                await relay.feed_audio(data)
+
+    async def dash_to_browser() -> None:
+        while True:
+            event = await relay.recv_event(timeout=30.0)
+            if event is None:
+                continue
+            et = event.get("type", "")
+            if et == "conversation.item.input_audio_transcription.completed":
+                text = (event.get("transcript") or "").strip()
+                if text:
+                    await websocket.send_text(json.dumps(
+                        {"type": "asr_final", "text": text}, ensure_ascii=False))
+            elif et == "conversation.item.input_audio_transcription.text":
+                stash = (event.get("stash") or "").strip()
+                if stash:
+                    await websocket.send_text(json.dumps(
+                        {"type": "asr_interim", "text": stash}, ensure_ascii=False))
+            elif et == "session.finished":
+                return
+
+    try:
+        async with asyncio.timeout(None):
+            await asyncio.gather(browser_to_dash(), dash_to_browser())
+    except Exception:
+        pass
+    finally:
+        await relay.close()
+        try:
+            await websocket.close()
+        except Exception:
+            pass
 
 
 @router.post("/voice/anam-token", response_model=AnamTokenView)

@@ -1,0 +1,88 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><style>
+*{margin:0;padding:0;box-sizing:border-box}
+body{width:1360px;height:820px;background:#f6f4ef;font-family:"PingFang SC","Microsoft YaHei",sans-serif;padding:34px 44px;color:#1e2a32}
+h1{font-size:29px;margin-bottom:6px}
+.sub{font-size:15px;color:#5a6b76;margin-bottom:18px}
+.topo{background:#fff;border-radius:14px;padding:22px 26px;box-shadow:0 2px 8px rgba(0,0,0,.06);margin-bottom:16px}
+.flow{display:flex;align-items:center;gap:14px}
+.box{border-radius:10px;padding:12px 16px;text-align:center;font-size:15px;font-weight:600}
+.box.us{background:#fdecea;border:2px solid #d9534f;color:#8f1d1a}
+.box.cn{background:#e6f4ea;border:2px solid #3d9a6c;color:#137333}
+.box small{display:block;font-weight:400;font-size:12px;color:#666;margin-top:3px}
+.hop{flex:1;text-align:center;font-size:14px;font-weight:700}
+.hop.bad{color:#b3261e}
+.hop.good{color:#137333}
+.hop small{display:block;font-weight:400;color:#888}
+.legend{display:flex;gap:30px;font-size:14px;margin-top:10px}
+.legend .l{display:flex;align-items:center;gap:8px}
+.l.audio::before{content:"";width:36px;height:6px;background:#2a7de1;border-radius:3px}
+.l.video::before{content:"";width:36px;height:6px;background:repeating-linear-gradient(90deg,#d9534f 0 8px,#f2b8b5 8px 14px);border-radius:3px}
+.bottom{display:flex;gap:24px}
+.chart{flex:1.15;background:#fff;border-radius:14px;padding:18px 22px;box-shadow:0 2px 8px rgba(0,0,0,.06)}
+.chart h2{font-size:18px;margin-bottom:2px}
+.chart .sub2{font-size:12.5px;color:#888;margin-bottom:14px}
+.bars{display:flex;align-items:flex-end;gap:7px;height:210px;border-bottom:2px solid #333;padding:0 4px}
+.bar{flex:1;background:#7fb3a3;border-radius:3px 3px 0 0;position:relative}
+.bar.low{background:#d9534f}
+.bar span{position:absolute;top:-20px;left:0;right:0;text-align:center;font-size:11.5px;color:#444}
+.x{display:flex;gap:7px;padding:0 4px;font-size:11px;color:#888;margin-top:4px}
+.x div{flex:1;text-align:center}
+.cmp{flex:1;background:#fff;border-radius:14px;padding:18px 22px;box-shadow:0 2px 8px rgba(0,0,0,.06);font-size:14.5px;line-height:1.9}
+.cmp h2{font-size:18px;margin-bottom:10px}
+table{width:100%;border-collapse:collapse;font-size:13.5px}
+td,th{border:1px solid #ddd;padding:6px 8px;text-align:left}
+th{background:#f0ede6}
+.red{color:#b3261e;font-weight:700}
+.green{color:#137333;font-weight:700}
+</style></head><body>
+<h1>SFU 中转版为什么会卡 —— 画面要跨一次太平洋，卡在第一跳</h1>
+<div class="sub">「一抽一抽」= 画面帧周期性冻结（跨境丢包）再突发补帧。声音全程在国内，所以只有画面卡。</div>
+<div class="topo">
+  <div class="flow">
+    <div class="box us">Anam 引擎<small>美国 CoreWeave GPU 机房<br>（RDAP 实测 166.19.89.12）</small></div>
+    <div class="hop bad">跨境 UDP · 国际出口<small>晚高峰丢包/限速最严重<br>实测此段帧率塌陷到 4-11 fps</small></div>
+    <div class="box cn">广州 LiveKit SFU<small>腾讯云 · 我们的房间分发器</small></div>
+    <div class="hop good">国内传输<small>稳定</small></div>
+    <div class="box cn">家长浏览器<small>画面在这里看到"一抽一抽"</small></div>
+  </div>
+  <div class="legend">
+    <div class="l video">数字人画面（跨境 · 丢包高发）</div>
+    <div class="l audio">声音链路（MiniMax→worker→SFU→家长，全程国内，所以声音不卡）</div>
+  </div>
+</div>
+<div class="bottom">
+  <div class="chart">
+    <h2>SFU 收到的画面帧率（实机逐秒采样）</h2>
+    <div class="sub2">左：19:31 基线（2/14 秒塌陷）　右：19:56 晚高峰（5/12 秒塌陷，最低 1 帧）</div>
+    <div class="bars">
+      <div class="bar" style="height:26%"><span>4</span></div>
+      <div class="bar" style="height:64%"><span>17</span></div>
+      <div class="bar" style="height:88%"><span>25</span></div>
+      <div class="bar" style="height:58%"><span>17</span></div>
+      <div class="bar" style="height:90%"><span>26</span></div>
+      <div class="bar low" style="height:36%"><span>10</span></div>
+      <div class="bar" style="height:86%"><span>28</span></div>
+      <div class="bar" style="height:80%"><span>30</span></div>
+      <div class="bar" style="height:22%"><span>5</span></div>
+      <div class="bar" style="height:88%"><span>32</span></div>
+      <div class="bar low" style="height:6%"><span>6</span></div>
+      <div class="bar low" style="height:5%"><span>5</span></div>
+      <div class="bar" style="height:78%"><span>22</span></div>
+      <div class="bar low" style="height:8%"><span>16</span></div>
+      <div class="bar low" style="height:4%"><span>1</span></div>
+      <div class="bar low" style="height:4%"><span>1</span></div>
+    </div>
+    <div class="x"><div>1s</div><div>2s</div><div>3s</div><div>4s</div><div>5s</div><div>6s</div><div>7s</div><div>8s</div><div>9s</div><div>10s</div><div>11s</div><div>12s</div><div>13s</div><div>14s</div><div>15s</div><div>16s</div></div>
+  </div>
+  <div class="cmp">
+    <h2>跟 dr-chau（AWS）比，差在哪</h2>
+    <table>
+      <tr><th></th><th>dr-chau（AWS）</th><th>SFU 中转版</th></tr>
+      <tr><td>画面路径</td><td class="green">Anam → 澳洲家长，直连单跳</td><td class="red">Anam(美) → 广州 SFU → 家长</td></tr>
+      <tr><td>跨境次数</td><td class="green">0 次（用户在澳洲）</td><td class="red">1 次（中国国际出口）</td></tr>
+      <tr><td>丢包后果</td><td class="green">WebRTC 自适应降码率（画面变糊）</td><td class="red">SFU 只能转发收到的 → 冻结+跳帧</td></tr>
+    </table>
+    <div style="margin-top:12px;color:#5a6b76">另：cara-4 模型只支持 1152×768 / 768×1152 固定分辨率，无法降码率缓解（Anam API 400 实测）。</div>
+  </div>
+</div>
+</body></html>
