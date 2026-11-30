@@ -151,6 +151,7 @@ def admit_session(
     """Admit L1 text / L2 voice / L3 digital human session with real queue & balance check."""
     use_pg = is_pg_enabled()
     balance = resolve_balance_seconds(actor.user_id, store)
+    memory_gate: dict[str, Any] | None = None
     if req.mode == InteractionStage.L3_DIGITAL_HUMAN:
         if balance <= 0:
             return {
@@ -164,36 +165,33 @@ def admit_session(
             if pg.user_has_active_avatar_session(actor.user_id):
                 raise HTTPException(status_code=409, detail={"code": "DUPLICATE_ACTIVE_SESSION"})
             active_count = pg.count_active_avatar_sessions()
-        else:
-            active = store.active_avatar_sessions()
-            # Prevent duplicate session initiation by the same user.
-            if any(s["user_id"] == actor.user_id for s in active):
-                raise HTTPException(status_code=409, detail={"code": "DUPLICATE_ACTIVE_SESSION"})
-            active_count = len(active)
-
-        if active_count >= _max_concurrent_avatar(store):
-            if use_pg:
+            if active_count >= _max_concurrent_avatar(store):
                 return _admit_queued_pg(actor, balance)
-            if actor.user_id not in store.session_queue:
-                store.session_queue.append(actor.user_id)
-            pos = store.session_queue.index(actor.user_id) + 1
-            return {
-                "status": SessionStatus.QUEUED.value,
-                "queue_position": pos,
-                "remaining_seconds": balance,
-            }
-        # Slot is free: promotion paths. PG drains the parent's own queued row
-        # (same session id); memory just drops the stale queue entry so later
-        # positions don't count a parent that already got through.
-        if use_pg:
+            # Slot is free: PG drains the parent's own queued row (same id).
             promoted = _promote_own_queued_pg(actor, balance)
             if promoted is not None:
                 return promoted
-        elif actor.user_id in store.session_queue:
-            store.session_queue.remove(actor.user_id)
+        else:
+            # Memory backend: duplicate check, cap comparison, queue append and
+            # the READY insert are one atomic decision (M9, concurrency-safe).
+            memory_gate = store.admit_or_queue_avatar_session(
+                user_id=actor.user_id,
+                school_id=actor.school_id,
+                mode=req.mode.value,
+                language=req.language,
+                cap=_max_concurrent_avatar(store),
+            )
+            if memory_gate["decision"] == "duplicate":
+                raise HTTPException(status_code=409, detail={"code": "DUPLICATE_ACTIVE_SESSION"})
+            if memory_gate["decision"] == "queued":
+                return {
+                    "status": SessionStatus.QUEUED.value,
+                    "queue_position": memory_gate["queue_position"],
+                    "remaining_seconds": balance,
+                }
 
-    sid = new_id("ses")
     if use_pg:
+        sid = new_id("ses")
         pg.insert_session(
             session_id=sid,
             school_id=actor.school_id,
@@ -202,21 +200,23 @@ def admit_session(
             status=SessionStatus.READY.value,
         )
     else:
-        session = {
-            "id": sid,
-            "user_id": actor.user_id,
-            "school_id": actor.school_id,
-            "mode": req.mode.value,
-            "language": req.language,
-            "status": SessionStatus.READY.value,
-            "timer_running": False,
-            "first_utterance_at": None,
-            "billable_seconds": 0,
-            "warning_2min_sent": False,
-            "created_at": utc_now_iso(),
-            "ended_at": None,
-        }
-        store.sessions[sid] = session
+        # The atomic gate already inserted the READY session row.
+        sid = memory_gate["session_id"] if memory_gate is not None else new_id("ses")
+        if memory_gate is None:
+            store.sessions[sid] = {
+                "id": sid,
+                "user_id": actor.user_id,
+                "school_id": actor.school_id,
+                "mode": req.mode.value,
+                "language": req.language,
+                "status": SessionStatus.READY.value,
+                "timer_running": False,
+                "first_utterance_at": None,
+                "billable_seconds": 0,
+                "warning_2min_sent": False,
+                "created_at": utc_now_iso(),
+                "ended_at": None,
+            }
     response = {
         "session_id": sid,
         "mode": req.mode.value,
@@ -659,6 +659,7 @@ def internal_admit_session(
         return _internal_session_payload(existing, req.user_id, store)
 
     balance = resolve_balance_seconds(req.user_id, store)
+    memory_gate: dict[str, Any] | None = None
     if req.mode == InteractionStage.L3_DIGITAL_HUMAN:
         if balance <= 0:
             return {
@@ -671,24 +672,28 @@ def internal_admit_session(
             if pg.user_has_active_avatar_session(req.user_id):
                 raise HTTPException(status_code=409, detail={"code": "DUPLICATE_ACTIVE_SESSION"})
             active_count = pg.count_active_avatar_sessions()
-        else:
-            active = store.active_avatar_sessions()
-            if any(s["user_id"] == req.user_id for s in active):
-                raise HTTPException(status_code=409, detail={"code": "DUPLICATE_ACTIVE_SESSION"})
-            active_count = len(active)
-
-        if active_count >= _max_concurrent_avatar(store):
-            if use_pg:
+            if active_count >= _max_concurrent_avatar(store):
                 return _internal_admit_queued_pg(req, balance)
-            if req.user_id not in store.session_queue:
-                store.session_queue.append(req.user_id)
-            pos = store.session_queue.index(req.user_id) + 1
-            return {
-                "session_id": req.session_id,
-                "status": SessionStatus.QUEUED.value,
-                "queue_position": pos,
-                "remaining_seconds": balance,
-            }
+        else:
+            # Same atomic gate as the parent surface: duplicate check, cap and
+            # queue/insert share one critical section keyed by the engine id.
+            memory_gate = store.admit_or_queue_avatar_session(
+                user_id=req.user_id,
+                school_id=req.school_id,
+                mode=req.mode.value,
+                language=req.language,
+                cap=_max_concurrent_avatar(store),
+                session_id=req.session_id,
+            )
+            if memory_gate["decision"] == "duplicate":
+                raise HTTPException(status_code=409, detail={"code": "DUPLICATE_ACTIVE_SESSION"})
+            if memory_gate["decision"] == "queued":
+                return {
+                    "session_id": req.session_id,
+                    "status": SessionStatus.QUEUED.value,
+                    "queue_position": memory_gate["queue_position"],
+                    "remaining_seconds": balance,
+                }
 
     if use_pg:
         pg.insert_session(
@@ -704,7 +709,8 @@ def internal_admit_session(
             "status": SessionStatus.READY.value,
         }
     else:
-        session = {
+        # The atomic gate already inserted the READY session row.
+        session = memory_gate["session"] if memory_gate is not None else {
             "id": req.session_id,
             "user_id": req.user_id,
             "school_id": req.school_id,
@@ -718,7 +724,8 @@ def internal_admit_session(
             "created_at": utc_now_iso(),
             "ended_at": None,
         }
-        store.sessions[req.session_id] = session
+        if memory_gate is None:
+            store.sessions[req.session_id] = session
     return _internal_session_payload(session, req.user_id, store)
 
 

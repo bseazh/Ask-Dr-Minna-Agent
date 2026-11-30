@@ -8,10 +8,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from threading import RLock
 from typing import Any
 from uuid import uuid4
 
-from minna.shared.contracts import MONTHLY_DEFAULT_SECONDS
+from minna.shared.contracts import MONTHLY_DEFAULT_SECONDS, SessionStatus
 
 
 def utc_now_iso() -> str:
@@ -24,8 +25,15 @@ def new_id(prefix: str) -> str:
 
 @dataclass
 class StateStore:
-    """Resettable domain store with school_id reserved on every business entity."""
+    """Resettable domain store with school_id reserved on every business entity.
 
+    ``lock`` guards the multi-step in-memory mutations whose check-then-act
+    window must never race (M9 avatar cap, ledger idempotency, proof claim).
+    Postgres mode enforces the same invariants with row locks / unique keys;
+    this lock only serialises the in-process backend.
+    """
+
+    lock: RLock = field(default_factory=RLock, repr=False, compare=False)
     max_concurrent_avatar: int = 2
     users: dict[str, dict[str, Any]] = field(default_factory=dict)
     phone_index: dict[str, str] = field(default_factory=dict)
@@ -125,10 +133,11 @@ class StateStore:
         ]
 
     def get_balance_seconds(self, user_id: str) -> int:
-        entries = [e for e in self.minute_ledger if e["user_id"] == user_id]
-        if not entries:
-            return 0
-        return entries[-1]["balance_after_seconds"]
+        with self.lock:
+            entries = [e for e in self.minute_ledger if e["user_id"] == user_id]
+            if not entries:
+                return 0
+            return entries[-1]["balance_after_seconds"]
 
     def append_ledger(
         self,
@@ -140,27 +149,84 @@ class StateStore:
         ref_id: str,
         idempotency_key: str,
     ) -> dict[str, Any]:
-        """Append-only idempotent ledger write; never updates or deletes rows."""
-        if idempotency_key in self.ledger_idempotency:
-            for row in self.minute_ledger:
-                if row["idempotency_key"] == idempotency_key:
-                    return row
-        current = self.get_balance_seconds(user_id)
-        new_balance = max(0, current + delta_seconds)
-        row = {
-            "id": new_id("ldg"),
-            "user_id": user_id,
-            "school_id": school_id,
-            "delta_seconds": delta_seconds,
-            "balance_after_seconds": new_balance,
-            "event_type": event_type,
-            "ref_id": ref_id,
-            "idempotency_key": idempotency_key,
-            "created_at": utc_now_iso(),
-        }
-        self.minute_ledger.append(row)
-        self.ledger_idempotency.add(idempotency_key)
-        return row
+        """Append-only idempotent ledger write; never updates or deletes rows.
+
+        The whole duplicate-key check -> balance read -> append runs under
+        ``self.lock`` so concurrent finish callbacks / proof verifications
+        (Wave 5 M2 20-way stress) deduct or credit exactly once.
+        """
+        with self.lock:
+            if idempotency_key in self.ledger_idempotency:
+                for row in self.minute_ledger:
+                    if row["idempotency_key"] == idempotency_key:
+                        return row
+            current = self.get_balance_seconds(user_id)
+            new_balance = max(0, current + delta_seconds)
+            row = {
+                "id": new_id("ldg"),
+                "user_id": user_id,
+                "school_id": school_id,
+                "delta_seconds": delta_seconds,
+                "balance_after_seconds": new_balance,
+                "event_type": event_type,
+                "ref_id": ref_id,
+                "idempotency_key": idempotency_key,
+                "created_at": utc_now_iso(),
+            }
+            self.minute_ledger.append(row)
+            self.ledger_idempotency.add(idempotency_key)
+            return row
+
+    def admit_or_queue_avatar_session(
+        self,
+        *,
+        user_id: str,
+        school_id: str,
+        mode: str,
+        language: str,
+        cap: int,
+        session_id: str | None = None,
+    ) -> dict[str, Any]:
+        """One atomic L3 admission decision: duplicate / queued / ready + insert.
+
+        The duplicate check, cap comparison, queue append and READY session
+        insert share a single critical section, so any number of concurrent
+        admits can never oversubscribe ``cap`` (M9 redline, Wave 5 M2 stress).
+        ``session_id`` lets the engine-hook endpoint keep its own row id.
+        """
+        with self.lock:
+            active = self.active_avatar_sessions()
+            if any(s["user_id"] == user_id for s in active):
+                return {"decision": "duplicate"}
+            if len(active) >= cap:
+                if user_id not in self.session_queue:
+                    self.session_queue.append(user_id)
+                return {
+                    "decision": "queued",
+                    "session_id": session_id,
+                    "queue_position": self.session_queue.index(user_id) + 1,
+                }
+            if user_id in self.session_queue:
+                # A freed slot serves this parent first; drop the stale queue
+                # slot so later positions never count them twice.
+                self.session_queue.remove(user_id)
+            sid = session_id or new_id("ses")
+            session = {
+                "id": sid,
+                "user_id": user_id,
+                "school_id": school_id,
+                "mode": mode,
+                "language": language,
+                "status": SessionStatus.READY.value,
+                "timer_running": False,
+                "first_utterance_at": None,
+                "billable_seconds": 0,
+                "warning_2min_sent": False,
+                "created_at": utc_now_iso(),
+                "ended_at": None,
+            }
+            self.sessions[sid] = session
+            return {"decision": "ready", "session_id": sid, "session": session}
 
     def grant_initial_minutes(self, user_id: str, school_id: str) -> dict[str, Any]:
         return self.append_ledger(

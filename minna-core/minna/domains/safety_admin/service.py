@@ -364,62 +364,66 @@ def verify_proof(
             approved=approved,
             reject_reason=reject_reason,
         )
-    proof = store.payment_proofs.get(proof_id)
-    if not proof:
-        raise ServiceError(404, "PROOF_NOT_FOUND")
-    if proof["status"] != "pending":
-        raise ServiceError(409, "PROOF_ALREADY_PROCESSED")
-    proof["reviewed_by"] = actor.user_id
-    proof["reviewed_at"] = utc_now_iso()
-    if approved:
-        proof["status"] = "approved"
-        row = store.append_ledger(
-            user_id=proof["user_id"],
-            school_id=proof["school_id"],
-            delta_seconds=int(proof["requested_seconds"]),
-            event_type="manual_topup",
-            ref_id=proof_id,
-            idempotency_key=f"manual_topup:{proof_id}",
-        )
+    # Memory backend: status claim + ledger credit happen inside one critical
+    # section, mirroring the PG FOR UPDATE transaction — N concurrent verifies
+    # of the same proof credit the ledger exactly once (Wave 5 M2 stress).
+    with store.lock:
+        proof = store.payment_proofs.get(proof_id)
+        if not proof:
+            raise ServiceError(404, "PROOF_NOT_FOUND")
+        if proof["status"] != "pending":
+            raise ServiceError(409, "PROOF_ALREADY_PROCESSED")
+        proof["reviewed_by"] = actor.user_id
+        proof["reviewed_at"] = utc_now_iso()
+        if approved:
+            proof["status"] = "approved"
+            row = store.append_ledger(
+                user_id=proof["user_id"],
+                school_id=proof["school_id"],
+                delta_seconds=int(proof["requested_seconds"]),
+                event_type="manual_topup",
+                ref_id=proof_id,
+                idempotency_key=f"manual_topup:{proof_id}",
+            )
+            _audit_memory(
+                store,
+                school_id=proof["school_id"],
+                actor_id=actor.user_id,
+                action="payment_proof_approved",
+                target_type="payment_proof",
+                target_id=proof_id,
+                detail={
+                    "credited_seconds": int(proof["requested_seconds"]),
+                    "event_type": "manual_topup",
+                    "idempotency_key": f"manual_topup:{proof_id}",
+                    "balance_after_seconds": row["balance_after_seconds"],
+                },
+            )
+            return {
+                "status": "approved",
+                "proof_id": proof_id,
+                "credited_seconds": int(proof["requested_seconds"]),
+                "ledger_entry_id": row["id"],
+                "new_balance_seconds": row["balance_after_seconds"],
+                "reviewed_by": actor.user_id,
+            }
+        proof["status"] = "rejected"
+        proof["reject_reason"] = reject_reason
         _audit_memory(
             store,
             school_id=proof["school_id"],
             actor_id=actor.user_id,
-            action="payment_proof_approved",
+            action="payment_proof_rejected",
             target_type="payment_proof",
             target_id=proof_id,
-            detail={
-                "credited_seconds": int(proof["requested_seconds"]),
-                "event_type": "manual_topup",
-                "idempotency_key": f"manual_topup:{proof_id}",
-                "balance_after_seconds": row["balance_after_seconds"],
-            },
+            detail={"reason_fp": hash_text(reject_reason or "")},
         )
         return {
-            "status": "approved",
+            "status": "rejected",
             "proof_id": proof_id,
-            "credited_seconds": int(proof["requested_seconds"]),
-            "ledger_entry_id": row["id"],
-            "new_balance_seconds": row["balance_after_seconds"],
+            "reject_reason": reject_reason,
             "reviewed_by": actor.user_id,
         }
-    proof["status"] = "rejected"
-    proof["reject_reason"] = reject_reason
-    _audit_memory(
-        store,
-        school_id=proof["school_id"],
-        actor_id=actor.user_id,
-        action="payment_proof_rejected",
-        target_type="payment_proof",
-        target_id=proof_id,
-        detail={"reason_fp": hash_text(reject_reason or "")},
-    )
-    return {
-        "status": "rejected",
-        "proof_id": proof_id,
-        "reject_reason": reject_reason,
-        "reviewed_by": actor.user_id,
-    }
 
 
 # ---------------------------------------------------------------------------
