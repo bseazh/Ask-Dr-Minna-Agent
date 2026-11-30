@@ -143,7 +143,8 @@ async function signOut() {
 </script>
 
 <template>
-  <main class="min-h-screen px-4 py-10">
+  <!-- Warm-green/cream theme: local cv-* variable overrides match the parent pages. -->
+  <main class="knowledge-theme min-h-screen px-4 py-10">
     <section class="mx-auto w-full max-w-5xl space-y-8">
       <header class="flex items-start justify-between gap-4">
         <div>
@@ -340,3 +341,22 @@ async function signOut() {
     </section>
   </main>
 </template>
+
+<style scoped>
+/* Warm green on cream white so the desk matches the parent-facing screens. */
+.knowledge-theme {
+  --color-cv-surface: #fffdf5;
+  --color-cv-elevated: #fafbf6;
+  --color-cv-text: #294d39;
+  --color-cv-text-secondary: #6b7a6f;
+  --color-cv-text-muted: #7d8b80;
+  --color-cv-border: #dfe5d9;
+  --color-cv-border-subtle: #e4e9dd;
+  --color-cv-accent: #3d5d49;
+  --color-cv-accent-hover: #2f4d3a;
+  --color-cv-accent-muted: #dbead7;
+  background: #f7f6ee;
+  color: #294d39;
+  font-family: 'Noto Serif SC', 'Songti SC', serif;
+}
+</style>

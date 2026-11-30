@@ -3,7 +3,8 @@
 // hotlines first; the report button only files an alert for the on-call desk.
 // Redline: nothing on this page can claim that staff have been notified — the
 // honest state line below stays until a real operator picks the alert up.
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
+import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import {
   fetchEmergencyResources,
@@ -13,10 +14,24 @@ import {
 } from '../../services/safetyAdmin'
 
 const { t } = useI18n()
+const router = useRouter()
 
 const resources = ref<EmergencyResources | null>(null)
 const loading = ref(true)
 const loadError = ref('')
+
+// Split the seeded list the way the prototype draws it: immediate-danger
+// numbers first, emotional-support lines below.
+const urgentLines = computed(() =>
+  (resources.value?.hotlines ?? []).filter((line) => !/^\+|12356/.test(line.number)),
+)
+const supportLines = computed(() =>
+  (resources.value?.hotlines ?? []).filter((line) => /^\+|12356/.test(line.number)),
+)
+
+function backHome(): void {
+  void router.push('/parent')
+}
 
 const confirming = ref(false)
 const submitting = ref(false)
@@ -81,8 +96,8 @@ async function submitReport(): Promise<void> {
       <h2 class="block-title">{{ t('parent.emergency.callNow') }}</h2>
       <div class="hotline-list">
         <a
-          v-for="line in resources?.hotlines ?? []"
-          :key="`${line.region}-${line.number}`"
+          v-for="line in urgentLines"
+          :key="`u-${line.region}-${line.number}`"
           class="hotline-button"
           :href="`tel:${line.tel}`"
         >
@@ -90,8 +105,22 @@ async function submitReport(): Promise<void> {
           <span class="hotline-meta">{{ line.region }} · {{ line.name }}</span>
         </a>
       </div>
+
+      <h2 class="block-title support-title">{{ t('parent.emergency.supportTitle') }}</h2>
+      <ul class="support-list">
+        <li v-for="line in supportLines" :key="`s-${line.region}-${line.number}`">
+          <span class="support-name">{{ line.name }}</span>
+          <a class="support-number" :href="`tel:${line.tel}`">{{ line.number }}</a>
+        </li>
+      </ul>
+      <p class="muted-line">{{ t('parent.emergency.dialNote') }}</p>
       <p class="muted-line">{{ t('parent.emergency.hotlineNote') }}</p>
     </section>
+
+    <p class="pause-line">{{ t('parent.emergency.timerPaused') }}</p>
+    <button type="button" class="home-button" @click="backHome">
+      {{ t('parent.prep.backHome') }}
+    </button>
 
     <section class="report-block">
       <h2 class="block-title">{{ t('parent.emergency.reportTitle') }}</h2>
@@ -229,6 +258,61 @@ async function submitReport(): Promise<void> {
   font-size: 12px;
   color: #6b7a6f;
   text-align: right;
+}
+
+.support-title {
+  margin-top: 18px;
+}
+
+.support-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.support-list li {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  background: #fffdf5;
+  border: 1px solid #dfe5d9;
+  border-radius: 12px;
+  padding: 10px 12px;
+}
+
+.support-name {
+  font-size: 13px;
+  color: #294d39;
+}
+
+.support-number {
+  font-family: 'Azeret Mono', ui-monospace, monospace;
+  font-size: 13px;
+  color: #3d5d49;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  white-space: nowrap;
+}
+
+.pause-line {
+  margin: 22px 0 10px;
+  font-size: 12px;
+  color: #7d8b80;
+}
+
+.home-button {
+  width: 100%;
+  border: 1px solid #3d5d49;
+  border-radius: 999px;
+  background: transparent;
+  padding: 11px 16px;
+  font-size: 14px;
+  font-family: inherit;
+  color: #3d5d49;
+  cursor: pointer;
 }
 
 .muted-line {

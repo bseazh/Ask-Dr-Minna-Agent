@@ -8,7 +8,7 @@ test('accepting the consent unlocks business endpoints', async ({ page, request 
   await setParentToken(page, token)
 
   await page.goto('/consent')
-  await expect(page.getByRole('heading', { name: '使用说明与免责声明' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: '开始之前，请先读一读' })).toBeVisible()
   await page.locator('input[type="checkbox"]').check()
   await page.locator('button', { hasText: '同意并继续' }).click()
   await page.waitForURL('**/parent**', { timeout: 15_000 })

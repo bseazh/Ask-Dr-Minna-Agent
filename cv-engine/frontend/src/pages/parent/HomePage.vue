@@ -24,6 +24,7 @@ const state = ref<LoadState>('loading')
 const catalog = ref<HomeCatalog | null>(null)
 const errorMessage = ref('')
 const toolboxOpen = ref(false)
+const audioOpen = ref(false)
 
 const remaining = computed(() => remainingMinutes(catalog.value?.remaining_seconds ?? 0))
 const ruleNote = computed(() =>
@@ -56,12 +57,29 @@ function openTalk(): void {
   void router.push('/parent/voice')
 }
 
+function openPlan(): void {
+  void router.push('/parent/plan')
+}
+
 function openLibrary(categoryCode: string): void {
   void router.push({ path: '/parent/library', query: { category: categoryCode } })
 }
 
-function openAudio(): void {
-  void router.push('/parent/audio')
+function openAudio(itemId?: string): void {
+  void router.push(itemId ? { path: '/parent/audio', query: { item: itemId } } : '/parent/audio')
+}
+
+// Sample playback of the confirmed two-minute reminder copy (no server asset).
+function previewReminder(): void {
+  const line = zh.value
+    ? '这个月我们还能面对面聊两分钟。你可以慢慢说，之后我们还可以用语音接着聊。'
+    : 'We have two minutes left together this month. Take your time; we can continue by voice afterwards.'
+  if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+    window.speechSynthesis.cancel()
+    const utterance = new SpeechSynthesisUtterance(line)
+    utterance.lang = zh.value ? 'zh-CN' : 'en-US'
+    window.speechSynthesis.speak(utterance)
+  }
 }
 
 function openToolbox(itemId?: string): void {
@@ -102,70 +120,104 @@ onMounted(() => {
     <!-- State: ready -->
     <template v-else-if="catalog">
       <section class="hero">
-        <div class="avatar" role="img" :aria-label="t('parent.home.avatarAlt')">
-          <span class="avatar-face"></span>
+        <div class="hero-copy">
+          <h1 class="hero-title">Ask Dr Minna</h1>
+          <div class="talk-entry">
+            <p class="minute-note">
+              <strong>{{ t('parent.home.minuteNote', { n: remaining }) }}</strong>
+              <small v-if="ruleNote">{{ ruleNote }}</small>
+            </p>
+            <button type="button" class="talk-button" @click="openTalk">
+              {{ t('parent.home.talkButton') }}
+            </button>
+          </div>
         </div>
-        <p class="avatar-caption">Dr Minna</p>
-
-        <div class="talk-entry">
-          <p class="minute-note">
-            <strong>{{ t('parent.home.minuteNote', { n: remaining }) }}</strong>
-            <small v-if="ruleNote">{{ ruleNote }}</small>
-          </p>
-          <button type="button" class="talk-button" @click="openTalk">
-            {{ t('parent.home.talkButton') }}
-          </button>
-          <p class="timer-hint">{{ t('parent.home.timerHint') }}</p>
-        </div>
+        <figure class="avatar-figure">
+          <div class="avatar" role="img" :aria-label="t('parent.home.avatarAlt')">
+            <span class="avatar-face"></span>
+          </div>
+          <figcaption class="avatar-caption">Dr Minna</figcaption>
+        </figure>
       </section>
 
-      <!-- Block 1: video library, eight categories in the fixed order -->
+      <div class="home-actions">
+        <button type="button" class="listen-chip" @click="openPlan">
+          {{ t('parent.home.myPlan') }}
+        </button>
+        <button type="button" class="listen-chip" @click="previewReminder">
+          {{ t('parent.home.reminderPreview') }}
+        </button>
+      </div>
+
+      <!-- Block 1: video library, eight categories in the fixed prototype order -->
       <section class="block">
-        <h2 class="block-title">{{ t('parent.home.videoLibTitle') }}</h2>
+        <h2 class="block-title library-title">{{ t('parent.home.videoLibTitle') }}</h2>
         <p v-if="catalog.video_library.length === 0" class="empty-text">
           {{ t('parent.home.videoEmpty') }}
         </p>
-        <ul v-else class="topic-list">
-          <li v-for="item in catalog.video_library" :key="item.id">
-            <button type="button" class="topic-row" @click="openLibrary(item.category_code)">
-              <span class="topic-head">
-                <span class="topic-label">{{ categoryLabel(item) }}</span>
-                <span class="topic-duration">{{ formatDuration(item.duration_sec) }}</span>
-              </span>
-              <span class="topic-title">{{ itemTitle(item) }}</span>
-            </button>
-          </li>
-        </ul>
+        <nav v-else class="topic-grid" :aria-label="t('parent.home.videoLibTitle')">
+          <button
+            v-for="item in catalog.video_library"
+            :key="item.id"
+            type="button"
+            class="topic-card"
+            @click="openLibrary(item.category_code)"
+          >
+            <span class="topic-label">{{ categoryLabel(item) }}</span>
+            <span class="topic-duration">{{ formatDuration(item.duration_sec) }}</span>
+          </button>
+        </nav>
       </section>
 
-      <!-- Block 2: calm audio -->
+      <!-- Block 2: calm audio; the list opens on 听一听, lengths beside titles -->
       <section class="block audio-block">
+        <svg class="headphones" viewBox="0 0 88 88" fill="none" stroke="currentColor" aria-hidden="true">
+          <path d="M15 55V42a29 29 0 0 1 58 0v13" stroke-width="7"></path>
+          <rect x="9" y="46" width="16" height="28" rx="7" stroke-width="4"></rect>
+          <rect x="63" y="46" width="16" height="28" rx="7" stroke-width="4"></rect>
+        </svg>
         <h2 class="block-title">{{ t('parent.audio.title') }}</h2>
         <p class="block-copy">{{ t('parent.audio.copy') }}</p>
         <p v-if="catalog.audio_calm.length === 0" class="empty-text">
           {{ t('parent.home.audioEmpty') }}
         </p>
-        <ul v-else class="audio-list">
-          <li v-for="item in catalog.audio_calm" :key="item.id">
-            <span class="audio-title">{{ itemTitle(item) }}</span>
-            <span class="topic-duration">{{ formatDuration(item.duration_sec) }}</span>
-            <button type="button" class="ghost-button" @click="openAudio">
-              {{ t('parent.audio.listen') }}
-            </button>
-          </li>
-        </ul>
+        <template v-else>
+          <button
+            v-if="!audioOpen"
+            type="button"
+            class="listen-chip"
+            @click="audioOpen = true"
+          >
+            {{ t('parent.audio.listen') }}
+          </button>
+          <ul v-else class="audio-list">
+            <li v-for="item in catalog.audio_calm" :key="item.id">
+              <button type="button" class="audio-row" @click="openAudio(item.id)">
+                <span class="audio-title">{{ itemTitle(item) }}</span>
+                <span class="topic-duration">{{ formatDuration(item.duration_sec) }}</span>
+              </button>
+            </li>
+          </ul>
+        </template>
       </section>
 
-      <!-- Block 3: toolbox box -->
+      <!-- Block 3: toolbox drawn as a case; opening the lid reveals the tools -->
       <section class="block toolbox-block">
-        <button type="button" class="toolbox-head" @click="toolboxOpen = !toolboxOpen">
+        <button
+          type="button"
+          class="toolbox-head"
+          :aria-expanded="toolboxOpen"
+          @click="toolboxOpen = !toolboxOpen"
+        >
+          <svg class="case-icon" viewBox="0 0 88 68" fill="none" aria-hidden="true">
+            <path d="M9 31h70v25a6 6 0 0 1-6 6H15a6 6 0 0 1-6-6Z" fill="#76957e"></path>
+            <path d="M32 16v-5a4 4 0 0 1 4-4h16a4 4 0 0 1 4 4v5" stroke="#41614c" stroke-width="5"></path>
+            <rect x="6" y="15" width="76" height="20" rx="5" fill="#aec4a9" stroke="#56745c" stroke-width="2"></rect>
+            <rect x="39" y="28" width="10" height="14" rx="3" fill="#eee1bb" stroke="#56745c" stroke-width="2"></rect>
+          </svg>
           <h2 class="block-title">{{ t('parent.toolbox.title') }}</h2>
-          <span class="toolbox-toggle">{{ toolboxOpen ? t('u.close') : t('u.open') }}</span>
         </button>
-        <p v-if="!toolboxOpen" class="block-copy">
-          {{ t('parent.home.toolboxCopy') }}
-        </p>
-        <template v-else>
+        <template v-if="toolboxOpen">
           <p v-if="catalog.toolbox.length === 0" class="empty-text">
             {{ t('parent.toolbox.empty') }}
           </p>
@@ -174,7 +226,7 @@ onMounted(() => {
               <button type="button" class="tool-row" @click="openToolbox(item.id)">
                 <span class="tool-name">{{ itemTitle(item) }}</span>
                 <span class="tool-meta">
-                  <span>{{ t('parent.home.demoHint') }}</span>
+                  <span>{{ t('parent.toolbox.demoLabel') }}</span>
                   <span class="topic-duration">{{ formatDuration(item.duration_sec) }}</span>
                 </span>
               </button>
@@ -184,7 +236,7 @@ onMounted(() => {
       </section>
 
       <nav class="footer-nav">
-        <button type="button" class="nav-link" @click="openAudio">{{ t('parent.home.navAudio') }}</button>
+        <button type="button" class="nav-link" @click="openAudio()">{{ t('parent.home.navAudio') }}</button>
         <button type="button" class="nav-link" @click="openToolbox()">{{ t('parent.home.navToolbox') }}</button>
         <button type="button" class="nav-link" @click="openLibrary('')">{{ t('parent.home.navAllVideos') }}</button>
       </nav>
@@ -214,15 +266,31 @@ onMounted(() => {
 }
 
 .hero {
+  display: grid;
+  grid-template-columns: 1.2fr 1fr;
+  align-items: center;
+  gap: 10px;
   border-radius: 18px;
   background: linear-gradient(115deg, #e4eddd, #f3eddf 74%, #eceee7);
-  padding: 20px 16px 18px;
+  padding: 18px 12px;
+}
+
+.hero-title {
+  margin: 0 0 14px;
+  font-size: 26px;
+  line-height: 1.05;
+  font-weight: 600;
+  color: #294d39;
+}
+
+.avatar-figure {
+  margin: 0;
   text-align: center;
 }
 
 .avatar {
-  width: 104px;
-  height: 104px;
+  width: 112px;
+  height: 112px;
   margin: 0 auto;
   border-radius: 50%;
   background: radial-gradient(circle at 34% 30%, #e9f3e4, #b9cdb4 58%, #8fae97 100%);
@@ -232,17 +300,41 @@ onMounted(() => {
 }
 
 .avatar-face {
-  width: 64px;
-  height: 64px;
+  width: 68px;
+  height: 68px;
   border-radius: 50%;
   background: radial-gradient(circle at 40% 32%, #fdfdf8, #d7e4d2 68%, #a9c2ae 100%);
 }
 
 .avatar-caption {
-  margin: 10px 0 16px;
-  font-size: 12px;
+  margin: 8px 0 0;
+  font-size: 11px;
   letter-spacing: 0.12em;
   color: #6b7a6f;
+}
+
+.home-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 16px;
+}
+
+.listen-chip {
+  display: inline-block;
+  border: none;
+  border-radius: 14px;
+  padding: 11px 20px;
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  color: #fffdf5;
+  background: #2e594a;
+  cursor: pointer;
+}
+
+.listen-chip:active {
+  background: #283c30;
 }
 
 .talk-entry {
@@ -287,12 +379,6 @@ onMounted(() => {
   background: #2f4d3a;
 }
 
-.timer-hint {
-  margin: 8px 0 0;
-  font-size: 11px;
-  color: #7d8b80;
-}
-
 .block {
   margin-top: 22px;
 }
@@ -304,6 +390,57 @@ onMounted(() => {
   font-weight: 600;
 }
 
+.library-title {
+  text-align: center;
+}
+
+.topic-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.topic-card {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  align-items: flex-start;
+  text-align: left;
+  border: 1px solid #dfe5d9;
+  border-radius: 12px;
+  background: #fffdf5;
+  padding: 10px 9px 8px;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.topic-card .topic-label {
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.topic-card .topic-duration {
+  font-size: 10px;
+}
+
+.topic-card {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  align-items: flex-start;
+  text-align: left;
+  border: 1px solid #dfe5d9;
+  border-radius: 14px;
+  background: #fffdf5;
+  padding: 12px 12px 10px;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.topic-card:active {
+  border-color: #3d5d49;
+}
+
 .block-copy {
   margin: 0 0 10px;
   font-size: 13px;
@@ -311,7 +448,6 @@ onMounted(() => {
   color: #6b7a6f;
 }
 
-.topic-list,
 .audio-list,
 .tool-list {
   list-style: none;
@@ -319,30 +455,6 @@ onMounted(() => {
   padding: 0;
   display: grid;
   gap: 8px;
-}
-
-.topic-row {
-  width: 100%;
-  text-align: left;
-  border: 1px solid #dfe5d9;
-  border-radius: 14px;
-  background: #fffdf5;
-  padding: 12px 14px;
-  font-family: inherit;
-  cursor: pointer;
-}
-
-.topic-head {
-  display: flex;
-  justify-content: space-between;
-  align-items: baseline;
-  gap: 8px;
-}
-
-.topic-label {
-  font-size: 15px;
-  color: #294d39;
-  font-weight: 600;
 }
 
 .topic-duration {
@@ -369,13 +481,29 @@ onMounted(() => {
   margin-bottom: 4px;
 }
 
+.headphones {
+  width: 44px;
+  height: 44px;
+  margin-bottom: 4px;
+  color: #3d5d49;
+}
+
 .audio-list li {
+  margin: 0;
+}
+
+.audio-row {
+  width: 100%;
   display: flex;
   align-items: center;
   gap: 8px;
   background: #fffdf5;
+  border: 1px solid #dfe5d9;
   border-radius: 14px;
   padding: 10px 12px;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
 }
 
 .audio-title {
@@ -410,9 +538,8 @@ onMounted(() => {
 .toolbox-head {
   width: 100%;
   display: flex;
-  justify-content: space-between;
-  align-items: baseline;
-  gap: 8px;
+  align-items: center;
+  gap: 14px;
   background: transparent;
   border: none;
   padding: 14px 0 0;
@@ -423,11 +550,13 @@ onMounted(() => {
 
 .toolbox-head .block-title {
   margin: 0;
+  font-size: 22px;
 }
 
-.toolbox-toggle {
-  font-size: 12px;
-  color: #3d5d49;
+.case-icon {
+  width: 56px;
+  height: 44px;
+  flex: none;
 }
 
 .tool-list li {

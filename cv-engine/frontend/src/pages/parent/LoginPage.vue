@@ -105,38 +105,28 @@ async function onLogin() {
 </script>
 
 <template>
-  <main class="min-h-screen flex items-center justify-center px-4 py-10">
-    <section class="w-full max-w-md border border-[color:var(--color-cv-border)] bg-[color:var(--color-cv-surface)] p-8">
-      <p class="cv-mono text-xs uppercase tracking-widest text-[color:var(--color-cv-text-secondary)]">
-        Ask Dr Minna
-      </p>
-      <h1 class="cv-display-title mt-2 text-2xl text-[color:var(--color-cv-text)]">
-        {{ t('parent.login.title') }}
-      </h1>
-      <p class="mt-2 text-sm text-[color:var(--color-cv-text-secondary)]">
-        {{ t('parent.login.subtitle') }}
-      </p>
+  <main class="login-page">
+    <section class="login-card">
+      <p class="page-mark">Ask Dr Minna</p>
+      <h1 class="login-title">{{ t('parent.login.title') }}</h1>
+      <p class="login-sub">{{ t('parent.login.subtitle') }}</p>
 
-      <form class="mt-6 space-y-4" @submit.prevent="onLogin">
-        <label class="block">
-          <span class="cv-mono text-xs text-[color:var(--color-cv-text-secondary)]">
-            {{ t('parent.login.phoneLabel') }}
-          </span>
+      <form class="login-form" @submit.prevent="onLogin">
+        <label class="field">
+          <span class="field-label">{{ t('parent.login.phoneLabel') }}</span>
           <input
             v-model="phone"
             type="tel"
             inputmode="tel"
             placeholder="+8613800138000"
             autocomplete="tel"
-            class="mt-1 w-full border border-[color:var(--color-cv-border)] bg-[color:var(--color-cv-elevated)] px-3 py-2 text-sm text-[color:var(--color-cv-text)] outline-none focus:border-[color:var(--color-cv-accent)]"
+            class="field-input"
           >
         </label>
 
-        <label class="block">
-          <span class="cv-mono text-xs text-[color:var(--color-cv-text-secondary)]">
-            {{ t('u.otpCode') }}
-          </span>
-          <div class="mt-1 flex gap-2">
+        <label class="field">
+          <span class="field-label">{{ t('u.otpCode') }}</span>
+          <div class="otp-row">
             <input
               v-model="otp"
               type="text"
@@ -144,12 +134,12 @@ async function onLogin() {
               maxlength="6"
               placeholder="123456"
               autocomplete="one-time-code"
-              class="w-full border border-[color:var(--color-cv-border)] bg-[color:var(--color-cv-elevated)] px-3 py-2 text-sm text-[color:var(--color-cv-text)] outline-none focus:border-[color:var(--color-cv-accent)]"
+              class="field-input"
             >
             <button
               type="button"
               :disabled="sending || resendIn > 0"
-              class="cv-mono shrink-0 border border-[color:var(--color-cv-border)] px-3 py-2 text-xs text-[color:var(--color-cv-text)] transition-colors hover:border-[color:var(--color-cv-accent)] disabled:opacity-40"
+              class="send-code"
               @click="onSendCode"
             >
               {{ resendIn > 0 ? `${resendIn}s` : t('parent.login.sendCode') }}
@@ -157,25 +147,164 @@ async function onLogin() {
           </div>
         </label>
 
-        <p class="cv-mono text-xs text-[color:var(--color-cv-warning)]">
-          {{ t('u.devOtpHint') }}
-        </p>
+        <p class="dev-hint">{{ t('u.devOtpHint') }}</p>
 
-        <p v-if="infoMessage" class="text-xs text-[color:var(--color-cv-success)]">{{ infoMessage }}</p>
-        <p v-if="errorMessage" class="text-xs text-[color:var(--color-cv-danger)]">{{ errorMessage }}</p>
+        <p v-if="infoMessage" class="info-line">{{ infoMessage }}</p>
+        <p v-if="errorMessage" class="error-line">{{ errorMessage }}</p>
 
-        <button
-          type="submit"
-          :disabled="submitting"
-          class="cv-pi-button w-full !text-sm disabled:opacity-40"
-        >
+        <button type="submit" :disabled="submitting" class="submit-button">
           {{ submitting ? t('u.signingIn') : t('parent.login.signIn') }}
         </button>
       </form>
 
-      <p class="mt-6 text-xs leading-relaxed text-[color:var(--color-cv-text-muted)]">
-        {{ t('parent.login.disclaimerFooter') }}
-      </p>
+      <p class="disclaimer-footer">{{ t('parent.login.disclaimerFooter') }}</p>
     </section>
   </main>
 </template>
+
+<style scoped>
+.login-page {
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px 16px;
+  background: #f7f6ee;
+  color: #2b4b3a;
+  font-family: 'Noto Serif SC', 'Songti SC', serif;
+  box-sizing: border-box;
+}
+
+.login-card {
+  width: 100%;
+  max-width: 375px;
+  background: #fffdf5;
+  border: 1px solid #dfe5d9;
+  border-radius: 18px;
+  padding: 22px 18px 20px;
+}
+
+.page-mark {
+  margin: 0 0 10px;
+  font-family: 'Azeret Mono', ui-monospace, monospace;
+  font-size: 11px;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: #7d8b80;
+}
+
+.login-title {
+  margin: 0 0 6px;
+  font-size: 22px;
+  color: #294d39;
+  font-weight: 600;
+}
+
+.login-sub {
+  margin: 0 0 18px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: #6b7a6f;
+}
+
+.login-form {
+  display: grid;
+  gap: 14px;
+}
+
+.field {
+  display: block;
+}
+
+.field-label {
+  display: block;
+  margin-bottom: 5px;
+  font-size: 12px;
+  color: #6b7a6f;
+}
+
+.field-input {
+  width: 100%;
+  border: 1px solid #dfe5d9;
+  border-radius: 12px;
+  background: #fafbf6;
+  padding: 10px 12px;
+  font-family: inherit;
+  font-size: 14px;
+  color: #294d39;
+  box-sizing: border-box;
+  outline: none;
+}
+
+.field-input:focus {
+  border-color: #3d5d49;
+}
+
+.otp-row {
+  display: flex;
+  gap: 8px;
+}
+
+.send-code {
+  flex: none;
+  border: 1px solid #3d5d49;
+  border-radius: 12px;
+  background: transparent;
+  color: #3d5d49;
+  font-family: inherit;
+  font-size: 13px;
+  padding: 10px 12px;
+  cursor: pointer;
+}
+
+.send-code:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.dev-hint {
+  margin: 0;
+  font-family: 'Azeret Mono', ui-monospace, monospace;
+  font-size: 11px;
+  color: #7d8b80;
+}
+
+.info-line {
+  margin: 0;
+  font-size: 12px;
+  color: #2e594a;
+}
+
+.error-line {
+  margin: 0;
+  font-size: 12px;
+  color: #a8433f;
+}
+
+.submit-button {
+  width: 100%;
+  border: none;
+  border-radius: 999px;
+  padding: 12px 16px;
+  font-size: 15px;
+  font-family: inherit;
+  color: #fffdf5;
+  background: #3d5d49;
+  cursor: pointer;
+}
+
+.submit-button:disabled {
+  opacity: 0.45;
+}
+
+.submit-button:active {
+  background: #2f4d3a;
+}
+
+.disclaimer-footer {
+  margin: 16px 0 0;
+  font-size: 11px;
+  line-height: 1.6;
+  color: #7d8b80;
+}
+</style>

@@ -160,6 +160,9 @@ onUnmounted(stopPolling)
         </div>
         <p class="queue-position">{{ positionLine }}</p>
         <p class="queue-hint">{{ t('parent.queue.hint') }}</p>
+        <button type="button" class="browse-videos" @click="router.push('/parent/library')">
+          {{ t('parent.queue.browseVideos') }}
+        </button>
       </section>
 
       <section v-if="degraded" class="queue-degraded">
@@ -349,6 +352,19 @@ onUnmounted(stopPolling)
   color: #4d5b52;
   font-size: 13px;
   padding: 10px 18px;
+  cursor: pointer;
+}
+
+.browse-videos {
+  margin: 12px auto 0;
+  display: block;
+  border: 1px solid #3d5d49;
+  border-radius: 999px;
+  background: #fffdf5;
+  padding: 10px 18px;
+  font-size: 13px;
+  font-family: inherit;
+  color: #3d5d49;
   cursor: pointer;
 }
 

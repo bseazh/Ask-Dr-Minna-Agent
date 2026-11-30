@@ -59,56 +59,167 @@ async function onAccept() {
 </script>
 
 <template>
-  <main class="min-h-screen flex items-start justify-center px-4 py-10">
-    <section class="w-full max-w-2xl border border-[color:var(--color-cv-border)] bg-[color:var(--color-cv-surface)] p-8">
-      <p class="cv-mono text-xs uppercase tracking-widest text-[color:var(--color-cv-text-secondary)]">
+  <main class="consent-page">
+    <section class="consent-card">
+      <p class="page-mark">
         {{ t('parent.consent.versionLabel') }} · {{ policy?.policy_version ?? '—' }}
       </p>
-      <h1 class="cv-display-title mt-2 text-2xl text-[color:var(--color-cv-text)]">
+      <h1 class="consent-title">
         {{ policy ? (locale.startsWith('zh') ? policy.title_zh : policy.title_en) : t('parent.consent.title') }}
       </h1>
 
-      <p v-if="loading" class="mt-4 text-sm text-[color:var(--color-cv-text-secondary)]">
-        {{ t('u.loading') }}
-      </p>
+      <p v-if="loading" class="state-line">{{ t('u.loading') }}</p>
 
       <template v-else>
-        <div class="mt-4 space-y-4">
-          <blockquote class="border-l-2 border-[color:var(--color-cv-accent)] pl-3 text-sm leading-relaxed text-[color:var(--color-cv-text)]">
-            {{ policy?.summary_zh }}
-          </blockquote>
-          <blockquote class="border-l-2 border-[color:var(--color-cv-border)] pl-3 text-sm leading-relaxed text-[color:var(--color-cv-text-secondary)]">
-            {{ policy?.summary_en }}
-          </blockquote>
-        </div>
+        <blockquote class="summary-line">{{ policy?.summary_zh }}</blockquote>
+        <blockquote class="summary-line alt">{{ policy?.summary_en }}</blockquote>
 
-        <ol v-if="items.length" class="mt-6 list-decimal space-y-2 pl-5 text-sm leading-relaxed text-[color:var(--color-cv-text)]">
+        <ol v-if="items.length" class="consent-items">
           <li v-for="(item, index) in items" :key="index">{{ item }}</li>
         </ol>
 
-        <label class="mt-8 flex items-start gap-3 text-sm text-[color:var(--color-cv-text)]">
-          <input v-model="agreed" type="checkbox" class="mt-1 size-4 accent-[color:var(--color-cv-accent)]">
-          <span>
-            {{ t('parent.consent.agreeCheckbox') }}
-          </span>
+        <label class="agree-row">
+          <input v-model="agreed" type="checkbox" class="agree-check">
+          <span>{{ t('parent.consent.agreeCheckbox') }}</span>
         </label>
 
-        <p v-if="errorMessage" class="mt-4 text-xs text-[color:var(--color-cv-danger)]">{{ errorMessage }}</p>
+        <p v-if="errorMessage" class="error-line">{{ errorMessage }}</p>
 
-        <div class="mt-6 flex items-center gap-3">
+        <div class="submit-row">
           <button
             type="button"
             :disabled="!agreed || submitting"
-            class="cv-pi-button !text-sm disabled:opacity-40"
+            class="submit-button"
             @click="onAccept"
           >
             {{ submitting ? t('parent.consent.submitting') : t('parent.consent.submit') }}
           </button>
-          <span class="cv-mono text-xs text-[color:var(--color-cv-text-muted)]">
-            {{ t('parent.consent.withdrawNote') }}
-          </span>
+          <span class="withdraw-note">{{ t('parent.consent.withdrawNote') }}</span>
         </div>
       </template>
     </section>
   </main>
 </template>
+
+<style scoped>
+.consent-page {
+  min-height: 100vh;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 24px 16px 40px;
+  background: #f7f6ee;
+  color: #2b4b3a;
+  font-family: 'Noto Serif SC', 'Songti SC', serif;
+  box-sizing: border-box;
+}
+
+.consent-card {
+  width: 100%;
+  max-width: 375px;
+  background: #fffdf5;
+  border: 1px solid #dfe5d9;
+  border-radius: 18px;
+  padding: 22px 18px 20px;
+}
+
+.page-mark {
+  margin: 0 0 10px;
+  font-family: 'Azeret Mono', ui-monospace, monospace;
+  font-size: 11px;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: #7d8b80;
+}
+
+.consent-title {
+  margin: 0 0 14px;
+  font-size: 22px;
+  color: #294d39;
+  font-weight: 600;
+}
+
+.state-line {
+  margin: 12px 0;
+  font-size: 13px;
+  color: #6b7a6f;
+}
+
+.summary-line {
+  margin: 0 0 10px;
+  border-left: 2px solid #3d5d49;
+  padding-left: 10px;
+  font-size: 13px;
+  line-height: 1.7;
+  color: #294d39;
+}
+
+.summary-line.alt {
+  border-left-color: #dfe5d9;
+  color: #6b7a6f;
+}
+
+.consent-items {
+  margin: 14px 0 0;
+  padding-left: 20px;
+  display: grid;
+  gap: 8px;
+  font-size: 13px;
+  line-height: 1.7;
+  color: #294d39;
+}
+
+.agree-row {
+  margin-top: 18px;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: #294d39;
+}
+
+.agree-check {
+  margin-top: 3px;
+  width: 16px;
+  height: 16px;
+  accent-color: #3d5d49;
+}
+
+.error-line {
+  margin: 12px 0 0;
+  font-size: 12px;
+  color: #a8433f;
+}
+
+.submit-row {
+  margin-top: 18px;
+  display: grid;
+  gap: 8px;
+}
+
+.submit-button {
+  border: none;
+  border-radius: 999px;
+  padding: 12px 20px;
+  font-size: 15px;
+  font-family: inherit;
+  color: #fffdf5;
+  background: #3d5d49;
+  cursor: pointer;
+}
+
+.submit-button:disabled {
+  opacity: 0.45;
+}
+
+.submit-button:active {
+  background: #2f4d3a;
+}
+
+.withdraw-note {
+  font-size: 11px;
+  line-height: 1.6;
+  color: #7d8b80;
+}
+</style>
