@@ -76,6 +76,12 @@ const router = createRouter({
       name: 'settings',
       component: () => import('../pages/SettingsPage.vue'),
     },
+    // Track F (Spec 07): parent emergency/billing + admin alerts/billing/schools.
+    { path: '/parent/emergency', name: 'parent-emergency', component: () => import('../pages/parent/EmergencyPage.vue') },
+    { path: '/parent/billing', name: 'parent-billing', component: () => import('../pages/parent/MyBillingPage.vue') },
+    { path: '/admin/alerts', name: 'admin-alerts', component: () => import('../pages/admin/AlertsPage.vue') },
+    { path: '/admin/billing', name: 'admin-billing', component: () => import('../pages/admin/BillingPage.vue') },
+    { path: '/admin/schools', name: 'admin-schools', component: () => import('../pages/admin/SchoolsPage.vue') },
   ],
 })
 
