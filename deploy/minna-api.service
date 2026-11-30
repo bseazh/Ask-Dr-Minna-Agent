@@ -1,0 +1,28 @@
+[Unit]
+Description=Minna core business API (uvicorn minna.api.app:app on 127.0.0.1:18110)
+Documentation=file:///home/ubuntu/Project/Ask-Dr-Minna-Agent-code/docs/08_部署与测试入口.md
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ubuntu
+WorkingDirectory=/home/ubuntu/Project/Ask-Dr-Minna-Agent-code/minna-core
+# /etc/minna/env is provisioned on the server (root:root 0600) and carries the
+# non-secret runtime knobs: MINNA_STORE_BACKEND, MINNA_DATABASE_URL,
+# BRAIN_INTERNAL_TOKEN, MINNA_BRAIN_API_BASE. Never commit its contents.
+EnvironmentFile=/etc/minna/env
+Environment=PYTHONUNBUFFERED=1
+# The exact launch command from docs/08 §三之二 (minna-core business API, port 18110).
+ExecStart=/home/ubuntu/Project/Ask-Dr-Minna-Agent-code/cv-engine/.venv/bin/python -m uvicorn minna.api.app:app --host 127.0.0.1 --port 18110 --no-access-log
+Restart=on-failure
+RestartSec=5
+KillMode=control-group
+TimeoutStopSec=20
+UMask=0077
+StandardOutput=journal
+StandardError=journal
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target
