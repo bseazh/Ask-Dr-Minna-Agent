@@ -185,6 +185,21 @@ def user_has_active_avatar_session(user_id: str) -> bool:
     return row is not None
 
 
+def find_active_avatar_session(user_id: str) -> dict[str, str] | None:
+    """The parent's live avatar row (ready/active/paused), newest first."""
+    ensure_schema()
+    with get_engine().connect() as conn:
+        row = conn.execute(
+            text(
+                "SELECT id, status FROM chat_sessions "
+                "WHERE user_id = :uid AND mode = :mode AND status = ANY(:statuses) "
+                "ORDER BY created_at DESC, id DESC LIMIT 1"
+            ),
+            {"uid": user_id, "mode": AVATAR_MODE, "statuses": list(ACTIVE_AVATAR_STATUSES)},
+        ).first()
+    return {"session_id": row[0], "status": row[1]} if row else None
+
+
 def find_queued_session_id(user_id: str) -> str | None:
     ensure_schema()
     with get_engine().connect() as conn:
@@ -195,6 +210,59 @@ def find_queued_session_id(user_id: str) -> str | None:
             ),
             {"uid": user_id, "status": SessionStatus.QUEUED.value},
         ).scalar_one_or_none()
+
+
+def promote_queued_to_ready(session_id: str) -> bool:
+    """Flip one queued row to ``ready``; False when it already left the queue.
+
+    The status guard makes promotion idempotent: a double call (or a race with
+    cancel) can never revive a row that moved on.
+    """
+    ensure_schema()
+    with get_engine().begin() as conn:
+        result = conn.execute(
+            text(
+                "UPDATE chat_sessions SET status = :ready, queued_position = NULL "
+                "WHERE id = :sid AND status = :queued"
+            ),
+            {
+                "ready": SessionStatus.READY.value,
+                "queued": SessionStatus.QUEUED.value,
+                "sid": session_id,
+            },
+        )
+        return int(result.rowcount or 0) > 0
+
+
+def oldest_queued_avatar_session_id() -> str | None:
+    """FIFO head of the avatar queue (oldest first, mirroring ``queue_position``)."""
+    ensure_schema()
+    with get_engine().connect() as conn:
+        return conn.execute(
+            text(
+                "SELECT id FROM chat_sessions WHERE mode = :mode AND status = :status "
+                "ORDER BY created_at, id LIMIT 1"
+            ),
+            {"mode": AVATAR_MODE, "status": SessionStatus.QUEUED.value},
+        ).scalar_one_or_none()
+
+
+def cancel_queued_session(user_id: str) -> str | None:
+    """End the user's oldest queued row (M4: leaving the queue is explicit).
+
+    Returns the ended session id, or None when the parent holds no queued row.
+    Without this the abandoned row would sit in ``status = 'queued'`` forever,
+    inflating everyone's ``queue_position``.
+    """
+    session_id = find_queued_session_id(user_id)
+    if session_id is None:
+        return None
+    update_session(
+        session_id,
+        status=SessionStatus.ENDED.value,
+        ended_at=datetime.now(timezone.utc),
+    )
+    return session_id
 
 
 def queue_position(session_id: str) -> int | None:

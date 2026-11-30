@@ -31,7 +31,7 @@ from minna.shared.contracts import (
 )
 from minna.shared.deps import get_store, require_consented_parent
 from minna.shared.ledger import resolve_balance_seconds
-from minna.shared.store import StateStore, new_id, utc_now_iso
+from minna.shared.store import StateStore, default_store, new_id, utc_now_iso
 
 router = APIRouter(tags=["domain:sessions_ledger"])
 
@@ -73,6 +73,35 @@ def _max_concurrent_avatar(store: StateStore) -> int:
     if raw.isdigit():
         return int(raw)
     return store.max_concurrent_avatar
+
+
+def _promote_own_queued_pg(actor: ActorContext, balance: int) -> dict[str, Any] | None:
+    """A free slot first serves this parent's own queued row (PR #20 increment).
+
+    Re-polling the queue via ``admit`` must *drain* it — promoting the existing
+    ``chat_sessions`` row keeps the same session id — instead of forking a fresh
+    READY session and leaving the old row orphaned in ``queued`` forever.
+    """
+    queued_sid = pg.find_queued_session_id(actor.user_id)
+    if queued_sid is None or not pg.promote_queued_to_ready(queued_sid):
+        return None
+    return {
+        "session_id": queued_sid,
+        "mode": InteractionStage.L3_DIGITAL_HUMAN.value,
+        "status": SessionStatus.READY.value,
+        "remaining_seconds": balance,
+        "timer_started": False,
+    }
+
+
+def _maybe_promote_next_queued_pg() -> str | None:
+    """Advance the FIFO queue head after an L3 hangup frees a slot (PR #20 increment)."""
+    if pg.count_active_avatar_sessions() >= _max_concurrent_avatar(default_store):
+        return None
+    head = pg.oldest_queued_avatar_session_id()
+    if head is None:
+        return None
+    return head if pg.promote_queued_to_ready(head) else None
 
 
 def _load_owned_session(
@@ -153,6 +182,15 @@ def admit_session(
                 "queue_position": pos,
                 "remaining_seconds": balance,
             }
+        # Slot is free: promotion paths. PG drains the parent's own queued row
+        # (same session id); memory just drops the stale queue entry so later
+        # positions don't count a parent that already got through.
+        if use_pg:
+            promoted = _promote_own_queued_pg(actor, balance)
+            if promoted is not None:
+                return promoted
+        elif actor.user_id in store.session_queue:
+            store.session_queue.remove(actor.user_id)
 
     sid = new_id("ses")
     if use_pg:
@@ -190,6 +228,73 @@ def admit_session(
         response["free_notice_zh"] = L2_FREE_NOTICE_ZH
         response["free_notice_en"] = L2_FREE_NOTICE_EN
     return response
+
+
+@router.get("/api/v1/sessions/queue/me")
+def get_my_queue_status(
+    actor: ActorContext = Depends(require_consented_parent),
+    store: StateStore = Depends(get_store),
+):
+    """PR #20 increment: the queue page's poll endpoint.
+
+    ``admit`` alone cannot tell a promoted parent what happens next — the
+    finish hook already flipped their row to ``ready``, so a re-admit would
+    trip M9's ``DUPLICATE_ACTIVE_SESSION``. This returns the parent's own
+    queue state (with the promoted session id) so the page can hand off
+    without forking a second session.
+    """
+    if is_pg_enabled():
+        queued_sid = pg.find_queued_session_id(actor.user_id)
+        if queued_sid is not None:
+            return {
+                "status": SessionStatus.QUEUED.value,
+                "session_id": queued_sid,
+                "queue_position": pg.queue_position(queued_sid),
+            }
+        live = pg.find_active_avatar_session(actor.user_id)
+        if live is not None:
+            return {
+                "status": live["status"],
+                "session_id": live["session_id"],
+                "queue_position": None,
+            }
+        return {"status": "none", "session_id": None, "queue_position": None}
+
+    if actor.user_id in store.session_queue:
+        return {
+            "status": SessionStatus.QUEUED.value,
+            "session_id": None,
+            "queue_position": store.session_queue.index(actor.user_id) + 1,
+        }
+    live = next(
+        (s for s in store.active_avatar_sessions() if s["user_id"] == actor.user_id),
+        None,
+    )
+    if live is not None:
+        return {"status": live["status"], "session_id": live["id"], "queue_position": None}
+    return {"status": "none", "session_id": None, "queue_position": None}
+
+
+@router.post("/api/v1/sessions/queue/cancel")
+def cancel_my_queue_entry(
+    actor: ActorContext = Depends(require_consented_parent),
+    store: StateStore = Depends(get_store),
+):
+    """M4 (PR #20 increment): leaving the L3 queue is explicit.
+
+    Ends the parent's queued ``chat_sessions`` row (PG) or drops the
+    ``session_queue`` slot (memory); otherwise the abandoned entry inflates
+    everyone else's queue position forever.
+    """
+    if is_pg_enabled():
+        session_id = pg.cancel_queued_session(actor.user_id)
+        cancelled = session_id is not None
+    else:
+        session_id = None
+        cancelled = actor.user_id in store.session_queue
+        if cancelled:
+            store.session_queue.remove(actor.user_id)
+    return {"cancelled": cancelled, "session_id": session_id}
 
 
 @router.post("/api/v1/sessions/{session_id}/first-utterance")
@@ -335,6 +440,9 @@ def finish_session(
                 session_id=session_id,
                 deduct_seconds=deduct,
             )
+        # The freed avatar slot serves the FIFO queue head (PR #20 increment).
+        if s["mode"] == InteractionStage.L3_DIGITAL_HUMAN.value:
+            _maybe_promote_next_queued_pg()
     else:
         s["status"] = SessionStatus.ENDED.value
         s["timer_running"] = False
@@ -713,6 +821,9 @@ def internal_finish_session(
                 session_id=session_id,
                 deduct_seconds=deduct,
             )
+        # Engine-hook teardown frees the slot too — same FIFO promotion.
+        if s["mode"] == InteractionStage.L3_DIGITAL_HUMAN.value:
+            _maybe_promote_next_queued_pg()
     else:
         s["status"] = SessionStatus.ENDED.value
         s["timer_running"] = False

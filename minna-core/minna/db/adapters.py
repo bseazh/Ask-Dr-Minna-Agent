@@ -26,6 +26,10 @@ class StorageAdapter(Protocol):
 
     def open(self, storage_key: str) -> bytes: ...
 
+    def remove(self, storage_key: str) -> bool:
+        """Best-effort delete; True when an actual stored object was removed."""
+        ...
+
     def mode(self) -> str: ...
 
 
@@ -52,6 +56,13 @@ class LocalFileStorage:
 
     def open(self, storage_key: str) -> bytes:
         return self._resolve(storage_key).read_bytes()
+
+    def remove(self, storage_key: str) -> bool:
+        path = self._resolve(storage_key)
+        if not path.exists():
+            return False
+        path.unlink()
+        return True
 
     def mode(self) -> str:
         return "local"
@@ -81,6 +92,13 @@ class CosStorage:
         if not self.ready:
             return self._fallback.open(storage_key)
         raise NotImplementedError("COS backend selected but sdk wiring lands in Wave 4")
+
+    def remove(self, storage_key: str) -> bool:
+        if not self.ready:
+            return self._fallback.remove(storage_key)
+        # Real COS object deletion ships with the Wave-4 sdk wiring; the DB row
+        # is purged regardless, so the orphaned object stays benign until then.
+        return False
 
     def mode(self) -> str:
         return "cos" if self.ready else f"local(degraded:{self.degrade_reason})"

@@ -32,7 +32,7 @@ from typing import Any
 from sqlalchemy import delete, text
 from sqlalchemy.exc import IntegrityError
 
-from minna.db.models import AuditLog, ChatMessage, ChatSession, ActionPlan, MinuteLedger, SessionReport
+from minna.db.models import AuditLog, ChatMessage, ChatSession, ActionPlan, MinuteLedger, PaymentProof, SessionReport
 from minna.db.session import get_engine, get_session_factory
 from minna.shared.contracts import hash_text
 from minna.shared.store import new_id
@@ -543,12 +543,28 @@ def fetch_pending_deletion_requests(limit: int = 50) -> list[dict[str, Any]]:
     ]
 
 
+def fetch_user_proof_keys(user_id: str) -> list[str]:
+    """Storage keys of the user's payment proofs, collected BEFORE the purge.
+
+    The purge worker deletes the underlying files after the rows are gone, so
+    the keys must be read first (M2: withdrawing consent clears stored proof
+    files too, not just the metadata rows).
+    """
+    with get_engine().connect() as conn:
+        rows = conn.execute(
+            text("SELECT storage_key FROM payment_proofs WHERE user_id = :uid AND storage_key IS NOT NULL"),
+            {"uid": user_id},
+        ).all()
+    return [row[0] for row in rows]
+
+
 def purge_user_rows(user_id: str) -> dict[str, int]:
-    """Physically DELETE the user's conversation / plan / report rows.
+    """Physically DELETE the user's conversation / plan / report / proof rows.
 
     ``chat_messages`` goes first because it carries the only FK onto
     ``chat_sessions``; everything else is independent. One transaction so a
-    half-purged user can never be observed.
+    half-purged user can never be observed. Proof *files* are removed by the
+    worker via ``fetch_user_proof_keys`` (keys must be read before this runs).
     """
     counts: dict[str, int] = {}
     with get_session_factory()() as session:
@@ -563,6 +579,9 @@ def purge_user_rows(user_id: str) -> dict[str, int]:
         )
         counts["session_reports"] = int(
             session.execute(delete(SessionReport).where(SessionReport.user_id == user_id)).rowcount or 0
+        )
+        counts["payment_proofs"] = int(
+            session.execute(delete(PaymentProof).where(PaymentProof.user_id == user_id)).rowcount or 0
         )
         session.commit()
     return counts

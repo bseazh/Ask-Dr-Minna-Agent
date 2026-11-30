@@ -312,6 +312,38 @@ def test_data_purge_is_idempotent_and_audited(client):
     assert second["remaining"] == 0
 
 
+def test_data_purge_removes_payment_proof_files(client):
+    """M2 follow-through (PR #21 increment): withdrawing consent clears the
+    uploaded proof file itself, not just the ``payment_proofs`` metadata row."""
+    from minna.db.adapters import get_storage
+
+    parent_id, _ = login_and_consent(client, phone="+8613600001010", school_id="sz_pilot")
+
+    storage = get_storage()
+    storage_key, _checksum = storage.save("proof.png", b"\x89PNG-proof-bytes", prefix="payment_proofs")
+    store = default_store
+    store.payment_proofs["pay_purge"] = {
+        "id": "pay_purge",
+        "user_id": parent_id,
+        "school_id": "sz_pilot",
+        "storage_key": storage_key,
+        "status": "pending",
+    }
+    store.deletion_requests.append(
+        {"id": "del_proof", "user_id": parent_id, "school_id": "sz_pilot", "trigger": "withdraw_consent", "status": "pending"}
+    )
+
+    first = data_purge.process_pending_once()
+    assert first["processed"][0]["purged_rows"]["payment_proofs"] == 1
+    assert first["processed"][0]["proof_files_removed"] == 1
+    assert store.payment_proofs == {}
+    # The stored object is physically gone from the local storage root.
+    with pytest.raises(OSError):
+        storage.open(storage_key)
+    # A second removal reports nothing left to delete.
+    assert storage.remove(storage_key) is False
+
+
 def test_data_purge_leaves_completed_requests_alone(client):
     store = default_store
     store.deletion_requests.append(

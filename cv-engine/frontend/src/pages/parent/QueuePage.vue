@@ -1,15 +1,18 @@
 <script setup lang="ts">
-// L3 queue page (Spec 05 Step 3, M9). When every avatar room is busy the admit
-// answers queued with a position; this page re-issues the same admit every 5s
-// until the parent's slot opens, then mints the engine room and hops into the
-// call. Leaving is always one tap away and never loses anything.
+// L3 queue page (Spec 05 Step 3, M9). When every avatar room is busy the first
+// admit enqueues the parent; afterwards the page polls /sessions/queue/me every
+// 5s — a hangup elsewhere promotes our row to ready and hands us the same
+// session id (a re-admit would bounce off the M9 duplicate check). Leaving the
+// queue is one tap and explicitly cancels the slot (PR #20 increment).
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { getParentToken } from '../../services/parentAuth'
 import {
   admitL3Call,
+  cancelMyQueueEntry,
   finishL3Call,
+  getMyQueueStatus,
   startEngineL3Call,
   type ParentApiError,
 } from '../../services/sessionHooks'
@@ -55,6 +58,16 @@ function friendlyError(error: unknown): string {
   return zh.value ? '现在连接不上，请稍后再试。' : 'Cannot connect right now. Please try again later.'
 }
 
+async function handOff(sessionId: string) {
+  // Same handoff as the prep page: release the prep row at 0 seconds so the
+  // engine's own admit clears the M9 check, then mint the engine room.
+  stopPolling()
+  starting.value = true
+  await finishL3Call(sessionId, 0, 'prep_gate').catch(() => {})
+  const call = await startEngineL3Call('/parent')
+  router.push(`/session/${call.engine_session_id}`)
+}
+
 async function pollAdmit() {
   if (starting.value || !waiting.value) return
   try {
@@ -70,16 +83,44 @@ async function pollAdmit() {
       queuePosition.value = admitted.queue_position ?? queuePosition.value
       return
     }
-    // ready: same handoff as the prep page.
-    stopPolling()
-    starting.value = true
-    await finishL3Call(admitted.session_id, 0, 'prep_gate').catch(() => {})
-    const call = await startEngineL3Call('/parent')
-    router.push(`/session/${call.engine_session_id}`)
+    await handOff(admitted.session_id)
   } catch (error) {
     errorMessage.value = friendlyError(error)
   } finally {
     starting.value = false
+  }
+}
+
+/**
+ * PR #20 increment: after the initial admit enqueued us, poll queue/me instead
+ * of re-issuing admit — once the hangup hook promotes our row it is READY, and
+ * a re-admit would bounce off the M9 duplicate check with a confusing error.
+ */
+async function pollQueueStatus() {
+  if (starting.value || !waiting.value) return
+  try {
+    const status = await getMyQueueStatus()
+    errorMessage.value = ''
+    if (status.status === 'queued') {
+      queuePosition.value = status.queue_position ?? queuePosition.value
+      return
+    }
+    if (status.status === 'ready' && status.session_id) {
+      await handOff(status.session_id)
+      return
+    }
+    if (status.status === 'active') {
+      // A live call already exists (e.g. opened in another tab).
+      duplicateCall.value = true
+      errorMessage.value = zh.value
+        ? '你已有一通视频通话在进行。一次只有一通视频通话，结束后再来就好。'
+        : 'A video call is already running. One call at a time — come back after it ends.'
+      return
+    }
+    // 'none': our queued row vanished (server restart / purge) — re-enqueue.
+    await pollAdmit()
+  } catch (error) {
+    errorMessage.value = friendlyError(error)
   }
 }
 
@@ -93,6 +134,8 @@ function stopPolling() {
 
 function leaveQueue() {
   stopPolling()
+  // Explicitly drop the queue slot; fire-and-forget — navigation must win.
+  void cancelMyQueueEntry().catch(() => {})
   router.push('/parent')
 }
 
@@ -102,8 +145,10 @@ onMounted(() => {
     router.replace({ path: '/login', query: { redirect: '/parent/queue' } })
     return
   }
+  // The first admit enqueues us (or hands off / degrades right away); from
+  // then on the lightweight queue/me poll tracks position and promotion.
   void pollAdmit()
-  pollTimer = setInterval(pollAdmit, POLL_INTERVAL_MS)
+  pollTimer = setInterval(pollQueueStatus, POLL_INTERVAL_MS)
 })
 
 onUnmounted(stopPolling)

@@ -112,6 +112,28 @@ export function admitL3Call(): Promise<L3AdmitResponse> {
   return post<L3AdmitResponse>('/sessions/admit', { mode: 'avatar_video' })
 }
 
+export interface L3QueueStatusResponse {
+  /** 'none' means no queued row and no live session (re-enqueue via admit). */
+  status: L3CallStatus | 'none'
+  session_id: string | null
+  queue_position?: number | null
+}
+
+/**
+ * GET /sessions/queue/me — the queue page's poll endpoint. ``admit`` cannot
+ * tell a promoted parent what happens next (their row is READY by then and a
+ * re-admit would trip the M9 duplicate check), so the page polls this instead
+ * and hands off with the promoted session id.
+ */
+export function getMyQueueStatus(): Promise<L3QueueStatusResponse> {
+  return request<L3QueueStatusResponse>('/sessions/queue/me')
+}
+
+/** POST /sessions/queue/cancel — leave the L3 queue explicitly. */
+export function cancelMyQueueEntry(): Promise<{ cancelled: boolean; session_id: string | null }> {
+  return post<{ cancelled: boolean; session_id: string | null }>('/sessions/queue/cancel')
+}
+
 /** POST /sessions/{id}/first-utterance — billing clock starts (idempotent). */
 export function markFirstUtterance(sessionId: string): Promise<L3TimerResponse> {
   return post<L3TimerResponse>(`/sessions/${sessionId}/first-utterance`)

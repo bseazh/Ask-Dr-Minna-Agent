@@ -195,6 +195,34 @@ def test_t05_04b_third_parent_queues_with_default_cap(client):
     assert q["queue_position"] == 1
 
 
+def test_queue_me_cancel_and_slot_reuse_memory(client, monkeypatch):
+    """PR #20 increment (memory mode): queue/me status, explicit cancel, and a
+    re-admit that reuses the freed slot without leaving stale queue entries."""
+    monkeypatch.setenv("MINNA_MAX_CONCURRENT_AVATAR", "1")
+    _, h1 = login_and_consent(client, phone="+8613700002021")
+    _, h2 = login_and_consent(client, phone="+8613700002022")
+
+    r1 = client.post("/api/v1/sessions/admit", json={"mode": "avatar_video"}, headers=h1).json()
+    assert r1["status"] == "ready"
+    assert client.post("/api/v1/sessions/admit", json={"mode": "avatar_video"}, headers=h2).json()["status"] == "queued"
+    me = client.get("/api/v1/sessions/queue/me", headers=h2).json()
+    assert me == {"status": "queued", "session_id": None, "queue_position": 1}
+
+    # Explicit cancel drops the slot; repeating it is a clean no-op.
+    cancelled = client.post("/api/v1/sessions/queue/cancel", json={}, headers=h2).json()
+    assert cancelled == {"cancelled": True, "session_id": None}
+    assert client.post("/api/v1/sessions/queue/cancel", json={}, headers=h2).json()["cancelled"] is False
+    assert client.get("/api/v1/sessions/queue/me", headers=h2).json()["status"] == "none"
+    assert default_store.session_queue == []
+
+    # Once h1 hangs up, h2 re-admits into the freed slot — and no stale queue
+    # entry survives to inflate anyone else's position.
+    client.post(f"/api/v1/sessions/{r1['session_id']}/finish", json={"billable_seconds": 0}, headers=h1)
+    r2 = client.post("/api/v1/sessions/admit", json={"mode": "avatar_video"}, headers=h2).json()
+    assert r2["status"] == "ready"
+    assert default_store.session_queue == []
+
+
 # ---------------------------------------------------------------------------
 # T-05-05 · L1/L2 are free; a zero balance degrades into free web voice
 # ---------------------------------------------------------------------------
@@ -553,6 +581,64 @@ def test_pg_queue_when_avatar_concurrency_is_full(client, pg_users):
         ).scalar_one()
     assert tuple(row) == ("queued", 1)
     assert active == 2
+
+
+def test_pg_queue_cancel_fifo_promotion_and_queue_me(client, pg_users):
+    """PR #20 increment (PG mode): cancel ends the queued row, the hangup hook
+    promotes the FIFO head, and queue/me hands the promoted session back."""
+    h1 = _pg_login_and_consent(client, pg_users)
+    h2 = _pg_login_and_consent(client, pg_users)
+    h3 = _pg_login_and_consent(client, pg_users)
+    h4 = _pg_login_and_consent(client, pg_users)
+
+    r1 = client.post("/api/v1/sessions/admit", json={"mode": "avatar_video"}, headers=h1).json()
+    r2 = client.post("/api/v1/sessions/admit", json={"mode": "avatar_video"}, headers=h2).json()
+    assert r1["status"] == "ready"
+    assert r2["status"] == "ready"
+    q3 = client.post("/api/v1/sessions/admit", json={"mode": "avatar_video"}, headers=h3).json()
+    q4 = client.post("/api/v1/sessions/admit", json={"mode": "avatar_video"}, headers=h4).json()
+    assert (q3["status"], q3["queue_position"]) == ("queued", 1)
+    assert (q4["status"], q4["queue_position"]) == ("queued", 2)
+
+    me4 = client.get("/api/v1/sessions/queue/me", headers=h4).json()
+    assert me4 == {"status": "queued", "session_id": q4["session_id"], "queue_position": 2}
+
+    # h3 leaves the queue: the row is ENDED, h4 advances to position 1.
+    c3 = client.post("/api/v1/sessions/queue/cancel", json={}, headers=h3).json()
+    assert c3 == {"cancelled": True, "session_id": q3["session_id"]}
+    assert client.post("/api/v1/sessions/queue/cancel", json={}, headers=h3).json()["cancelled"] is False
+    with get_session_factory()() as session:
+        status = session.execute(
+            text("SELECT status FROM chat_sessions WHERE id = :sid"),
+            {"sid": q3["session_id"]},
+        ).scalar_one()
+    assert status == "ended"
+    assert client.get("/api/v1/sessions/queue/me", headers=h4).json()["queue_position"] == 1
+
+    # h1 hangs up -> the finish hook promotes the FIFO head (h4) in place.
+    client.post(f"/api/v1/sessions/{r1['session_id']}/finish", json={"billable_seconds": 0}, headers=h1)
+    with get_session_factory()() as session:
+        row = session.execute(
+            text("SELECT status, queued_position FROM chat_sessions WHERE id = :sid"),
+            {"sid": q4["session_id"]},
+        ).first()
+    assert tuple(row) == ("ready", None)
+    me4_after = client.get("/api/v1/sessions/queue/me", headers=h4).json()
+    assert me4_after == {"status": "ready", "session_id": q4["session_id"], "queue_position": None}
+    # No orphan: h4 holds exactly one non-ended avatar row (the promoted one).
+    with get_session_factory()() as session:
+        uid = session.execute(
+            text("SELECT user_id FROM chat_sessions WHERE id = :sid"),
+            {"sid": q4["session_id"]},
+        ).scalar_one()
+        live = session.execute(
+            text(
+                "SELECT count(*) FROM chat_sessions WHERE user_id = :uid "
+                "AND mode = 'avatar_video' AND status <> 'ended'"
+            ),
+            {"uid": uid},
+        ).scalar_one()
+    assert live == 1
 
 
 # ---------------------------------------------------------------------------
