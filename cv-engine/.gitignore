@@ -54,7 +54,7 @@ skills-lock.json
 .codegraph/
 tmp/
 
-private_runtime/
+private_runtime
 .run/
 .venv/
 config/env
