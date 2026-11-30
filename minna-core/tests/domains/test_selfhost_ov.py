@@ -1,0 +1,209 @@
+"""M1 acceptance: self-hosted OpenViking (:1933) with 18 real parenting books.
+
+Covers the Spec 10 M1 redlines:
+(a) the self-hosted service answers /health on 127.0.0.1:1933;
+(b) all 18 ingested books are visible in the listing;
+(c) the two acceptance questions retrieve >0 hits that carry a book source URI;
+(d) a cloud 402 automatically falls through to the self-hosted knowledge.
+
+The live-service tests skip (not fail) when the server is not reachable so the
+suite stays green on machines without the M1 deployment.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import socket
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+import httpx
+import pytest
+
+from minna.brain import app as brain_mod
+
+SELFHOST_BASE = os.environ.get('OPENVIKING_SELFHOST_API_BASE', 'http://127.0.0.1:1933').rstrip('/')
+BOOKS_MANIFEST = os.environ.get(
+    'OPENVIKING_BOOKS_MANIFEST', '/Users/haizhao/project/minna/OV/books_manifest.json')
+BOOKS_ROOT = 'viking://resources/parenting-books'
+ACCEPTANCE_QUESTIONS = ('Time-out 怎么做才有效', '孩子发脾气怎么先连心再教路')
+
+
+def _manifest_books() -> list[dict]:
+    if not os.path.exists(BOOKS_MANIFEST):
+        pytest.skip(f'books manifest not found: {BOOKS_MANIFEST}')
+    return json.load(open(BOOKS_MANIFEST, encoding='utf-8'))
+
+
+def _selfhost_alive() -> bool:
+    try:
+        r = httpx.get(f'{SELFHOST_BASE}/health', timeout=3, trust_env=False)
+        return r.status_code == 200
+    except Exception:
+        return False
+
+
+def _ov_get_json(path: str) -> dict:
+    r = httpx.get(f'{SELFHOST_BASE}{path}', timeout=10, trust_env=False)
+    r.raise_for_status()
+    return r.json()
+
+
+def _ov_search(query: str, limit: int = 6) -> list[dict]:
+    r = httpx.post(f'{SELFHOST_BASE}/api/v1/search/search',
+                   json={'query': query[:200], 'limit': limit}, timeout=20, trust_env=False)
+    r.raise_for_status()
+    return (r.json().get('result', {}) or {}).get('resources', []) or []
+
+
+def _book_hits(query: str) -> list[dict]:
+    """Search hits that actually live inside the parenting-books tree."""
+    return [h for h in _ov_search(query) if str(h.get('uri', '')).startswith(BOOKS_ROOT)]
+
+
+def _book_title_for_uri(uri: str, books: list[dict]) -> str | None:
+    for b in books:
+        if str(uri).startswith(f"{BOOKS_ROOT}/{b['slug']}/"):
+            return b['title']
+    return None
+
+
+# ---------------------------------------------------------------------------
+# (a) health on :1933
+# ---------------------------------------------------------------------------
+
+def test_selfhost_health_on_1933():
+    if not _selfhost_alive():
+        pytest.skip(f'self-hosted OpenViking not reachable at {SELFHOST_BASE}')
+    body = _ov_get_json('/health')
+    assert body.get('status') == 'ok'
+    assert body.get('healthy') is True
+    assert body.get('version')
+
+
+# ---------------------------------------------------------------------------
+# (b) 18 ingested books visible in the listing
+# ---------------------------------------------------------------------------
+
+def test_selfhost_lists_all_18_books():
+    if not _selfhost_alive():
+        pytest.skip(f'self-hosted OpenViking not reachable at {SELFHOST_BASE}')
+    books = _manifest_books()
+    assert len(books) == 18
+    body = _ov_get_json(f'/api/v1/fs/ls?uri={BOOKS_ROOT}')
+    entries = body.get('result', []) or []
+    listed = {str(e.get('uri', '')).rstrip('/') for e in entries if e.get('isDir')}
+    expected = {f"{BOOKS_ROOT}/{b['slug']}" for b in books}
+    missing = expected - listed
+    assert not missing, f'books missing from listing: {sorted(missing)}'
+
+
+# ---------------------------------------------------------------------------
+# (c) both acceptance questions retrieve hits with a book source
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize('question', ACCEPTANCE_QUESTIONS)
+def test_acceptance_question_hits_book_with_source(question, monkeypatch):
+    if not _selfhost_alive():
+        pytest.skip(f'self-hosted OpenViking not reachable at {SELFHOST_BASE}')
+    books = _manifest_books()
+    hits = _book_hits(question)
+    assert len(hits) > 0, f'no parenting-book hit for: {question}'
+    sourced = [(h, _book_title_for_uri(str(h.get('uri', '')), books)) for h in hits]
+    sourced = [(h, title) for h, title in sourced if title]
+    assert sourced, f'book hits carry no manifest source for: {question}'
+    # The brain retrieval ladder must expose the source URI so answers can cite the book.
+    monkeypatch.setattr(brain_mod, 'OV_SELFHOST_BASE', SELFHOST_BASE)
+    monkeypatch.setattr(brain_mod, 'OV_BASE', '')
+    monkeypatch.setattr(brain_mod, 'OV_KEY', '')
+    monkeypatch.setattr(brain_mod, 'KB_FALLBACK_MODE', 'cloud')
+    context, _ = asyncio.run(brain_mod.retrieve_context(question))
+    assert '出处: viking://resources/parenting-books/' in context
+
+
+# ---------------------------------------------------------------------------
+# (d) cloud 402 -> automatic switch to self-hosted knowledge
+# ---------------------------------------------------------------------------
+
+class _Always402Handler(BaseHTTPRequestHandler):
+    def do_POST(self):  # noqa: N802 - http.server API
+        payload = json.dumps({'error': {'code': 'QUOTA_EXCEEDED'}}).encode()
+        self.send_response(402)
+        self.send_header('Content-Type', 'application/json')
+        self.send_header('Content-Length', str(len(payload)))
+        self.end_headers()
+        self.wfile.write(payload)
+
+    def log_message(self, *args):  # silence the test console
+        pass
+
+
+@pytest.fixture()
+def cloud_402_base():
+    server = HTTPServer(('127.0.0.1', 0), _Always402Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    yield f'http://127.0.0.1:{server.server_address[1]}'
+    server.shutdown()
+    thread.join(timeout=5)
+
+
+def test_cloud_402_automatically_switches_to_selfhost(cloud_402_base, monkeypatch, tmp_path):
+    if not _selfhost_alive():
+        pytest.skip(f'self-hosted OpenViking not reachable at {SELFHOST_BASE}')
+    monkeypatch.setattr(brain_mod, 'OV_SELFHOST_BASE', SELFHOST_BASE)
+    monkeypatch.setattr(brain_mod, 'OV_BASE', cloud_402_base)  # paid quota exhausted (402)
+    monkeypatch.setattr(brain_mod, 'OV_KEY', 'exhausted-key')
+    monkeypatch.setattr(brain_mod, 'KB_FALLBACK_MODE', 'cloud')
+    log_file = tmp_path / 'ov_latency.log'
+    monkeypatch.setattr(brain_mod, 'OV_LATENCY_LOG', str(log_file))
+
+    context, _ = asyncio.run(brain_mod.retrieve_context('Time-out 怎么做才有效'))
+    # The knowledge must come from the self-hosted books, not the failed cloud.
+    assert '出处: viking://resources/parenting-books/' in context
+    record = json.loads(log_file.read_text(encoding='utf-8').strip().splitlines()[-1])
+    assert record['mode'] == 'selfhosted'
+    assert record['status'] == 'ok'
+    # Privacy redline still holds on the fallback path.
+    assert 'query' not in record or record.get('query') in (None, '')
+
+
+def test_selfhost_down_falls_back_to_local_kb(monkeypatch, tmp_path):
+    """Self-host absent + cloud absent -> minna-core local KB stays the final fallback."""
+    monkeypatch.setattr(brain_mod, 'OV_SELFHOST_BASE', 'http://127.0.0.1:1')  # closed port
+    monkeypatch.setattr(brain_mod, 'OV_BASE', '')
+    monkeypatch.setattr(brain_mod, 'OV_KEY', '')
+    monkeypatch.setattr(brain_mod, 'KB_FALLBACK_MODE', 'cloud')
+    monkeypatch.setattr(brain_mod, 'CORE_BASE', 'http://127.0.0.1:1')  # no minna-core either
+    log_file = tmp_path / 'ov_latency.log'
+    monkeypatch.setattr(brain_mod, 'OV_LATENCY_LOG', str(log_file))
+
+    context, _ = asyncio.run(brain_mod.retrieve_context('孩子发脾气怎么先连心再教路'))
+    assert context == ''  # degraded but never crashes the answer path
+    record = json.loads(log_file.read_text(encoding='utf-8').strip().splitlines()[-1])
+    assert record['status'].startswith('selfhost_error:')
+
+
+# ---------------------------------------------------------------------------
+# M1 spoken book citations (slug -> real book title in the answer tail)
+# ---------------------------------------------------------------------------
+
+def test_source_titles_map_slug_to_manifest_book(monkeypatch):
+    if not os.path.exists(BOOKS_MANIFEST):
+        pytest.skip(f'books manifest not found: {BOOKS_MANIFEST}')
+    monkeypatch.setenv('OPENVIKING_BOOKS_MANIFEST', BOOKS_MANIFEST)
+    monkeypatch.setattr(brain_mod._book_title_map, '_cache', None)
+    context = (
+        '- Time out works best when ... (出处: viking://resources/parenting-books/iy-time-out-to-calm-down/Incredible_Years/x.md)\n'
+        '- 先連心，再教路 ... (出处: viking://resources/parenting-books/dr-minna-library-xian-lian-xin-zai-jiao-lu/Dr-Minna-Library/y.md)'
+    )
+    titles = brain_mod._source_titles(context)
+    assert titles == ['Incredible Years: Time-out to Calm Down',
+                      '先連心再教路（Dr Minna Library v0.2）']
+
+
+def test_source_titles_dedupes_and_caps_at_two():
+    context = '\n'.join(
+        f'- chunk {i} (出处: viking://resources/parenting-books/iy-ignore/page{i}.md)' for i in range(5))
+    assert brain_mod._source_titles(context) == ['iy-ignore']
