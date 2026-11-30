@@ -17,6 +17,7 @@ with the Wave 0 tests while postgres mode hits the real tables.
 """
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -47,6 +48,104 @@ class UpdatePlanRequest(BaseModel):
     status: str | None = None
 
 
+class PlanEntry(BaseModel):
+    """Full plan row; PG datetimes and memory ISO strings both serialize as ISO."""
+
+    id: str
+    school_id: str
+    user_id: str
+    session_id: str
+    title: str
+    detail: str
+    opt_in_confirmed: bool
+    status: str
+    created_at: datetime
+    updated_at: datetime
+
+
+class CreatePlanResponse(BaseModel):
+    """Declined opt-in returns only ``saved``+``reason`` (exclude_unset keeps that shape)."""
+
+    saved: bool
+    reason: str | None = None
+    plan: PlanEntry | None = None
+
+
+class PlanListResponse(BaseModel):
+    plans: list[PlanEntry]
+
+
+class UpdatePlanResponse(BaseModel):
+    plan: PlanEntry
+
+
+class DeletePlanResponse(BaseModel):
+    deleted: bool
+    plan_id: str
+
+
+class ReturnGreetingResponse(BaseModel):
+    has_saved_plan: bool
+    plan_id: str | None = None
+    greeting_zh: str | None = None
+
+
+class InternalReturnGreetingResponse(BaseModel):
+    has_saved_plan: bool
+    plan_id: str | None = None
+    plan_title: str | None = None
+    greeting_zh: str | None = None
+
+
+class GenerateReportResponse(BaseModel):
+    queued: bool
+    report_id: str
+    session_id: str
+    report_status: str
+
+
+class SessionReportResponse(BaseModel):
+    """pending exposes the 6 base keys; ready/failed add the optional ones."""
+
+    report_id: str
+    session_id: str
+    status: str
+    report_status: str
+    created_at: str | None = None
+    style_check_passed: bool
+    core_concern: str | None = None
+    empathy_affirmation: str | None = None
+    next_step_try: str | None = None
+    summary_zh: str | None = None
+    style_reasons: list[str] | None = None
+
+
+class ReportHistoryItem(BaseModel):
+    report_id: str
+    session_id: str
+    status: str
+    core_concern: str | None = None
+    empathy_affirmation: str | None = None
+    next_step_try: str | None = None
+    style_check_passed: bool
+    created_at: str | None = None
+
+
+class ReportListResponse(BaseModel):
+    reports: list[ReportHistoryItem]
+
+
+class TickReportResponse(BaseModel):
+    """Queue-empty returns only ``ticked``+``reason``; a drained job adds the ids."""
+
+    ticked: bool
+    reason: str | None = None
+    job_id: str | None = None
+    job_type: str | None = None
+    report_id: str | None = None
+    status: str | None = None
+
+
 def _load_owned_session(
     session_id: str,
     actor: ActorContext,
@@ -67,7 +166,12 @@ def _load_owned_session(
 # ---------------------------------------------------------------------------
 
 
-@router.post("/api/v1/plans")
+@router.post(
+    "/api/v1/plans",
+    summary="保存行动计划：仅 opt_in_confirmed=true 落库，拒绝时零写入",
+    response_model=CreatePlanResponse,
+    response_model_exclude_unset=True,
+)
 def create_action_plan(
     req: CreatePlanRequest,
     actor: ActorContext = Depends(require_consented_parent),
@@ -92,7 +196,11 @@ def create_action_plan(
     return {"saved": True, "plan": plan}
 
 
-@router.get("/api/v1/plans")
+@router.get(
+    "/api/v1/plans",
+    summary="列出当前家长全部未删除的计划（旧→新）",
+    response_model=PlanListResponse,
+)
 def list_action_plans(
     actor: ActorContext = Depends(require_consented_parent),
     store: StateStore = Depends(get_store),
@@ -100,7 +208,11 @@ def list_action_plans(
     return {"plans": service.list_plans(actor.user_id)}
 
 
-@router.patch("/api/v1/plans/{plan_id}")
+@router.patch(
+    "/api/v1/plans/{plan_id}",
+    summary="编辑本人计划（标题/详情/状态），他人或不存在一律 404",
+    response_model=UpdatePlanResponse,
+)
 def update_action_plan(
     plan_id: str,
     req: UpdatePlanRequest,
@@ -120,7 +232,11 @@ def update_action_plan(
     return {"plan": updated}
 
 
-@router.delete("/api/v1/plans/{plan_id}")
+@router.delete(
+    "/api/v1/plans/{plan_id}",
+    summary="硬删除本人计划，回访话术随之立即失效",
+    response_model=DeletePlanResponse,
+)
 def delete_action_plan(
     plan_id: str,
     actor: ActorContext = Depends(require_consented_parent),
@@ -134,7 +250,12 @@ def delete_action_plan(
     return {"deleted": True, "plan_id": plan_id}
 
 
-@router.get("/api/v1/plans/return-greeting")
+@router.get(
+    "/api/v1/plans/return-greeting",
+    summary="M8 回访话术：由最新 active 计划生成，无计划时 has_saved_plan=false",
+    response_model=ReturnGreetingResponse,
+    response_model_exclude_unset=True,
+)
 def get_return_greeting(
     actor: ActorContext = Depends(require_consented_parent),
     store: StateStore = Depends(get_store),
@@ -150,7 +271,12 @@ def get_return_greeting(
     }
 
 
-@router.get("/api/v1/internal/plans/return-greeting")
+@router.get(
+    "/api/v1/internal/plans/return-greeting",
+    summary="brain 内部回访话术：只出计划标题与成稿，绝不外泄 plan detail",
+    response_model=InternalReturnGreetingResponse,
+    response_model_exclude_unset=True,
+)
 def internal_return_greeting(user_id: str):
     """Brain-facing variant of the M8 greeting (same machine, internal network).
 
@@ -174,7 +300,11 @@ def internal_return_greeting(user_id: str):
 # ---------------------------------------------------------------------------
 
 
-@router.post("/api/v1/sessions/{session_id}/report")
+@router.post(
+    "/api/v1/sessions/{session_id}/report",
+    summary="挂机触发会话报告：仅入队即返回 report_id，重复调用幂等",
+    response_model=GenerateReportResponse,
+)
 def generate_session_report(
     session_id: str,
     actor: ActorContext = Depends(require_consented_parent),
@@ -216,7 +346,12 @@ def generate_session_report(
     }
 
 
-@router.get("/api/v1/sessions/{session_id}/report")
+@router.get(
+    "/api/v1/sessions/{session_id}/report",
+    summary="轮询单会话报告：pending 轻量体 / ready 三段式摘要+风格判定 / failed 软提示",
+    response_model=SessionReportResponse,
+    response_model_exclude_unset=True,
+)
 def get_session_report(
     session_id: str,
     actor: ActorContext = Depends(require_consented_parent),
@@ -250,7 +385,11 @@ def get_session_report(
     return body
 
 
-@router.get("/api/v1/reports")
+@router.get(
+    "/api/v1/reports",
+    summary="家长报告历史（新→旧，PG 限 50 条），供记录页展示",
+    response_model=ReportListResponse,
+)
 def list_session_reports(
     actor: ActorContext = Depends(require_consented_parent),
     store: StateStore = Depends(get_store),
@@ -274,7 +413,12 @@ def list_session_reports(
     }
 
 
-@router.post("/api/v1/internal/reports/tick")
+@router.post(
+    "/api/v1/internal/reports/tick",
+    summary="内部 worker tick：消费恰好一个排队报告任务，仅返回 id 与状态",
+    response_model=TickReportResponse,
+    response_model_exclude_unset=True,
+)
 def tick_report_queue(
     store: StateStore = Depends(get_store),
 ):

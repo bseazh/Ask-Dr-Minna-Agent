@@ -47,6 +47,58 @@ class ConsentAcceptRequest(BaseModel):
     policy_version: str = CURRENT_CONSENT_VERSION
 
 
+class SmsSendResponse(BaseModel):
+    sent: bool
+    backend: str
+    expires_in_seconds: int
+    message_zh: str
+    message_en: str
+
+
+class PhoneLoginResponse(BaseModel):
+    access_token: str
+    user_id: str
+    role: str
+    school_id: str
+    needs_consent: bool
+    balance_seconds: int
+
+
+class WeChatLoginResponse(BaseModel):
+    access_token: str
+    user_id: str
+    openid: str
+    needs_phone_bind: bool
+    needs_consent: bool
+
+
+class MergePhoneResponse(BaseModel):
+    canonical_user_id: str
+    phone_e164: str
+    balance_seconds: int
+
+
+class ConsentLatestResponse(BaseModel):
+    policy_version: str
+    title_zh: str
+    title_en: str
+    summary_zh: str
+    summary_en: str
+    body_zh: list[str]
+    body_en: list[str]
+
+
+class ConsentAcceptResponse(BaseModel):
+    accepted: bool
+    policy_version: str
+    record_id: str
+
+
+class ConsentWithdrawResponse(BaseModel):
+    withdrawn: bool
+    deletion_request_id: str
+
+
 def _api(handler: Callable[..., Any]) -> Callable[..., Any]:
     """Translate a domain ServiceError into an HTTPException for the client."""
 
@@ -60,14 +112,22 @@ def _api(handler: Callable[..., Any]) -> Callable[..., Any]:
     return wrapper
 
 
-@router.post("/api/v1/auth/sms/send")
+@router.post(
+    "/api/v1/auth/sms/send",
+    summary="发送短信验证码（dev 后端不回显真实验证码）",
+    response_model=SmsSendResponse,
+)
 @_api
 def send_sms_code(req: SmsSendRequest):
     """Send an OTP; the dev backend never echoes the real code in the response."""
     return service.send_sms_otp(req.phone_e164)
 
 
-@router.post("/api/v1/auth/sms/verify")
+@router.post(
+    "/api/v1/auth/sms/verify",
+    summary="手机号验证码登录：签发 JWT 并返回会话额度",
+    response_model=PhoneLoginResponse,
+)
 @_api
 def login_with_phone(req: PhoneLoginRequest, store: StateStore = Depends(get_store)):
     """Phone number is the canonical unique business primary key (M1)."""
@@ -87,7 +147,11 @@ def login_with_phone(req: PhoneLoginRequest, store: StateStore = Depends(get_sto
     }
 
 
-@router.post("/api/v1/auth/wechat/callback")
+@router.post(
+    "/api/v1/auth/wechat/callback",
+    summary="微信匿名登录：openid 直传或 OAuth code 换取",
+    response_model=WeChatLoginResponse,
+)
 @_api
 def login_with_wechat(req: WeChatLoginRequest, store: StateStore = Depends(get_store)):
     """Anonymous WeChat sign-in; prompts phone binding for billing/recovery."""
@@ -107,7 +171,11 @@ def login_with_wechat(req: WeChatLoginRequest, store: StateStore = Depends(get_s
     }
 
 
-@router.post("/api/v1/auth/merge-phone")
+@router.post(
+    "/api/v1/auth/merge-phone",
+    summary="合并匿名/微信账号到既有手机主账号（保留额度）",
+    response_model=MergePhoneResponse,
+)
 @_api
 def merge_phone_identity(
     req: MergePhoneRequest,
@@ -124,7 +192,11 @@ def merge_phone_identity(
     )
 
 
-@router.get("/api/v1/consent/latest")
+@router.get(
+    "/api/v1/consent/latest",
+    summary="获取当前版本知情同意书文案（中英双语）",
+    response_model=ConsentLatestResponse,
+)
 @_api
 def get_latest_consent():
     return {
@@ -171,7 +243,11 @@ def get_latest_consent():
     }
 
 
-@router.post("/api/v1/consent/accept")
+@router.post(
+    "/api/v1/consent/accept",
+    summary="记录当前策略版本的家长同意（append-only）",
+    response_model=ConsentAcceptResponse,
+)
 @_api
 def accept_consent(
     req: ConsentAcceptRequest,
@@ -188,7 +264,11 @@ def accept_consent(
     }
 
 
-@router.post("/api/v1/consent/withdraw")
+@router.post(
+    "/api/v1/consent/withdraw",
+    summary="撤回同意：级联删除数据并吊销全部令牌",
+    response_model=ConsentWithdrawResponse,
+)
 @_api
 def withdraw_consent(
     actor: ActorContext = Depends(get_current_actor),

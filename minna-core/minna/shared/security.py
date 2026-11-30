@@ -18,7 +18,10 @@ JWT_TTL_SECONDS = 12 * 3600
 
 
 def jwt_secret() -> str:
-    return os.environ.get("MINNA_JWT_SECRET", "dev-secret-ask-dr-minna")
+    # Dev-only fallback; RFC 7518 requires >=32 bytes for HS256 so local runs and
+    # tests stay free of PyJWT InsecureKeyLengthWarning. Production must override
+    # MINNA_JWT_SECRET via the private dir env files.
+    return os.environ.get("MINNA_JWT_SECRET", "dev-secret-ask-dr-minna-0123456789abcdef")
 
 
 def looks_like_jwt(token: str) -> bool:

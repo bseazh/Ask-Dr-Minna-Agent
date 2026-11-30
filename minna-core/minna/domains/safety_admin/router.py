@@ -66,6 +66,124 @@ class VerifyProofRequest(BaseModel):
     reject_reason: str = ""
 
 
+class Hotline(BaseModel):
+    region: str
+    name: str
+    number: str
+    tel: str
+
+
+class EmergencyResourcesResponse(BaseModel):
+    emergency_copy_zh: str
+    staff_notified: bool
+    show_notified_badge: bool
+    hotlines: list[Hotline]
+
+
+class TriggerAlertResponse(BaseModel):
+    alert_id: str
+    status: str
+    delivery_confirmed: bool
+    emergency_copy_zh: str
+    hotlines: list[Hotline]
+    show_notified_badge: bool
+
+
+class AlertEntry(BaseModel):
+    id: str
+    user_id: str
+    school_id: str
+    session_id: str | None = None
+    severity: str
+    trigger_category: str
+    source: str
+    status: str
+    delivery_confirmed: bool
+    delivery_status: str
+    handled_by: str | None = None
+    handled_note: str
+    created_at: str
+    acknowledged_at: str | None = None
+    resolved_at: str | None = None
+
+
+class AlertListResponse(BaseModel):
+    alerts: list[AlertEntry]
+    count: int
+
+
+class AlertUpdateResponse(BaseModel):
+    alert: AlertEntry
+
+
+class InternalAlertReportResponse(BaseModel):
+    alert_id: str
+    status: str
+    delivery_confirmed: bool
+    show_notified_badge: bool
+
+
+class ProofEntry(BaseModel):
+    """Memory rows gain ``reject_reason`` only after a rejection; exclude_unset
+    on the listing endpoints keeps that key conditional as before."""
+
+    id: str
+    user_id: str
+    school_id: str
+    proof_type: str
+    storage_key: str
+    checksum_sha256: str
+    requested_seconds: int
+    requested_minutes: int
+    plan_code: str | None = None
+    note_fp: str
+    status: str
+    reject_reason: str | None = None
+    reviewed_by: str | None = None
+    reviewed_at: str | None = None
+    created_at: str
+
+
+class SubmitProofResponse(ProofEntry):
+    pass
+
+
+class MyBillingResponse(BaseModel):
+    proofs: list[ProofEntry]
+    balance_seconds: int
+
+
+class AdminProofListResponse(BaseModel):
+    proofs: list[ProofEntry]
+    count: int
+
+
+class VerifyProofResponse(BaseModel):
+    """approved adds the credit keys; rejected adds ``reject_reason`` (exclude_unset)."""
+
+    status: str
+    proof_id: str
+    credited_seconds: int | None = None
+    ledger_entry_id: str | None = None
+    new_balance_seconds: int | None = None
+    reject_reason: str | None = None
+    reviewed_by: str
+
+
+class SchoolBucket(BaseModel):
+    parent_count: int
+    session_count: int
+    billable_seconds: int
+    manual_topup_seconds: int
+    manual_topup_count: int
+    open_alert_count: int
+
+
+class SchoolSummaryResponse(BaseModel):
+    schools: dict[str, SchoolBucket]
+    generated_at: str
+
+
 def _http(exc: ServiceError) -> HTTPException:
     return HTTPException(status_code=exc.status_code, detail=exc.payload)
 
@@ -106,13 +224,21 @@ def _form_int(raw: Any) -> int | None:
 # M10: parent-facing emergency resources & trigger
 # ---------------------------------------------------------------------------
 
-@router.get("/api/v1/emergency/resources")
+@router.get(
+    "/api/v1/emergency/resources",
+    summary="紧急热线列表与安抚文案：永不声称已通知工作人员",
+    response_model=EmergencyResourcesResponse,
+)
 def get_emergency_resources():
     """Verified hotlines and the reviewed copy. Never claims staff were notified."""
     return service.emergency_resources()
 
 
-@router.post("/api/v1/emergency/trigger")
+@router.post(
+    "/api/v1/emergency/trigger",
+    summary="家长手动触发紧急求助：写入 open 告警供运营台处理",
+    response_model=TriggerAlertResponse,
+)
 def trigger_emergency_alert(
     req: EmergencyTriggerRequest,
     actor: ActorContext = Depends(require_consented_parent),
@@ -142,7 +268,11 @@ def trigger_emergency_alert(
 # M14: ops alert desk
 # ---------------------------------------------------------------------------
 
-@router.get("/api/v1/admin/alerts")
+@router.get(
+    "/api/v1/admin/alerts",
+    summary="运营/审核视角安全告警列表（最新在前）",
+    response_model=AlertListResponse,
+)
 def list_safety_alerts(
     actor: ActorContext = Depends(require_roles(UserRole.OPS, UserRole.REVIEWER)),
     store: StateStore = Depends(get_store),
@@ -151,7 +281,11 @@ def list_safety_alerts(
     return {"alerts": alerts, "count": len(alerts)}
 
 
-@router.patch("/api/v1/admin/alerts/{alert_id}")
+@router.patch(
+    "/api/v1/admin/alerts/{alert_id}",
+    summary="运营认领(acknowledged)/归档(resolved)告警：仅真人认领置 delivery_confirmed",
+    response_model=AlertUpdateResponse,
+)
 def update_safety_alert(
     alert_id: str,
     req: AlertUpdateRequest,
@@ -172,7 +306,11 @@ def update_safety_alert(
     return {"alert": alert}
 
 
-@router.post("/api/v1/admin/alerts/internal-report")
+@router.post(
+    "/api/v1/admin/alerts/internal-report",
+    summary="brain 高风险拦截 -> 安全告警（内部 token 鉴权，仅传 reason_code 不传原文）",
+    response_model=InternalAlertReportResponse,
+)
 def internal_report_alert(
     req: InternalAlertReportRequest,
     request: Request,
@@ -209,7 +347,12 @@ def internal_report_alert(
 # M12: manual payment verification
 # ---------------------------------------------------------------------------
 
-@router.post("/api/v1/billing/proofs")
+@router.post(
+    "/api/v1/billing/proofs",
+    summary="家长提交付款凭证（multipart 上传或 JSON key 登记），声明时长待运营核验",
+    response_model=SubmitProofResponse,
+    response_model_exclude_unset=True,
+)
 async def submit_payment_proof(
     request: Request,
     actor: ActorContext = Depends(require_consented_parent),
@@ -263,7 +406,12 @@ async def submit_payment_proof(
     return proof
 
 
-@router.get("/api/v1/billing/me")
+@router.get(
+    "/api/v1/billing/me",
+    summary="家长查看本人凭证列表与结算余额（仅限本人）",
+    response_model=MyBillingResponse,
+    response_model_exclude_unset=True,
+)
 def get_my_billing(
     actor: ActorContext = Depends(require_consented_parent),
     store: StateStore = Depends(get_store),
@@ -272,7 +420,12 @@ def get_my_billing(
     return service.list_my_proofs(store, actor)
 
 
-@router.get("/api/v1/admin/billing/proofs")
+@router.get(
+    "/api/v1/admin/billing/proofs",
+    summary="运营查看全部付款凭证（最新在前）",
+    response_model=AdminProofListResponse,
+    response_model_exclude_unset=True,
+)
 def list_all_payment_proofs(
     actor: ActorContext = Depends(require_roles(UserRole.OPS, UserRole.REVIEWER)),
     store: StateStore = Depends(get_store),
@@ -280,8 +433,18 @@ def list_all_payment_proofs(
     return service.list_all_proofs(store)
 
 
-@router.post("/api/v1/billing/proofs/{proof_id}/verify")
-@router.post("/api/v1/admin/billing/proofs/{proof_id}/verify")
+@router.post(
+    "/api/v1/billing/proofs/{proof_id}/verify",
+    summary="运营批准（原子入账 manual_topup）或拒绝凭证；重复处理返回 409",
+    response_model=VerifyProofResponse,
+    response_model_exclude_unset=True,
+)
+@router.post(
+    "/api/v1/admin/billing/proofs/{proof_id}/verify",
+    summary="运营批准（原子入账 manual_topup）或拒绝凭证（Wave 0 契约路径）",
+    response_model=VerifyProofResponse,
+    response_model_exclude_unset=True,
+)
 def verify_payment_proof(
     proof_id: str,
     req: VerifyProofRequest,
@@ -309,7 +472,11 @@ def verify_payment_proof(
 # M13: school aggregates
 # ---------------------------------------------------------------------------
 
-@router.get("/api/v1/admin/schools/summary")
+@router.get(
+    "/api/v1/admin/schools/summary",
+    summary="按校聚合运营指标（仅计数，无任何 PII）",
+    response_model=SchoolSummaryResponse,
+)
 def get_school_summary(
     actor: ActorContext = Depends(require_roles(UserRole.OPS, UserRole.REVIEWER)),
     store: StateStore = Depends(get_store),

@@ -1,0 +1,5984 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Ask Dr Minna Business API",
+    "description": "Domain-isolated business API with dual-mode persistence (memory/postgres).",
+    "version": "0.2.0-wave1"
+  },
+  "paths": {
+    "/api/v1/auth/sms/send": {
+      "post": {
+        "tags": [
+          "domain:auth_consent"
+        ],
+        "summary": "发送短信验证码（dev 后端不回显真实验证码）",
+        "description": "Send an OTP; the dev backend never echoes the real code in the response.",
+        "operationId": "send_sms_code_api_v1_auth_sms_send_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SmsSendRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SmsSendResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/sms/verify": {
+      "post": {
+        "tags": [
+          "domain:auth_consent"
+        ],
+        "summary": "手机号验证码登录：签发 JWT 并返回会话额度",
+        "description": "Phone number is the canonical unique business primary key (M1).",
+        "operationId": "login_with_phone_api_v1_auth_sms_verify_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PhoneLoginRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PhoneLoginResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/wechat/callback": {
+      "post": {
+        "tags": [
+          "domain:auth_consent"
+        ],
+        "summary": "微信匿名登录：openid 直传或 OAuth code 换取",
+        "description": "Anonymous WeChat sign-in; prompts phone binding for billing/recovery.",
+        "operationId": "login_with_wechat_api_v1_auth_wechat_callback_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WeChatLoginRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WeChatLoginResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/merge-phone": {
+      "post": {
+        "tags": [
+          "domain:auth_consent"
+        ],
+        "summary": "合并匿名/微信账号到既有手机主账号（保留额度）",
+        "description": "Merge current anonymous/WeChat account into existing phone-primary account.",
+        "operationId": "merge_phone_identity_api_v1_auth_merge_phone_post",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MergePhoneRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MergePhoneResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/consent/latest": {
+      "get": {
+        "tags": [
+          "domain:auth_consent"
+        ],
+        "summary": "获取当前版本知情同意书文案（中英双语）",
+        "operationId": "get_latest_consent_api_v1_consent_latest_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsentLatestResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/consent/accept": {
+      "post": {
+        "tags": [
+          "domain:auth_consent"
+        ],
+        "summary": "记录当前策略版本的家长同意（append-only）",
+        "operationId": "accept_consent_api_v1_consent_accept_post",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConsentAcceptRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsentAcceptResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/consent/withdraw": {
+      "post": {
+        "tags": [
+          "domain:auth_consent"
+        ],
+        "summary": "撤回同意：级联删除数据并吊销全部令牌",
+        "description": "Withdraw consent -> cascade delete user messages/plans and revoke active tokens.",
+        "operationId": "withdraw_consent_api_v1_consent_withdraw_post",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsentWithdrawResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/catalog/home": {
+      "get": {
+        "tags": [
+          "domain:catalog"
+        ],
+        "summary": "家长首页三大内容块（视频/安抚音频/工具箱）+ 余额与计费文案",
+        "description": "Return home screen sections: 8 video categories, audio list, toolbox, and balance.",
+        "operationId": "get_home_catalog_api_v1_catalog_home_get",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HomeCatalogResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/catalog/items/{item_id}/play-url": {
+      "get": {
+        "tags": [
+          "domain:catalog"
+        ],
+        "summary": "签发 15 分钟有效的播放链接（工具类附带可打印 PDF 链接）",
+        "description": "Issue a 15-minute signed playback URL (and printable PDF URL for tools).",
+        "operationId": "get_signed_play_url_api_v1_catalog_items__item_id__play_url_get",
+        "parameters": [
+          {
+            "name": "item_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Item Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignedPlayUrlResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/catalog/media": {
+      "get": {
+        "tags": [
+          "domain:catalog"
+        ],
+        "summary": "本地媒体流式端点：凭 HMAC 签名 (key,uid,exp,sig) 免 header 访问，返回文件字节流",
+        "description": "Stream a local storage file for a valid, unexpired signature.\n\nDeliberately bearer-token-free: ``<video>``/``<audio>``/``<a download>`` tags\ncannot send headers, so the HMAC token bound to (key, uid, exp) is the\ncredential. Path containment is enforced against the storage root.",
+        "operationId": "stream_signed_media_api_v1_catalog_media_get",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Key"
+            }
+          },
+          {
+            "name": "uid",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Uid"
+            }
+          },
+          {
+            "name": "exp",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Exp"
+            }
+          },
+          {
+            "name": "sig",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Sig"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/knowledge/upload": {
+      "post": {
+        "tags": [
+          "domain:knowledge"
+        ],
+        "summary": "注册上传的知识资产（multipart 文件 / JSON 直录），强制 license 来源并入 ingest 队列",
+        "description": "Register an uploaded asset; the license source is mandatory (C11).",
+        "operationId": "upload_knowledge_asset_api_v1_admin_knowledge_upload_post",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KnowledgeUploadResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/knowledge/versions": {
+      "get": {
+        "tags": [
+          "domain:knowledge"
+        ],
+        "summary": "后台版本列表：scope=mine 仅本人上传，scope=all 为审核视角",
+        "description": "Backoffice listing: ``scope=mine`` for uploaders, ``scope=all`` for reviewers.",
+        "operationId": "list_knowledge_versions_api_v1_admin_knowledge_versions_get",
+        "parameters": [
+          {
+            "name": "scope",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "mine",
+              "title": "Scope"
+            }
+          },
+          {
+            "name": "publish_status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Publish Status"
+            }
+          },
+          {
+            "name": "parse_status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Parse Status"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "default": 100,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KnowledgeVersionListResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/knowledge/versions/{version_id}/preview": {
+      "get": {
+        "tags": [
+          "domain:knowledge"
+        ],
+        "summary": "审核侧版本预览 + 完整审核历史（老→新）",
+        "description": "Review-side preview plus the full decision history for this version.",
+        "operationId": "preview_knowledge_version_api_v1_admin_knowledge_versions__version_id__preview_get",
+        "parameters": [
+          {
+            "name": "version_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Version Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KnowledgePreviewResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/knowledge/jobs/tick": {
+      "post": {
+        "tags": [
+          "domain:knowledge"
+        ],
+        "summary": "内联执行一条排队中的 ingest/删除任务（手动 tick / 重试），队列空时 job 为 null",
+        "description": "Run exactly one queued ingest/delete job inline.\n\nThe production deployment drives the same queue from a worker process; this\nendpoint keeps the backoffice loop usable (upload -> parse -> review) without\nwaiting for that scheduler, and doubles as a manual retry button.",
+        "operationId": "tick_knowledge_jobs_api_v1_admin_knowledge_jobs_tick_post",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KnowledgeTickResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/knowledge/versions/{version_id}/review": {
+      "post": {
+        "tags": [
+          "domain:knowledge"
+        ],
+        "summary": "审核决定（approved/rejected/unpublished），强制审核人与上传人分离",
+        "description": "Enforce separation of duties: reviewer_id != uploader_id (D-3).",
+        "operationId": "review_knowledge_version_api_v1_admin_knowledge_versions__version_id__review_post",
+        "parameters": [
+          {
+            "name": "version_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Version Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/KnowledgeReviewRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KnowledgeReviewDecisionResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/internal/knowledge/whitelist": {
+      "get": {
+        "tags": [
+          "domain:knowledge"
+        ],
+        "summary": "brain 检索器消费的已发布版本 OV URI 白名单",
+        "description": "Consumed by the brain retriever so draft/unpublished docs are never retrieved.",
+        "operationId": "get_published_whitelist_api_v1_internal_knowledge_whitelist_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KnowledgeWhitelistResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/internal/knowledge/search": {
+      "post": {
+        "tags": [
+          "domain:knowledge"
+        ],
+        "summary": "brain 本地兜底检索：仅在已发布版本上做关键词打分，查询原文不落日志",
+        "description": "Local fallback retrieval for the brain: published versions only.\n\nThe query text is never logged; only its sha256 fingerprint is echoed so the\ncall stays traceable without leaking user content.",
+        "operationId": "search_published_knowledge_api_v1_internal_knowledge_search_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InternalSearchRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KnowledgeSearchResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/sessions/admit": {
+      "post": {
+        "tags": [
+          "domain:sessions_ledger"
+        ],
+        "summary": "进入 L1 文本/L2 语音/L3 数字人会话：带余额校验、M9 并发排队与降级",
+        "description": "Admit L1 text / L2 voice / L3 digital human session with real queue & balance check.",
+        "operationId": "admit_session_api_v1_sessions_admit_post",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SessionAdmitRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionAdmitResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/sessions/queue/me": {
+      "get": {
+        "tags": [
+          "domain:sessions_ledger"
+        ],
+        "summary": "排队页轮询：当前家长自己的排队/活跃会话状态与晋升后的 session_id",
+        "description": "PR #20 increment: the queue page's poll endpoint.\n\n``admit`` alone cannot tell a promoted parent what happens next — the\nfinish hook already flipped their row to ``ready``, so a re-admit would\ntrip M9's ``DUPLICATE_ACTIVE_SESSION``. This returns the parent's own\nqueue state (with the promoted session id) so the page can hand off\nwithout forking a second session.",
+        "operationId": "get_my_queue_status_api_v1_sessions_queue_me_get",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueueStatusResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/sessions/queue/cancel": {
+      "post": {
+        "tags": [
+          "domain:sessions_ledger"
+        ],
+        "summary": "家长显式退出 L3 排队：结束 queued 行/移除内存队列槽",
+        "description": "M4 (PR #20 increment): leaving the L3 queue is explicit.\n\nEnds the parent's queued ``chat_sessions`` row (PG) or drops the\n``session_queue`` slot (memory); otherwise the abandoned entry inflates\neveryone else's queue position forever.",
+        "operationId": "cancel_my_queue_entry_api_v1_sessions_queue_cancel_post",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueueCancelResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/sessions/{session_id}/first-utterance": {
+      "post": {
+        "tags": [
+          "domain:sessions_ledger"
+        ],
+        "summary": "家长首次发言时启动计费计时器（仅 L3 真正计时），会话转 active",
+        "description": "Billing timer starts ONLY on the parent's first spoken utterance (M4/M6).",
+        "operationId": "mark_first_utterance_api_v1_sessions__session_id__first_utterance_post",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FirstUtteranceResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/sessions/{session_id}/pause": {
+      "post": {
+        "tags": [
+          "domain:sessions_ledger"
+        ],
+        "summary": "工具箱演示/下载 PDF 期间暂停计费计时器",
+        "description": "Pause billing timer while parent watches a tool demo or downloads a PDF (M6).",
+        "operationId": "pause_timer_api_v1_sessions__session_id__pause_post",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TimerStateResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/sessions/{session_id}/resume": {
+      "post": {
+        "tags": [
+          "domain:sessions_ledger"
+        ],
+        "summary": "从工具箱返回后恢复计费计时器",
+        "operationId": "resume_timer_api_v1_sessions__session_id__resume_post",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TimerStateResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/sessions/{session_id}/tick": {
+      "post": {
+        "tags": [
+          "domain:sessions_ledger"
+        ],
+        "summary": "上报已用秒数：评估 2 分钟语音提醒与零余额降级到免费语音",
+        "description": "Evaluate 2-minute spoken reminder and zero-balance audio fallback.",
+        "operationId": "tick_session_usage_api_v1_sessions__session_id__tick_post",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          },
+          {
+            "name": "elapsed_seconds",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Elapsed Seconds"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UsageTickResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/sessions/{session_id}/finish": {
+      "post": {
+        "tags": [
+          "domain:sessions_ledger"
+        ],
+        "summary": "结束会话并写幂等 append-only 扣费账（L1/L2 免费，扣 0 不写账）",
+        "description": "End session and write an idempotent append-only ledger deduction (M6).\n\nL1_TEXT / L2_WEB_VOICE are free: they deduct 0 and never write a ledger row.",
+        "operationId": "finish_session_api_v1_sessions__session_id__finish_post",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SessionFinishRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FinishSessionResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/sessions/{session_id}/messages": {
+      "post": {
+        "tags": [
+          "domain:sessions_ledger"
+        ],
+        "summary": "持久化 L2 网页语音的一轮对话（家长问/医生答）",
+        "description": "Persist one L2 web-voice turn (parent question / doctor answer).\n\nWave 2 seam for the web-voice page: both sides land in ``chat_messages`` so\nthe Spec 02 consent-withdrawal cascade can purge the transcript and Wave 3\ncan replay the session history.",
+        "operationId": "append_session_message_api_v1_sessions__session_id__messages_post",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SessionMessageRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppendMessageResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/ledger/me": {
+      "get": {
+        "tags": [
+          "domain:sessions_ledger"
+        ],
+        "summary": "查询本人分钟账本：余额与 append-only 流水（仅限本人）",
+        "operationId": "get_my_ledger_api_v1_ledger_me_get",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LedgerMeResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/internal/sessions/admit": {
+      "post": {
+        "tags": [
+          "domain:sessions_ledger"
+        ],
+        "summary": "引擎侧 admit：同队列/余额门禁，用引擎 session id 作行 id，幂等",
+        "description": "Engine-side admit: same queue/balance gates, engine id as the row id.",
+        "operationId": "internal_admit_session_api_v1_internal_sessions_admit_post",
+        "parameters": [
+          {
+            "name": "X-Internal-Token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Internal-Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InternalAdmitRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionAdmitResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/internal/sessions/{session_id}/first-utterance": {
+      "post": {
+        "tags": [
+          "domain:sessions_ledger"
+        ],
+        "summary": "引擎 hook ②：家长首个有效 ASR 结果启动计费计时器",
+        "description": "Engine hook ②: the parent's first valid ASR result starts the timer.",
+        "operationId": "internal_first_utterance_api_v1_internal_sessions__session_id__first_utterance_post",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          },
+          {
+            "name": "X-Internal-Token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Internal-Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InternalSessionRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FirstUtteranceResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/internal/sessions/{session_id}/pause": {
+      "post": {
+        "tags": [
+          "domain:sessions_ledger"
+        ],
+        "summary": "引擎 hook ③ pause：工具箱演示/PDF 挂起计费计时器",
+        "description": "Engine hook ③ (pause): toolbox demo/PDF suspends the billing timer.",
+        "operationId": "internal_pause_timer_api_v1_internal_sessions__session_id__pause_post",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          },
+          {
+            "name": "X-Internal-Token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Internal-Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InternalSessionRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TimerStateResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/internal/sessions/{session_id}/resume": {
+      "post": {
+        "tags": [
+          "domain:sessions_ledger"
+        ],
+        "summary": "引擎 hook ③ resume：离开工具箱，计时器恢复",
+        "description": "Engine hook ③ (resume): back from the toolbox, timer runs again.",
+        "operationId": "internal_resume_timer_api_v1_internal_sessions__session_id__resume_post",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          },
+          {
+            "name": "X-Internal-Token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Internal-Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InternalSessionRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TimerStateResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/internal/sessions/{session_id}/finish": {
+      "post": {
+        "tags": [
+          "domain:sessions_ledger"
+        ],
+        "summary": "引擎 hook ④ teardown：结算真实 billable_seconds，幂等只扣一次",
+        "description": "Engine hook ④: teardown settles the real billable seconds, once.\n\nSame idempotent contract as the parent finish: the append-only ledger is\nkeyed by ``session_deduct:<session_id>`` so retries, the 300s idle teardown\nand a manual hangup racing each other still deduct exactly once.",
+        "operationId": "internal_finish_session_api_v1_internal_sessions__session_id__finish_post",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          },
+          {
+            "name": "X-Internal-Token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Internal-Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InternalFinishRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FinishSessionResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/plans": {
+      "post": {
+        "tags": [
+          "domain:plans_reports"
+        ],
+        "summary": "保存行动计划：仅 opt_in_confirmed=true 落库，拒绝时零写入",
+        "description": "Save an action plan ONLY after the parent explicitly opts in (M7 P0).\n\nRedline: a declined opt-in returns before touching either backend, so no\n``action_plans`` row (postgres included) is ever written.",
+        "operationId": "create_action_plan_api_v1_plans_post",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreatePlanRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreatePlanResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "tags": [
+          "domain:plans_reports"
+        ],
+        "summary": "列出当前家长全部未删除的计划（旧→新）",
+        "operationId": "list_action_plans_api_v1_plans_get",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlanListResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/plans/{plan_id}": {
+      "patch": {
+        "tags": [
+          "domain:plans_reports"
+        ],
+        "summary": "编辑本人计划（标题/详情/状态），他人或不存在一律 404",
+        "description": "Edit a plan; missing and foreign plans are indistinguishable (404).",
+        "operationId": "update_action_plan_api_v1_plans__plan_id__patch",
+        "parameters": [
+          {
+            "name": "plan_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Plan Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdatePlanRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UpdatePlanResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "domain:plans_reports"
+        ],
+        "summary": "硬删除本人计划，回访话术随之立即失效",
+        "description": "Delete a plan; the M8 return greeting dies with it immediately.",
+        "operationId": "delete_action_plan_api_v1_plans__plan_id__delete",
+        "parameters": [
+          {
+            "name": "plan_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Plan Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeletePlanResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/plans/return-greeting": {
+      "get": {
+        "tags": [
+          "domain:plans_reports"
+        ],
+        "summary": "M8 回访话术：由最新 active 计划生成，无计划时 has_saved_plan=false",
+        "description": "Finalised follow-up line from the newest active plan (M8).",
+        "operationId": "get_return_greeting_api_v1_plans_return_greeting_get",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReturnGreetingResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/internal/plans/return-greeting": {
+      "get": {
+        "tags": [
+          "domain:plans_reports"
+        ],
+        "summary": "brain 内部回访话术：只出计划标题与成稿，绝不外泄 plan detail",
+        "description": "Brain-facing variant of the M8 greeting (same machine, internal network).\n\nThe brain process has no parent JWT; it passes the (already consent-gated)\nuser id it received from the chat proxy. Only the plan title and the\nfinalized line leave this process — never the plan detail text.",
+        "operationId": "internal_return_greeting_api_v1_internal_plans_return_greeting_get",
+        "parameters": [
+          {
+            "name": "user_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "User Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InternalReturnGreetingResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/sessions/{session_id}/report": {
+      "post": {
+        "tags": [
+          "domain:plans_reports"
+        ],
+        "summary": "挂机触发会话报告：仅入队即返回 report_id，重复调用幂等",
+        "description": "Trigger the post-session report: enqueue and answer at once (M8).\n\nRepeating the call while a report is already pending/ready returns the same\n``report_id`` instead of queueing a duplicate job.",
+        "operationId": "generate_session_report_api_v1_sessions__session_id__report_post",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GenerateReportResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "tags": [
+          "domain:plans_reports"
+        ],
+        "summary": "轮询单会话报告：pending 轻量体 / ready 三段式摘要+风格判定 / failed 软提示",
+        "description": "Poll one report: ``pending`` while queued, structured body once ready.",
+        "operationId": "get_session_report_api_v1_sessions__session_id__report_get",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionReportResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/reports": {
+      "get": {
+        "tags": [
+          "domain:plans_reports"
+        ],
+        "summary": "家长报告历史（新→旧，PG 限 50 条），供记录页展示",
+        "description": "Report history for the parent's record page (newest first).",
+        "operationId": "list_session_reports_api_v1_reports_get",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReportListResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/internal/reports/tick": {
+      "post": {
+        "tags": [
+          "domain:plans_reports"
+        ],
+        "summary": "内部 worker tick：消费恰好一个排队报告任务，仅返回 id 与状态",
+        "description": "Internal worker tick: drain exactly one queued report job.\n\nUnauthenticated like the other ``/api/v1/internal/*`` legs (knowledge\nwhitelist/search); the response carries ids and statuses only, never report\ncontent.",
+        "operationId": "tick_report_queue_api_v1_internal_reports_tick_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TickReportResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/emergency/resources": {
+      "get": {
+        "tags": [
+          "domain:safety_admin"
+        ],
+        "summary": "紧急热线列表与安抚文案：永不声称已通知工作人员",
+        "description": "Verified hotlines and the reviewed copy. Never claims staff were notified.",
+        "operationId": "get_emergency_resources_api_v1_emergency_resources_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmergencyResourcesResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/emergency/trigger": {
+      "post": {
+        "tags": [
+          "domain:safety_admin"
+        ],
+        "summary": "家长手动触发紧急求助：写入 open 告警供运营台处理",
+        "description": "Write an open alert for the M14 ops desk; the badge stays honest (False).",
+        "operationId": "trigger_emergency_alert_api_v1_emergency_trigger_post",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmergencyTriggerRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TriggerAlertResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/alerts": {
+      "get": {
+        "tags": [
+          "domain:safety_admin"
+        ],
+        "summary": "运营/审核视角安全告警列表（最新在前）",
+        "operationId": "list_safety_alerts_api_v1_admin_alerts_get",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AlertListResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/alerts/{alert_id}": {
+      "patch": {
+        "tags": [
+          "domain:safety_admin"
+        ],
+        "summary": "运营认领(acknowledged)/归档(resolved)告警：仅真人认领置 delivery_confirmed",
+        "description": "Only a real operator claim (acknowledged) sets ``delivery_confirmed``.",
+        "operationId": "update_safety_alert_api_v1_admin_alerts__alert_id__patch",
+        "parameters": [
+          {
+            "name": "alert_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Alert Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AlertUpdateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AlertUpdateResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/alerts/internal-report": {
+      "post": {
+        "tags": [
+          "domain:safety_admin"
+        ],
+        "summary": "brain 高风险拦截 -> 安全告警（内部 token 鉴权，仅传 reason_code 不传原文）",
+        "description": "Brain high-risk guardrail -> safety alert.\n\nWiring for the master integration: brain sends\n``POST {MINNA_CORE_API}/api/v1/admin/alerts/internal-report`` with header\n``X-Internal-Token: $MINNA_CORE_INTERNAL_TOKEN`` and a JSON body of\n``user_id`` / ``session_id`` / ``school_id`` / ``reason_code`` (a code from\n``service.REASON_CODES``, never the raw utterance).",
+        "operationId": "internal_report_alert_api_v1_admin_alerts_internal_report_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InternalAlertReportRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InternalAlertReportResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/billing/proofs": {
+      "post": {
+        "tags": [
+          "domain:safety_admin"
+        ],
+        "summary": "家长提交付款凭证（multipart 上传或 JSON key 登记），声明时长待运营核验",
+        "description": "Two transports, one contract: multipart file upload or JSON key registration.\n\nThe parent states how many minutes they paid for; the money amount is never\ncomputed here and only an ops approval credits the ledger.",
+        "operationId": "submit_payment_proof_api_v1_billing_proofs_post",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SubmitProofResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/billing/me": {
+      "get": {
+        "tags": [
+          "domain:safety_admin"
+        ],
+        "summary": "家长查看本人凭证列表与结算余额（仅限本人）",
+        "description": "The parent's own proofs plus the resolved balance (never anyone else's).",
+        "operationId": "get_my_billing_api_v1_billing_me_get",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MyBillingResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/billing/proofs": {
+      "get": {
+        "tags": [
+          "domain:safety_admin"
+        ],
+        "summary": "运营查看全部付款凭证（最新在前）",
+        "operationId": "list_all_payment_proofs_api_v1_admin_billing_proofs_get",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminProofListResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/billing/proofs/{proof_id}/verify": {
+      "post": {
+        "tags": [
+          "domain:safety_admin"
+        ],
+        "summary": "运营批准（原子入账 manual_topup）或拒绝凭证（Wave 0 契约路径）",
+        "description": "Approve (atomic ``manual_topup`` credit) or reject; duplicates are a 409.\n\nThe Wave 0 contract path (``/admin/billing/proofs/...``) and the Wave 3\nparent-desk path register the same handler.",
+        "operationId": "verify_payment_proof_api_v1_admin_billing_proofs__proof_id__verify_post",
+        "parameters": [
+          {
+            "name": "proof_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Proof Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VerifyProofRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VerifyProofResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/billing/proofs/{proof_id}/verify": {
+      "post": {
+        "tags": [
+          "domain:safety_admin"
+        ],
+        "summary": "运营批准（原子入账 manual_topup）或拒绝凭证；重复处理返回 409",
+        "description": "Approve (atomic ``manual_topup`` credit) or reject; duplicates are a 409.\n\nThe Wave 0 contract path (``/admin/billing/proofs/...``) and the Wave 3\nparent-desk path register the same handler.",
+        "operationId": "verify_payment_proof_api_v1_billing_proofs__proof_id__verify_post",
+        "parameters": [
+          {
+            "name": "proof_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Proof Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VerifyProofRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VerifyProofResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/schools/summary": {
+      "get": {
+        "tags": [
+          "domain:safety_admin"
+        ],
+        "summary": "按校聚合运营指标（仅计数，无任何 PII）",
+        "description": "Aggregate counters per school only: no phone numbers, no message content.",
+        "operationId": "get_school_summary_api_v1_admin_schools_summary_get",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SchoolSummaryResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/health": {
+      "get": {
+        "summary": "健康检查：存储后端、PG 就绪与 6 域清单",
+        "operationId": "health_api_v1_health_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/chat/text": {
+      "post": {
+        "summary": "L1 纯文本问答：经 consent 门禁代理 brain SSE 流（text/event-stream，非 JSON）",
+        "description": "L1 pure-text Q&A. Hard-gated by the M2 consent wall; proxies brain SSE.\n\nRedline: all Q&A goes through brain (:18100) — never a direct LLM call here —\nand neither this proxy nor brain logs the raw parent utterance.",
+        "operationId": "chat_text_api_v1_chat_text_post",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TextChatRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              },
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "BRAIN_NOT_CONFIGURED：内部 token 未配置"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "AdminProofListResponse": {
+        "properties": {
+          "proofs": {
+            "items": {
+              "$ref": "#/components/schemas/ProofEntry"
+            },
+            "type": "array",
+            "title": "Proofs"
+          },
+          "count": {
+            "type": "integer",
+            "title": "Count"
+          }
+        },
+        "type": "object",
+        "required": [
+          "proofs",
+          "count"
+        ],
+        "title": "AdminProofListResponse"
+      },
+      "AlertEntry": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "user_id": {
+            "type": "string",
+            "title": "User Id"
+          },
+          "school_id": {
+            "type": "string",
+            "title": "School Id"
+          },
+          "session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Id"
+          },
+          "severity": {
+            "type": "string",
+            "title": "Severity"
+          },
+          "trigger_category": {
+            "type": "string",
+            "title": "Trigger Category"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "delivery_confirmed": {
+            "type": "boolean",
+            "title": "Delivery Confirmed"
+          },
+          "delivery_status": {
+            "type": "string",
+            "title": "Delivery Status"
+          },
+          "handled_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Handled By"
+          },
+          "handled_note": {
+            "type": "string",
+            "title": "Handled Note"
+          },
+          "created_at": {
+            "type": "string",
+            "title": "Created At"
+          },
+          "acknowledged_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Acknowledged At"
+          },
+          "resolved_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "user_id",
+          "school_id",
+          "severity",
+          "trigger_category",
+          "source",
+          "status",
+          "delivery_confirmed",
+          "delivery_status",
+          "handled_note",
+          "created_at"
+        ],
+        "title": "AlertEntry"
+      },
+      "AlertListResponse": {
+        "properties": {
+          "alerts": {
+            "items": {
+              "$ref": "#/components/schemas/AlertEntry"
+            },
+            "type": "array",
+            "title": "Alerts"
+          },
+          "count": {
+            "type": "integer",
+            "title": "Count"
+          }
+        },
+        "type": "object",
+        "required": [
+          "alerts",
+          "count"
+        ],
+        "title": "AlertListResponse"
+      },
+      "AlertStatus": {
+        "type": "string",
+        "enum": [
+          "open",
+          "acknowledged",
+          "resolved"
+        ],
+        "title": "AlertStatus"
+      },
+      "AlertUpdateRequest": {
+        "properties": {
+          "status": {
+            "$ref": "#/components/schemas/AlertStatus"
+          },
+          "handled_note": {
+            "type": "string",
+            "title": "Handled Note",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "status"
+        ],
+        "title": "AlertUpdateRequest"
+      },
+      "AlertUpdateResponse": {
+        "properties": {
+          "alert": {
+            "$ref": "#/components/schemas/AlertEntry"
+          }
+        },
+        "type": "object",
+        "required": [
+          "alert"
+        ],
+        "title": "AlertUpdateResponse"
+      },
+      "AppendMessageResponse": {
+        "properties": {
+          "message_id": {
+            "type": "string",
+            "title": "Message Id"
+          },
+          "session_id": {
+            "type": "string",
+            "title": "Session Id"
+          },
+          "role": {
+            "type": "string",
+            "title": "Role"
+          },
+          "content": {
+            "type": "string",
+            "title": "Content"
+          },
+          "created_at": {
+            "type": "string",
+            "title": "Created At"
+          },
+          "persisted": {
+            "type": "boolean",
+            "title": "Persisted"
+          }
+        },
+        "type": "object",
+        "required": [
+          "message_id",
+          "session_id",
+          "role",
+          "content",
+          "created_at",
+          "persisted"
+        ],
+        "title": "AppendMessageResponse"
+      },
+      "CatalogItemPublic": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "section": {
+            "type": "string",
+            "title": "Section"
+          },
+          "category_code": {
+            "type": "string",
+            "title": "Category Code"
+          },
+          "category_label_zh": {
+            "type": "string",
+            "title": "Category Label Zh"
+          },
+          "title_zh": {
+            "type": "string",
+            "title": "Title Zh"
+          },
+          "title_en": {
+            "type": "string",
+            "title": "Title En"
+          },
+          "duration_sec": {
+            "type": "integer",
+            "title": "Duration Sec"
+          },
+          "sort_order": {
+            "type": "integer",
+            "title": "Sort Order"
+          },
+          "has_printable": {
+            "type": "boolean",
+            "title": "Has Printable"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "section",
+          "category_code",
+          "category_label_zh",
+          "title_zh",
+          "title_en",
+          "duration_sec",
+          "sort_order",
+          "has_printable"
+        ],
+        "title": "CatalogItemPublic",
+        "description": "Public catalog item shape (storage keys and publish state never leak)."
+      },
+      "ConsentAcceptRequest": {
+        "properties": {
+          "policy_version": {
+            "type": "string",
+            "title": "Policy Version",
+            "default": "2026.11-v1"
+          }
+        },
+        "type": "object",
+        "title": "ConsentAcceptRequest"
+      },
+      "ConsentAcceptResponse": {
+        "properties": {
+          "accepted": {
+            "type": "boolean",
+            "title": "Accepted"
+          },
+          "policy_version": {
+            "type": "string",
+            "title": "Policy Version"
+          },
+          "record_id": {
+            "type": "string",
+            "title": "Record Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "accepted",
+          "policy_version",
+          "record_id"
+        ],
+        "title": "ConsentAcceptResponse"
+      },
+      "ConsentLatestResponse": {
+        "properties": {
+          "policy_version": {
+            "type": "string",
+            "title": "Policy Version"
+          },
+          "title_zh": {
+            "type": "string",
+            "title": "Title Zh"
+          },
+          "title_en": {
+            "type": "string",
+            "title": "Title En"
+          },
+          "summary_zh": {
+            "type": "string",
+            "title": "Summary Zh"
+          },
+          "summary_en": {
+            "type": "string",
+            "title": "Summary En"
+          },
+          "body_zh": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Body Zh"
+          },
+          "body_en": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Body En"
+          }
+        },
+        "type": "object",
+        "required": [
+          "policy_version",
+          "title_zh",
+          "title_en",
+          "summary_zh",
+          "summary_en",
+          "body_zh",
+          "body_en"
+        ],
+        "title": "ConsentLatestResponse"
+      },
+      "ConsentWithdrawResponse": {
+        "properties": {
+          "withdrawn": {
+            "type": "boolean",
+            "title": "Withdrawn"
+          },
+          "deletion_request_id": {
+            "type": "string",
+            "title": "Deletion Request Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "withdrawn",
+          "deletion_request_id"
+        ],
+        "title": "ConsentWithdrawResponse"
+      },
+      "CreatePlanRequest": {
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "title": "Session Id"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "detail": {
+            "type": "string",
+            "title": "Detail"
+          },
+          "opt_in_confirmed": {
+            "type": "boolean",
+            "title": "Opt In Confirmed"
+          }
+        },
+        "type": "object",
+        "required": [
+          "session_id",
+          "title",
+          "detail",
+          "opt_in_confirmed"
+        ],
+        "title": "CreatePlanRequest"
+      },
+      "CreatePlanResponse": {
+        "properties": {
+          "saved": {
+            "type": "boolean",
+            "title": "Saved"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "plan": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PlanEntry"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "saved"
+        ],
+        "title": "CreatePlanResponse",
+        "description": "Declined opt-in returns only ``saved``+``reason`` (exclude_unset keeps that shape)."
+      },
+      "DeletePlanResponse": {
+        "properties": {
+          "deleted": {
+            "type": "boolean",
+            "title": "Deleted"
+          },
+          "plan_id": {
+            "type": "string",
+            "title": "Plan Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "deleted",
+          "plan_id"
+        ],
+        "title": "DeletePlanResponse"
+      },
+      "EmergencyResourcesResponse": {
+        "properties": {
+          "emergency_copy_zh": {
+            "type": "string",
+            "title": "Emergency Copy Zh"
+          },
+          "staff_notified": {
+            "type": "boolean",
+            "title": "Staff Notified"
+          },
+          "show_notified_badge": {
+            "type": "boolean",
+            "title": "Show Notified Badge"
+          },
+          "hotlines": {
+            "items": {
+              "$ref": "#/components/schemas/Hotline"
+            },
+            "type": "array",
+            "title": "Hotlines"
+          }
+        },
+        "type": "object",
+        "required": [
+          "emergency_copy_zh",
+          "staff_notified",
+          "show_notified_badge",
+          "hotlines"
+        ],
+        "title": "EmergencyResourcesResponse"
+      },
+      "EmergencyTriggerRequest": {
+        "properties": {
+          "session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Id"
+          },
+          "trigger_category": {
+            "type": "string",
+            "title": "Trigger Category",
+            "default": "self_harm_or_abuse"
+          }
+        },
+        "type": "object",
+        "title": "EmergencyTriggerRequest"
+      },
+      "FinishSessionResponse": {
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "title": "Session Id"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "deducted_seconds": {
+            "type": "integer",
+            "title": "Deducted Seconds"
+          },
+          "remaining_seconds": {
+            "type": "integer",
+            "title": "Remaining Seconds"
+          },
+          "ledger_entry_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ledger Entry Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "session_id",
+          "status",
+          "deducted_seconds",
+          "remaining_seconds"
+        ],
+        "title": "FinishSessionResponse"
+      },
+      "FirstUtteranceResponse": {
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "title": "Session Id"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "timer_running": {
+            "type": "boolean",
+            "title": "Timer Running"
+          },
+          "first_utterance_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Utterance At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "session_id",
+          "status",
+          "timer_running"
+        ],
+        "title": "FirstUtteranceResponse"
+      },
+      "GenerateReportResponse": {
+        "properties": {
+          "queued": {
+            "type": "boolean",
+            "title": "Queued"
+          },
+          "report_id": {
+            "type": "string",
+            "title": "Report Id"
+          },
+          "session_id": {
+            "type": "string",
+            "title": "Session Id"
+          },
+          "report_status": {
+            "type": "string",
+            "title": "Report Status"
+          }
+        },
+        "type": "object",
+        "required": [
+          "queued",
+          "report_id",
+          "session_id",
+          "report_status"
+        ],
+        "title": "GenerateReportResponse"
+      },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "type": "array",
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "title": "HTTPValidationError"
+      },
+      "HealthResponse": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "store_backend": {
+            "type": "string",
+            "title": "Store Backend"
+          },
+          "postgres_ready": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Postgres Ready"
+          },
+          "domains": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Domains"
+          },
+          "ladder": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Ladder"
+          }
+        },
+        "type": "object",
+        "required": [
+          "status",
+          "store_backend",
+          "domains",
+          "ladder"
+        ],
+        "title": "HealthResponse"
+      },
+      "HomeCatalogResponse": {
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "title": "User Id"
+          },
+          "school_id": {
+            "type": "string",
+            "title": "School Id"
+          },
+          "remaining_seconds": {
+            "type": "integer",
+            "title": "Remaining Seconds"
+          },
+          "billing_rule_copy_zh": {
+            "type": "string",
+            "title": "Billing Rule Copy Zh"
+          },
+          "billing_rule_note_zh": {
+            "type": "string",
+            "title": "Billing Rule Note Zh"
+          },
+          "video_category_order": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Video Category Order"
+          },
+          "video_library": {
+            "items": {
+              "$ref": "#/components/schemas/CatalogItemPublic"
+            },
+            "type": "array",
+            "title": "Video Library"
+          },
+          "audio_calm": {
+            "items": {
+              "$ref": "#/components/schemas/CatalogItemPublic"
+            },
+            "type": "array",
+            "title": "Audio Calm"
+          },
+          "toolbox": {
+            "items": {
+              "$ref": "#/components/schemas/CatalogItemPublic"
+            },
+            "type": "array",
+            "title": "Toolbox"
+          }
+        },
+        "type": "object",
+        "required": [
+          "user_id",
+          "school_id",
+          "remaining_seconds",
+          "billing_rule_copy_zh",
+          "billing_rule_note_zh",
+          "video_category_order",
+          "video_library",
+          "audio_calm",
+          "toolbox"
+        ],
+        "title": "HomeCatalogResponse"
+      },
+      "Hotline": {
+        "properties": {
+          "region": {
+            "type": "string",
+            "title": "Region"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "number": {
+            "type": "string",
+            "title": "Number"
+          },
+          "tel": {
+            "type": "string",
+            "title": "Tel"
+          }
+        },
+        "type": "object",
+        "required": [
+          "region",
+          "name",
+          "number",
+          "tel"
+        ],
+        "title": "Hotline"
+      },
+      "InteractionStage": {
+        "type": "string",
+        "enum": [
+          "text",
+          "audio_only",
+          "avatar_video"
+        ],
+        "title": "InteractionStage",
+        "description": "Progressive integration ladder: L1 text -> L2 web voice -> L3 digital human."
+      },
+      "InternalAdmitRequest": {
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "title": "Session Id"
+          },
+          "user_id": {
+            "type": "string",
+            "title": "User Id"
+          },
+          "school_id": {
+            "type": "string",
+            "title": "School Id",
+            "default": "sz_pilot"
+          },
+          "mode": {
+            "$ref": "#/components/schemas/InteractionStage",
+            "default": "avatar_video"
+          },
+          "language": {
+            "type": "string",
+            "title": "Language",
+            "default": "zh-CN"
+          }
+        },
+        "type": "object",
+        "required": [
+          "session_id",
+          "user_id"
+        ],
+        "title": "InternalAdmitRequest"
+      },
+      "InternalAlertReportRequest": {
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "title": "User Id"
+          },
+          "session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Id"
+          },
+          "school_id": {
+            "type": "string",
+            "title": "School Id",
+            "default": "sz_pilot"
+          },
+          "reason_code": {
+            "type": "string",
+            "title": "Reason Code"
+          }
+        },
+        "type": "object",
+        "required": [
+          "user_id",
+          "reason_code"
+        ],
+        "title": "InternalAlertReportRequest"
+      },
+      "InternalAlertReportResponse": {
+        "properties": {
+          "alert_id": {
+            "type": "string",
+            "title": "Alert Id"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "delivery_confirmed": {
+            "type": "boolean",
+            "title": "Delivery Confirmed"
+          },
+          "show_notified_badge": {
+            "type": "boolean",
+            "title": "Show Notified Badge"
+          }
+        },
+        "type": "object",
+        "required": [
+          "alert_id",
+          "status",
+          "delivery_confirmed",
+          "show_notified_badge"
+        ],
+        "title": "InternalAlertReportResponse"
+      },
+      "InternalFinishRequest": {
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "title": "Session Id"
+          },
+          "user_id": {
+            "type": "string",
+            "title": "User Id"
+          },
+          "billable_seconds": {
+            "type": "integer",
+            "title": "Billable Seconds",
+            "default": 0
+          },
+          "end_reason": {
+            "type": "string",
+            "title": "End Reason",
+            "default": "engine_teardown"
+          }
+        },
+        "type": "object",
+        "required": [
+          "session_id",
+          "user_id"
+        ],
+        "title": "InternalFinishRequest"
+      },
+      "InternalReturnGreetingResponse": {
+        "properties": {
+          "has_saved_plan": {
+            "type": "boolean",
+            "title": "Has Saved Plan"
+          },
+          "plan_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plan Id"
+          },
+          "plan_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plan Title"
+          },
+          "greeting_zh": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Greeting Zh"
+          }
+        },
+        "type": "object",
+        "required": [
+          "has_saved_plan"
+        ],
+        "title": "InternalReturnGreetingResponse"
+      },
+      "InternalSearchRequest": {
+        "properties": {
+          "query": {
+            "type": "string",
+            "title": "Query"
+          },
+          "limit": {
+            "type": "integer",
+            "maximum": 10.0,
+            "minimum": 1.0,
+            "title": "Limit",
+            "default": 3
+          }
+        },
+        "type": "object",
+        "required": [
+          "query"
+        ],
+        "title": "InternalSearchRequest",
+        "description": "Brain-side local fallback retrieval over published knowledge only."
+      },
+      "InternalSessionRequest": {
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "title": "Session Id"
+          },
+          "user_id": {
+            "type": "string",
+            "title": "User Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "session_id",
+          "user_id"
+        ],
+        "title": "InternalSessionRequest"
+      },
+      "KnowledgePreviewResponse": {
+        "properties": {
+          "version_id": {
+            "type": "string",
+            "title": "Version Id"
+          },
+          "asset_id": {
+            "type": "string",
+            "title": "Asset Id"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "asset_type": {
+            "type": "string",
+            "title": "Asset Type"
+          },
+          "license_source": {
+            "type": "string",
+            "title": "License Source"
+          },
+          "parse_status": {
+            "type": "string",
+            "title": "Parse Status"
+          },
+          "publish_status": {
+            "type": "string",
+            "title": "Publish Status"
+          },
+          "ov_resource_uri": {
+            "type": "string",
+            "title": "Ov Resource Uri"
+          },
+          "extracted_preview": {
+            "type": "string",
+            "title": "Extracted Preview"
+          },
+          "uploader_id": {
+            "type": "string",
+            "title": "Uploader Id"
+          },
+          "checksum_sha256": {
+            "type": "string",
+            "title": "Checksum Sha256"
+          },
+          "storage_key": {
+            "type": "string",
+            "title": "Storage Key"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "reviews": {
+            "items": {
+              "$ref": "#/components/schemas/KnowledgeReviewEntry"
+            },
+            "type": "array",
+            "title": "Reviews"
+          }
+        },
+        "type": "object",
+        "required": [
+          "version_id",
+          "asset_id",
+          "title",
+          "asset_type",
+          "license_source",
+          "parse_status",
+          "publish_status",
+          "ov_resource_uri",
+          "extracted_preview",
+          "uploader_id",
+          "checksum_sha256",
+          "storage_key",
+          "created_at",
+          "reviews"
+        ],
+        "title": "KnowledgePreviewResponse"
+      },
+      "KnowledgeReviewDecisionResponse": {
+        "properties": {
+          "version_id": {
+            "type": "string",
+            "title": "Version Id"
+          },
+          "publish_status": {
+            "type": "string",
+            "title": "Publish Status"
+          },
+          "review_id": {
+            "type": "string",
+            "title": "Review Id"
+          },
+          "in_brain_whitelist": {
+            "type": "boolean",
+            "title": "In Brain Whitelist"
+          },
+          "ov_delete_queued": {
+            "type": "boolean",
+            "title": "Ov Delete Queued"
+          },
+          "ov_delete_job_id": {
+            "type": "string",
+            "title": "Ov Delete Job Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "version_id",
+          "publish_status",
+          "review_id",
+          "in_brain_whitelist",
+          "ov_delete_queued",
+          "ov_delete_job_id"
+        ],
+        "title": "KnowledgeReviewDecisionResponse"
+      },
+      "KnowledgeReviewEntry": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "version_id": {
+            "type": "string",
+            "title": "Version Id"
+          },
+          "reviewer_id": {
+            "type": "string",
+            "title": "Reviewer Id"
+          },
+          "decision": {
+            "type": "string",
+            "title": "Decision"
+          },
+          "comment": {
+            "type": "string",
+            "title": "Comment"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "school_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "School Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "version_id",
+          "reviewer_id",
+          "decision",
+          "comment",
+          "created_at"
+        ],
+        "title": "KnowledgeReviewEntry",
+        "description": "PG rows omit ``school_id``; memory rows carry it (exclude_unset keeps both)."
+      },
+      "KnowledgeReviewRequest": {
+        "properties": {
+          "decision": {
+            "type": "string",
+            "title": "Decision"
+          },
+          "comment": {
+            "type": "string",
+            "title": "Comment",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "decision"
+        ],
+        "title": "KnowledgeReviewRequest"
+      },
+      "KnowledgeSearchHit": {
+        "properties": {
+          "version_id": {
+            "type": "string",
+            "title": "Version Id"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "uri": {
+            "type": "string",
+            "title": "Uri"
+          },
+          "snippet": {
+            "type": "string",
+            "title": "Snippet"
+          },
+          "score": {
+            "type": "integer",
+            "title": "Score"
+          }
+        },
+        "type": "object",
+        "required": [
+          "version_id",
+          "title",
+          "uri",
+          "snippet",
+          "score"
+        ],
+        "title": "KnowledgeSearchHit"
+      },
+      "KnowledgeSearchResponse": {
+        "properties": {
+          "hits": {
+            "items": {
+              "$ref": "#/components/schemas/KnowledgeSearchHit"
+            },
+            "type": "array",
+            "title": "Hits"
+          },
+          "count": {
+            "type": "integer",
+            "title": "Count"
+          },
+          "query_fp": {
+            "type": "string",
+            "title": "Query Fp"
+          }
+        },
+        "type": "object",
+        "required": [
+          "hits",
+          "count",
+          "query_fp"
+        ],
+        "title": "KnowledgeSearchResponse"
+      },
+      "KnowledgeTickResponse": {
+        "properties": {
+          "job": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Job"
+          },
+          "pending": {
+            "type": "integer",
+            "title": "Pending"
+          }
+        },
+        "type": "object",
+        "required": [
+          "pending"
+        ],
+        "title": "KnowledgeTickResponse",
+        "description": "``job`` is None when the queue is empty, else the queue result envelope."
+      },
+      "KnowledgeUploadResponse": {
+        "properties": {
+          "asset_id": {
+            "type": "string",
+            "title": "Asset Id"
+          },
+          "version_id": {
+            "type": "string",
+            "title": "Version Id"
+          },
+          "publish_status": {
+            "type": "string",
+            "title": "Publish Status"
+          },
+          "parse_status": {
+            "type": "string",
+            "title": "Parse Status"
+          },
+          "in_brain_whitelist": {
+            "type": "boolean",
+            "title": "In Brain Whitelist"
+          },
+          "queued": {
+            "type": "boolean",
+            "title": "Queued"
+          },
+          "job_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Job Id"
+          },
+          "storage": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Storage"
+          }
+        },
+        "type": "object",
+        "required": [
+          "asset_id",
+          "version_id",
+          "publish_status",
+          "parse_status",
+          "in_brain_whitelist",
+          "queued"
+        ],
+        "title": "KnowledgeUploadResponse",
+        "description": "Both upload transports; ``job_id``/``storage`` only exist for multipart."
+      },
+      "KnowledgeVersionListResponse": {
+        "properties": {
+          "versions": {
+            "items": {
+              "$ref": "#/components/schemas/KnowledgeVersionSummary"
+            },
+            "type": "array",
+            "title": "Versions"
+          },
+          "count": {
+            "type": "integer",
+            "title": "Count"
+          },
+          "scope": {
+            "type": "string",
+            "title": "Scope"
+          }
+        },
+        "type": "object",
+        "required": [
+          "versions",
+          "count",
+          "scope"
+        ],
+        "title": "KnowledgeVersionListResponse"
+      },
+      "KnowledgeVersionSummary": {
+        "properties": {
+          "version_id": {
+            "type": "string",
+            "title": "Version Id"
+          },
+          "asset_id": {
+            "type": "string",
+            "title": "Asset Id"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "asset_type": {
+            "type": "string",
+            "title": "Asset Type"
+          },
+          "version_no": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version No"
+          },
+          "parse_status": {
+            "type": "string",
+            "title": "Parse Status"
+          },
+          "publish_status": {
+            "type": "string",
+            "title": "Publish Status"
+          },
+          "license_source": {
+            "type": "string",
+            "title": "License Source"
+          },
+          "ov_resource_uri": {
+            "type": "string",
+            "title": "Ov Resource Uri"
+          },
+          "checksum_sha256": {
+            "type": "string",
+            "title": "Checksum Sha256"
+          },
+          "uploader_id": {
+            "type": "string",
+            "title": "Uploader Id"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "version_id",
+          "asset_id",
+          "title",
+          "asset_type",
+          "parse_status",
+          "publish_status",
+          "license_source",
+          "ov_resource_uri",
+          "checksum_sha256",
+          "uploader_id",
+          "created_at"
+        ],
+        "title": "KnowledgeVersionSummary"
+      },
+      "KnowledgeWhitelistResponse": {
+        "properties": {
+          "published_uris": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Published Uris"
+          },
+          "count": {
+            "type": "integer",
+            "title": "Count"
+          }
+        },
+        "type": "object",
+        "required": [
+          "published_uris",
+          "count"
+        ],
+        "title": "KnowledgeWhitelistResponse"
+      },
+      "LedgerEntry": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "user_id": {
+            "type": "string",
+            "title": "User Id"
+          },
+          "school_id": {
+            "type": "string",
+            "title": "School Id"
+          },
+          "delta_seconds": {
+            "type": "integer",
+            "title": "Delta Seconds"
+          },
+          "balance_after_seconds": {
+            "type": "integer",
+            "title": "Balance After Seconds"
+          },
+          "event_type": {
+            "type": "string",
+            "title": "Event Type"
+          },
+          "ref_id": {
+            "type": "string",
+            "title": "Ref Id"
+          },
+          "idempotency_key": {
+            "type": "string",
+            "title": "Idempotency Key"
+          },
+          "created_at": {
+            "type": "string",
+            "title": "Created At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "user_id",
+          "school_id",
+          "delta_seconds",
+          "balance_after_seconds",
+          "event_type",
+          "ref_id",
+          "idempotency_key",
+          "created_at"
+        ],
+        "title": "LedgerEntry"
+      },
+      "LedgerMeResponse": {
+        "properties": {
+          "remaining_seconds": {
+            "type": "integer",
+            "title": "Remaining Seconds"
+          },
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/LedgerEntry"
+            },
+            "type": "array",
+            "title": "Entries"
+          }
+        },
+        "type": "object",
+        "required": [
+          "remaining_seconds",
+          "entries"
+        ],
+        "title": "LedgerMeResponse"
+      },
+      "MergePhoneRequest": {
+        "properties": {
+          "phone_e164": {
+            "type": "string",
+            "title": "Phone E164"
+          },
+          "otp_code": {
+            "type": "string",
+            "title": "Otp Code",
+            "default": "000000"
+          }
+        },
+        "type": "object",
+        "required": [
+          "phone_e164"
+        ],
+        "title": "MergePhoneRequest"
+      },
+      "MergePhoneResponse": {
+        "properties": {
+          "canonical_user_id": {
+            "type": "string",
+            "title": "Canonical User Id"
+          },
+          "phone_e164": {
+            "type": "string",
+            "title": "Phone E164"
+          },
+          "balance_seconds": {
+            "type": "integer",
+            "title": "Balance Seconds"
+          }
+        },
+        "type": "object",
+        "required": [
+          "canonical_user_id",
+          "phone_e164",
+          "balance_seconds"
+        ],
+        "title": "MergePhoneResponse"
+      },
+      "MyBillingResponse": {
+        "properties": {
+          "proofs": {
+            "items": {
+              "$ref": "#/components/schemas/ProofEntry"
+            },
+            "type": "array",
+            "title": "Proofs"
+          },
+          "balance_seconds": {
+            "type": "integer",
+            "title": "Balance Seconds"
+          }
+        },
+        "type": "object",
+        "required": [
+          "proofs",
+          "balance_seconds"
+        ],
+        "title": "MyBillingResponse"
+      },
+      "PhoneLoginRequest": {
+        "properties": {
+          "phone_e164": {
+            "type": "string",
+            "title": "Phone E164"
+          },
+          "otp_code": {
+            "type": "string",
+            "title": "Otp Code",
+            "default": "000000"
+          },
+          "school_id": {
+            "type": "string",
+            "title": "School Id",
+            "default": "sz_pilot"
+          },
+          "role": {
+            "$ref": "#/components/schemas/UserRole",
+            "default": "parent"
+          }
+        },
+        "type": "object",
+        "required": [
+          "phone_e164"
+        ],
+        "title": "PhoneLoginRequest"
+      },
+      "PhoneLoginResponse": {
+        "properties": {
+          "access_token": {
+            "type": "string",
+            "title": "Access Token"
+          },
+          "user_id": {
+            "type": "string",
+            "title": "User Id"
+          },
+          "role": {
+            "type": "string",
+            "title": "Role"
+          },
+          "school_id": {
+            "type": "string",
+            "title": "School Id"
+          },
+          "needs_consent": {
+            "type": "boolean",
+            "title": "Needs Consent"
+          },
+          "balance_seconds": {
+            "type": "integer",
+            "title": "Balance Seconds"
+          }
+        },
+        "type": "object",
+        "required": [
+          "access_token",
+          "user_id",
+          "role",
+          "school_id",
+          "needs_consent",
+          "balance_seconds"
+        ],
+        "title": "PhoneLoginResponse"
+      },
+      "PlanEntry": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "school_id": {
+            "type": "string",
+            "title": "School Id"
+          },
+          "user_id": {
+            "type": "string",
+            "title": "User Id"
+          },
+          "session_id": {
+            "type": "string",
+            "title": "Session Id"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "detail": {
+            "type": "string",
+            "title": "Detail"
+          },
+          "opt_in_confirmed": {
+            "type": "boolean",
+            "title": "Opt In Confirmed"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "school_id",
+          "user_id",
+          "session_id",
+          "title",
+          "detail",
+          "opt_in_confirmed",
+          "status",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "PlanEntry",
+        "description": "Full plan row; PG datetimes and memory ISO strings both serialize as ISO."
+      },
+      "PlanListResponse": {
+        "properties": {
+          "plans": {
+            "items": {
+              "$ref": "#/components/schemas/PlanEntry"
+            },
+            "type": "array",
+            "title": "Plans"
+          }
+        },
+        "type": "object",
+        "required": [
+          "plans"
+        ],
+        "title": "PlanListResponse"
+      },
+      "ProofEntry": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "user_id": {
+            "type": "string",
+            "title": "User Id"
+          },
+          "school_id": {
+            "type": "string",
+            "title": "School Id"
+          },
+          "proof_type": {
+            "type": "string",
+            "title": "Proof Type"
+          },
+          "storage_key": {
+            "type": "string",
+            "title": "Storage Key"
+          },
+          "checksum_sha256": {
+            "type": "string",
+            "title": "Checksum Sha256"
+          },
+          "requested_seconds": {
+            "type": "integer",
+            "title": "Requested Seconds"
+          },
+          "requested_minutes": {
+            "type": "integer",
+            "title": "Requested Minutes"
+          },
+          "plan_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plan Code"
+          },
+          "note_fp": {
+            "type": "string",
+            "title": "Note Fp"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "reject_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reject Reason"
+          },
+          "reviewed_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reviewed By"
+          },
+          "reviewed_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reviewed At"
+          },
+          "created_at": {
+            "type": "string",
+            "title": "Created At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "user_id",
+          "school_id",
+          "proof_type",
+          "storage_key",
+          "checksum_sha256",
+          "requested_seconds",
+          "requested_minutes",
+          "note_fp",
+          "status",
+          "created_at"
+        ],
+        "title": "ProofEntry",
+        "description": "Memory rows gain ``reject_reason`` only after a rejection; exclude_unset\non the listing endpoints keeps that key conditional as before."
+      },
+      "QueueCancelResponse": {
+        "properties": {
+          "cancelled": {
+            "type": "boolean",
+            "title": "Cancelled"
+          },
+          "session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "cancelled"
+        ],
+        "title": "QueueCancelResponse"
+      },
+      "QueueStatusResponse": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Id"
+          },
+          "queue_position": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Queue Position"
+          }
+        },
+        "type": "object",
+        "required": [
+          "status"
+        ],
+        "title": "QueueStatusResponse"
+      },
+      "ReportHistoryItem": {
+        "properties": {
+          "report_id": {
+            "type": "string",
+            "title": "Report Id"
+          },
+          "session_id": {
+            "type": "string",
+            "title": "Session Id"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "core_concern": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Core Concern"
+          },
+          "empathy_affirmation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Empathy Affirmation"
+          },
+          "next_step_try": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Step Try"
+          },
+          "style_check_passed": {
+            "type": "boolean",
+            "title": "Style Check Passed"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "report_id",
+          "session_id",
+          "status",
+          "style_check_passed"
+        ],
+        "title": "ReportHistoryItem"
+      },
+      "ReportListResponse": {
+        "properties": {
+          "reports": {
+            "items": {
+              "$ref": "#/components/schemas/ReportHistoryItem"
+            },
+            "type": "array",
+            "title": "Reports"
+          }
+        },
+        "type": "object",
+        "required": [
+          "reports"
+        ],
+        "title": "ReportListResponse"
+      },
+      "ReturnGreetingResponse": {
+        "properties": {
+          "has_saved_plan": {
+            "type": "boolean",
+            "title": "Has Saved Plan"
+          },
+          "plan_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plan Id"
+          },
+          "greeting_zh": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Greeting Zh"
+          }
+        },
+        "type": "object",
+        "required": [
+          "has_saved_plan"
+        ],
+        "title": "ReturnGreetingResponse"
+      },
+      "SchoolBucket": {
+        "properties": {
+          "parent_count": {
+            "type": "integer",
+            "title": "Parent Count"
+          },
+          "session_count": {
+            "type": "integer",
+            "title": "Session Count"
+          },
+          "billable_seconds": {
+            "type": "integer",
+            "title": "Billable Seconds"
+          },
+          "manual_topup_seconds": {
+            "type": "integer",
+            "title": "Manual Topup Seconds"
+          },
+          "manual_topup_count": {
+            "type": "integer",
+            "title": "Manual Topup Count"
+          },
+          "open_alert_count": {
+            "type": "integer",
+            "title": "Open Alert Count"
+          }
+        },
+        "type": "object",
+        "required": [
+          "parent_count",
+          "session_count",
+          "billable_seconds",
+          "manual_topup_seconds",
+          "manual_topup_count",
+          "open_alert_count"
+        ],
+        "title": "SchoolBucket"
+      },
+      "SchoolSummaryResponse": {
+        "properties": {
+          "schools": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/SchoolBucket"
+            },
+            "type": "object",
+            "title": "Schools"
+          },
+          "generated_at": {
+            "type": "string",
+            "title": "Generated At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "schools",
+          "generated_at"
+        ],
+        "title": "SchoolSummaryResponse"
+      },
+      "SessionAdmitRequest": {
+        "properties": {
+          "mode": {
+            "$ref": "#/components/schemas/InteractionStage",
+            "default": "avatar_video"
+          },
+          "language": {
+            "type": "string",
+            "title": "Language",
+            "default": "zh-CN"
+          }
+        },
+        "type": "object",
+        "title": "SessionAdmitRequest"
+      },
+      "SessionAdmitResponse": {
+        "properties": {
+          "session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Id"
+          },
+          "mode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mode"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "queue_position": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Queue Position"
+          },
+          "remaining_seconds": {
+            "type": "integer",
+            "title": "Remaining Seconds"
+          },
+          "timer_started": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timer Started"
+          },
+          "suggested_action": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Suggested Action"
+          },
+          "copy_zh": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Copy Zh"
+          },
+          "free_notice_zh": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Free Notice Zh"
+          },
+          "free_notice_en": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Free Notice En"
+          }
+        },
+        "type": "object",
+        "required": [
+          "status",
+          "remaining_seconds"
+        ],
+        "title": "SessionAdmitResponse",
+        "description": "Branch union: queued rows omit ``session_id``, degraded rows carry only the\n4 fallback keys, L2 admits add the free-notice copy. ``exclude_unset`` keeps\neach branch's exact key set."
+      },
+      "SessionFinishRequest": {
+        "properties": {
+          "billable_seconds": {
+            "type": "integer",
+            "title": "Billable Seconds",
+            "default": 0
+          },
+          "end_reason": {
+            "type": "string",
+            "title": "End Reason",
+            "default": "user_hangup"
+          }
+        },
+        "type": "object",
+        "title": "SessionFinishRequest"
+      },
+      "SessionMessageRequest": {
+        "properties": {
+          "role": {
+            "type": "string",
+            "enum": [
+              "parent",
+              "doctor"
+            ],
+            "title": "Role",
+            "default": "parent"
+          },
+          "content": {
+            "type": "string",
+            "title": "Content"
+          }
+        },
+        "type": "object",
+        "required": [
+          "content"
+        ],
+        "title": "SessionMessageRequest",
+        "description": "One persisted conversation turn of an L2 web-voice session (Spec 05 Step 2)."
+      },
+      "SessionReportResponse": {
+        "properties": {
+          "report_id": {
+            "type": "string",
+            "title": "Report Id"
+          },
+          "session_id": {
+            "type": "string",
+            "title": "Session Id"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "report_status": {
+            "type": "string",
+            "title": "Report Status"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "style_check_passed": {
+            "type": "boolean",
+            "title": "Style Check Passed"
+          },
+          "core_concern": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Core Concern"
+          },
+          "empathy_affirmation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Empathy Affirmation"
+          },
+          "next_step_try": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Step Try"
+          },
+          "summary_zh": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary Zh"
+          },
+          "style_reasons": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Style Reasons"
+          }
+        },
+        "type": "object",
+        "required": [
+          "report_id",
+          "session_id",
+          "status",
+          "report_status",
+          "style_check_passed"
+        ],
+        "title": "SessionReportResponse",
+        "description": "pending exposes the 6 base keys; ready/failed add the optional ones."
+      },
+      "SignedPlayUrlResponse": {
+        "properties": {
+          "item_id": {
+            "type": "string",
+            "title": "Item Id"
+          },
+          "section": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Section"
+          },
+          "play_url": {
+            "type": "string",
+            "title": "Play Url"
+          },
+          "printable_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Printable Url"
+          },
+          "expires_in_sec": {
+            "type": "integer",
+            "title": "Expires In Sec"
+          },
+          "expires_at": {
+            "type": "string",
+            "title": "Expires At"
+          },
+          "storage_backend": {
+            "type": "string",
+            "title": "Storage Backend"
+          }
+        },
+        "type": "object",
+        "required": [
+          "item_id",
+          "play_url",
+          "expires_in_sec",
+          "expires_at",
+          "storage_backend"
+        ],
+        "title": "SignedPlayUrlResponse"
+      },
+      "SmsSendRequest": {
+        "properties": {
+          "phone_e164": {
+            "type": "string",
+            "title": "Phone E164"
+          },
+          "school_id": {
+            "type": "string",
+            "title": "School Id",
+            "default": "sz_pilot"
+          }
+        },
+        "type": "object",
+        "required": [
+          "phone_e164"
+        ],
+        "title": "SmsSendRequest"
+      },
+      "SmsSendResponse": {
+        "properties": {
+          "sent": {
+            "type": "boolean",
+            "title": "Sent"
+          },
+          "backend": {
+            "type": "string",
+            "title": "Backend"
+          },
+          "expires_in_seconds": {
+            "type": "integer",
+            "title": "Expires In Seconds"
+          },
+          "message_zh": {
+            "type": "string",
+            "title": "Message Zh"
+          },
+          "message_en": {
+            "type": "string",
+            "title": "Message En"
+          }
+        },
+        "type": "object",
+        "required": [
+          "sent",
+          "backend",
+          "expires_in_seconds",
+          "message_zh",
+          "message_en"
+        ],
+        "title": "SmsSendResponse"
+      },
+      "SubmitProofResponse": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "user_id": {
+            "type": "string",
+            "title": "User Id"
+          },
+          "school_id": {
+            "type": "string",
+            "title": "School Id"
+          },
+          "proof_type": {
+            "type": "string",
+            "title": "Proof Type"
+          },
+          "storage_key": {
+            "type": "string",
+            "title": "Storage Key"
+          },
+          "checksum_sha256": {
+            "type": "string",
+            "title": "Checksum Sha256"
+          },
+          "requested_seconds": {
+            "type": "integer",
+            "title": "Requested Seconds"
+          },
+          "requested_minutes": {
+            "type": "integer",
+            "title": "Requested Minutes"
+          },
+          "plan_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plan Code"
+          },
+          "note_fp": {
+            "type": "string",
+            "title": "Note Fp"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "reject_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reject Reason"
+          },
+          "reviewed_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reviewed By"
+          },
+          "reviewed_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reviewed At"
+          },
+          "created_at": {
+            "type": "string",
+            "title": "Created At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "user_id",
+          "school_id",
+          "proof_type",
+          "storage_key",
+          "checksum_sha256",
+          "requested_seconds",
+          "requested_minutes",
+          "note_fp",
+          "status",
+          "created_at"
+        ],
+        "title": "SubmitProofResponse"
+      },
+      "TextChatRequest": {
+        "properties": {
+          "message": {
+            "type": "string",
+            "title": "Message"
+          }
+        },
+        "type": "object",
+        "required": [
+          "message"
+        ],
+        "title": "TextChatRequest"
+      },
+      "TickReportResponse": {
+        "properties": {
+          "ticked": {
+            "type": "boolean",
+            "title": "Ticked"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "job_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Job Id"
+          },
+          "job_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Job Type"
+          },
+          "report_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Report Id"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          }
+        },
+        "type": "object",
+        "required": [
+          "ticked"
+        ],
+        "title": "TickReportResponse",
+        "description": "Queue-empty returns only ``ticked``+``reason``; a drained job adds the ids."
+      },
+      "TimerStateResponse": {
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "title": "Session Id"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "timer_running": {
+            "type": "boolean",
+            "title": "Timer Running"
+          }
+        },
+        "type": "object",
+        "required": [
+          "session_id",
+          "status",
+          "timer_running"
+        ],
+        "title": "TimerStateResponse"
+      },
+      "TriggerAlertResponse": {
+        "properties": {
+          "alert_id": {
+            "type": "string",
+            "title": "Alert Id"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "delivery_confirmed": {
+            "type": "boolean",
+            "title": "Delivery Confirmed"
+          },
+          "emergency_copy_zh": {
+            "type": "string",
+            "title": "Emergency Copy Zh"
+          },
+          "hotlines": {
+            "items": {
+              "$ref": "#/components/schemas/Hotline"
+            },
+            "type": "array",
+            "title": "Hotlines"
+          },
+          "show_notified_badge": {
+            "type": "boolean",
+            "title": "Show Notified Badge"
+          }
+        },
+        "type": "object",
+        "required": [
+          "alert_id",
+          "status",
+          "delivery_confirmed",
+          "emergency_copy_zh",
+          "hotlines",
+          "show_notified_badge"
+        ],
+        "title": "TriggerAlertResponse"
+      },
+      "UpdatePlanRequest": {
+        "properties": {
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          }
+        },
+        "type": "object",
+        "title": "UpdatePlanRequest"
+      },
+      "UpdatePlanResponse": {
+        "properties": {
+          "plan": {
+            "$ref": "#/components/schemas/PlanEntry"
+          }
+        },
+        "type": "object",
+        "required": [
+          "plan"
+        ],
+        "title": "UpdatePlanResponse"
+      },
+      "UsageTickResponse": {
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "title": "Session Id"
+          },
+          "projected_remaining_seconds": {
+            "type": "integer",
+            "title": "Projected Remaining Seconds"
+          },
+          "two_minute_reminder": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Two Minute Reminder"
+          },
+          "degrade_to_audio": {
+            "type": "boolean",
+            "title": "Degrade To Audio"
+          },
+          "audio_continue_copy": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Audio Continue Copy"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          }
+        },
+        "type": "object",
+        "required": [
+          "session_id",
+          "projected_remaining_seconds",
+          "degrade_to_audio",
+          "status"
+        ],
+        "title": "UsageTickResponse"
+      },
+      "UserRole": {
+        "type": "string",
+        "enum": [
+          "parent",
+          "uploader",
+          "reviewer",
+          "ops"
+        ],
+        "title": "UserRole"
+      },
+      "ValidationError": {
+        "properties": {
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Location"
+          },
+          "msg": {
+            "type": "string",
+            "title": "Message"
+          },
+          "type": {
+            "type": "string",
+            "title": "Error Type"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "ctx": {
+            "type": "object",
+            "title": "Context"
+          }
+        },
+        "type": "object",
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError"
+      },
+      "VerifyProofRequest": {
+        "properties": {
+          "approved": {
+            "type": "boolean",
+            "title": "Approved"
+          },
+          "reject_reason": {
+            "type": "string",
+            "title": "Reject Reason",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "approved"
+        ],
+        "title": "VerifyProofRequest"
+      },
+      "VerifyProofResponse": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "proof_id": {
+            "type": "string",
+            "title": "Proof Id"
+          },
+          "credited_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Credited Seconds"
+          },
+          "ledger_entry_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ledger Entry Id"
+          },
+          "new_balance_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "New Balance Seconds"
+          },
+          "reject_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reject Reason"
+          },
+          "reviewed_by": {
+            "type": "string",
+            "title": "Reviewed By"
+          }
+        },
+        "type": "object",
+        "required": [
+          "status",
+          "proof_id",
+          "reviewed_by"
+        ],
+        "title": "VerifyProofResponse",
+        "description": "approved adds the credit keys; rejected adds ``reject_reason`` (exclude_unset)."
+      },
+      "WeChatLoginRequest": {
+        "properties": {
+          "openid": {
+            "type": "string",
+            "title": "Openid",
+            "default": ""
+          },
+          "code": {
+            "type": "string",
+            "title": "Code",
+            "default": ""
+          },
+          "school_id": {
+            "type": "string",
+            "title": "School Id",
+            "default": "sz_pilot"
+          }
+        },
+        "type": "object",
+        "title": "WeChatLoginRequest"
+      },
+      "WeChatLoginResponse": {
+        "properties": {
+          "access_token": {
+            "type": "string",
+            "title": "Access Token"
+          },
+          "user_id": {
+            "type": "string",
+            "title": "User Id"
+          },
+          "openid": {
+            "type": "string",
+            "title": "Openid"
+          },
+          "needs_phone_bind": {
+            "type": "boolean",
+            "title": "Needs Phone Bind"
+          },
+          "needs_consent": {
+            "type": "boolean",
+            "title": "Needs Consent"
+          }
+        },
+        "type": "object",
+        "required": [
+          "access_token",
+          "user_id",
+          "openid",
+          "needs_phone_bind",
+          "needs_consent"
+        ],
+        "title": "WeChatLoginResponse"
+      }
+    }
+  }
+}
