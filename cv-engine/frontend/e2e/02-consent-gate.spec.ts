@@ -31,5 +31,5 @@ test('a signed-in parent without consent is redirected to the consent page', asy
 
   await page.goto('/parent')
   await page.waitForURL('**/consent', { timeout: 15_000 })
-  await expect(page.getByRole('heading', { name: '使用说明与免责声明' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: '开始之前，请先读一读' })).toBeVisible()
 })

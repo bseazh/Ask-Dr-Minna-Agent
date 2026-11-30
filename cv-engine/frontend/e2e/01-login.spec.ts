@@ -23,7 +23,7 @@ test('login with +86 dev OTP lands fresh accounts on the consent gate', async ({
   // A brand-new account must be funnelled into the consent page, and the JWT
   // must be in localStorage for the rest of the suite.
   await page.waitForURL('**/consent', { timeout: 15_000 })
-  await expect(page.getByRole('heading', { name: '使用说明与免责声明' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: '开始之前，请先读一读' })).toBeVisible()
   const token = await page.evaluate(() => window.localStorage.getItem('minna_parent_token'))
   expect(token).toBeTruthy()
 })

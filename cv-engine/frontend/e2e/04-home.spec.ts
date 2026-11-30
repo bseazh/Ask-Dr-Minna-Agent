@@ -8,8 +8,8 @@ test('parent home renders video library and toolbox', async ({ page, request }) 
   await setParentToken(page, token)
 
   await page.goto('/parent')
-  await expect(page.getByRole('heading', { name: '视频库' })).toBeVisible()
-  await expect(page.getByText('免费工具箱：看演示、下载练习卡。')).toBeVisible()
+  await expect(page.getByRole('heading', { name: '育儿视频库' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: '实用工具箱' })).toBeVisible()
 
   // The catalog seed ships at least the emotion_behavior category chip.
   await expect(page.locator('.topic-label').first()).toBeVisible({ timeout: 15_000 })

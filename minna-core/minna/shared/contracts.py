@@ -62,7 +62,7 @@ def hash_text(value: str) -> str:
     return hashlib.sha256(value.encode("utf-8")).hexdigest()[:16]
 
 
-CURRENT_CONSENT_VERSION = "2026.11-v1"
+CURRENT_CONSENT_VERSION = "2026.11-v2"
 MONTHLY_DEFAULT_SECONDS = 20 * 60
 TWO_MINUTE_WARNING_SECONDS = 120
 TWO_MINUTE_REMINDER_COPY = (
@@ -71,6 +71,6 @@ TWO_MINUTE_REMINDER_COPY = (
 AUDIO_CONTINUE_COPY = "我还在听，你可以接着说。"
 RETURN_GREETING_TEMPLATE = "今天你想接着聊上次的{plan_title}，还是有别的事更想先聊？"
 EMERGENCY_COPY = (
-    "我们先停下来。如果眼前有人可能受伤，请立即联系当地紧急服务或身边能帮忙的人，"
-    "不要等待AI回应。"
+    "谢谢你告诉我。你现在的安全，还有孩子的安全，是最重要的。"
+    "我是 AI，没办法在紧急情况下帮到你。请现在就联系能马上帮你的人。"
 )

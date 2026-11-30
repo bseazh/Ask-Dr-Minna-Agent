@@ -8,7 +8,7 @@ test('emergency panel reports to the desk without claiming notification', async 
   await setParentToken(page, token)
 
   await page.goto('/parent/emergency')
-  await expect(page.getByRole('heading', { name: '立即拨打热线' })).toBeVisible({ timeout: 15_000 })
+  await expect(page.getByRole('heading', { name: '如有即时危险，请马上拨打' })).toBeVisible({ timeout: 15_000 })
   await expect(page.locator('a[href^="tel:"]').first()).toBeVisible()
 
   // Red line: the panel must not imply that anyone has been reached.

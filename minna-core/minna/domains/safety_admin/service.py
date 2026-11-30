@@ -47,9 +47,13 @@ REASON_CODES: frozenset[str] = frozenset(
 MAX_REQUESTED_SECONDS = 12 * 60 * 60  # one pilot billing cycle ceiling
 
 HOTLINES: list[dict[str, str]] = [
-    {"region": "CN", "name": "急救 (Medical)", "number": "120", "tel": "120"},
-    {"region": "CN", "name": "报警 (Police)", "number": "110", "tel": "110"},
-    {"region": "MO", "name": "澳门紧急求助 (Macau emergency)", "number": "999", "tel": "999"},
+    {"region": "HK/MO", "name": "香港 / 澳门", "number": "999", "tel": "999"},
+    {"region": "CN", "name": "内地 · 报警", "number": "110", "tel": "110"},
+    {"region": "CN", "name": "内地 · 急救", "number": "120", "tel": "120"},
+    {"region": "HK", "name": "香港 · 撒玛利亚防止自杀会", "number": "+852 2389 2222", "tel": "+85223892222"},
+    {"region": "HK", "name": "香港 · 生命热线", "number": "+852 2382 0000", "tel": "+85223820000"},
+    {"region": "MO", "name": "澳门 · 明爱生命热线", "number": "+853 2852 5222", "tel": "+85328525222"},
+    {"region": "CN", "name": "内地 · 全国心理援助热线", "number": "12356", "tel": "12356"},
 ]
 
 
