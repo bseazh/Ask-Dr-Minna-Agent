@@ -76,6 +76,17 @@ const router = createRouter({
       name: 'settings',
       component: () => import('../pages/SettingsPage.vue'),
     },
+    // 家长端（Ask Dr Minna，Spec 06）：通话小结 + 我的计划
+    {
+      path: '/parent/call-summary',
+      name: 'parent-call-summary',
+      component: () => import('../pages/parent/CallSummaryPage.vue'),
+    },
+    {
+      path: '/parent/my-plan',
+      name: 'parent-my-plan',
+      component: () => import('../pages/parent/MyPlanPage.vue'),
+    },
   ],
 })
 
