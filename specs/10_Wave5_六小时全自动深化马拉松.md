@@ -8,7 +8,7 @@
 
 ## 一、全局铁律（保证 6 小时无人值守稳稳跑满）
 
-1. **按 M1 → M2 → M3 → M4 顺序连跑，不等待人工确认**。
+1. **按 M1 → M2 → M3 → M4 → M5 → M6 → M7 → M8 顺序连跑，不等待人工确认**。
 2. **每阶段必须闭环 5 步才准进入下一阶段**：
    - ① 并行调度 `worker-be` / `worker-fe` 落地本阶段代码与测试；
    - ② 跑通本阶段全部自动化测试（0 FAIL）+ 生成真实 Playwright 高清截图（落盘 `docs/reports/screenshots/`）；
@@ -64,15 +64,41 @@
   - 将 22 问评测汇总表与延迟分布写入飞书 Wiki；
   - `git commit -m "feat(wave5-m3): automated 22-question parenting eval, style scoring & latency benchmark"` 并 push。
 
-### Milestone 4（约 1h）：运维备份恢复演练 + 客户合规六问答复 + 终极交付包收口
+### Milestone 4（约 45m）：运维备份恢复演练 + 客户合规六问答复
 - **派给 `worker-be` + `worker-fe` 并行**：
   - **数据库备份与恢复实测脚本**（`minna-core/scripts/pg_backup_restore_drill.sh`）：实测 `pg_dump` 导出 `minna_dev` → 还原到临时库 `minna_restore_test` → 核验 17 张表行数 100% 一致 → 清理临时库；
   - **客户「架构合规六问」正式书面答复稿**（`docs/20_深圳与澳门试点架构合规六问书面答复.md`）：完整覆盖部署地点、境内备案模型清单、完整数据流、两校隔离方案、澳门数据权限、变更审批流程；
-  - **固化 `minna_run.py` 启动红线**至 `docs/08_部署与测试入口.md`；
-  - 跑最后一次全量总验收（`go test` + `pytest` 全部域+安全+总装 + `npm run build` + `npx playwright test` + `./scripts/swarm_ctl.sh verify all`）。
+  - **固化 `minna_run.py` 启动红线**至 `docs/08_部署与测试入口.md`。
+- **验收与飞书汇报**：备份恢复 17 表一致 + `verify all` 全绿 → 写入飞书 → `git commit -m "docs(wave5-m4): backup/restore drill & compliance 6-answers"` 并 push → `clear all`。
+
+### Milestone 5（约 1h）：弱网/断网混沌测试 + 简/繁/英三语全屏对照截图
+- **派给 `worker-fe` + `worker-be`**：
+  - Playwright 混沌 E2E（`e2e/chaos_and_i18n.spec.ts`）：模拟 `context.setOffline(true/false)` 断网重连、拒绝麦克风权限、空数据态、超长输入（>3000 字截断）、XSS/SQL 注入 payload 拦截验证；
+  - 分别切换 **简体中文 / 繁体粤语 / 英语** 三套语言，对首页、免责页、通话准备页、紧急求助页拍摄三语对照截图存入 `docs/reports/screenshots/m5_i18n_*.png`，断言页面 **0 未翻译 key（如 `common.xxx`）、0 emoji、375px 无横向滚动条**。
+- **验收与飞书汇报**：混沌与三语 E2E 全绿 → 三语对照截图写入飞书 → `git commit -m "test(wave5-m5): chaos offline/mic-deny tests & trilingual screenshot audit"` 并 push → `clear all`。
+
+### Milestone 6（约 1h）：50 家长试点满载并发压测 + 4C4G 承载评估报告
+- **派给 `worker-be`**：
+  - 编写纯 `httpx` asyncio 压测脚本 `minna-core/scripts/load_test_50_parents.py`（无需额外重依赖），模拟 **50 名家长（单校试点满载规模）** 并发混合请求（登录/首页/COS 签名/L1 问答/排队准入/账本查询/后台告警），采集 **QPS、P50/P90/P99 延迟、错误率、PG 连接数、进程 RSS 内存峰值**；
+  - 自动输出《`docs/reports/load_test_50_parents_report.md`》（含对腾讯云 4C4G 单机内存瓶颈的量化评估与 8C16G / RDS 扩容建议）。
+- **验收与飞书汇报**：50 并发错误率 0%（预期 403/409 业务限流除外）、无死锁、对账脚本一致 → 压测数据表写入飞书 → `git commit -m "perf(wave5-m6): 50-parent pilot load test & 4C4G capacity report"` 并 push → `clear all`。
+
+### Milestone 7（约 45m）：生产运维自动化脚本（自愈巡检 + 定时对账 + systemd/Caddy 定版）
+- **派给 `worker-be`**：
+  - 补齐 `deploy/health_watchdog.sh`（巡检 6 服务端口 + `/api/v1/health` + Brain 日志零原文检查，支持 `--dry-run`）；
+  - 补齐 `deploy/daily_reconcile.sh`（每日定时跑 `reconcile_ledger.py` 并输出结构化对账日志）；
+  - 更新 `deploy/call-minna.caddy` 与新增 `deploy/minna-api.service`、`deploy/minna-worker.service`（严格匹配双路由 `/api/v1/*` → 18110 与 `/rt/*` → 18080）；
+  - 对所有新增 shell 脚本运行 `bash -n` 语法校验 + `--dry-run` 实测。
+- **验收与飞书汇报**：所有脚本 `bash -n` 与 `--dry-run` 全绿 → 运维清单写入飞书 → `git commit -m "ops(wave5-m7): health watchdog, daily reconcile & production systemd/caddy units"` 并 push → `clear all`。
+
+### Milestone 8（约 45m）：全仓深度 Code Review、OpenAPI 导出与终极交付总战报
+- **派给 `worker-be` + `worker-fe`**：
+  - 全仓深度巡检与清理：消除可修的 deprecation warning / TypeScript warning、扫描严禁存在硬编码密钥或 `localhost` 泄露到生产构建、核对所有 API 路由具备清晰 summary 与响应模型；
+  - 自动导出最新 `docs/api/openapi.json`；
+  - 跑最后一次全量总验收（`go build -p 2 -tags livekit ./... && go test ./...` + `pytest` 全部域/安全/总装 + `npm run build` + `npx playwright test` + `./scripts/swarm_ctl.sh verify all`）。
 - **最终收口与飞书汇报**：
-  - 将 Wave 5 全 4 阶段总战报 + 备份恢复实测证据 + 最终 PR #26 链接写入飞书 Wiki；
-  - `git commit -m "docs(wave5-m4): backup/restore drill, compliance 6-answers & final Wave 5 signoff"` 并 push，同步更新 PR #26 终版描述。
+  - 在飞书文档 `K0N0ww1YzibvDNkulj5coayKnve` 末尾追加一份「**Wave 5 六小时马拉松（M1–M8）终极交付总战报**」；
+  - `git commit -m "chore(wave5-m8): code review polish, OpenAPI export & final M1-M8 signoff"` 并 push，同步更新 **PR #26** 终版描述（达到可直接合并 `main` 状态）。
 
 ---
 
