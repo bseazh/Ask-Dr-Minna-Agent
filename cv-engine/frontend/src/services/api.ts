@@ -111,7 +111,14 @@ export interface HealthResponse {
   error?: string
 }
 
-export async function createSession(characterId: string, mode: PipelineMode = 'standard', language?: string, speakingStyle?: string, speechRate?: string): Promise<CreateSessionResponse> {
+export async function createSession(
+  characterId: string,
+  mode: PipelineMode = 'standard',
+  language?: string,
+  speakingStyle?: string,
+  speechRate?: string,
+  parentIdentity?: { userId: string; schoolId: string },
+): Promise<CreateSessionResponse> {
   return request('/sessions', {
     method: 'POST',
     body: JSON.stringify({
@@ -120,6 +127,9 @@ export async function createSession(characterId: string, mode: PipelineMode = 's
       ...(language ? { language } : {}),
       ...(speakingStyle ? { speaking_style: speakingStyle } : {}),
       ...(speechRate ? { speech_rate: speechRate } : {}),
+      // Wave 3 (Spec 05-L3): parent identity drives the minna-core billing hooks.
+      ...(parentIdentity?.userId ? { parent_user_id: parentIdentity.userId } : {}),
+      ...(parentIdentity?.schoolId ? { parent_school_id: parentIdentity.schoolId } : {}),
     }),
   })
 }

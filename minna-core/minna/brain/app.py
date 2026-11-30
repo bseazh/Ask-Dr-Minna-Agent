@@ -1,4 +1,5 @@
 """Local voice brain. General Q&A via LLM with optional OpenViking knowledge retrieval."""
+import asyncio
 import hashlib
 import json
 import os
@@ -7,6 +8,8 @@ import time
 import httpx
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import StreamingResponse
+
+from minna.brain.prompts import build_return_context_block, style_check
 
 app = FastAPI()
 SYSTEM = ('你是Ask Dr Minna的AI助手Minna。当前未加载已审核的医学知识库，'
@@ -169,6 +172,54 @@ async def retrieve_context(query: str) -> tuple[str, int]:
 def health():
     return {'status':'ok','mode':'connectivity-test','knowledge_loaded': bool(OV_BASE and OV_KEY)}
 
+
+async def _fetch_return_block(parent_user_id: str) -> str:
+    """M8: the finalized follow-up opener as an extra system block (best effort).
+
+    Anything failing here must never break the answer path, so the whole call
+    is swallowed into an empty string.
+    """
+    if not parent_user_id:
+        return ''
+    try:
+        async with httpx.AsyncClient(timeout=3, trust_env=False) as client:
+            r = await client.get(
+                f'{CORE_BASE}/api/v1/internal/plans/return-greeting',
+                params={'user_id': parent_user_id},
+            )
+            r.raise_for_status()
+            data = r.json()
+        if not data.get('has_saved_plan'):
+            return ''
+        return build_return_context_block(str(data.get('plan_title') or ''))
+    except Exception:
+        return ''
+
+
+async def _report_internal_alert(parent_user_id: str, session_id: str) -> None:
+    """M14 linkage: best-effort safety alert to the duty desk (reason codes only).
+
+    No utterance text ever leaves this process; the token-gated endpoint in
+    minna-core turns the code into a ``safety_alerts`` row.
+    """
+    token = os.environ.get('MINNA_CORE_INTERNAL_TOKEN', '')
+    if not token:
+        return
+    try:
+        async with httpx.AsyncClient(timeout=3, trust_env=False) as client:
+            await client.post(
+                f'{CORE_BASE}/api/v1/admin/alerts/internal-report',
+                headers={'X-Internal-Token': token},
+                json={
+                    'user_id': parent_user_id,
+                    'session_id': session_id,
+                    'school_id': '',
+                    'reason_code': 'self_harm_or_abuse',
+                },
+            )
+    except Exception:
+        pass
+
 @app.post('/v1/chat/completions')
 async def chat(request: Request):
     if request.headers.get('authorization') != 'Bearer '+os.environ['BRAIN_INTERNAL_TOKEN']:
@@ -182,12 +233,20 @@ async def chat(request: Request):
     if not isinstance(messages,list) or any(not isinstance(m,dict) or not isinstance(m.get('content',''),str) for m in messages): raise HTTPException(400,'Invalid messages')
     conversation=[{'role':m['role'],'content':str(m.get('content',''))[:3000]} for m in messages[-24:] if m.get('role') in ('user','assistant')]
     user=next((m['content'] for m in reversed(conversation) if m['role']=='user'),'')
+    # M8 return-greeting context: the proxy forwards the consented parent's id.
+    parent_user_id=request.headers.get('x-parent-user-id','')
     if re.search(r'自杀|自傷|自伤|杀死|正在受虐|想死|suicide|kill myself',user,re.I):
         answer=EMERGENCY
+        # M14 linkage: report the high-risk turn to the duty desk. Fire-and-forget —
+        # never blocks the emergency spoken line, and logs nothing but ids/codes.
+        asyncio.ensure_future(_report_internal_alert(parent_user_id, str(body.get('session_id') or '')))
     else:
+        llm_ok=False
         try:
             context,_=await retrieve_context(user)
-            system=SYSTEM if not context else SYSTEM+'\n\n'+KNOWLEDGE_INSTRUCTION+'\n\n'+context
+            return_block=await _fetch_return_block(parent_user_id)
+            system=SYSTEM+return_block
+            if context: system+='\n\n'+KNOWLEDGE_INSTRUCTION+'\n\n'+context
             async with httpx.AsyncClient(timeout=20) as client:
                 response=await client.post(os.environ['DASHSCOPE_BASE_URL']+'/chat/completions',
                     headers={'Authorization':'Bearer '+os.environ['DASHSCOPE_API_KEY']},
@@ -195,10 +254,15 @@ async def chat(request: Request):
                           'max_tokens':320,'temperature':0.3})
                 response.raise_for_status()
                 answer=response.json()['choices'][0]['message']['content']
+                llm_ok=True
         except Exception:
             # Keep the voice turn alive with a spoken line instead of failing the pipeline.
             answer=DEGRADED
         if not isinstance(answer,str) or re.search(r'已报警|已经通知|保证治|一定有效|服用.{0,12}(毫克|mg)|我是周博士',answer): answer=FALLBACK
+        elif llm_ok:
+            # Dr-Zhou style gate (Spec 06): empathy-first, one follow-up question,
+            # spoken length, no labels, no diagnosis. Only gates fresh LLM output.
+            if not style_check(answer)['passed']: answer=FALLBACK
         answer=answer[:200]
     # Buffer and check before any audio downstream can be generated.
     async def events():

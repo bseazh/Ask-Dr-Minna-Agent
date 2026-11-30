@@ -6,6 +6,7 @@
 """
 from __future__ import annotations
 
+import os
 import uuid
 
 import pytest
@@ -552,3 +553,305 @@ def test_pg_queue_when_avatar_concurrency_is_full(client, pg_users):
         ).scalar_one()
     assert tuple(row) == ("queued", 1)
     assert active == 2
+
+
+# ---------------------------------------------------------------------------
+# Wave 3 · internal callbacks fired by the Go engine hooks (Spec 05 Step 3)
+# ---------------------------------------------------------------------------
+
+_INTERNAL = {"X-Internal-Token": "wave3-internal-token"}
+
+
+def _internal_headers(monkeypatch, token="wave3-internal-token") -> dict[str, str]:
+    monkeypatch.setenv("MINNA_CORE_INTERNAL_TOKEN", token)
+    return {"X-Internal-Token": token}
+
+
+def test_internal_surface_disabled_without_token(client, monkeypatch):
+    """Unset/empty MINNA_CORE_INTERNAL_TOKEN keeps the surface closed (503)."""
+    monkeypatch.delenv("MINNA_CORE_INTERNAL_TOKEN", raising=False)
+    res = client.post(
+        "/api/v1/internal/sessions/admit",
+        json={"session_id": "engine-1", "user_id": "u"},
+    )
+    assert res.status_code == 503
+    assert res.json()["detail"]["code"] == "INTERNAL_AUTH_DISABLED"
+
+    empty = client.post(
+        "/api/v1/internal/sessions/admit",
+        json={"session_id": "engine-1", "user_id": "u"},
+        headers={"X-Internal-Token": "   "},
+    )
+    assert empty.status_code == 503
+
+
+def test_internal_surface_rejects_wrong_token(client, monkeypatch):
+    _internal_headers(monkeypatch)
+    res = client.post(
+        "/api/v1/internal/sessions/admit",
+        json={"session_id": "engine-1", "user_id": "u"},
+        headers={"X-Internal-Token": "not-the-token"},
+    )
+    assert res.status_code == 401
+    assert res.json()["detail"]["code"] == "INTERNAL_AUTH_INVALID"
+
+
+def test_internal_full_chain_admit_to_finish_is_idempotent(client, monkeypatch):
+    """Hook chain ①→④: admit, first utterance, pause, resume, finish once."""
+    token_headers = _internal_headers(monkeypatch)
+    user_id, parent_headers = login_and_consent(client, phone="+8613700003001")
+
+    admit = client.post(
+        "/api/v1/internal/sessions/admit",
+        json={"session_id": "engine-ses-1", "user_id": user_id},
+        headers=token_headers,
+    ).json()
+    assert admit["session_id"] == "engine-ses-1"
+    assert admit["status"] == "ready"
+    assert admit["timer_started"] is False
+    assert admit["remaining_seconds"] == 1200
+
+    # Re-admitting the same engine session never creates a second row.
+    again = client.post(
+        "/api/v1/internal/sessions/admit",
+        json={"session_id": "engine-ses-1", "user_id": user_id},
+        headers=token_headers,
+    ).json()
+    assert again["status"] == "ready"
+    assert len([s for s in default_store.sessions.values() if s["mode"] == "avatar_video"]) == 1
+
+    fu = client.post(
+        "/api/v1/internal/sessions/engine-ses-1/first-utterance",
+        json={"session_id": "engine-ses-1", "user_id": user_id},
+        headers=token_headers,
+    ).json()
+    assert fu["status"] == "active"
+    assert fu["timer_running"] is True
+    assert fu["first_utterance_at"] is not None
+
+    paused = client.post(
+        "/api/v1/internal/sessions/engine-ses-1/pause",
+        json={"session_id": "engine-ses-1", "user_id": user_id},
+        headers=token_headers,
+    ).json()
+    assert paused["status"] == "paused"
+    assert paused["timer_running"] is False
+
+    resumed = client.post(
+        "/api/v1/internal/sessions/engine-ses-1/resume",
+        json={"session_id": "engine-ses-1", "user_id": user_id},
+        headers=token_headers,
+    ).json()
+    assert resumed["status"] == "active"
+    assert resumed["timer_running"] is True
+
+    f1 = client.post(
+        "/api/v1/internal/sessions/engine-ses-1/finish",
+        json={"session_id": "engine-ses-1", "user_id": user_id, "billable_seconds": 300},
+        headers=token_headers,
+    ).json()
+    f2 = client.post(
+        "/api/v1/internal/sessions/engine-ses-1/finish",
+        json={"session_id": "engine-ses-1", "user_id": user_id, "billable_seconds": 300},
+        headers=token_headers,
+    ).json()
+    assert f1["status"] == "ended"
+    assert f1["deducted_seconds"] == 300
+    assert f1["remaining_seconds"] == f2["remaining_seconds"] == 900
+    assert f1["ledger_entry_id"] == f2["ledger_entry_id"]
+
+    deductions = [e for e in default_store.minute_ledger if e["event_type"] == "session_deduct"]
+    assert len(deductions) == 1
+    assert deductions[0]["idempotency_key"] == "session_deduct:engine-ses-1"
+
+    # The parent-facing ledger view sees the engine-settled deduction.
+    mine = client.get("/api/v1/ledger/me", headers=parent_headers).json()
+    assert mine["remaining_seconds"] == 900
+
+
+def test_internal_admit_gates_duplicate_and_degraded_balance(client, monkeypatch):
+    """M9 duplicate gate and zero-balance degrade mirror the parent endpoint."""
+    token_headers = _internal_headers(monkeypatch)
+    user_id, _ = login_and_consent(client, phone="+8613700003002")
+
+    assert (
+        client.post(
+            "/api/v1/internal/sessions/admit",
+            json={"session_id": "engine-ses-a", "user_id": user_id},
+            headers=token_headers,
+        ).json()["status"]
+        == "ready"
+    )
+    dup = client.post(
+        "/api/v1/internal/sessions/admit",
+        json={"session_id": "engine-ses-b", "user_id": user_id},
+        headers=token_headers,
+    )
+    assert dup.status_code == 409
+    assert dup.json()["detail"]["code"] == "DUPLICATE_ACTIVE_SESSION"
+
+    # Burn the whole allowance, then the next engine admit degrades to audio.
+    _, parent_headers = login_and_consent(client, phone="+8613700003002")
+    client.post(
+        "/api/v1/sessions/engine-ses-a/finish",
+        json={"billable_seconds": 1200},
+        headers=parent_headers,
+    )
+    degraded = client.post(
+        "/api/v1/internal/sessions/admit",
+        json={"session_id": "engine-ses-c", "user_id": user_id},
+        headers=token_headers,
+    ).json()
+    assert degraded["status"] == "degraded_audio"
+    assert degraded["copy_zh"] == AUDIO_CONTINUE_COPY
+    assert degraded["suggested_action"] == "continue_audio_chat"
+
+
+def test_internal_free_modes_deduct_zero_and_unknown_session_404s(client, monkeypatch):
+    token_headers = _internal_headers(monkeypatch)
+    user_id, _ = login_and_consent(client, phone="+8613700003003")
+
+    l2 = client.post(
+        "/api/v1/internal/sessions/admit",
+        json={"session_id": "engine-ses-l2", "user_id": user_id, "mode": "audio_only"},
+        headers=token_headers,
+    ).json()
+    assert l2["status"] == "ready"
+    fu = client.post(
+        "/api/v1/internal/sessions/engine-ses-l2/first-utterance",
+        json={"session_id": "engine-ses-l2", "user_id": user_id},
+        headers=token_headers,
+    ).json()
+    assert fu["timer_running"] is False
+    end = client.post(
+        "/api/v1/internal/sessions/engine-ses-l2/finish",
+        json={"session_id": "engine-ses-l2", "user_id": user_id, "billable_seconds": 300},
+        headers=token_headers,
+    ).json()
+    assert end["deducted_seconds"] == 0
+    assert end["ledger_entry_id"] is None
+    assert end["remaining_seconds"] == 1200
+
+    missing = client.post(
+        "/api/v1/internal/sessions/engine-unknown/finish",
+        json={"session_id": "engine-unknown", "user_id": user_id, "billable_seconds": 10},
+        headers=token_headers,
+    )
+    assert missing.status_code == 404
+    assert missing.json()["detail"]["code"] == "INTERNAL_SESSION_NOT_FOUND"
+
+    # A session owned by someone else is equally invisible to this caller.
+    other_id, _ = login_and_consent(client, phone="+8613700003004")
+    foreign = client.post(
+        "/api/v1/internal/sessions/engine-ses-l2/first-utterance",
+        json={"session_id": "engine-ses-l2", "user_id": other_id},
+        headers=token_headers,
+    )
+    assert foreign.status_code == 404
+
+
+def test_internal_queue_position_when_concurrency_is_full(client, monkeypatch):
+    """M9 on the internal surface: second engine queues behind the first."""
+    token_headers = _internal_headers(monkeypatch)
+    monkeypatch.setenv("MINNA_MAX_CONCURRENT_AVATAR", "1")
+    u1, _ = login_and_consent(client, phone="+8613700003005")
+    u2, _ = login_and_consent(client, phone="+8613700003006")
+
+    first = client.post(
+        "/api/v1/internal/sessions/admit",
+        json={"session_id": "engine-q-1", "user_id": u1},
+        headers=token_headers,
+    ).json()
+    assert first["status"] == "ready"
+
+    queued = client.post(
+        "/api/v1/internal/sessions/admit",
+        json={"session_id": "engine-q-2", "user_id": u2},
+        headers=token_headers,
+    ).json()
+    assert queued["status"] == "queued"
+    assert queued["queue_position"] == 1
+
+
+def test_pg_internal_chain_persists_and_deducts_once(client, pg_users):
+    """Same hook chain against chat_sessions/minute_ledger (PostgreSQL branch)."""
+    monkeytoken = "wave3-internal-token"
+    previous = os.environ.get("MINNA_CORE_INTERNAL_TOKEN")
+    os.environ["MINNA_CORE_INTERNAL_TOKEN"] = monkeytoken
+    try:
+        headers = {"X-Internal-Token": monkeytoken}
+        body = client.post(
+            "/api/v1/auth/sms/verify",
+            json={"phone_e164": _pg_phone(), "otp_code": "123456"},
+        ).json()
+        pg_users.append(body["user_id"])
+        user_id = body["user_id"]
+        assert client.post(
+            "/api/v1/consent/accept", json={}, headers={"Authorization": f"Bearer {body['access_token']}"}
+        ).status_code == 200
+
+        admit = client.post(
+            "/api/v1/internal/sessions/admit",
+            json={"session_id": "engine-pg-1", "user_id": user_id},
+            headers=headers,
+        ).json()
+        assert admit["status"] == "ready"
+        assert admit["timer_started"] is False
+
+        fu = client.post(
+            "/api/v1/internal/sessions/engine-pg-1/first-utterance",
+            json={"session_id": "engine-pg-1", "user_id": user_id},
+            headers=headers,
+        ).json()
+        assert fu["timer_running"] is True
+        assert (
+            client.post(
+                "/api/v1/internal/sessions/engine-pg-1/pause",
+                json={"session_id": "engine-pg-1", "user_id": user_id},
+                headers=headers,
+            ).json()["timer_running"]
+            is False
+        )
+        assert (
+            client.post(
+                "/api/v1/internal/sessions/engine-pg-1/resume",
+                json={"session_id": "engine-pg-1", "user_id": user_id},
+                headers=headers,
+            ).json()["timer_running"]
+            is True
+        )
+
+        f1 = client.post(
+            "/api/v1/internal/sessions/engine-pg-1/finish",
+            json={"session_id": "engine-pg-1", "user_id": user_id, "billable_seconds": 300},
+            headers=headers,
+        ).json()
+        f2 = client.post(
+            "/api/v1/internal/sessions/engine-pg-1/finish",
+            json={"session_id": "engine-pg-1", "user_id": user_id, "billable_seconds": 300},
+            headers=headers,
+        ).json()
+        assert f1["deducted_seconds"] == 300
+        assert f1["ledger_entry_id"] == f2["ledger_entry_id"]
+        assert f1["remaining_seconds"] == f2["remaining_seconds"] == 900
+
+        with get_session_factory()() as session:
+            row = session.execute(
+                text(
+                    "SELECT status, billable_seconds, first_utterance_at IS NOT NULL "
+                    "FROM chat_sessions WHERE id = 'engine-pg-1'"
+                )
+            ).first()
+            ledger = session.execute(
+                text(
+                    "SELECT delta_seconds, idempotency_key FROM minute_ledger "
+                    "WHERE ref_id = 'engine-pg-1'"
+                )
+            ).all()
+        assert tuple(row) == ("ended", 300, True)
+        assert [tuple(entry) for entry in ledger] == [(-300, "session_deduct:engine-pg-1")]
+    finally:
+        if previous is None:
+            os.environ.pop("MINNA_CORE_INTERNAL_TOKEN", None)
+        else:
+            os.environ["MINNA_CORE_INTERNAL_TOKEN"] = previous

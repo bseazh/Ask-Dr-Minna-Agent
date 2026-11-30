@@ -121,6 +121,54 @@ const router = createRouter({
       name: 'parent-voice-session',
       component: () => import('../pages/parent/VoiceSessionPage.vue'),
     },
+    // ---- Wave 3: L3 call prep / queue / summary / plan (owned by sessions & plans domains) ----
+    {
+      path: '/parent/call-prep',
+      name: 'parent-call-prep',
+      component: () => import('../pages/parent/CallPrepPage.vue'),
+    },
+    {
+      path: '/parent/queue',
+      name: 'parent-call-queue',
+      component: () => import('../pages/parent/QueuePage.vue'),
+    },
+    {
+      path: '/parent/call-summary',
+      name: 'parent-call-summary',
+      component: () => import('../pages/parent/CallSummaryPage.vue'),
+    },
+    {
+      path: '/parent/plan',
+      name: 'parent-my-plan',
+      component: () => import('../pages/parent/MyPlanPage.vue'),
+    },
+    // ---- Wave 3: emergency & billing (owned by safety_admin domain) ----
+    {
+      path: '/parent/emergency',
+      name: 'parent-emergency',
+      component: () => import('../pages/parent/EmergencyPage.vue'),
+    },
+    {
+      path: '/parent/billing',
+      name: 'parent-billing',
+      component: () => import('../pages/parent/MyBillingPage.vue'),
+    },
+    // ---- Wave 3: admin operations console (self-gated via adminKnowledge.adminLogin) ----
+    {
+      path: '/admin/alerts',
+      name: 'admin-alerts',
+      component: () => import('../pages/admin/AlertsPage.vue'),
+    },
+    {
+      path: '/admin/billing',
+      name: 'admin-billing',
+      component: () => import('../pages/admin/BillingPage.vue'),
+    },
+    {
+      path: '/admin/schools',
+      name: 'admin-schools',
+      component: () => import('../pages/admin/SchoolsPage.vue'),
+    },
     // ---- Wave 1: knowledge admin (owned by knowledge domain) ----
     {
       path: '/admin/knowledge',
@@ -149,6 +197,12 @@ const PARENT_CATALOG_ROUTES = new Set([
   '/parent/audio',
   '/parent/toolbox',
   '/parent/voice',
+  '/parent/call-prep',
+  '/parent/queue',
+  '/parent/call-summary',
+  '/parent/plan',
+  '/parent/emergency',
+  '/parent/billing',
 ])
 
 router.beforeEach(to => {

@@ -11,6 +11,14 @@ import { useDirectWebRTC } from '../composables/useDirectWebRTC'
 import { useChat, type BaiduXilingAudioEvent } from '../composables/useChat'
 import { useVisualInput, type VisualInputConfig } from '../composables/useVisualInput'
 import { createAnamSessionToken, deleteSession } from '../services/api'
+import { getParentToken } from '../services/parentAuth'
+import {
+  finishL3Call,
+  markFirstUtterance,
+  pauseL3Timer,
+  resumeL3Timer,
+  tickL3Session,
+} from '../services/sessionHooks'
 import {
   clearSessionLaunchState,
   loadSessionLaunchState,
@@ -20,7 +28,7 @@ import {
 
 const router = useRouter()
 const route = useRoute()
-const { t } = useI18n()
+const { t, locale } = useI18n()
 let sessionDisposed = false
 const sessionId = computed(() => route.params.id as string)
 
@@ -191,7 +199,7 @@ const {
   sendSignaling,
   sendWSMessage,
   isConnected: chatConnected,
-} = useChat(() => sessionId.value)
+} = useChat(() => sessionId.value, undefined, onParentSpeech)
 
 registerBaiduXilingAudioHandler((event) => {
   if (isAnamSession.value) {
@@ -241,6 +249,92 @@ watch(baiduPlayerRef, (player) => {
     player.sendAudioEvent(event)
   }
 })
+
+// --- Wave 3 minute-ledger mirrors (Spec 05 Step 3) -------------------------
+// The engine settles the real billable seconds through its internal hooks; the
+// parent-facing mirrors below only drive the UX contract: first-utterance
+// clock start, the 2-minute spoken reminder, the zero-balance degrade choice,
+// the toolbox pause/resume and the hangup finish backstop (billable 0).
+// Everything is best-effort: a ledger hiccup never interrupts the call.
+const ledgerMirrorEnabled = computed(() =>
+  !!getParentToken() && (launchState.value?.return_path || '').startsWith('/parent'),
+)
+// Inline bilingual copy: i18n message files are owned by the platform track.
+const zh = computed(() => locale.value.startsWith('zh'))
+const ledgerFirstUtteranceAtMs = ref(0) // 0 = the parent has not spoken yet
+const ledgerPausedAccumMs = ref(0)
+const ledgerPausedAtMs = ref(0) // 0 = clock running
+const ledgerPaused = ref(false)
+const ledgerReminder = ref('')
+const ledgerDegrade = ref(false)
+let ledgerTickTimer: ReturnType<typeof setInterval> | null = null
+let ledgerReminderTimer: ReturnType<typeof setTimeout> | null = null
+
+const ledgerClockStarted = computed(() => ledgerMirrorEnabled.value && ledgerFirstUtteranceAtMs.value > 0)
+
+function onParentSpeech() {
+  // Hook ② mirror: the parent's first valid ASR transcript starts the clock.
+  if (!ledgerMirrorEnabled.value || ledgerFirstUtteranceAtMs.value > 0) return
+  ledgerFirstUtteranceAtMs.value = Date.now()
+  void markFirstUtterance(sessionId.value).catch(() => {})
+  ledgerTickTimer = setInterval(() => {
+    void tickLedgerClock()
+  }, 10000)
+}
+
+function ledgerElapsedSeconds(): number {
+  if (!ledgerFirstUtteranceAtMs.value) return 0
+  const now = Date.now()
+  const pausedMs = ledgerPausedAccumMs.value + (ledgerPausedAtMs.value ? now - ledgerPausedAtMs.value : 0)
+  return Math.max(0, Math.floor((now - ledgerFirstUtteranceAtMs.value - pausedMs) / 1000))
+}
+
+async function tickLedgerClock() {
+  if (!ledgerMirrorEnabled.value || ledgerDegrade.value || ledgerFirstUtteranceAtMs.value === 0) return
+  try {
+    const result = await tickL3Session(sessionId.value, ledgerElapsedSeconds())
+    if (result.two_minute_reminder) {
+      ledgerReminder.value = result.two_minute_reminder
+      if (ledgerReminderTimer) clearTimeout(ledgerReminderTimer)
+      ledgerReminderTimer = setTimeout(() => {
+        ledgerReminder.value = ''
+      }, 12000)
+    }
+    if (result.degrade_to_audio) {
+      ledgerDegrade.value = true
+      ledgerReminder.value = ''
+    }
+  } catch {
+    // Reminder/degrade evaluation is advisory only.
+  }
+}
+
+async function toggleLedgerPause() {
+  if (!ledgerClockStarted.value || ledgerDegrade.value) return
+  if (!ledgerPaused.value) {
+    ledgerPaused.value = true
+    ledgerPausedAtMs.value = Date.now()
+    await pauseL3Timer(sessionId.value).catch(() => {})
+    return
+  }
+  ledgerPaused.value = false
+  if (ledgerPausedAtMs.value) {
+    ledgerPausedAccumMs.value += Date.now() - ledgerPausedAtMs.value
+    ledgerPausedAtMs.value = 0
+  }
+  await resumeL3Timer(sessionId.value).catch(() => {})
+}
+
+function stopLedgerWatchers() {
+  if (ledgerTickTimer) {
+    clearInterval(ledgerTickTimer)
+    ledgerTickTimer = null
+  }
+  if (ledgerReminderTimer) {
+    clearTimeout(ledgerReminderTimer)
+    ledgerReminderTimer = null
+  }
+}
 
 const visualInput = useVisualInput(
   (msg) => sendWSMessage(msg),
@@ -814,6 +908,13 @@ function handleAvatarFallbackGlobalPointerDown(event: PointerEvent) {
 
 // Auto-connect on mount using session params from query
 onMounted(async () => {
+  // Parent-flow L3 calls are a paid surface: no minna-core JWT -> /login.
+  // Vendor smoke funnels (/minna/baidu, return_path outside /parent) are
+  // untouched and keep working without a parent token.
+  if (!getParentToken() && (launchState.value?.return_path || '').startsWith('/parent')) {
+    router.replace({ path: '/login', query: { redirect: route.fullPath } })
+    return
+  }
   if (queryLaunchState && Object.keys(route.query).length > 0) {
     void router.replace({ path: route.path })
   }
@@ -879,6 +980,7 @@ onMounted(async () => {
 onUnmounted(() => {
   sessionDisposed = true
   if (timer) clearInterval(timer)
+  stopLedgerWatchers()
   stopVisualPreviewDragging()
   stopChatSidebarResize()
   clearBaiduSessionActive()
@@ -892,15 +994,28 @@ onUnmounted(() => {
 })
 
 async function handleDisconnect() {
+  await endL3Call(launchState.value?.return_path || '/characters')
+}
+
+/** Shared teardown: hangup, dual-tab takeover and the zero-balance choices. */
+async function endL3Call(target: string) {
   sessionDisposed = true
   visualInput.stop(undefined, true)
   if (shouldUseMediaPeer.value) {
     webrtcDisconnect()
   }
   chatDisconnect()
-  const returnPath = launchState.value?.return_path || '/characters'
+  stopLedgerWatchers()
+  ledgerDegrade.value = false
+  const returnPath = target || '/characters'
   if (sessionId.value) {
     await deleteSession(sessionId.value, false).catch(() => {})
+    // Hangup backstop at 0s: engine hook ④ owns the real deduction, this
+    // parent call only closes the ledger row so the slot frees even if the
+    // engine callback is lost.
+    if (ledgerMirrorEnabled.value) {
+      await finishL3Call(sessionId.value, 0, 'user_hangup').catch(() => {})
+    }
     clearSessionLaunchState(sessionId.value)
   }
   router.push(returnPath)
@@ -1119,6 +1234,27 @@ function micDockBarHeight(level: number): string {
         {{ baiduAvatarNotice }}
       </div>
 
+      <!-- Wave 3 minute ledger: 2-minute spoken reminder (shown once). -->
+      <div v-if="ledgerReminder && !ledgerDegrade" class="ledger-reminder" role="status">
+        {{ ledgerReminder }}
+      </div>
+
+      <!-- Wave 3 minute ledger: zero balance -> free audio fallback choice. -->
+      <div v-if="ledgerDegrade" class="ledger-degrade" role="alertdialog" aria-modal="true">
+        <div class="ledger-degrade-card">
+          <p class="ledger-degrade-title">{{ zh ? '视频通话时间用完了' : 'Video minutes are used up' }}</p>
+          <p class="ledger-degrade-copy">
+            {{ zh ? 'Minna 还在听，你可以继续免费的语音聊天。' : 'Minna is still listening; free voice chat continues.' }}
+          </p>
+          <button type="button" class="ledger-primary" @click="endL3Call('/parent/voice')">
+            {{ zh ? '继续语音聊天' : 'Continue with voice chat' }}
+          </button>
+          <button type="button" class="ledger-ghost" @click="endL3Call('/parent')">
+            {{ zh ? '返回首页' : 'Back home' }}
+          </button>
+        </div>
+      </div>
+
       <div
         v-if="hasVisualInputCapability && visualInput.error.value"
         class="absolute bottom-24 left-1/2 -translate-x-1/2 z-10 max-w-[min(90vw,28rem)] px-3 py-2 bg-black/80 border border-red-400/30 text-red-100 text-xs rounded-cv-md"
@@ -1221,6 +1357,27 @@ function micDockBarHeight(level: number): string {
             <rect x="7" y="2" width="6" height="10" rx="3" />
             <path d="M4 10a6 6 0 0012 0M10 16v2M7 18h6" stroke-linecap="round" />
             <path v-if="microphoneMutedVisual" d="M3 3l14 14" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+          </svg>
+        </button>
+
+        <!-- Wave 3: pause/resume the minute ledger during a toolbox demo or
+             PDF download. Resuming never re-opens the microphone; the parent
+             un-mutes manually when back. -->
+        <button
+          v-if="ledgerMirrorEnabled"
+          type="button"
+          :disabled="!ledgerClockStarted || ledgerDegrade"
+          :title="ledgerPaused ? (zh ? '继续计时' : 'Resume billing') : (zh ? '暂停计时（看工具箱时）' : 'Pause billing (toolbox)')"
+          :aria-label="ledgerPaused ? (zh ? '继续计时' : 'Resume billing') : (zh ? '暂停计时（看工具箱时）' : 'Pause billing (toolbox)')"
+          class="relative z-10 w-12 h-12 rounded-full flex items-center justify-center transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+          :class="ledgerPaused ? 'bg-cv-accent text-white' : 'bg-white/10 text-cv-text hover:bg-white/16'"
+          @click="toggleLedgerPause"
+        >
+          <svg v-if="ledgerPaused" class="w-5 h-5" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8">
+            <path d="M7.5 4.5 15.5 10l-8 5.5V4.5Z" stroke-linejoin="round" />
+          </svg>
+          <svg v-else class="w-5 h-5" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8">
+            <path d="M7.5 4.5v11M12.5 4.5v11" stroke-linecap="round" />
           </svg>
         </button>
 
@@ -1544,6 +1701,88 @@ function micDockBarHeight(level: number): string {
 .baidu-avatar-status.error {
   border-color: rgba(248, 113, 113, 0.45);
   color: #fecaca;
+}
+
+/* Wave 3 minute ledger: soft reminder banner + zero-balance degrade modal.
+   Gentle green on dark glass, matching the parent pages' calm tone. */
+.ledger-reminder {
+  position: absolute;
+  top: 64px;
+  left: 50%;
+  z-index: 12;
+  transform: translateX(-50%);
+  width: min(90vw, 420px);
+  padding: 10px 16px;
+  border: 1px solid rgba(110, 231, 183, 0.32);
+  border-radius: 999px;
+  background: rgba(6, 20, 15, 0.86);
+  color: #d1fae5;
+  text-align: center;
+  font-size: 13px;
+  line-height: 1.6;
+  box-shadow: 0 14px 40px rgba(0, 0, 0, 0.42);
+}
+
+.ledger-degrade {
+  position: absolute;
+  inset: 0;
+  z-index: 13;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(4, 8, 6, 0.72);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+}
+
+.ledger-degrade-card {
+  width: min(92vw, 360px);
+  padding: 24px 20px;
+  border: 1px solid rgba(110, 231, 183, 0.28);
+  border-radius: 16px;
+  background: #f6f1e7;
+  color: #33413a;
+  text-align: center;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.5);
+}
+
+.ledger-degrade-title {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 700;
+  color: #2f5243;
+}
+
+.ledger-degrade-copy {
+  margin: 10px 0 0;
+  font-size: 13px;
+  line-height: 1.6;
+  color: #4d5b52;
+}
+
+.ledger-primary,
+.ledger-ghost {
+  display: block;
+  width: 100%;
+  min-height: 46px;
+  margin-top: 12px;
+  border-radius: 999px;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.ledger-primary {
+  border: none;
+  background: #3f7a5e;
+  color: #fffdf7;
+}
+
+.ledger-ghost {
+  border: 1px solid #cfd8cf;
+  background: transparent;
+  color: #4d5b52;
 }
 
 .avatar-fallback-popover {

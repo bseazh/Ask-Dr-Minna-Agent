@@ -1,0 +1,598 @@
+"""PostgreSQL branch of the safety & billing backoffice (Spec 07 Step 2).
+
+Dual-mode seam: every public service function branches exactly once on
+``minna.db.session.is_pg_enabled()``; this module owns the postgres branch while
+the legacy ``StateStore`` behaviour stays untouched (Wave 0 unit tests).
+
+Tables: ``safety_alerts`` / ``payment_proofs`` / ``audit_logs`` /
+``minute_ledger`` plus ``users`` / ``chat_sessions`` for the school aggregates.
+``safety_alerts`` and ``payment_proofs`` are addressed with parameterised SQL
+because Wave 3 needs a few columns the Wave 0 migration predates; they are
+added additively by ``ensure_schema()`` (``ADD COLUMN IF NOT EXISTS``), the
+same seam ``sessions_ledger.persistence`` uses for its billing columns. A
+dedicated Alembic migration should take ownership of them when the wave lands.
+
+Redlines implemented here:
+- ``delivery_status`` only moves to ``delivered`` (surfaced as
+  ``delivery_confirmed = true``) when a real on-call operator claims the alert
+  through ``update_alert``; the trigger and internal-report paths always write
+  ``pending`` / ``false``.
+- Approving a payment proof credits ``minute_ledger`` inside the *same*
+  transaction that flips ``payment_proofs.status = approved``; the unique
+  ``idempotency_key = manual_topup:<proof_id>`` makes a duplicate approve a 409
+  that never writes a second ledger row.
+- School summaries aggregate counts only: no phone numbers, no message text,
+  no plan/report content.
+"""
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from typing import Any
+
+from sqlalchemy import delete, text
+from sqlalchemy.exc import IntegrityError
+
+from minna.db.models import AuditLog, ChatMessage, ChatSession, ActionPlan, MinuteLedger, SessionReport
+from minna.db.session import get_engine, get_session_factory
+from minna.shared.contracts import hash_text
+from minna.shared.store import new_id
+
+
+class ServiceError(Exception):
+    """Domain error translated to an HTTP status/detail payload by the router."""
+
+    def __init__(self, status_code: int, code: str, **extra: Any) -> None:
+        super().__init__(code)
+        self.status_code = status_code
+        self.payload: dict[str, Any] = {"code": code, **extra}
+
+
+_schema_guard_done = False
+
+_DELIVERED = "delivered"
+_PENDING = "pending"
+_CONFIRMING_STATUSES = ("acknowledged", "resolved")
+
+_ALERT_COLUMNS = (
+    "id, school_id, user_id, session_id, alert_type, status, delivery_status, "
+    "source, acknowledged_by, handled_note, created_at, acknowledged_at, resolved_at"
+)
+
+
+def utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _iso(value: Any) -> str | None:
+    """Normalise timestamptz values to the ISO strings the memory store uses."""
+    return value.isoformat() if isinstance(value, datetime) else value
+
+
+def ensure_schema() -> None:
+    """Additive, idempotent guard for the Wave 3 columns the migration predates."""
+    global _schema_guard_done
+    if _schema_guard_done:
+        return
+    statements = (
+        "ALTER TABLE safety_alerts ADD COLUMN IF NOT EXISTS source VARCHAR(30)",
+        "ALTER TABLE safety_alerts ADD COLUMN IF NOT EXISTS acknowledged_by VARCHAR(40)",
+        "ALTER TABLE safety_alerts ADD COLUMN IF NOT EXISTS handled_note VARCHAR(300)",
+        "ALTER TABLE payment_proofs ADD COLUMN IF NOT EXISTS checksum_sha256 VARCHAR(64)",
+        "ALTER TABLE payment_proofs ADD COLUMN IF NOT EXISTS note_fp VARCHAR(64)",
+    )
+    with get_engine().begin() as conn:
+        for statement in statements:
+            conn.exec_driver_sql(statement)
+    _schema_guard_done = True
+
+
+# ---------------------------------------------------------------------------
+# safety_alerts
+# ---------------------------------------------------------------------------
+
+def alert_from_row(row: Any) -> dict[str, Any]:
+    """Map a ``safety_alerts`` row onto the memory-store alert dict shape."""
+    status = row["status"]
+    confirmed = row["delivery_status"] == _DELIVERED
+    return {
+        "id": row["id"],
+        "user_id": row["user_id"],
+        "school_id": row["school_id"],
+        "session_id": row["session_id"],
+        "severity": "critical",
+        "trigger_category": row["alert_type"],  # a reason code, never raw text
+        "source": row["source"] or "parent_trigger",
+        "status": status,
+        "delivery_confirmed": bool(confirmed),
+        "delivery_status": row["delivery_status"],
+        "handled_by": row["acknowledged_by"],
+        "handled_note": row["handled_note"] or "",
+        "created_at": _iso(row["created_at"]),
+        "acknowledged_at": _iso(row["acknowledged_at"]),
+        "resolved_at": _iso(row["resolved_at"]),
+    }
+
+
+_ALERT_BY_ID = text(f"SELECT {_ALERT_COLUMNS} FROM safety_alerts WHERE id = :aid")
+
+
+def insert_alert(
+    *,
+    alert_id: str,
+    school_id: str,
+    user_id: str,
+    session_id: str | None,
+    alert_type: str,
+    source: str,
+    actor_note: str = "",
+) -> dict[str, Any]:
+    """Create an open alert; delivery stays unconfirmed by construction."""
+    ensure_schema()
+    with get_session_factory()() as session:
+        session.execute(
+            text(
+                "INSERT INTO safety_alerts "
+                "(id, school_id, user_id, session_id, alert_type, status, delivery_status, "
+                "notified_channels, source, handled_note) "
+                "VALUES (:id, :school_id, :user_id, :session_id, :alert_type, 'open', 'pending', "
+                "'{}'::jsonb, :source, :note)"
+            ),
+            {
+                "id": alert_id,
+                "school_id": school_id,
+                "user_id": user_id,
+                "session_id": session_id,
+                "alert_type": alert_type,
+                "source": source,
+                "note": actor_note,
+            },
+        )
+        session.add(
+            AuditLog(
+                id=new_id("aud"),
+                school_id=school_id,
+                actor_id=user_id,
+                action="alert_created",
+                target_type="safety_alert",
+                target_id=alert_id,
+                detail={"source": source, "reason_code": alert_type},
+            )
+        )
+        session.commit()
+    return fetch_alert(alert_id) or {}
+
+
+def fetch_alert(alert_id: str) -> dict[str, Any] | None:
+    ensure_schema()
+    with get_engine().connect() as conn:
+        row = conn.execute(_ALERT_BY_ID, {"aid": alert_id}).mappings().first()
+    return alert_from_row(row) if row is not None else None
+
+
+def list_alerts() -> list[dict[str, Any]]:
+    """Newest alerts first so the on-call desk sees fresh incidents on top."""
+    ensure_schema()
+    stmt = text(
+        f"SELECT {_ALERT_COLUMNS} FROM safety_alerts ORDER BY created_at DESC, id DESC LIMIT 500"
+    )
+    with get_engine().connect() as conn:
+        rows = conn.execute(stmt).mappings().all()
+    return [alert_from_row(row) for row in rows]
+
+
+def update_alert(
+    *,
+    alert_id: str,
+    status: str,
+    handled_by: str,
+    handled_note: str,
+) -> dict[str, Any]:
+    """Claim (acknowledged) or archive (resolved) an alert, then audit it.
+
+    ``delivery_confirmed`` flips to true *only* here: a human operator has
+    actually picked the incident up, so the parent-facing badge becomes honest.
+    """
+    ensure_schema()
+    now = utcnow()
+    confirmed = status in _CONFIRMING_STATUSES
+    with get_session_factory()() as session:
+        current = session.execute(
+            text(
+                "SELECT school_id, acknowledged_at, resolved_at, acknowledged_by FROM safety_alerts "
+                "WHERE id = :aid FOR UPDATE"
+            ),
+            {"aid": alert_id},
+        ).mappings().first()
+        if current is None:
+            raise ServiceError(404, "ALERT_NOT_FOUND")
+        acknowledged_at = (
+            now if status == "acknowledged" else (current["acknowledged_at"] if confirmed else None)
+        )
+        resolved_at = now if status == "resolved" else None
+        claimer = handled_by if confirmed else None
+        session.execute(
+            text(
+                "UPDATE safety_alerts SET status = :status, delivery_status = :delivery, "
+                "acknowledged_by = :claimer, handled_note = :note, "
+                "acknowledged_at = :ack_at, resolved_at = :res_at WHERE id = :aid"
+            ),
+            {
+                "status": status,
+                "delivery": _DELIVERED if confirmed else _PENDING,
+                "claimer": claimer,
+                "note": handled_note,
+                "ack_at": acknowledged_at,
+                "res_at": resolved_at,
+                "aid": alert_id,
+            },
+        )
+        session.add(
+            AuditLog(
+                id=new_id("aud"),
+                school_id=current["school_id"],
+                actor_id=handled_by,
+                action=f"alert_{status}",
+                target_type="safety_alert",
+                target_id=alert_id,
+                detail={"note_fp": hash_text(handled_note or "")},
+            )
+        )
+        session.commit()
+    updated = fetch_alert(alert_id)
+    if updated is None:  # pragma: no cover - row locked and verified above
+        raise ServiceError(404, "ALERT_NOT_FOUND")
+    return updated
+
+
+# ---------------------------------------------------------------------------
+# payment_proofs
+# ---------------------------------------------------------------------------
+
+def proof_from_row(row: Any) -> dict[str, Any]:
+    """Map a ``payment_proofs`` row onto the memory-store proof dict shape."""
+    seconds = int(row["declared_seconds"] or 0)
+    return {
+        "id": row["id"],
+        "user_id": row["user_id"],
+        "school_id": row["school_id"],
+        "proof_type": row["proof_type"],
+        "storage_key": row["storage_key"],
+        "checksum_sha256": row["checksum_sha256"] or "",
+        "requested_seconds": seconds,
+        "requested_minutes": seconds // 60,
+        "plan_code": row["plan_code"],
+        "note_fp": row["note_fp"] or "",
+        "status": row["status"],
+        "reviewed_by": row["reviewed_by"],
+        "reviewed_at": _iso(row["reviewed_at"]),
+        "created_at": _iso(row["created_at"]),
+    }
+
+
+_PROOF_COLUMNS = (
+    "id, school_id, user_id, plan_code, proof_type, storage_key, checksum_sha256, "
+    "declared_seconds, note_fp, status, reviewed_by, created_at, reviewed_at"
+)
+_PROOF_SELECT = text(f"SELECT {_PROOF_COLUMNS} FROM payment_proofs")
+
+
+def insert_proof(
+    *,
+    proof_id: str,
+    school_id: str,
+    user_id: str,
+    storage_key: str,
+    checksum_sha256: str,
+    requested_seconds: int,
+    plan_code: str | None,
+    note_fp: str,
+) -> dict[str, Any]:
+    ensure_schema()
+    with get_session_factory()() as session:
+        session.execute(
+            text(
+                "INSERT INTO payment_proofs "
+                "(id, school_id, user_id, plan_code, proof_type, storage_key, checksum_sha256, "
+                "declared_seconds, note_fp, status) "
+                "VALUES (:id, :school_id, :user_id, :plan_code, 'screenshot', :storage_key, "
+                ":checksum, :seconds, :note_fp, 'pending')"
+            ),
+            {
+                "id": proof_id,
+                "school_id": school_id,
+                "user_id": user_id,
+                "plan_code": plan_code,
+                "storage_key": storage_key,
+                "checksum": checksum_sha256,
+                "seconds": requested_seconds,
+                "note_fp": note_fp,
+            },
+        )
+        session.commit()
+    return fetch_proof(proof_id) or {}
+
+
+def fetch_proof(proof_id: str) -> dict[str, Any] | None:
+    ensure_schema()
+    with get_engine().connect() as conn:
+        row = conn.execute(
+            text(f"{_PROOF_SELECT} WHERE id = :pid"),
+            {"pid": proof_id},
+        ).mappings().first()
+    return proof_from_row(row) if row is not None else None
+
+
+def list_proofs_for_user(user_id: str, limit: int = 200) -> list[dict[str, Any]]:
+    ensure_schema()
+    stmt = text(
+        f"{_PROOF_SELECT} WHERE user_id = :uid ORDER BY created_at DESC, id DESC LIMIT {int(limit)}"
+    )
+    with get_engine().connect() as conn:
+        rows = conn.execute(stmt, {"uid": user_id}).mappings().all()
+    return [proof_from_row(row) for row in rows]
+
+
+def list_proofs(limit: int = 500) -> list[dict[str, Any]]:
+    """Ops billing desk: every submitted proof, newest first."""
+    ensure_schema()
+    stmt = text(f"{_PROOF_SELECT} ORDER BY created_at DESC, id DESC LIMIT {int(limit)}")
+    with get_engine().connect() as conn:
+        rows = conn.execute(stmt).mappings().all()
+    return [proof_from_row(row) for row in rows]
+
+
+def verify_proof(
+    *,
+    proof_id: str,
+    reviewed_by: str,
+    approved: bool,
+    reject_reason: str = "",
+) -> dict[str, Any]:
+    """Approve (atomic credit) or reject a proof; duplicates are a 409.
+
+    The approve path holds ``FOR UPDATE`` on the proof row, appends the
+    ``manual_topup`` ledger line with the balance re-read in the same
+    transaction, flips the proof to ``approved`` and writes one audit row, all
+    committed together. A concurrent second approve either sees a non-pending
+    status or loses the unique ``idempotency_key`` race — both are a 409 and
+    neither writes a second ledger row.
+    """
+    ensure_schema()
+    now = utcnow()
+    idempotency_key = f"manual_topup:{proof_id}"
+    with get_session_factory()() as session:
+        row = session.execute(
+            text(
+                "SELECT id, school_id, user_id, declared_seconds, status FROM payment_proofs "
+                "WHERE id = :pid FOR UPDATE"
+            ),
+            {"pid": proof_id},
+        ).mappings().first()
+        if row is None:
+            raise ServiceError(404, "PROOF_NOT_FOUND")
+        if row["status"] != "pending":
+            raise ServiceError(409, "PROOF_ALREADY_PROCESSED")
+
+        if approved:
+            credited = int(row["declared_seconds"] or 0)
+            base = session.execute(
+                text(
+                    "SELECT balance_after_seconds FROM minute_ledger WHERE user_id = :uid "
+                    "ORDER BY created_at DESC, id DESC LIMIT 1"
+                ),
+                {"uid": row["user_id"]},
+            ).scalar_one_or_none()
+            new_balance = int(base or 0) + credited
+            ledger_id = new_id("ldg")
+            session.add(
+                MinuteLedger(
+                    id=ledger_id,
+                    school_id=row["school_id"],
+                    user_id=row["user_id"],
+                    delta_seconds=credited,
+                    balance_after_seconds=new_balance,
+                    event_type="manual_topup",
+                    ref_id=proof_id,
+                    idempotency_key=idempotency_key,
+                )
+            )
+            session.execute(
+                text(
+                    "UPDATE payment_proofs SET status = 'approved', reviewed_by = :by, "
+                    "reviewed_at = :now WHERE id = :pid"
+                ),
+                {"by": reviewed_by, "now": now, "pid": proof_id},
+            )
+            session.add(
+                AuditLog(
+                    id=new_id("aud"),
+                    school_id=row["school_id"],
+                    actor_id=reviewed_by,
+                    action="payment_proof_approved",
+                    target_type="payment_proof",
+                    target_id=proof_id,
+                    detail={
+                        "credited_seconds": credited,
+                        "event_type": "manual_topup",
+                        "idempotency_key": idempotency_key,
+                        "balance_after_seconds": new_balance,
+                    },
+                )
+            )
+            try:
+                session.commit()
+            except IntegrityError:
+                # A concurrent ops seat verified the same proof first.
+                session.rollback()
+                raise ServiceError(409, "PROOF_ALREADY_PROCESSED") from None
+            return {
+                "status": "approved",
+                "proof_id": proof_id,
+                "credited_seconds": credited,
+                "ledger_entry_id": ledger_id,
+                "new_balance_seconds": new_balance,
+                "reviewed_by": reviewed_by,
+            }
+
+        session.execute(
+            text(
+                "UPDATE payment_proofs SET status = 'rejected', reviewed_by = :by, "
+                "reviewed_at = :now WHERE id = :pid"
+            ),
+            {"by": reviewed_by, "now": now, "pid": proof_id},
+        )
+        session.add(
+            AuditLog(
+                id=new_id("aud"),
+                school_id=row["school_id"],
+                actor_id=reviewed_by,
+                action="payment_proof_rejected",
+                target_type="payment_proof",
+                target_id=proof_id,
+                detail={"reason_fp": hash_text(reject_reason or "")},
+            )
+        )
+        session.commit()
+        return {
+            "status": "rejected",
+            "proof_id": proof_id,
+            "reject_reason": reject_reason,
+            "reviewed_by": reviewed_by,
+        }
+
+
+# ---------------------------------------------------------------------------
+# school aggregates (M13, numbers only)
+# ---------------------------------------------------------------------------
+
+def school_summary() -> dict[str, dict[str, int]]:
+    """Aggregate per-school counters straight from the real tables."""
+    ensure_schema()
+    with get_engine().connect() as conn:
+        parents = conn.execute(
+            text("SELECT school_id, count(*) AS n FROM users WHERE role = 'parent' GROUP BY school_id")
+        ).all()
+        sessions = conn.execute(
+            text(
+                "SELECT school_id, count(*) AS n, COALESCE(SUM(billable_seconds), 0) AS secs "
+                "FROM chat_sessions GROUP BY school_id"
+            )
+        ).all()
+        topups = conn.execute(
+            text(
+                "SELECT school_id, count(*) AS n, COALESCE(SUM(delta_seconds), 0) AS secs "
+                "FROM minute_ledger WHERE event_type = 'manual_topup' GROUP BY school_id"
+            )
+        ).all()
+        open_alerts = conn.execute(
+            text("SELECT school_id, count(*) AS n FROM safety_alerts WHERE status = 'open' GROUP BY school_id")
+        ).all()
+
+    summary: dict[str, dict[str, int]] = {}
+
+    def bucket(school_id: Any) -> dict[str, int]:
+        return summary.setdefault(
+            str(school_id),
+            {
+                "parent_count": 0,
+                "session_count": 0,
+                "billable_seconds": 0,
+                "manual_topup_seconds": 0,
+                "manual_topup_count": 0,
+                "open_alert_count": 0,
+            },
+        )
+
+    for school_id, n in parents:
+        bucket(school_id)["parent_count"] = int(n)
+    for school_id, n, secs in sessions:
+        row = bucket(school_id)
+        row["session_count"] = int(n)
+        row["billable_seconds"] = int(secs)
+    for school_id, n, secs in topups:
+        row = bucket(school_id)
+        row["manual_topup_count"] = int(n)
+        row["manual_topup_seconds"] = int(secs)
+    for school_id, n in open_alerts:
+        bucket(school_id)["open_alert_count"] = int(n)
+    return summary
+
+
+# ---------------------------------------------------------------------------
+# deletion purge primitives (consumed by minna.worker.data_purge)
+# ---------------------------------------------------------------------------
+
+def fetch_pending_deletion_requests(limit: int = 50) -> list[dict[str, Any]]:
+    with get_engine().connect() as conn:
+        rows = conn.execute(
+            text(
+                "SELECT id, school_id, user_id, trigger, requested_at FROM deletion_requests "
+                "WHERE status = 'pending' ORDER BY requested_at, id LIMIT :limit"
+            ),
+            {"limit": int(limit)},
+        ).mappings().all()
+    return [
+        {
+            "id": row["id"],
+            "school_id": row["school_id"],
+            "user_id": row["user_id"],
+            "trigger": row["trigger"],
+            "requested_at": _iso(row["requested_at"]),
+        }
+        for row in rows
+    ]
+
+
+def purge_user_rows(user_id: str) -> dict[str, int]:
+    """Physically DELETE the user's conversation / plan / report rows.
+
+    ``chat_messages`` goes first because it carries the only FK onto
+    ``chat_sessions``; everything else is independent. One transaction so a
+    half-purged user can never be observed.
+    """
+    counts: dict[str, int] = {}
+    with get_session_factory()() as session:
+        counts["chat_messages"] = int(
+            session.execute(delete(ChatMessage).where(ChatMessage.user_id == user_id)).rowcount or 0
+        )
+        counts["chat_sessions"] = int(
+            session.execute(delete(ChatSession).where(ChatSession.user_id == user_id)).rowcount or 0
+        )
+        counts["action_plans"] = int(
+            session.execute(delete(ActionPlan).where(ActionPlan.user_id == user_id)).rowcount or 0
+        )
+        counts["session_reports"] = int(
+            session.execute(delete(SessionReport).where(SessionReport.user_id == user_id)).rowcount or 0
+        )
+        session.commit()
+    return counts
+
+
+def mark_deletion_request_purged(
+    *,
+    request_id: str,
+    school_id: str | None,
+    user_id: str,
+    counts: dict[str, int],
+) -> None:
+    """Flip the request to ``purged`` and audit it (row counts only, no content)."""
+    with get_session_factory()() as session:
+        session.execute(
+            text(
+                "UPDATE deletion_requests SET status = 'purged', completed_at = :now "
+                "WHERE id = :rid"
+            ),
+            {"now": utcnow(), "rid": request_id},
+        )
+        session.add(
+            AuditLog(
+                id=new_id("aud"),
+                school_id=school_id,
+                actor_id=None,
+                action="data_purge_completed",
+                target_type="user",
+                target_id=user_id,
+                detail={"purged_rows": counts, "trigger": "withdraw_consent"},
+            )
+        )
+        session.commit()

@@ -12,10 +12,11 @@ behaviour stays byte-for-byte identical.
 from __future__ import annotations
 
 import os
+import secrets
 from datetime import datetime, timezone
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException
 from pydantic import BaseModel
 
 from minna.db.session import is_pg_enabled
@@ -420,4 +421,316 @@ def get_my_ledger(
     return {
         "remaining_seconds": resolve_balance_seconds(actor.user_id, store),
         "entries": entries,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Wave 3 (Spec 05 Step 3): internal callbacks fired by the Go engine hooks.
+#
+# The cv-engine orchestrator mirrors its session lifecycle onto this ledger:
+#   ① session admitted   -> POST /api/v1/internal/sessions/admit
+#   ② parent first ASR   -> POST /api/v1/internal/sessions/{id}/first-utterance
+#   ③ toolbox pause/resume -> .../pause | .../resume
+#   ④ teardown           -> .../finish (real billable_seconds, idempotent)
+#
+# Auth is a shared secret in the ``X-Internal-Token`` header compared against
+# ``MINNA_CORE_INTERNAL_TOKEN``. Unset/empty means the internal surface is
+# disabled entirely: callers get 503 INTERNAL_AUTH_DISABLED instead of any
+# business behaviour, so a misconfigured deployment can never bypass the
+# parent JWT wall. ``session_id`` is the *engine-side* session id and becomes
+# the ledger row id, which keeps exactly one deduction per L3 call.
+#
+# The state machine reuses the same service functions as the parent endpoints
+# (memory: ``store``; postgres: ``persistence``), so finish keeps the identical
+# idempotent semantics: repeated callbacks return the original ledger row and
+# never write a second ``session_deduct`` entry.
+# ---------------------------------------------------------------------------
+
+INTERNAL_TOKEN_ENV = "MINNA_CORE_INTERNAL_TOKEN"
+
+
+class InternalAdmitRequest(BaseModel):
+    session_id: str
+    user_id: str
+    school_id: str = "sz_pilot"
+    mode: InteractionStage = InteractionStage.L3_DIGITAL_HUMAN
+    language: str = "zh-CN"
+
+
+class InternalSessionRequest(BaseModel):
+    session_id: str
+    user_id: str
+
+
+class InternalFinishRequest(InternalSessionRequest):
+    billable_seconds: int = 0
+    end_reason: str = "engine_teardown"
+
+
+def require_internal_token(
+    x_internal_token: str | None = Header(default=None, alias="X-Internal-Token"),
+) -> None:
+    """Shared-secret gate for the engine callback surface (Spec 05 Step 3)."""
+    expected = os.environ.get(INTERNAL_TOKEN_ENV, "").strip()
+    if not expected:
+        raise HTTPException(status_code=503, detail={"code": "INTERNAL_AUTH_DISABLED"})
+    supplied = x_internal_token or ""
+    if not secrets.compare_digest(expected, supplied):
+        raise HTTPException(status_code=401, detail={"code": "INTERNAL_AUTH_INVALID"})
+
+
+def _load_internal_session(
+    session_id: str,
+    user_id: str,
+    store: StateStore,
+) -> dict[str, Any]:
+    """Load an engine-created session owned by ``user_id``; 404 otherwise."""
+    if is_pg_enabled():
+        session = pg.fetch_session(session_id)
+    else:
+        session = store.sessions.get(session_id)
+    if not session or session["user_id"] != user_id:
+        raise HTTPException(status_code=404, detail={"code": "INTERNAL_SESSION_NOT_FOUND"})
+    return session
+
+
+def _internal_session_payload(
+    session: dict[str, Any],
+    user_id: str,
+    store: StateStore,
+) -> dict[str, Any]:
+    """Admit response shaped like the parent endpoint (ready/timer not started)."""
+    return {
+        "session_id": session["id"],
+        "mode": session["mode"],
+        "status": session["status"],
+        "remaining_seconds": resolve_balance_seconds(user_id, store),
+        "timer_started": False,
+    }
+
+
+def _internal_admit_queued_pg(req: InternalAdmitRequest, balance: int) -> dict[str, Any]:
+    """Insert a queued ``chat_sessions`` row keyed by the engine session id."""
+    pg.insert_session(
+        session_id=req.session_id,
+        school_id=req.school_id,
+        user_id=req.user_id,
+        mode=InteractionStage.L3_DIGITAL_HUMAN.value,
+        status=SessionStatus.QUEUED.value,
+    )
+    position = pg.queue_position(req.session_id)
+    if position is not None:
+        pg.update_session(req.session_id, queued_position=position)
+    return {
+        "session_id": req.session_id,
+        "status": SessionStatus.QUEUED.value,
+        "queue_position": position,
+        "remaining_seconds": balance,
+    }
+
+
+@router.post("/api/v1/internal/sessions/admit")
+def internal_admit_session(
+    req: InternalAdmitRequest,
+    _token: None = Depends(require_internal_token),
+    store: StateStore = Depends(get_store),
+):
+    """Engine-side admit: same queue/balance gates, engine id as the row id."""
+    use_pg = is_pg_enabled()
+    existing = pg.fetch_session(req.session_id) if use_pg else store.sessions.get(req.session_id)
+    if existing:
+        # Idempotent re-admit of the same engine session (hook retries, restarts).
+        if existing["status"] == SessionStatus.QUEUED.value:
+            position = pg.queue_position(req.session_id) if use_pg else None
+            return {
+                "session_id": req.session_id,
+                "status": SessionStatus.QUEUED.value,
+                "queue_position": position,
+                "remaining_seconds": resolve_balance_seconds(req.user_id, store),
+            }
+        return _internal_session_payload(existing, req.user_id, store)
+
+    balance = resolve_balance_seconds(req.user_id, store)
+    if req.mode == InteractionStage.L3_DIGITAL_HUMAN:
+        if balance <= 0:
+            return {
+                "status": SessionStatus.DEGRADED_AUDIO.value,
+                "remaining_seconds": 0,
+                "suggested_action": "continue_audio_chat",
+                "copy_zh": AUDIO_CONTINUE_COPY,
+            }
+        if use_pg:
+            if pg.user_has_active_avatar_session(req.user_id):
+                raise HTTPException(status_code=409, detail={"code": "DUPLICATE_ACTIVE_SESSION"})
+            active_count = pg.count_active_avatar_sessions()
+        else:
+            active = store.active_avatar_sessions()
+            if any(s["user_id"] == req.user_id for s in active):
+                raise HTTPException(status_code=409, detail={"code": "DUPLICATE_ACTIVE_SESSION"})
+            active_count = len(active)
+
+        if active_count >= _max_concurrent_avatar(store):
+            if use_pg:
+                return _internal_admit_queued_pg(req, balance)
+            if req.user_id not in store.session_queue:
+                store.session_queue.append(req.user_id)
+            pos = store.session_queue.index(req.user_id) + 1
+            return {
+                "session_id": req.session_id,
+                "status": SessionStatus.QUEUED.value,
+                "queue_position": pos,
+                "remaining_seconds": balance,
+            }
+
+    if use_pg:
+        pg.insert_session(
+            session_id=req.session_id,
+            school_id=req.school_id,
+            user_id=req.user_id,
+            mode=req.mode.value,
+            status=SessionStatus.READY.value,
+        )
+        session = pg.fetch_session(req.session_id) or {
+            "id": req.session_id,
+            "mode": req.mode.value,
+            "status": SessionStatus.READY.value,
+        }
+    else:
+        session = {
+            "id": req.session_id,
+            "user_id": req.user_id,
+            "school_id": req.school_id,
+            "mode": req.mode.value,
+            "language": req.language,
+            "status": SessionStatus.READY.value,
+            "timer_running": False,
+            "first_utterance_at": None,
+            "billable_seconds": 0,
+            "warning_2min_sent": False,
+            "created_at": utc_now_iso(),
+            "ended_at": None,
+        }
+        store.sessions[req.session_id] = session
+    return _internal_session_payload(session, req.user_id, store)
+
+
+@router.post("/api/v1/internal/sessions/{session_id}/first-utterance")
+def internal_first_utterance(
+    session_id: str,
+    req: InternalSessionRequest,
+    _token: None = Depends(require_internal_token),
+    store: StateStore = Depends(get_store),
+):
+    """Engine hook ②: the parent's first valid ASR result starts the timer."""
+    s = _load_internal_session(session_id, req.user_id, store)
+    if is_pg_enabled():
+        updates: dict[str, Any] = {"status": SessionStatus.ACTIVE.value}
+        if s["first_utterance_at"] is None:
+            now = _utcnow()
+            updates["first_utterance_at"] = now
+            updates["started_at"] = now
+        pg.update_session(session_id, **updates)
+        s = pg.fetch_session(session_id) or s
+    else:
+        if s["first_utterance_at"] is None:
+            s["first_utterance_at"] = utc_now_iso()
+        s["status"] = SessionStatus.ACTIVE.value
+        s["timer_running"] = s["mode"] == InteractionStage.L3_DIGITAL_HUMAN.value
+    timer_running = s["mode"] == InteractionStage.L3_DIGITAL_HUMAN.value and (
+        s["status"] == SessionStatus.ACTIVE.value
+    )
+    return {
+        "session_id": session_id,
+        "status": s["status"],
+        "timer_running": timer_running,
+        "first_utterance_at": s["first_utterance_at"],
+    }
+
+
+@router.post("/api/v1/internal/sessions/{session_id}/pause")
+def internal_pause_timer(
+    session_id: str,
+    req: InternalSessionRequest,
+    _token: None = Depends(require_internal_token),
+    store: StateStore = Depends(get_store),
+):
+    """Engine hook ③ (pause): toolbox demo/PDF suspends the billing timer."""
+    s = _load_internal_session(session_id, req.user_id, store)
+    if is_pg_enabled():
+        pg.update_session(session_id, status=SessionStatus.PAUSED.value)
+        s = pg.fetch_session(session_id) or s
+    else:
+        s["status"] = SessionStatus.PAUSED.value
+        s["timer_running"] = False
+    return {"session_id": session_id, "status": s["status"], "timer_running": False}
+
+
+@router.post("/api/v1/internal/sessions/{session_id}/resume")
+def internal_resume_timer(
+    session_id: str,
+    req: InternalSessionRequest,
+    _token: None = Depends(require_internal_token),
+    store: StateStore = Depends(get_store),
+):
+    """Engine hook ③ (resume): back from the toolbox, timer runs again."""
+    s = _load_internal_session(session_id, req.user_id, store)
+    if is_pg_enabled():
+        pg.update_session(session_id, status=SessionStatus.ACTIVE.value)
+        s = pg.fetch_session(session_id) or s
+    else:
+        s["status"] = SessionStatus.ACTIVE.value
+        s["timer_running"] = s["mode"] == InteractionStage.L3_DIGITAL_HUMAN.value
+    return {"session_id": session_id, "status": s["status"], "timer_running": s["timer_running"]}
+
+
+@router.post("/api/v1/internal/sessions/{session_id}/finish")
+def internal_finish_session(
+    session_id: str,
+    req: InternalFinishRequest,
+    _token: None = Depends(require_internal_token),
+    store: StateStore = Depends(get_store),
+):
+    """Engine hook ④: teardown settles the real billable seconds, once.
+
+    Same idempotent contract as the parent finish: the append-only ledger is
+    keyed by ``session_deduct:<session_id>`` so retries, the 300s idle teardown
+    and a manual hangup racing each other still deduct exactly once.
+    """
+    s = _load_internal_session(session_id, req.user_id, store)
+    deduct = req.billable_seconds if s["mode"] == InteractionStage.L3_DIGITAL_HUMAN.value else 0
+    ledger_row: dict[str, Any] | None = None
+    if is_pg_enabled():
+        pg.update_session(
+            session_id,
+            status=SessionStatus.ENDED.value,
+            ended_at=_utcnow(),
+            billable_seconds=deduct,
+        )
+        if deduct > 0:
+            ledger_row = pg.append_session_deduct(
+                user_id=req.user_id,
+                school_id=s["school_id"],
+                session_id=session_id,
+                deduct_seconds=deduct,
+            )
+    else:
+        s["status"] = SessionStatus.ENDED.value
+        s["timer_running"] = False
+        s["ended_at"] = utc_now_iso()
+        s["billable_seconds"] = deduct
+        if deduct > 0:
+            ledger_row = store.append_ledger(
+                user_id=req.user_id,
+                school_id=s["school_id"],
+                delta_seconds=-deduct,
+                event_type="session_deduct",
+                ref_id=session_id,
+                idempotency_key=f"session_deduct:{session_id}",
+            )
+    return {
+        "session_id": session_id,
+        "status": SessionStatus.ENDED.value,
+        "deducted_seconds": deduct,
+        "remaining_seconds": resolve_balance_seconds(req.user_id, store),
+        "ledger_entry_id": ledger_row["id"] if ledger_row else None,
     }

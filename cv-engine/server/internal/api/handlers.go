@@ -34,6 +34,11 @@ type CreateSessionRequest struct {
 	// (MiniMax voice_setting.speed, 0.5-2.0). Empty falls back to the
 	// character default.
 	SpeechRate string `json:"speech_rate,omitempty"`
+	// Parent identity for the Wave 3 minna-core billing hooks (Spec 05-L3).
+	// Set by the parent funnel (CallPrepPage -> startEngineL3Call); when empty
+	// the hooks stay silent for this session (no ledger writes).
+	ParentUserID   string `json:"parent_user_id,omitempty"`
+	ParentSchoolID string `json:"parent_school_id,omitempty"`
 }
 
 type CreateSessionResponse struct {
@@ -347,6 +352,12 @@ func (r *Router) handleCreateSession(w http.ResponseWriter, req *http.Request) {
 	}
 	if sessionRate > 0 {
 		session.SpeechRate = sessionRate
+	}
+	// Wave 3 (Spec 05-L3): bind the minna-core ledger identity so the
+	// admit/first-utterance/pause/resume/finish hooks bill the right parent.
+	// No identity -> hooks stay silent for this session.
+	if body.ParentUserID != "" {
+		orchestrator.SetMinnaCoreIdentity(sessionID, body.ParentUserID, body.ParentSchoolID)
 	}
 	if r.orch != nil {
 		if err := r.orch.HydrateVoiceDialogContext(session); err != nil {

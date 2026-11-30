@@ -1,14 +1,35 @@
-"""Domain 6: Safety Alerts, Manual Billing Verification & School Summary (M10/M12/M13/M14)."""
+"""Domain 6: Safety Alerts, Manual Billing Verification & School Summary (M10/M12/M13/M14).
+
+Transport only: every handler validates input shape, delegates to
+``minna.domains.safety_admin.service`` (dual-mode memory/postgres) and maps
+``ServiceError`` onto an HTTP status. Redlines enforced at this layer:
+
+- ``show_notified_badge`` is hard-coded ``False`` in the responses; the value is
+  never derived from storage so no code path can ever advertise "notified"
+  before a human operator claims the alert.
+- The internal-report endpoint is machine-to-machine (brain guardrail -> alert)
+  and authenticates with ``X-Internal-Token`` against ``MINNA_CORE_INTERNAL_TOKEN``.
+"""
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException
+import hashlib
+import hmac
+import os
+from typing import Any
+
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
+from minna.db.adapters import get_storage
+from minna.domains.safety_admin import service
+from minna.domains.safety_admin.persistence import ServiceError
 from minna.shared.contracts import EMERGENCY_COPY, ActorContext, AlertStatus, UserRole
 from minna.shared.deps import get_store, require_consented_parent, require_roles
-from minna.shared.store import StateStore, new_id, utc_now_iso
+from minna.shared.store import StateStore, utc_now_iso
 
 router = APIRouter(tags=["domain:safety_admin"])
+
+INTERNAL_TOKEN_HEADER = "X-Internal-Token"
 
 
 class EmergencyTriggerRequest(BaseModel):
@@ -21,10 +42,23 @@ class AlertUpdateRequest(BaseModel):
     handled_note: str = ""
 
 
-class PaymentProofRequest(BaseModel):
-    proof_cos_key: str
-    claimed_amount_cents: int
-    requested_minutes: int
+class InternalAlertReportRequest(BaseModel):
+    user_id: str
+    session_id: str | None = None
+    school_id: str = "sz_pilot"
+    reason_code: str
+
+
+class PaymentProofDirectRequest(BaseModel):
+    """JSON registration of an already-uploaded proof file (tests / re-upload)."""
+
+    storage_key: str | None = None
+    proof_cos_key: str | None = None  # Wave 0 legacy alias
+    requested_seconds: int | None = None
+    requested_minutes: int | None = None  # Wave 0 legacy alias
+    checksum_sha256: str = ""
+    plan_code: str | None = None
+    note: str = ""
 
 
 class VerifyProofRequest(BaseModel):
@@ -32,17 +66,50 @@ class VerifyProofRequest(BaseModel):
     reject_reason: str = ""
 
 
+def _http(exc: ServiceError) -> HTTPException:
+    return HTTPException(status_code=exc.status_code, detail=exc.payload)
+
+
+def _is_multipart(request: Request) -> bool:
+    return request.headers.get("content-type", "").lower().startswith("multipart/form-data")
+
+
+def _require_internal_token(request: Request) -> None:
+    """Machine-to-machine gate for the brain guardrail alert channel."""
+    expected = os.environ.get("MINNA_CORE_INTERNAL_TOKEN", "").strip()
+    if not expected:
+        raise HTTPException(status_code=503, detail={"code": "INTERNAL_TOKEN_NOT_CONFIGURED"})
+    provided = request.headers.get(INTERNAL_TOKEN_HEADER, "")
+    if not provided or not hmac.compare_digest(provided, expected):
+        raise HTTPException(status_code=401, detail={"code": "INTERNAL_TOKEN_INVALID"})
+
+
+def _checksum_for_key(storage_key: str, provided: str) -> str:
+    if provided:
+        return provided
+    try:
+        return hashlib.sha256(get_storage().open(storage_key)).hexdigest()
+    except Exception:  # noqa: BLE001 - key may live on a storage we cannot read here
+        return ""
+
+
+def _form_int(raw: Any) -> int | None:
+    if raw is None or str(raw).strip() == "":
+        return None
+    try:
+        return int(str(raw).strip())
+    except ValueError:
+        raise HTTPException(status_code=400, detail={"code": "INVALID_REQUESTED_SECONDS"}) from None
+
+
+# ---------------------------------------------------------------------------
+# M10: parent-facing emergency resources & trigger
+# ---------------------------------------------------------------------------
+
 @router.get("/api/v1/emergency/resources")
 def get_emergency_resources():
-    """Return verified emergency hotlines without claiming staff were already notified."""
-    return {
-        "emergency_copy_zh": EMERGENCY_COPY,
-        "staff_notified": False,
-        "hotlines": [
-            {"region": "CN", "name": "急救 / 报警", "number": "120 / 110"},
-            {"region": "MO", "name": "澳门紧急求助", "number": "999"},
-        ],
-    }
+    """Verified hotlines and the reviewed copy. Never claims staff were notified."""
+    return service.emergency_resources()
 
 
 @router.post("/api/v1/emergency/trigger")
@@ -51,35 +118,37 @@ def trigger_emergency_alert(
     actor: ActorContext = Depends(require_consented_parent),
     store: StateStore = Depends(get_store),
 ):
-    """Create safety alert for M14 ops panel. Never claim 'notified' before real delivery."""
-    aid = new_id("alt")
-    alert = {
-        "id": aid,
-        "session_id": req.session_id,
-        "user_id": actor.user_id,
-        "school_id": actor.school_id,
-        "severity": "critical",
-        "trigger_category": req.trigger_category,
-        "status": AlertStatus.OPEN.value,
-        "delivery_confirmed": False,
-        "handled_by": None,
-        "handled_note": "",
-        "created_at": utc_now_iso(),
-    }
-    store.safety_alerts[aid] = alert
+    """Write an open alert for the M14 ops desk; the badge stays honest (False)."""
+    try:
+        alert = service.trigger_alert(
+            store,
+            actor=actor,
+            session_id=req.session_id,
+            trigger_category=req.trigger_category,
+        )
+    except ServiceError as exc:
+        raise _http(exc) from None
     return {
-        "alert_id": aid,
+        "alert_id": alert["id"],
+        "status": alert["status"],
+        "delivery_confirmed": False,
         "emergency_copy_zh": EMERGENCY_COPY,
-        "show_notified_badge": False,  # Redline: must remain False until confirmed delivery.
+        "hotlines": service.HOTLINES,
+        "show_notified_badge": False,  # Redline: constant False until a real claim.
     }
 
+
+# ---------------------------------------------------------------------------
+# M14: ops alert desk
+# ---------------------------------------------------------------------------
 
 @router.get("/api/v1/admin/alerts")
 def list_safety_alerts(
     actor: ActorContext = Depends(require_roles(UserRole.OPS, UserRole.REVIEWER)),
     store: StateStore = Depends(get_store),
 ):
-    return {"alerts": list(store.safety_alerts.values())}
+    alerts = service.list_alerts(store)
+    return {"alerts": alerts, "count": len(alerts)}
 
 
 @router.patch("/api/v1/admin/alerts/{alert_id}")
@@ -89,39 +158,129 @@ def update_safety_alert(
     actor: ActorContext = Depends(require_roles(UserRole.OPS, UserRole.REVIEWER)),
     store: StateStore = Depends(get_store),
 ):
-    alert = store.safety_alerts.get(alert_id)
-    if not alert:
-        raise HTTPException(status_code=404, detail={"code": "ALERT_NOT_FOUND"})
-    alert["status"] = req.status.value
-    alert["handled_by"] = actor.user_id
-    alert["handled_note"] = req.handled_note
-    if req.status in (AlertStatus.ACKNOWLEDGED, AlertStatus.RESOLVED):
-        alert["delivery_confirmed"] = True
+    """Only a real operator claim (acknowledged) sets ``delivery_confirmed``."""
+    try:
+        alert = service.update_alert(
+            store,
+            actor=actor,
+            alert_id=alert_id,
+            status=req.status,
+            handled_note=req.handled_note,
+        )
+    except ServiceError as exc:
+        raise _http(exc) from None
     return {"alert": alert}
 
 
+@router.post("/api/v1/admin/alerts/internal-report")
+def internal_report_alert(
+    req: InternalAlertReportRequest,
+    request: Request,
+    store: StateStore = Depends(get_store),
+):
+    """Brain high-risk guardrail -> safety alert.
+
+    Wiring for the master integration: brain sends
+    ``POST {MINNA_CORE_API}/api/v1/admin/alerts/internal-report`` with header
+    ``X-Internal-Token: $MINNA_CORE_INTERNAL_TOKEN`` and a JSON body of
+    ``user_id`` / ``session_id`` / ``school_id`` / ``reason_code`` (a code from
+    ``service.REASON_CODES``, never the raw utterance).
+    """
+    _require_internal_token(request)
+    try:
+        alert = service.report_internal_alert(
+            store,
+            user_id=req.user_id,
+            school_id=req.school_id,
+            session_id=req.session_id,
+            reason_code=req.reason_code,
+        )
+    except ServiceError as exc:
+        raise _http(exc) from None
+    return {
+        "alert_id": alert["id"],
+        "status": alert["status"],
+        "delivery_confirmed": False,
+        "show_notified_badge": False,
+    }
+
+
+# ---------------------------------------------------------------------------
+# M12: manual payment verification
+# ---------------------------------------------------------------------------
+
 @router.post("/api/v1/billing/proofs")
-def submit_payment_proof(
-    req: PaymentProofRequest,
+async def submit_payment_proof(
+    request: Request,
     actor: ActorContext = Depends(require_consented_parent),
     store: StateStore = Depends(get_store),
 ):
-    pid = new_id("pay")
-    proof = {
-        "id": pid,
-        "user_id": actor.user_id,
-        "school_id": actor.school_id,
-        "proof_cos_key": req.proof_cos_key,
-        "claimed_amount_cents": req.claimed_amount_cents,
-        "requested_minutes": req.requested_minutes,
-        "status": "pending",
-        "reviewed_by": None,
-        "created_at": utc_now_iso(),
-    }
-    store.payment_proofs[pid] = proof
+    """Two transports, one contract: multipart file upload or JSON key registration.
+
+    The parent states how many minutes they paid for; the money amount is never
+    computed here and only an ops approval credits the ledger.
+    """
+    if _is_multipart(request):
+        form = await request.form()
+        upload = form.get("file")
+        if upload is None or isinstance(upload, str):
+            raise HTTPException(status_code=400, detail={"code": "FILE_REQUIRED"})
+        content = await upload.read()
+        if not content:
+            raise HTTPException(status_code=400, detail={"code": "FILE_EMPTY"})
+        filename = upload.filename or "payment_proof.png"
+        storage_key, checksum = get_storage().save(filename, content, prefix="payment_proofs")
+        note = str(form.get("note") or "")
+        plan_code = str(form.get("plan_code") or "").strip() or None
+        requested_seconds = _form_int(form.get("requested_seconds"))
+        requested_minutes = _form_int(form.get("requested_minutes"))
+    else:
+        try:
+            body = await request.json()
+        except Exception:  # noqa: BLE001 - malformed JSON body
+            raise HTTPException(status_code=400, detail={"code": "INVALID_REQUEST_BODY"}) from None
+        payload = PaymentProofDirectRequest.model_validate(body)
+        storage_key = (payload.storage_key or payload.proof_cos_key or "").strip()
+        checksum = _checksum_for_key(storage_key, payload.checksum_sha256.strip())
+        note = payload.note
+        plan_code = payload.plan_code
+        requested_seconds = payload.requested_seconds
+        requested_minutes = payload.requested_minutes
+
+    try:
+        proof = service.submit_proof(
+            store,
+            actor=actor,
+            storage_key=storage_key,
+            checksum_sha256=checksum,
+            requested_seconds=requested_seconds,
+            requested_minutes=requested_minutes,
+            plan_code=plan_code,
+            note=note,
+        )
+    except ServiceError as exc:
+        raise _http(exc) from None
     return proof
 
 
+@router.get("/api/v1/billing/me")
+def get_my_billing(
+    actor: ActorContext = Depends(require_consented_parent),
+    store: StateStore = Depends(get_store),
+):
+    """The parent's own proofs plus the resolved balance (never anyone else's)."""
+    return service.list_my_proofs(store, actor)
+
+
+@router.get("/api/v1/admin/billing/proofs")
+def list_all_payment_proofs(
+    actor: ActorContext = Depends(require_roles(UserRole.OPS, UserRole.REVIEWER)),
+    store: StateStore = Depends(get_store),
+):
+    return service.list_all_proofs(store)
+
+
+@router.post("/api/v1/billing/proofs/{proof_id}/verify")
 @router.post("/api/v1/admin/billing/proofs/{proof_id}/verify")
 def verify_payment_proof(
     proof_id: str,
@@ -129,45 +288,34 @@ def verify_payment_proof(
     actor: ActorContext = Depends(require_roles(UserRole.OPS)),
     store: StateStore = Depends(get_store),
 ):
-    """Manual payment verification (M12): approved proof atomically credits minute_ledger."""
-    proof = store.payment_proofs.get(proof_id)
-    if not proof:
-        raise HTTPException(status_code=404, detail={"code": "PROOF_NOT_FOUND"})
-    if proof["status"] != "pending":
-        raise HTTPException(status_code=409, detail={"code": "PROOF_ALREADY_PROCESSED"})
-    proof["reviewed_by"] = actor.user_id
-    if req.approved:
-        proof["status"] = "approved"
-        row = store.append_ledger(
-            user_id=proof["user_id"],
-            school_id=proof["school_id"],
-            delta_seconds=proof["requested_minutes"] * 60,
-            event_type="manual_topup",
-            ref_id=proof_id,
-            idempotency_key=f"manual_topup:{proof_id}",
-        )
-        return {"status": "approved", "ledger_entry_id": row["id"], "new_balance_seconds": row["balance_after_seconds"]}
-    proof["status"] = "rejected"
-    proof["reject_reason"] = req.reject_reason
-    return {"status": "rejected", "reject_reason": req.reject_reason}
+    """Approve (atomic ``manual_topup`` credit) or reject; duplicates are a 409.
 
+    The Wave 0 contract path (``/admin/billing/proofs/...``) and the Wave 3
+    parent-desk path register the same handler.
+    """
+    try:
+        return service.verify_proof(
+            store,
+            actor=actor,
+            proof_id=proof_id,
+            approved=req.approved,
+            reject_reason=req.reject_reason,
+        )
+    except ServiceError as exc:
+        raise _http(exc) from None
+
+
+# ---------------------------------------------------------------------------
+# M13: school aggregates
+# ---------------------------------------------------------------------------
 
 @router.get("/api/v1/admin/schools/summary")
 def get_school_summary(
     actor: ActorContext = Depends(require_roles(UserRole.OPS, UserRole.REVIEWER)),
     store: StateStore = Depends(get_store),
 ):
-    """Combined aggregate figures per school only (no individual parent PII, M13)."""
-    by_school: dict[str, dict[str, int]] = {}
-    for user in store.users.values():
-        if user["role"] != UserRole.PARENT.value:
-            continue
-        sc = user["school_id"]
-        by_school.setdefault(sc, {"parent_count": 0, "session_count": 0, "billable_seconds": 0})
-        by_school[sc]["parent_count"] += 1
-    for s in store.sessions.values():
-        sc = s["school_id"]
-        by_school.setdefault(sc, {"parent_count": 0, "session_count": 0, "billable_seconds": 0})
-        by_school[sc]["session_count"] += 1
-        by_school[sc]["billable_seconds"] += s.get("billable_seconds", 0)
-    return {"schools": by_school}
+    """Aggregate counters per school only: no phone numbers, no message content."""
+    return {
+        "schools": service.school_summary(store),
+        "generated_at": utc_now_iso(),
+    }

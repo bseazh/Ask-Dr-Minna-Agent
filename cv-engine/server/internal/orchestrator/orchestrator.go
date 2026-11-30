@@ -670,6 +670,11 @@ func New(inferenceClient inference.InferenceService, hub *ws.Hub, sessionMgr *Se
 	if o.streamingMode == "" {
 		o.streamingMode = "direct"
 	}
+	// Wave 3 hook ① (Spec 05 Step 3): report engine session admission to the
+	// minna-core minute ledger. No-op unless MINNA_CORE_INTERNAL_TOKEN is set.
+	if sessionMgr != nil && sessionMgr.OnSessionCreated == nil {
+		sessionMgr.OnSessionCreated = o.hookMinnaCoreSessionCreated
+	}
 	return o
 }
 
@@ -3151,6 +3156,9 @@ func (o *Orchestrator) runStandardASRLoop(ctx context.Context, session *Session,
 			}
 
 			log.Printf("ASR_FINAL session=%s", sessionID)
+			// Wave 3 hook ②: the parent's first valid ASR result starts the
+			// minute-ledger clock (async, welcome greeting stays free).
+			o.minnaCoreHookFirstUtteranceAsync(session)
 			o.stopPipelineAndWait(session, sessionID, false)
 			turnSeq := session.MarkTurnStarted()
 			o.advancePlaybackEpoch(sessionID, turnSeq)
@@ -3928,6 +3936,10 @@ func (o *Orchestrator) runVoiceLLMPipelineWithConfig(
 			}
 
 			if userText := strings.TrimSpace(output.GetUserTranscript()); userText != "" {
+				// Wave 3 hook ②: first valid parent utterance in the omni
+				// pipeline (L3 Baidu relay path) starts the billing clock.
+				// Async + idempotent; the transcript itself is never logged.
+				o.minnaCoreHookFirstUtteranceAsync(session)
 				if suppressUserTranscript {
 					if pendingUserFinalAt.IsZero() {
 						pendingUserFinalAt = time.Now()
@@ -4251,7 +4263,7 @@ func (o *Orchestrator) TeardownSession(sessionID string) error {
 	if err != nil {
 		return err
 	}
-	return o.teardownSessionResources(sessionID, session)
+	return o.teardownSessionResources(sessionID, session, minnaCoreEndReasonHangup)
 }
 
 // TeardownEndedSession cleans up resources for a session that has already been
@@ -4260,7 +4272,9 @@ func (o *Orchestrator) TeardownEndedSession(session *Session) error {
 	if session == nil {
 		return ErrSessionNotFound
 	}
-	return o.teardownSessionResources(session.ID, session)
+	// Reached from OnSessionEnd, i.e. the 300s engine idle close (Spec 05
+	// redline 7) or any late eviction — settle the ledger with idle_timeout.
+	return o.teardownSessionResources(session.ID, session, minnaCoreEndReasonIdle)
 }
 
 // TeardownSessionRuntimes stops avatar runtimes registered for a session even
@@ -4278,7 +4292,7 @@ func (o *Orchestrator) TeardownSessionRuntimes(sessionID string) bool {
 	return stopped
 }
 
-func (o *Orchestrator) teardownSessionResources(sessionID string, session *Session) error {
+func (o *Orchestrator) teardownSessionResources(sessionID string, session *Session, endReason string) error {
 	o.cancelPipeline(session)
 
 	// Wait for pipeline goroutine to finish storing messages (up to 3s)
@@ -4308,6 +4322,13 @@ func (o *Orchestrator) teardownSessionResources(sessionID string, session *Sessi
 	}
 
 	session.SetState(StateClosed)
+
+	// Wave 3 hook ④ (Spec 05 Step 3): settle the minute ledger with the real
+	// billable seconds (first utterance -> now minus pause intervals). The
+	// hook is idempotent, so the hangup teardown and the follow-up
+	// SessionManager.Delete -> OnSessionEnd -> TeardownEndedSession pass only
+	// ever post once. Async: never blocks teardown.
+	go o.minnaCoreHookFinishSync(session, endReason)
 	return nil
 }
 

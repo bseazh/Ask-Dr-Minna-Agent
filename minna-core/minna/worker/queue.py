@@ -136,15 +136,24 @@ def _find_by_run_key(run_key: str | None) -> dict[str, Any] | None:
     return None
 
 
-def claim_next(worker_id: str = "worker") -> dict[str, Any] | None:
-    """Atomically claim the oldest queued job (SKIP LOCKED avoids double work)."""
+def claim_next(
+    worker_id: str = "worker",
+    job_types: tuple[str, ...] | None = None,
+) -> dict[str, Any] | None:
+    """Atomically claim the oldest queued job (SKIP LOCKED avoids double work).
+
+    ``job_types`` scopes the claim to a worker's own queue; without it the
+    knowledge worker would also swallow foreign rows such as the Wave 3
+    ``session_report`` jobs that share this table.
+    """
     if is_pg_enabled():
         with get_session_factory()() as session:
+            stmt = select(JobQueue).where(JobQueue.status == QUEUED)
+            if job_types:
+                stmt = stmt.where(JobQueue.job_type.in_(job_types))
             row = (
                 session.execute(
-                    select(JobQueue)
-                    .where(JobQueue.status == QUEUED)
-                    .order_by(JobQueue.created_at, JobQueue.id)
+                    stmt.order_by(JobQueue.created_at, JobQueue.id)
                     .limit(1)
                     .with_for_update(skip_locked=True)
                 )
@@ -161,6 +170,8 @@ def claim_next(worker_id: str = "worker") -> dict[str, Any] | None:
             return _job_row(row)
 
     for job in _memory_jobs():
+        if job_types and job["job_type"] not in job_types:
+            continue
         if job["status"] == QUEUED:
             job["status"] = RUNNING
             job["locked_by"] = worker_id
@@ -232,7 +243,7 @@ def pending_count() -> int:
 
 def process_pending_once(worker_id: str = "worker") -> dict[str, Any] | None:
     """Claim and run exactly one pending job. Returns the run summary or None."""
-    job = claim_next(worker_id)
+    job = claim_next(worker_id, JOB_TYPES)
     if job is None:
         return None
     payload = job.get("payload") or {}

@@ -76,11 +76,16 @@ def create_app() -> FastAPI:
             raise HTTPException(status_code=400, detail={"code": "EMPTY_MESSAGE"})
 
         async def relay() -> AsyncIterator[bytes]:
+            # Identity travels as a bare header (no PII beyond the internal user id)
+            # so brain can fetch the M8 return-greeting for this parent.
             async with httpx.AsyncClient(timeout=60, trust_env=False) as client:
                 async with client.stream(
                     "POST",
                     f"{BRAIN_BASE}/v1/chat/completions",
-                    headers={"Authorization": f"Bearer {internal_token}"},
+                    headers={
+                        "Authorization": f"Bearer {internal_token}",
+                        "X-Parent-User-Id": actor.user_id,
+                    },
                     json={"messages": [{"role": "user", "content": req.message[:2000]}]},
                 ) as upstream:
                     async for chunk in upstream.aiter_bytes():

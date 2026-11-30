@@ -103,10 +103,13 @@ type Session struct {
 	VoiceStartupGreetingStarted bool `json:"-"`
 	// RecordingDir is the absolute path where recordings for this session are saved.
 	// Set by the orchestrator when the first recording turn begins.
-	RecordingDir string      `json:"-"`
-	Visual       VisualState `json:"-"`
-	visualSubs   map[chan VisualFrame]struct{}
-	mu           sync.RWMutex
+	RecordingDir string `json:"-"`
+	// minnaCore carries the Wave 3 minute-ledger hook state (Spec 05 Step 3).
+	// Owned by minna_core_hooks.go; nil for sessions that never touch the hooks.
+	minnaCore  *minnaCoreHookState
+	Visual     VisualState `json:"-"`
+	visualSubs map[chan VisualFrame]struct{}
+	mu         sync.RWMutex
 }
 
 func NewSession(id string, mode PipelineMode, characterID string) *Session {
@@ -383,12 +386,16 @@ func (s *Session) LatestVisualFrames(now time.Time, ttl time.Duration) []VisualF
 
 // SessionManager manages active sessions.
 type SessionManager struct {
-	sessions     map[string]*Session
-	mu           sync.RWMutex
-	maxConc      int
-	idleTimeout  time.Duration
-	stopCleanup  chan struct{}
-	OnSessionEnd func(session *Session) // called before session is removed
+	sessions    map[string]*Session
+	mu          sync.RWMutex
+	maxConc     int
+	idleTimeout time.Duration
+	stopCleanup chan struct{}
+	// OnSessionCreated fires after a session is registered (Wave 3 hook ①:
+	// minna-core ledger admit). Orchestrator.New installs it; keep callbacks
+	// non-blocking.
+	OnSessionCreated func(session *Session)
+	OnSessionEnd     func(session *Session) // called before session is removed
 }
 
 func NewSessionManager(maxConcurrent int) *SessionManager {
@@ -441,17 +448,23 @@ func (m *SessionManager) Stop() {
 
 func (m *SessionManager) Create(id string, mode PipelineMode, characterID string) (*Session, error) {
 	m.mu.Lock()
-	defer m.mu.Unlock()
-
 	if len(m.sessions) >= m.maxConc {
+		m.mu.Unlock()
 		return nil, ErrMaxSessions
 	}
 	if _, exists := m.sessions[id]; exists {
+		m.mu.Unlock()
 		return nil, ErrSessionExists
 	}
 
 	session := NewSession(id, mode, characterID)
 	m.sessions[id] = session
+	m.mu.Unlock()
+
+	// Fire outside the manager lock (Wave 3 hook ① admission callback).
+	if m.OnSessionCreated != nil {
+		m.OnSessionCreated(session)
+	}
 	return session, nil
 }
 

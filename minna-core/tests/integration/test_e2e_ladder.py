@@ -7,6 +7,7 @@ Stage L3: Digital human video chat (avatar_video -> first-utterance billing -> 2
 """
 from __future__ import annotations
 
+from minna.worker import report_gen
 from tests.conftest import login_and_consent
 
 
@@ -83,7 +84,13 @@ def test_full_l1_to_l2_to_l3_assembled_journey(client):
         json={"session_id": sid, "title": "猜动物叫声游戏", "detail": "明早起床玩5分钟", "opt_in_confirmed": True},
         headers=parent_h,
     )
-    assert client.post(f"/api/v1/sessions/{sid}/report", headers=parent_h).json()["style_check_passed"] is True
+    # Spec 06 red line: report generation must never block the hangup response —
+    # the trigger only queues; the worker tick then finalizes it asynchronously.
+    queued = client.post(f"/api/v1/sessions/{sid}/report", headers=parent_h).json()
+    assert queued["queued"] is True and queued["report_status"] == "pending"
+    assert report_gen.process_pending_report_once("ladder-test") is not None
+    ready = client.get(f"/api/v1/sessions/{sid}/report", headers=parent_h).json()
+    assert ready["status"] == "ready" and ready["style_check_passed"] is True
     assert "猜动物叫声游戏" in client.get("/api/v1/plans/return-greeting", headers=parent_h).json()["greeting_zh"]
 
     # 7. Safety alert closed loop & school aggregate summary (Domain 6).
