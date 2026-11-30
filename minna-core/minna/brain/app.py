@@ -25,6 +25,14 @@ EMERGENCY = '我们先停下来。如果眼前有人可能受伤，请立即联�
 OV_BASE = os.environ.get('OPENVIKING_CLOUD_API_BASE', '').rstrip('/')
 OV_KEY = os.environ.get('OPENVIKING_CLOUD_SPACE_API_KEY', '')
 OV_LATENCY_LOG = os.environ.get('OV_LATENCY_LOG', '/tmp/ov_knowledge_latency.log')
+# minna-core business API (published-knowledge whitelist + local KB fallback search).
+CORE_BASE = os.environ.get('MINNA_CORE_API_BASE', 'http://127.0.0.1:18110').rstrip('/')
+# KB_FALLBACK_MODE=local|selfhosted|strict (Spec 01 dual-mode adapter).
+KB_FALLBACK_MODE = os.environ.get('KB_FALLBACK_MODE', 'local')
+OV_SELFHOST_BASE = os.environ.get('OPENVIKING_SELFHOST_API_BASE', '').rstrip('/')
+
+_whitelist_cache: dict = {'uris': None, 'ts': 0.0}
+WHITELIST_TTL_SECONDS = 15.0  # delisting must take effect well inside the 60s SLA
 
 
 def _log_latency(entry: dict):
@@ -36,41 +44,111 @@ def _log_latency(entry: dict):
         pass
 
 
-async def retrieve_context(query: str) -> tuple[str, int]:
-    """Search the OpenViking space and return (context block, latency_ms).
+async def _published_whitelist() -> set[str]:
+    """Fetch the published-knowledge URI whitelist from minna-core (15s cache)."""
+    now = time.time()
+    if _whitelist_cache['uris'] is not None and now - _whitelist_cache['ts'] < WHITELIST_TTL_SECONDS:
+        return _whitelist_cache['uris']
+    uris: set[str] = set()
+    try:
+        async with httpx.AsyncClient(timeout=4, trust_env=False) as client:
+            r = await client.get(f'{CORE_BASE}/api/v1/internal/knowledge/whitelist')
+            r.raise_for_status()
+            uris = set(r.json().get('published_uris', []) or [])
+    except Exception:
+        uris = _whitelist_cache['uris'] or set()
+    _whitelist_cache.update({'uris': uris, 'ts': now})
+    return uris
 
-    Scaffold nodes (.abstract.md / .overview.md directory stubs) are filtered so
-    only real document content is injected. Latency is logged per call.
+
+async def _local_kb_search(query: str, limit: int = 3) -> list[dict]:
+    """Search published knowledge via minna-core internal endpoint (offline-safe)."""
+    try:
+        async with httpx.AsyncClient(timeout=6, trust_env=False) as client:
+            r = await client.post(f'{CORE_BASE}/api/v1/internal/knowledge/search',
+                                  json={'query': query[:200], 'limit': limit})
+            r.raise_for_status()
+            return r.json().get('hits', []) or []
+    except Exception:
+        return []
+
+
+async def retrieve_context(query: str) -> tuple[str, int]:
+    """Search knowledge and return (context block, latency_ms).
+
+    Retrieval ladder (Spec 03 whitelist hard isolation + Spec 01 dual-mode fallback):
+    1. KB_FALLBACK_MODE=local      -> minna-core published-only search, no cloud call.
+    2. selfhosted                  -> self-hosted OpenViking, else local fallback.
+    3. strict / cloud              -> OpenViking cloud, hits hard-filtered to the
+                                      published whitelist (draft/rejected = 0 exposure).
+    Privacy redline: latency logs only ever carry query_sha256/query_len.
     """
-    if not OV_BASE or not OV_KEY or not query:
+    if not query:
         return '', 0
     t0 = time.time()
     status = 'ok'
-    hits = []
-    try:
-        async with httpx.AsyncClient(timeout=8, trust_env=False) as client:
-            r = await client.post(f'{OV_BASE}/api/v1/search/search',
-                headers={'Authorization': 'Bearer ' + OV_KEY, 'Content-Type': 'application/json'},
-                json={'query': query[:200], 'limit': 6})
-            r.raise_for_status()
-            result = r.json().get('result', {}) or {}
-            hits = result.get('resources', []) or []
-    except Exception as e:
-        status = f'error:{type(e).__name__}'
-        hits = []
+    hits: list[dict] = []
+    chunks: list[str] = []
+    mode_used = KB_FALLBACK_MODE
+
+    def _absorb(entries: list[dict]) -> None:
+        for h in entries:
+            uri = str(h.get('uri', '') or '')
+            text = str(h.get('snippet', '') or h.get('abstract', '') or '')
+            if len(text) < 40:
+                continue
+            chunks.append(f"- {text.strip()[:300]}")
+            if len(chunks) >= 3:
+                break
+
+    if KB_FALLBACK_MODE == 'local':
+        _absorb(await _local_kb_search(query))
+    elif KB_FALLBACK_MODE == 'selfhosted' and OV_SELFHOST_BASE:
+        mode_used = 'selfhosted'
+        try:
+            async with httpx.AsyncClient(timeout=8, trust_env=False) as client:
+                r = await client.post(f'{OV_SELFHOST_BASE}/api/v1/search/search',
+                                      json={'query': query[:200], 'limit': 6})
+                r.raise_for_status()
+                hits = (r.json().get('result', {}) or {}).get('resources', []) or []
+        except Exception as e:
+            status = f'selfhost_error:{type(e).__name__}'
+        _absorb(hits)
+        if not chunks:
+            _absorb(await _local_kb_search(query))
+    elif OV_BASE and OV_KEY:
+        mode_used = 'cloud'
+        try:
+            async with httpx.AsyncClient(timeout=8, trust_env=False) as client:
+                r = await client.post(f'{OV_BASE}/api/v1/search/search',
+                    headers={'Authorization': 'Bearer ' + OV_KEY, 'Content-Type': 'application/json'},
+                    json={'query': query[:200], 'limit': 6})
+                r.raise_for_status()
+                result = r.json().get('result', {}) or {}
+                hits = result.get('resources', []) or []
+        except Exception as e:
+            status = f'error:{type(e).__name__}'
+            hits = []
+        # Whitelist hard isolation: never surface draft/pending/rejected/unpublished docs.
+        whitelist = await _published_whitelist()
+        for h in hits:
+            uri = str(h.get('uri', '') or '')
+            if uri.endswith('.abstract.md') or uri.endswith('.overview.md'):
+                continue
+            if whitelist and uri not in whitelist:
+                continue
+            abstract = str(h.get('abstract', '') or '')
+            if len(abstract) < 40:
+                continue
+            chunks.append(f"- {abstract.strip()[:300]}")
+            if len(chunks) >= 3:
+                break
+        # Cloud paid quota exhausted (e.g. OV 402) or nothing published yet -> local fallback.
+        if not chunks and KB_FALLBACK_MODE != 'strict':
+            status = status if status != 'ok' else 'fallback_local'
+            _absorb(await _local_kb_search(query))
+
     latency_ms = int((time.time() - t0) * 1000)
-    # Keep real document chunks: skip directory scaffold URIs and short stubs.
-    chunks = []
-    for h in hits:
-        uri = str(h.get('uri', ''))
-        abstract = str(h.get('abstract', '') or '')
-        if uri.endswith('.abstract.md') or uri.endswith('.overview.md'):
-            continue
-        if len(abstract) < 40:
-            continue
-        chunks.append(f"- {abstract.strip()[:300]}")
-        if len(chunks) >= 3:
-            break
     # Privacy redline: never persist raw user utterance text in latency logs.
     _log_latency({
         'ts': time.strftime('%Y-%m-%dT%H:%M:%S'),
@@ -80,6 +158,7 @@ async def retrieve_context(query: str) -> tuple[str, int]:
         'raw_hits': len(hits),
         'used_hits': len(chunks),
         'status': status,
+        'mode': mode_used,
     })
     if not chunks:
         return '', latency_ms

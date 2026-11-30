@@ -1,5 +1,6 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import { loadLaunchWorkspaceMode } from '../utils/launchModePreference'
+import { installWave1Guards } from './guards'
 import LaunchConfigPage from '../pages/LaunchConfigPage.vue'
 import OfflineVideoPage from '../pages/OfflineVideoPage.vue'
 
@@ -76,7 +77,36 @@ const router = createRouter({
       name: 'settings',
       component: () => import('../pages/SettingsPage.vue'),
     },
+    // ---- Wave 1: parent entry (owned by auth_consent domain) ----
+    {
+      path: '/login',
+      name: 'login',
+      component: () => import('../pages/parent/LoginPage.vue'),
+    },
+    {
+      path: '/consent',
+      name: 'consent',
+      component: () => import('../pages/parent/ConsentPage.vue'),
+    },
+    {
+      path: '/parent/chat',
+      name: 'parent-text-chat',
+      component: () => import('../pages/parent/TextChatPage.vue'),
+    },
+    // ---- Wave 1: knowledge admin (owned by knowledge domain) ----
+    {
+      path: '/admin/knowledge',
+      name: 'admin-knowledge',
+      component: () => import('../pages/admin/KnowledgeUploadPage.vue'),
+    },
+    {
+      path: '/admin/review',
+      name: 'admin-review',
+      component: () => import('../pages/admin/KnowledgeReviewPage.vue'),
+    },
   ],
 })
+
+installWave1Guards(router)
 
 export default router

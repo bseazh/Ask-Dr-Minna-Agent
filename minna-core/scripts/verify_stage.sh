@@ -40,7 +40,10 @@ record() {
 
 check_port() {
   local name="$1" port="$2" required="$3"
-  if lsof -iTCP:"${port}" -sTCP:LISTEN -P -n >/dev/null 2>&1; then
+  # lsof cannot see sockets owned by other users (e.g. Homebrew postgres);
+  # fall back to a direct TCP connect probe, which proves the same thing.
+  if lsof -iTCP:"${port}" -sTCP:LISTEN -P -n >/dev/null 2>&1 \
+    || nc -z 127.0.0.1 "${port}" >/dev/null 2>&1; then
     record "L1 探活" "${name} (:${port})" "PASS" "监听正常"
   else
     if [[ "${required}" == "yes" ]]; then

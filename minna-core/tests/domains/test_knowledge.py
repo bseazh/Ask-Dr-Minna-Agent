@@ -1,7 +1,59 @@
-"""Domain 3 standalone tests: Knowledge upload, license check, reviewer!=uploader, whitelist."""
+"""Domain 3 standalone tests: Knowledge upload, license check, reviewer!=uploader, whitelist.
+
+Wave 1 adds: multipart ingest pipeline (storage + transcribe + OV fallback),
+internal published-only search, queue idempotency and the postgres-mode
+lifecycle (upload -> PG rows -> whitelist -> unpublish -> whitelist gone).
+"""
 from __future__ import annotations
 
+import uuid
+
+import pytest
+from sqlalchemy import delete
+
+from minna.db.models import AuditLog, JobQueue, KnowledgeAsset, KnowledgeReview, KnowledgeVersion, User
+from minna.db.session import get_session_factory, ping_database
+from minna.shared.contracts import hash_text
+from minna.shared.store import default_store, new_id
+from minna.worker import queue as job_queue
 from tests.conftest import login_and_consent
+
+GUIDE_TEXT = (
+    "Morning routine guide. When the child refuses to wake up, use a visual schedule "
+    "and give one instruction at a time. Praise the first finished step immediately."
+)
+
+
+def _isolate_storage(monkeypatch, tmp_path) -> None:
+    """Point the cached storage adapter at a temp dir for this test only."""
+    monkeypatch.setenv("MINNA_STORAGE_LOCAL_DIR", str(tmp_path / "storage"))
+    monkeypatch.setattr("minna.db.adapters._storage", None)
+
+
+def _block_openviking(monkeypatch) -> None:
+    """Remove provider credentials so the ingest legs take the deterministic local path."""
+    for key in (
+        "OPENVIKING_CLOUD_API_BASE",
+        "OPENVIKING_CLOUD_SPACE_API_KEY",
+        "OPENVIKING_SELFHOST_BASE",
+        "OPENVIKING_SELFHOST_KEY",
+        "DASHSCOPE_API_KEY",
+        "DASHSCOPE_BASE_URL",
+        "TRANSCRIBE_BACKEND",
+        "KB_FALLBACK_MODE",
+    ):
+        monkeypatch.delenv(key, raising=False)
+
+
+def _upload_multipart(client, headers, *, title, license_source="Dr Minna Official Teaching Pack 2026", filename="guide.txt", content=GUIDE_TEXT.encode("utf-8"), asset_type="text"):
+    return client.post(
+        "/api/v1/admin/knowledge/upload",
+        files={"file": (filename, content, "text/plain")},
+        data={"title": title, "asset_type": asset_type, "license_source": license_source},
+        headers=headers,
+    )
+
+
 
 
 def test_knowledge_review_separation_and_whitelist_lifecycle(client):
@@ -74,3 +126,400 @@ def test_knowledge_review_separation_and_whitelist_lifecycle(client):
     )
     assert unpub.status_code == 200
     assert unpub.json()["in_brain_whitelist"] is False
+
+
+# ---------------------------------------------------------------------------
+# Wave 1: multipart ingest pipeline (storage -> transcribe -> OV fallback)
+# ---------------------------------------------------------------------------
+
+
+def test_multipart_upload_pipeline_whitelist_and_search(client, monkeypatch, tmp_path):
+    """T-03-03/T-03-04 memory path: file upload -> worker tick -> publish -> search -> unpublish."""
+    _isolate_storage(monkeypatch, tmp_path)
+    _block_openviking(monkeypatch)
+    _, uploader_h = login_and_consent(client, phone="+8613800000011", role="uploader")
+    _, reviewer_h = login_and_consent(client, phone="+8613800000012", role="reviewer")
+
+    up = _upload_multipart(client, uploader_h, title="Morning Routine Guide")
+    assert up.status_code == 200
+    body = up.json()
+    assert body["parse_status"] == "parsing"
+    assert body["publish_status"] == "draft"
+    assert body["queued"] is True
+    assert body["storage"]["checksum_sha256"]
+    assert body["in_brain_whitelist"] is False
+
+    # Draft must never be reachable by brain, even before the worker ran.
+    assert client.get("/api/v1/internal/knowledge/whitelist").json()["published_uris"] == []
+
+    # License source is mandatory on the multipart transport too.
+    bad = _upload_multipart(client, uploader_h, title="Unlicensed", license_source="   ")
+    assert bad.status_code == 400
+    assert bad.json()["detail"]["code"] == "LICENSE_REQUIRED"
+
+    # A version that never finished parsing cannot be approved (no URI yet).
+    early = client.post(
+        f"/api/v1/admin/knowledge/versions/{body['version_id']}/review",
+        json={"decision": "approved"},
+        headers=reviewer_h,
+    )
+    assert early.status_code == 400
+    assert early.json()["detail"]["code"] == "VERSION_NOT_READY"
+
+    run = job_queue.process_pending_once("test-worker")
+    assert run is not None and run["status"] == "done"
+    result = run["result"]
+    assert result["ov_mode"] == "local"  # no credentials -> local fallback, pipeline green
+    assert result["ov_resource_uri"] == f"local://kb/{body['version_id']}"
+
+    listing = client.get("/api/v1/admin/knowledge/versions", headers=uploader_h).json()
+    assert listing["count"] == 1
+    assert listing["versions"][0]["parse_status"] == "ready"
+    assert listing["versions"][0]["publish_status"] == "pending_review"
+    assert listing["versions"][0]["title"] == "Morning Routine Guide"
+
+    preview = client.get(
+        f"/api/v1/admin/knowledge/versions/{body['version_id']}/preview", headers=reviewer_h
+    ).json()
+    assert "visual schedule" in preview["extracted_preview"]
+    assert preview["reviews"] == []
+
+    # Ops who uploaded a version cannot approve it themselves (D-3, even as ops).
+    _, ops_h = login_and_consent(client, phone="+8613800000013", role="ops")
+    ops_up = _upload_multipart(client, ops_h, title="Ops Self Check")
+    ops_run = job_queue.process_pending_once("test-worker")
+    assert ops_run["status"] == "done"
+    self_rev = client.post(
+        f"/api/v1/admin/knowledge/versions/{ops_up.json()['version_id']}/review",
+        json={"decision": "approved"},
+        headers=ops_h,
+    )
+    assert self_rev.status_code == 403
+    assert self_rev.json()["detail"]["code"] == "SELF_APPROVAL_FORBIDDEN"
+
+    rev = client.post(
+        f"/api/v1/admin/knowledge/versions/{body['version_id']}/review",
+        json={"decision": "approved", "comment": "Verified"},
+        headers=reviewer_h,
+    )
+    assert rev.status_code == 200
+    assert rev.json()["in_brain_whitelist"] is True
+
+    uris = client.get("/api/v1/internal/knowledge/whitelist").json()["published_uris"]
+    assert result["ov_resource_uri"] in uris
+
+    search = client.post(
+        "/api/v1/internal/knowledge/search", json={"query": "visual schedule", "limit": 3}
+    ).json()
+    assert search["count"] == 1
+    assert search["hits"][0]["version_id"] == body["version_id"]
+    assert len(search["hits"][0]["snippet"]) <= 300
+    assert "visual schedule" in search["hits"][0]["snippet"].lower()
+
+    # Unpublish leaves the whitelist synchronously and queues the remote delete.
+    unpub = client.post(
+        f"/api/v1/admin/knowledge/versions/{body['version_id']}/review",
+        json={"decision": "unpublished"},
+        headers=reviewer_h,
+    )
+    assert unpub.status_code == 200
+    assert unpub.json()["in_brain_whitelist"] is False
+    assert unpub.json()["ov_delete_queued"] is True
+    assert client.get("/api/v1/internal/knowledge/whitelist").json()["published_uris"] == []
+    assert client.post(
+        "/api/v1/internal/knowledge/search", json={"query": "visual schedule"}
+    ).json()["hits"] == []
+
+    history = client.get(
+        f"/api/v1/admin/knowledge/versions/{body['version_id']}/preview", headers=reviewer_h
+    ).json()["reviews"]
+    assert [h["decision"] for h in history] == ["approved", "unpublished"]
+
+
+def test_audio_transcribe_mock_then_dashscope_degrades(client, monkeypatch, tmp_path):
+    """T-03-04: media assets go through the transcribe worker, degraded provider falls back."""
+    _isolate_storage(monkeypatch, tmp_path)
+    _block_openviking(monkeypatch)
+    _, uploader_h = login_and_consent(client, phone="+8613800000021", role="uploader")
+    _, reviewer_h = login_and_consent(client, phone="+8613800000022", role="reviewer")
+
+    up = _upload_multipart(
+        client,
+        uploader_h,
+        title="Calm Audio Story",
+        filename="calm.mp3",
+        content=b"\x00\x01fake-mp3-bytes",
+        asset_type="audio",
+    )
+    assert up.status_code == 200
+    assert up.json()["parse_status"] == "transcribing"
+
+    run = job_queue.process_pending_once("test-worker")
+    assert run["status"] == "done"
+    assert run["result"]["transcribe_backend"] == "mock"
+    assert run["result"]["transcribe_degraded"] is False
+    ver_id = up.json()["version_id"]
+    preview = client.get(f"/api/v1/admin/knowledge/versions/{ver_id}/preview", headers=reviewer_h).json()
+    assert preview["parse_status"] == "ready"
+    assert preview["publish_status"] == "pending_review"
+    assert preview["extracted_preview"].startswith("# Calm Audio Story")
+
+    # dashscope selected but unusable -> degraded mock, pipeline still finishes.
+    monkeypatch.setenv("TRANSCRIBE_BACKEND", "dashscope")
+    monkeypatch.delenv("DASHSCOPE_API_KEY", raising=False)
+    up2 = _upload_multipart(
+        client, uploader_h, title="Second Audio", filename="second.mp3", content=b"\x09audio", asset_type="audio"
+    )
+    assert up2.status_code == 200
+    run2 = job_queue.process_pending_once("test-worker")
+    assert run2["status"] == "done"
+    assert run2["result"]["transcribe_backend"] == "mock"
+    assert run2["result"]["transcribe_degraded"] is True
+    assert run2["result"]["degraded_reason"]
+
+
+def test_ov_strict_mode_marks_version_failed(client, monkeypatch, tmp_path):
+    """KB_FALLBACK_MODE=strict: no credentials means the version fails visibly."""
+    _isolate_storage(monkeypatch, tmp_path)
+    _block_openviking(monkeypatch)
+    monkeypatch.setenv("KB_FALLBACK_MODE", "strict")
+    _, uploader_h = login_and_consent(client, phone="+8613800000031", role="uploader")
+
+    up = _upload_multipart(client, uploader_h, title="Strict Doc")
+    ver_id = up.json()["version_id"]
+    job_id = up.json()["job_id"]
+    for _ in range(5):
+        job_queue.process_pending_once("test-worker")
+    job = job_queue.get_job(job_id)
+    assert job["status"] == "failed"
+    preview = client.get(f"/api/v1/admin/knowledge/versions/{ver_id}/preview", headers=uploader_h).json()
+    assert preview["parse_status"] == "failed"
+    assert preview["publish_status"] == "draft"
+
+
+def test_queue_run_key_is_idempotent(client, monkeypatch, tmp_path):
+    _isolate_storage(monkeypatch, tmp_path)
+    _block_openviking(monkeypatch)
+    _, uploader_h = login_and_consent(client, phone="+8613800000041", role="uploader")
+    up = _upload_multipart(client, uploader_h, title="Idempotent Doc")
+    job_id = up.json()["job_id"]
+    replay = job_queue.enqueue(
+        job_queue.JOB_INGEST, {"version_id": up.json()["version_id"]}, run_key=f"ingest:{up.json()['version_id']}"
+    )
+    assert replay == job_id
+    assert job_queue.pending_count() == 1
+    run = job_queue.process_pending_once("test-worker")
+    assert run["status"] == "done"
+    assert job_queue.pending_count() == 0
+    # Re-running the pipeline on a ready version is a no-op skip.
+    second = job_queue.process_pending_once("test-worker")
+    assert second is None
+
+
+def test_internal_search_blank_and_unknown_queries(client):
+    _, uploader_h = login_and_consent(client, phone="+8613800000051", role="uploader")
+    _, reviewer_h = login_and_consent(client, phone="+8613800000052", role="reviewer")
+    up = client.post(
+        "/api/v1/admin/knowledge/upload",
+        json={
+            "title": "Praise Script",
+            "asset_type": "pdf",
+            "license_source": "Official",
+            "ov_resource_uri": "viking://user/default/resources/praise.md",
+            "extracted_preview": "# Praise Script\n\n描述性表扬比评价性表扬更有效。",
+        },
+        headers=uploader_h,
+    )
+    ver_id = up.json()["version_id"]
+    assert up.json()["parse_status"] == "ready"
+    client.post(
+        f"/api/v1/admin/knowledge/versions/{ver_id}/review", json={"decision": "approved"}, headers=reviewer_h
+    )
+
+    blank = client.post("/api/v1/internal/knowledge/search", json={"query": "   "}).json()
+    assert blank["hits"] == []
+    unknown = client.post("/api/v1/internal/knowledge/search", json={"query": "quantum nappies"}).json()
+    assert unknown["hits"] == []
+    cjk = client.post("/api/v1/internal/knowledge/search", json={"query": "描述性表扬"}).json()
+    assert cjk["count"] == 1
+    assert "描述性表扬" in cjk["hits"][0]["snippet"]
+    # Unpublished versions must stay invisible to search.
+    client.post(
+        f"/api/v1/admin/knowledge/versions/{ver_id}/review", json={"decision": "unpublished"}, headers=reviewer_h
+    )
+    assert client.post("/api/v1/internal/knowledge/search", json={"query": "描述性表扬"}).json()["hits"] == []
+
+
+# ---------------------------------------------------------------------------
+# Postgres mode (MINNA_STORE_BACKEND=postgres): real persistence lifecycle
+# ---------------------------------------------------------------------------
+
+
+def _pg_skip_unless_available() -> None:
+    if not ping_database():
+        pytest.skip("postgres unavailable on 127.0.0.1:5432/minna_dev")
+
+
+def _pg_create_user(role: str) -> tuple[str, str]:
+    """Insert a user row directly; auth dependency reads users from PG in this mode."""
+    user_id = new_id("usr")
+    phone = f"+8613{uuid.uuid4().hex[:9]}"
+    with get_session_factory()() as session:
+        session.add(User(id=user_id, school_id="sz_pilot", phone_e164=phone, role=role, status="active"))
+        session.commit()
+    token = f"tok_{new_id('x')}"
+    default_store.tokens[token] = user_id  # opaque token registry works in both modes
+    return user_id, {"Authorization": f"Bearer {token}"}
+
+
+def _pg_cleanup(
+    user_ids: list[str],
+    version_ids: list[str],
+    asset_ids: list[str],
+    job_ids: list[str],
+    worker_ids: list[str],
+) -> None:
+    """Delete every row this test created, parents before children (FK order)."""
+    version_fps = [hash_text(v) for v in version_ids]
+    audit_actors = user_ids + worker_ids
+    with get_session_factory()() as session:
+        if job_ids:
+            session.execute(delete(JobQueue).where(JobQueue.id.in_(job_ids)))
+        session.execute(delete(KnowledgeReview).where(KnowledgeReview.version_id.in_(version_ids)))
+        session.execute(delete(KnowledgeVersion).where(KnowledgeVersion.id.in_(version_ids)))
+        session.execute(delete(KnowledgeAsset).where(KnowledgeAsset.id.in_(asset_ids)))
+        if version_fps:
+            session.execute(delete(AuditLog).where(AuditLog.target_id.in_(version_fps)))
+        session.execute(delete(AuditLog).where(AuditLog.actor_id.in_(audit_actors)))
+        session.execute(delete(User).where(User.id.in_(user_ids)))
+        session.commit()
+
+
+def test_pg_upload_whitelist_unpublish_lifecycle(client, monkeypatch, tmp_path):
+    """PG acceptance: upload -> knowledge_versions row -> whitelist -> unpublish -> gone."""
+    _pg_skip_unless_available()
+    monkeypatch.setenv("MINNA_STORE_BACKEND", "postgres")
+    _isolate_storage(monkeypatch, tmp_path)
+    _block_openviking(monkeypatch)
+
+    uploader_id, uploader_h = _pg_create_user("uploader")
+    reviewer_id, reviewer_h = _pg_create_user("reviewer")
+    user_ids = [uploader_id, reviewer_id]
+    version_ids: list[str] = []
+    asset_ids: list[str] = []
+    job_ids: list[str] = []
+    worker_ids = ["pg-worker"]
+    try:
+        up = _upload_multipart(client, uploader_h, title=f"PG Lifecycle Guide {uploader_id[-6:]}")
+        assert up.status_code == 200, up.text
+        body = up.json()
+        ver_id = body["version_id"]
+        version_ids.append(ver_id)
+        asset_ids.append(body["asset_id"])
+        job_ids.append(body["job_id"])
+
+        # The version is really persisted in knowledge_versions.
+        with get_session_factory()() as session:
+            row = session.get(KnowledgeVersion, ver_id)
+            assert row is not None
+            assert row.publish_status == "draft"
+            assert row.parse_status == "parsing"
+            assert row.checksum_sha256 == body["storage"]["checksum_sha256"]
+            assert row.storage_key == body["storage"]["key"]
+
+        # Whitelist query goes to PG and must not include drafts.
+        assert client.get("/api/v1/internal/knowledge/whitelist").json()["published_uris"] == []
+
+        run = job_queue.process_pending_once("pg-worker")
+        assert run is not None and run["status"] == "done"
+        assert run["result"]["ov_mode"] == "local"
+        with get_session_factory()() as session:
+            row = session.get(KnowledgeVersion, ver_id)
+            assert row.parse_status == "ready"
+            assert row.publish_status == "pending_review"
+            assert row.ov_resource_uri == f"local://kb/{ver_id}"
+
+        # Independent reviewer approves -> PG whitelist picks it up immediately.
+        rev = client.post(
+            f"/api/v1/admin/knowledge/versions/{ver_id}/review",
+            json={"decision": "approved"},
+            headers=reviewer_h,
+        )
+        assert rev.status_code == 200, rev.text
+        assert rev.json()["in_brain_whitelist"] is True
+        assert f"local://kb/{ver_id}" in client.get("/api/v1/internal/knowledge/whitelist").json()["published_uris"]
+
+        search = client.post(
+            "/api/v1/internal/knowledge/search", json={"query": "visual schedule", "limit": 3}
+        ).json()
+        assert search["count"] == 1
+        assert search["hits"][0]["version_id"] == ver_id
+
+        # Unpublish is synchronous in PG: the whitelist drops the URI right away.
+        unpub = client.post(
+            f"/api/v1/admin/knowledge/versions/{ver_id}/review",
+            json={"decision": "unpublished"},
+            headers=reviewer_h,
+        )
+        assert unpub.status_code == 200
+        assert unpub.json()["in_brain_whitelist"] is False
+        job_ids.append(unpub.json()["ov_delete_job_id"])
+        assert client.get("/api/v1/internal/knowledge/whitelist").json()["published_uris"] == []
+
+        # Review history and my-versions listing both read from PG.
+        history = client.get(f"/api/v1/admin/knowledge/versions/{ver_id}/preview", headers=reviewer_h).json()
+        assert [h["decision"] for h in history["reviews"]] == ["approved", "unpublished"]
+        mine = client.get("/api/v1/admin/knowledge/versions", headers=uploader_h).json()
+        assert mine["count"] == 1 and mine["versions"][0]["publish_status"] == "unpublished"
+
+        # Review rows live in knowledge_reviews (audit trail, D-3 separation kept).
+        with get_session_factory()() as session:
+            reviews = session.query(KnowledgeReview).filter(KnowledgeReview.version_id == ver_id).all()
+            assert {r.decision for r in reviews} == {"approved", "unpublished"}
+            assert all(r.reviewer_id == reviewer_id for r in reviews)
+    finally:
+        _pg_cleanup(user_ids, version_ids, asset_ids, job_ids, worker_ids)
+
+    with get_session_factory()() as session:
+        assert session.get(KnowledgeVersion, ver_id) is None
+        assert session.get(User, uploader_id) is None
+
+
+def test_admin_tick_endpoint_moves_pipeline(client, monkeypatch, tmp_path):
+    """The backoffice tick endpoint runs one queue entry without a worker process."""
+    _isolate_storage(monkeypatch, tmp_path)
+    _block_openviking(monkeypatch)
+    _, uploader_h = login_and_consent(client, phone="+8613800000061", role="uploader")
+    _, reviewer_h = login_and_consent(client, phone="+8613800000062", role="reviewer")
+
+    up = _upload_multipart(client, uploader_h, title="Tick Driven Guide")
+    ver_id = up.json()["version_id"]
+
+    # Not ready yet -> approval is blocked with an explicit code.
+    early = client.post(
+        f"/api/v1/admin/knowledge/versions/{ver_id}/review",
+        json={"decision": "approved"},
+        headers=reviewer_h,
+    )
+    assert early.status_code == 400
+    assert early.json()["detail"]["code"] == "VERSION_NOT_READY"
+
+    tick = client.post("/api/v1/admin/knowledge/jobs/tick", headers=uploader_h)
+    assert tick.status_code == 200
+    assert tick.json()["job"]["status"] == "done"
+    assert tick.json()["pending"] == 0
+
+    listing = client.get("/api/v1/admin/knowledge/versions", headers=uploader_h).json()
+    assert listing["versions"][0]["parse_status"] == "ready"
+    assert listing["versions"][0]["publish_status"] == "pending_review"
+
+    # Reviewers see it in the pending queue and can publish it.
+    queue = client.get("/api/v1/admin/knowledge/versions?scope=all&publish_status=pending_review", headers=reviewer_h).json()
+    assert queue["count"] == 1
+    rev = client.post(
+        f"/api/v1/admin/knowledge/versions/{ver_id}/review",
+        json={"decision": "approved"},
+        headers=reviewer_h,
+    )
+    assert rev.status_code == 200
+    assert rev.json()["in_brain_whitelist"] is True

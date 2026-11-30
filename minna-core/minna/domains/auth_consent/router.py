@@ -1,14 +1,27 @@
-"""Domain 1: Auth & Consent (M1 Identity/Merge + M2 Disclaimer/Withdraw)."""
+"""Domain 1: Auth & Consent (M1 Identity/Merge + M2 Disclaimer/Withdraw).
+
+Transport layer only: request models, HTTP mapping and the JWT-bearing
+responses. All persistence lives in ``service.py`` (dual-mode memory/postgres).
+"""
 from __future__ import annotations
+
+import functools
+from typing import Any, Callable
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
+from minna.domains.auth_consent import service
 from minna.shared.contracts import CURRENT_CONSENT_VERSION, ActorContext, UserRole
 from minna.shared.deps import get_current_actor, get_store
-from minna.shared.store import StateStore, new_id, utc_now_iso
+from minna.shared.store import StateStore
 
 router = APIRouter(tags=["domain:auth_consent"])
+
+
+class SmsSendRequest(BaseModel):
+    phone_e164: str
+    school_id: str = "sz_pilot"
 
 
 class PhoneLoginRequest(BaseModel):
@@ -19,7 +32,9 @@ class PhoneLoginRequest(BaseModel):
 
 
 class WeChatLoginRequest(BaseModel):
-    openid: str
+    # Legacy clients post an already-anonymous openid; OAuth clients post a code.
+    openid: str = ""
+    code: str = ""
     school_id: str = "sz_pilot"
 
 
@@ -32,164 +47,138 @@ class ConsentAcceptRequest(BaseModel):
     policy_version: str = CURRENT_CONSENT_VERSION
 
 
-def _issue_token(store: StateStore, user_id: str) -> str:
-    token = new_id("tok")
-    store.tokens[token] = user_id
-    return token
+def _api(handler: Callable[..., Any]) -> Callable[..., Any]:
+    """Translate a domain ServiceError into an HTTPException for the client."""
+
+    @functools.wraps(handler)
+    def wrapper(*args: Any, **kwargs: Any) -> Any:
+        try:
+            return handler(*args, **kwargs)
+        except service.ServiceError as exc:
+            raise HTTPException(status_code=exc.status_code, detail=exc.payload) from exc
+
+    return wrapper
+
+
+@router.post("/api/v1/auth/sms/send")
+@_api
+def send_sms_code(req: SmsSendRequest):
+    """Send an OTP; the dev backend never echoes the real code in the response."""
+    return service.send_sms_otp(req.phone_e164)
 
 
 @router.post("/api/v1/auth/sms/verify")
+@_api
 def login_with_phone(req: PhoneLoginRequest, store: StateStore = Depends(get_store)):
     """Phone number is the canonical unique business primary key (M1)."""
     if len(req.otp_code) < 4:
         raise HTTPException(status_code=400, detail={"code": "INVALID_OTP"})
-    user_id = store.phone_index.get(req.phone_e164)
-    if not user_id:
-        user_id = new_id("usr")
-        store.users[user_id] = {
-            "id": user_id,
-            "school_id": req.school_id,
-            "phone_e164": req.phone_e164,
-            "role": req.role.value,
-            "consent_version": None,
-            "status": "active",
-            "created_at": utc_now_iso(),
-        }
-        store.phone_index[req.phone_e164] = user_id
-        store.identity_index[("phone", req.phone_e164)] = user_id
-        if req.role == UserRole.PARENT:
-            store.grant_initial_minutes(user_id, req.school_id)
-    user = store.users[user_id]
-    token = _issue_token(store, user_id)
+    service.verify_otp_code(req.otp_code)
+    user = service.login_with_phone(store, req.phone_e164, req.school_id, req.role)
+    token = service.issue_access_token(store, user)
     return {
         "access_token": token,
-        "user_id": user_id,
+        "user_id": user["id"],
         "role": user["role"],
         "school_id": user["school_id"],
         "needs_consent": user["role"] == UserRole.PARENT.value
         and user.get("consent_version") != CURRENT_CONSENT_VERSION,
-        "balance_seconds": store.get_balance_seconds(user_id),
+        "balance_seconds": service.get_balance_seconds(user["id"]),
     }
 
 
 @router.post("/api/v1/auth/wechat/callback")
+@_api
 def login_with_wechat(req: WeChatLoginRequest, store: StateStore = Depends(get_store)):
     """Anonymous WeChat sign-in; prompts phone binding for billing/recovery."""
-    user_id = store.identity_index.get(("wechat", req.openid))
-    if not user_id:
-        user_id = new_id("usr")
-        store.users[user_id] = {
-            "id": user_id,
-            "school_id": req.school_id,
-            "phone_e164": None,
-            "role": UserRole.PARENT.value,
-            "consent_version": None,
-            "status": "active",
-            "created_at": utc_now_iso(),
-        }
-        store.identity_index[("wechat", req.openid)] = user_id
-    user = store.users[user_id]
-    token = _issue_token(store, user_id)
+    openid = req.openid
+    if req.code:
+        openid = service.exchange_wechat_openid(req.code)
+    if not openid:
+        raise HTTPException(status_code=400, detail={"code": "INVALID_WECHAT_CODE"})
+    user = service.login_with_wechat(store, openid, req.school_id)
+    token = service.issue_access_token(store, user)
     return {
         "access_token": token,
-        "user_id": user_id,
+        "user_id": user["id"],
+        "openid": openid,
         "needs_phone_bind": user.get("phone_e164") is None,
         "needs_consent": user.get("consent_version") != CURRENT_CONSENT_VERSION,
     }
 
 
 @router.post("/api/v1/auth/merge-phone")
+@_api
 def merge_phone_identity(
     req: MergePhoneRequest,
     actor: ActorContext = Depends(get_current_actor),
     store: StateStore = Depends(get_store),
 ):
     """Merge current anonymous/WeChat account into existing phone-primary account."""
-    existing_uid = store.phone_index.get(req.phone_e164)
-    if existing_uid and existing_uid != actor.user_id:
-        # Re-point identities and active tokens to canonical phone-primary user.
-        for key, uid in list(store.identity_index.items()):
-            if uid == actor.user_id:
-                store.identity_index[key] = existing_uid
-        for tok, uid in list(store.tokens.items()):
-            if uid == actor.user_id:
-                store.tokens[tok] = existing_uid
-        store.users[actor.user_id]["status"] = "merged"
-        target_uid = existing_uid
-    else:
-        store.users[actor.user_id]["phone_e164"] = req.phone_e164
-        store.phone_index[req.phone_e164] = actor.user_id
-        if store.get_balance_seconds(actor.user_id) == 0:
-            store.grant_initial_minutes(actor.user_id, actor.school_id)
-        target_uid = actor.user_id
-    return {
-        "canonical_user_id": target_uid,
-        "phone_e164": req.phone_e164,
-        "balance_seconds": store.get_balance_seconds(target_uid),
-    }
+    if len(req.otp_code) < 4:
+        raise HTTPException(status_code=400, detail={"code": "INVALID_OTP"})
+    if service.is_pg_enabled():
+        service.verify_otp_code(req.otp_code)
+    return service.merge_phone_identity(
+        store, actor.user_id, actor.school_id, req.phone_e164
+    )
 
 
 @router.get("/api/v1/consent/latest")
+@_api
 def get_latest_consent():
     return {
         "policy_version": CURRENT_CONSENT_VERSION,
         "title_zh": "使用说明与免责声明",
         "title_en": "Disclaimer & Informed Consent",
-        "summary_zh": "Ask Dr Minna 提供育儿陪伴与辅导，不替代医疗诊断。Dr Minna 团队会不时复核对话以保障服务质量。",
+        "summary_zh": (
+            "Ask Dr Minna 提供育儿陪伴与辅导，不替代医疗诊断。"
+            "Dr Minna 团队会不时复核对话以保障服务质量。"
+        ),
+        "summary_en": (
+            "Ask Dr Minna offers parenting companionship and coaching. It is not a "
+            "medical diagnosis. The Dr Minna team occasionally reviews conversations "
+            "to keep the service quality high."
+        ),
+        "body_zh": [
+            "本服务由 AI 提供育儿建议，不构成医疗诊断或治疗方案；如怀疑孩子有健康或安全问题，请咨询专业机构。",
+            "为持续改进服务质量，Dr Minna 团队可能会在脱敏后复核对话内容；你可以随时撤回同意并触发数据删除。",
+            "首次注册的家长将获得每月 20 分钟（1200 秒）面对面数字人额度，语音与文字问答不消耗该额度。",
+        ],
+        "body_en": [
+            "Advice is generated by an AI and is not a medical diagnosis or treatment plan; "
+            "consult a professional whenever you suspect a health or safety issue.",
+            "To keep quality high, the Dr Minna team may review desensitised conversations; "
+            "you can withdraw consent at any time, which triggers data deletion.",
+            "New parents receive a monthly 20-minute (1200s) digital-human allowance; "
+            "voice and text Q&A do not consume it.",
+        ],
     }
 
 
 @router.post("/api/v1/consent/accept")
+@_api
 def accept_consent(
     req: ConsentAcceptRequest,
     actor: ActorContext = Depends(get_current_actor),
     store: StateStore = Depends(get_store),
 ):
-    if req.policy_version != CURRENT_CONSENT_VERSION:
-        raise HTTPException(status_code=400, detail={"code": "STALE_POLICY_VERSION"})
-    store.users[actor.user_id]["consent_version"] = req.policy_version
-    rec = {
-        "id": new_id("cst"),
-        "user_id": actor.user_id,
-        "school_id": actor.school_id,
-        "policy_version": req.policy_version,
-        "action": "accepted",
-        "created_at": utc_now_iso(),
+    result = service.accept_consent(
+        store, actor.user_id, actor.school_id, req.policy_version
+    )
+    return {
+        "accepted": True,
+        "policy_version": result["policy_version"],
+        "record_id": result["record_id"],
     }
-    store.consent_records.append(rec)
-    return {"accepted": True, "policy_version": req.policy_version, "record_id": rec["id"]}
 
 
 @router.post("/api/v1/consent/withdraw")
+@_api
 def withdraw_consent(
     actor: ActorContext = Depends(get_current_actor),
     store: StateStore = Depends(get_store),
 ):
     """Withdraw consent -> cascade delete user messages/plans and revoke active tokens."""
-    store.users[actor.user_id]["consent_version"] = None
-    store.consent_records.append(
-        {
-            "id": new_id("cst"),
-            "user_id": actor.user_id,
-            "school_id": actor.school_id,
-            "policy_version": CURRENT_CONSENT_VERSION,
-            "action": "withdrawn",
-            "created_at": utc_now_iso(),
-        }
-    )
-    # Cascade purge personal conversation & plan records.
-    store.chat_messages = [m for m in store.chat_messages if m["user_id"] != actor.user_id]
-    for pid in [k for k, v in store.action_plans.items() if v["user_id"] == actor.user_id]:
-        del store.action_plans[pid]
-    del_req = {
-        "id": new_id("del"),
-        "user_id": actor.user_id,
-        "school_id": actor.school_id,
-        "trigger": "withdraw_consent",
-        "status": "completed",
-        "completed_at": utc_now_iso(),
-    }
-    store.deletion_requests.append(del_req)
-    for tok in [t for t, uid in store.tokens.items() if uid == actor.user_id]:
-        del store.tokens[tok]
-    return {"withdrawn": True, "deletion_request_id": del_req["id"]}
+    result = service.withdraw_consent(store, actor.user_id, actor.school_id)
+    return {"withdrawn": True, "deletion_request_id": result["deletion_request_id"]}

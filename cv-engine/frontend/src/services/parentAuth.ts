@@ -1,0 +1,254 @@
+/**
+ * Parent auth & consent API client (Spec 02 / Wave 1).
+ *
+ * Keeps the minna-core JWT in localStorage under `minna_parent_token` and maps
+ * backend failures onto the auth funnel: 401 -> /login, 403 CONSENT_REQUIRED ->
+ * /consent. `installWave1Guards` registers the router push through
+ * `registerParentRedirect`, so this module stays router-free.
+ *
+ * All endpoints live on the minna-core business API, proxied by Vite through
+ * `/business-api` -> 127.0.0.1:18110.
+ */
+
+const BUSINESS_API = '/business-api/api/v1'
+
+export const PARENT_TOKEN_KEY = 'minna_parent_token'
+
+export interface ParentApiError extends Error {
+  status: number
+  code: string
+}
+
+export interface SmsSendResponse {
+  sent: boolean
+  backend: string
+  expires_in_seconds: number
+  message_zh: string
+  message_en: string
+}
+
+export interface SmsVerifyResponse {
+  access_token: string
+  user_id: string
+  role: string
+  school_id: string
+  needs_consent: boolean
+  balance_seconds: number
+}
+
+export interface WechatLoginResponse {
+  access_token: string
+  user_id: string
+  openid: string
+  needs_phone_bind: boolean
+  needs_consent: boolean
+}
+
+export interface MergePhoneResponse {
+  canonical_user_id: string
+  phone_e164: string
+  balance_seconds: number
+}
+
+export interface ConsentLatest {
+  policy_version: string
+  title_zh: string
+  title_en: string
+  summary_zh: string
+  summary_en: string
+  body_zh?: string[]
+  body_en?: string[]
+}
+
+export interface ConsentAcceptResponse {
+  accepted: boolean
+  policy_version: string
+  record_id: string
+}
+
+export interface ConsentWithdrawResponse {
+  withdrawn: boolean
+  deletion_request_id: string
+}
+
+type RedirectFn = (path: string) => void
+
+let redirectTo: RedirectFn | null = null
+
+/** Called by installWave1Guards so API failures can drive vue-router navigation. */
+export function registerParentRedirect(fn: RedirectFn | null): void {
+  redirectTo = fn
+}
+
+function navigate(path: string): void {
+  if (redirectTo) redirectTo(path)
+  else if (typeof window !== 'undefined') window.location.assign(path)
+}
+
+/** Map an API failure onto the auth funnel. Returns true when it was handled. */
+export function handleParentApiFailure(status: number, code = ''): boolean {
+  if (status === 401) {
+    clearParentToken()
+    navigate('/login')
+    return true
+  }
+  if (status === 403 && code === 'CONSENT_REQUIRED') {
+    navigate('/consent')
+    return true
+  }
+  return false
+}
+
+export function getParentToken(): string | null {
+  if (typeof window === 'undefined') return null
+  return window.localStorage.getItem(PARENT_TOKEN_KEY)
+}
+
+export function setParentToken(token: string): void {
+  window.localStorage.setItem(PARENT_TOKEN_KEY, token)
+}
+
+export function clearParentToken(): void {
+  if (typeof window === 'undefined') return
+  window.localStorage.removeItem(PARENT_TOKEN_KEY)
+}
+
+function authHeaders(extra?: HeadersInit): Record<string, string> {
+  const token = getParentToken()
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' }
+  if (token) headers.Authorization = `Bearer ${token}`
+  if (extra) Object.assign(headers, extra)
+  return headers
+}
+
+async function parseError(res: Response): Promise<ParentApiError> {
+  let code = ''
+  try {
+    const body = (await res.clone().json()) as { detail?: { code?: string } | string }
+    if (typeof body?.detail === 'object' && body.detail?.code) code = body.detail.code
+  } catch {
+    // Non-JSON error body: keep the bare status code.
+  }
+  const err = new Error(`API error ${res.status}${code ? ` (${code})` : ''}`) as ParentApiError
+  err.status = res.status
+  err.code = code
+  return err
+}
+
+async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const res = await fetch(`${BUSINESS_API}${path}`, { ...init, headers: authHeaders(init.headers as HeadersInit) })
+  if (!res.ok) {
+    const error = await parseError(res)
+    handleParentApiFailure(res.status, error.code)
+    throw error
+  }
+  return (await res.json()) as T
+}
+
+export async function sendSmsCode(phone: string): Promise<SmsSendResponse> {
+  return request('/auth/sms/send', {
+    method: 'POST',
+    body: JSON.stringify({ phone_e164: phone }),
+  })
+}
+
+export async function verifySmsCode(phone: string, otp: string): Promise<SmsVerifyResponse> {
+  return request('/auth/sms/verify', {
+    method: 'POST',
+    body: JSON.stringify({ phone_e164: phone, otp_code: otp }),
+  })
+}
+
+export async function loginWithWechatCode(code: string): Promise<WechatLoginResponse> {
+  return request('/auth/wechat/callback', {
+    method: 'POST',
+    body: JSON.stringify({ code }),
+  })
+}
+
+export async function mergePhone(phone: string, otp: string): Promise<MergePhoneResponse> {
+  return request('/auth/merge-phone', {
+    method: 'POST',
+    body: JSON.stringify({ phone_e164: phone, otp_code: otp }),
+  })
+}
+
+export async function getLatestConsent(): Promise<ConsentLatest> {
+  return request('/consent/latest')
+}
+
+export async function acceptConsent(): Promise<ConsentAcceptResponse> {
+  return request('/consent/accept', { method: 'POST', body: JSON.stringify({}) })
+}
+
+export async function withdrawConsent(): Promise<ConsentWithdrawResponse> {
+  return request('/consent/withdraw', { method: 'POST', body: JSON.stringify({}) })
+}
+
+/**
+ * POST /chat/text and stream the SSE reply into `onDelta`.
+ * The endpoint is owned by the platform track; a 404 surfaces as a thrown
+ * ParentApiError so the page can render a friendly hint.
+ */
+export async function streamChatText(message: string, onDelta: (delta: string) => void): Promise<void> {
+  const res = await fetch(`${BUSINESS_API}/chat/text`, {
+    method: 'POST',
+    headers: authHeaders(),
+    body: JSON.stringify({ message }),
+  })
+  if (!res.ok || !res.body) {
+    const error = await parseError(res)
+    handleParentApiFailure(res.status, error.code)
+    throw error
+  }
+  const reader = res.body.getReader()
+  const decoder = new TextDecoder()
+  let buffer = ''
+  const flushLine = (line: string) => {
+    const delta = parseSseLine(line)
+    if (delta) onDelta(delta)
+  }
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    buffer += decoder.decode(value, { stream: true })
+    const lines = buffer.split('\n')
+    buffer = lines.pop() ?? ''
+    for (const line of lines) flushLine(line)
+  }
+  if (buffer) flushLine(buffer)
+}
+
+/** Tolerant SSE reader: OpenAI-style chunks, flat JSON payloads and plain-text lines. */
+function parseSseLine(line: string): string {
+  const trimmed = line.trim()
+  if (!trimmed || trimmed.startsWith(':') || trimmed.startsWith('event:') || trimmed.startsWith('id:')) return ''
+  if (trimmed === 'data: [DONE]') return ''
+  const payload = trimmed.startsWith('data:') ? trimmed.slice(5).trim() : trimmed
+  if (!payload) return ''
+  try {
+    const parsed = JSON.parse(payload) as unknown
+    if (typeof parsed === 'string') return parsed
+    if (parsed && typeof parsed === 'object') {
+      const chunk = parsed as Record<string, unknown>
+      // Brain relays OpenAI chat-completions SSE: choices[0].delta.content
+      // (streaming) or choices[0].message.content (single-shot fallback).
+      const choices = chunk.choices
+      const choice = Array.isArray(choices) ? (choices[0] as Record<string, unknown> | undefined) : undefined
+      if (choice) {
+        const delta = choice.delta as Record<string, unknown> | undefined
+        const message = choice.message as Record<string, unknown> | undefined
+        for (const nested of [delta?.content, delta?.reasoning_content, message?.content]) {
+          if (typeof nested === 'string') return nested
+        }
+      }
+      for (const key of ['delta', 'content', 'text', 'token', 'answer', 'message']) {
+        const value = chunk[key]
+        if (typeof value === 'string') return value
+      }
+    }
+    return ''
+  } catch {
+    return payload
+  }
+}

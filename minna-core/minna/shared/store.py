@@ -33,6 +33,8 @@ class StateStore:
     consent_records: list[dict[str, Any]] = field(default_factory=list)
     deletion_requests: list[dict[str, Any]] = field(default_factory=list)
     tokens: dict[str, str] = field(default_factory=dict)
+    # Scratch space for cross-cutting registries (e.g. JWT jti index in memory mode).
+    extra: dict[str, Any] = field(default_factory=dict)
 
     catalog_items: list[dict[str, Any]] = field(default_factory=list)
 
@@ -64,6 +66,7 @@ class StateStore:
         self.consent_records.clear()
         self.deletion_requests.clear()
         self.tokens.clear()
+        self.extra.clear()
         self.catalog_items.clear()
         self.knowledge_assets.clear()
         self.knowledge_versions.clear()

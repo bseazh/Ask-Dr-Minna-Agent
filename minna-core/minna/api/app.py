@@ -1,21 +1,45 @@
 """Unified minna-core business API assembling all 6 independent domain routers."""
 from __future__ import annotations
 
-from fastapi import FastAPI
+import os
+from typing import AsyncIterator
 
+import httpx
+from fastapi import Depends, FastAPI, HTTPException
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel
+
+from minna.db.session import is_pg_enabled, ping_database
 from minna.domains.auth_consent.router import router as auth_consent_router
 from minna.domains.catalog.router import router as catalog_router
 from minna.domains.knowledge.router import router as knowledge_router
 from minna.domains.plans_reports.router import router as plans_reports_router
 from minna.domains.safety_admin.router import router as safety_admin_router
 from minna.domains.sessions_ledger.router import router as sessions_ledger_router
+from minna.shared.deps import require_consented_parent
+from minna.shared.contracts import ActorContext
+
+DOMAINS = [
+    "auth_consent",
+    "catalog",
+    "knowledge",
+    "sessions_ledger",
+    "plans_reports",
+    "safety_admin",
+]
+
+BRAIN_BASE = os.environ.get("MINNA_BRAIN_API_BASE", "http://127.0.0.1:18100").rstrip("/")
+
+
+class TextChatRequest(BaseModel):
+    message: str
 
 
 def create_app() -> FastAPI:
     app = FastAPI(
         title="Ask Dr Minna Business API",
-        version="0.1.0-skeleton",
-        description="Domain-isolated skeleton for multi-agent parallel development.",
+        version="0.2.0-wave1",
+        description="Domain-isolated business API with dual-mode persistence (memory/postgres).",
     )
     app.include_router(auth_consent_router)
     app.include_router(catalog_router)
@@ -26,18 +50,43 @@ def create_app() -> FastAPI:
 
     @app.get("/api/v1/health")
     def health():
+        postgres_ready = ping_database() if is_pg_enabled() else None
         return {
             "status": "ok",
-            "domains": [
-                "auth_consent",
-                "catalog",
-                "knowledge",
-                "sessions_ledger",
-                "plans_reports",
-                "safety_admin",
-            ],
+            "store_backend": "postgres" if is_pg_enabled() else "memory",
+            "postgres_ready": postgres_ready,
+            "domains": DOMAINS,
             "ladder": ["L1_TEXT", "L2_WEB_VOICE", "L3_DIGITAL_HUMAN"],
         }
+
+    @app.post("/api/v1/chat/text")
+    async def chat_text(
+        req: TextChatRequest,
+        actor: ActorContext = Depends(require_consented_parent),
+    ):
+        """L1 pure-text Q&A. Hard-gated by the M2 consent wall; proxies brain SSE.
+
+        Redline: all Q&A goes through brain (:18100) — never a direct LLM call here —
+        and neither this proxy nor brain logs the raw parent utterance.
+        """
+        internal_token = os.environ.get("BRAIN_INTERNAL_TOKEN", "")
+        if not internal_token:
+            raise HTTPException(status_code=503, detail={"code": "BRAIN_NOT_CONFIGURED"})
+        if not req.message.strip():
+            raise HTTPException(status_code=400, detail={"code": "EMPTY_MESSAGE"})
+
+        async def relay() -> AsyncIterator[bytes]:
+            async with httpx.AsyncClient(timeout=60, trust_env=False) as client:
+                async with client.stream(
+                    "POST",
+                    f"{BRAIN_BASE}/v1/chat/completions",
+                    headers={"Authorization": f"Bearer {internal_token}"},
+                    json={"messages": [{"role": "user", "content": req.message[:2000]}]},
+                ) as upstream:
+                    async for chunk in upstream.aiter_bytes():
+                        yield chunk
+
+        return StreamingResponse(relay(), media_type="text/event-stream")
 
     return app
 
