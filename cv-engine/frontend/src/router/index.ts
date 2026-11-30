@@ -76,6 +76,17 @@ const router = createRouter({
       name: 'settings',
       component: () => import('../pages/SettingsPage.vue'),
     },
+    // Admin knowledge desk (Spec 03 / M11, minna-core :18110)
+    {
+      path: '/admin/knowledge',
+      name: 'admin-knowledge',
+      component: () => import('../pages/admin/KnowledgeAdminPage.vue'),
+    },
+    {
+      path: '/admin/review',
+      name: 'admin-review',
+      component: () => import('../pages/admin/KnowledgeReviewPage.vue'),
+    },
   ],
 })
 
