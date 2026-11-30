@@ -1,12 +1,16 @@
 #!/usr/bin/env bash
-# Unified tmux + cc-d Swarm Controller for Ask Dr Minna.
-# Works directly on headless server (haizhao) inside /Users/haizhao/project/Ask-Dr-Minna-Agent.
+# Unified 4-window tmux + cc-d Swarm Controller for Ask Dr Minna.
+# Windows in tmux session `minna-swarm`:
+#   0: main       (Coordinator cc-d)
+#   1: worker-be  (Backend / Engine cc-d)
+#   2: worker-fe  (Frontend / E2E cc-d)
+#   3: ops        (Services & Verification shell)
 #
 # Usage:
 #   ./scripts/swarm_ctl.sh status
-#   ./scripts/swarm_ctl.sh dispatch <main|b|c|d|e|f> "<prompt>"
+#   ./scripts/swarm_ctl.sh dispatch <main|be|fe> "<prompt>"
 #   ./scripts/swarm_ctl.sh broadcast "<prompt>"
-#   ./scripts/swarm_ctl.sh clear <main|b|c|d|e|f|all>
+#   ./scripts/swarm_ctl.sh clear <main|be|fe|all>
 #   ./scripts/swarm_ctl.sh verify [wave0|wave1|wave2|wave3|all]
 set -euo pipefail
 
@@ -16,20 +20,17 @@ REPO_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 
 window_for() {
   case "$1" in
-    main|a|0) echo "0" ;;
-    b|kb|3)   echo "3" ;;
-    c|auth|4) echo "4" ;;
-    d|call|5) echo "5" ;;
-    e|plan|6) echo "6" ;;
-    f|safe|7) echo "7" ;;
-    *) echo "Unknown target: $1 (use main|b|c|d|e|f)" >&2; exit 2 ;;
+    main|0)          echo "0" ;;
+    be|backend|1)    echo "1" ;;
+    fe|frontend|2)   echo "2" ;;
+    ops|3)           echo "3" ;;
+    *) echo "Unknown target: $1 (use main|be|fe|ops)" >&2; exit 2 ;;
   esac
 }
 
 send_prompt() {
   local win="$1"
   local msg="$2"
-  # Use tmux load-buffer + paste-buffer to handle multi-line & Chinese text cleanly.
   printf '%s' "$msg" | tmux load-buffer -
   tmux paste-buffer -t "${SESSION}:${win}"
   sleep 0.3
@@ -48,16 +49,16 @@ case "$CMD" in
     echo "=== GITHUB OPEN ISSUES ==="
     (cd "$REPO_DIR" && gh issue list --state open --limit 10 2>&1 || true)
     echo ""
-    echo "=== TMUX SWARM AGENTS (${SESSION}) ==="
-    for w in 0 3 4 5 6 7; do
+    echo "=== TMUX SWARM (${SESSION}: 0=main, 1=worker-be, 2=worker-fe, 3=ops) ==="
+    for w in 0 1 2; do
       wname=$(tmux display-message -p -t "${SESSION}:${w}" "#{window_name}" 2>/dev/null || echo "missing")
       echo "--- [${w}: ${wname}] ---"
-      tmux capture-pane -t "${SESSION}:${w}" -p 2>/dev/null | grep -v "^$" | tail -n 5 || true
+      tmux capture-pane -t "${SESSION}:${w}" -p 2>/dev/null | grep -v "^$" | tail -n 4 || true
     done
     ;;
 
   dispatch)
-    TARGET="${1:?missing target (main|b|c|d|e|f)}"
+    TARGET="${1:?missing target (main|be|fe)}"
     PROMPT="${2:?missing prompt text}"
     WIN="$(window_for "$TARGET")"
     send_prompt "$WIN" "$PROMPT"
@@ -65,7 +66,7 @@ case "$CMD" in
 
   broadcast)
     PROMPT="${1:?missing prompt text}"
-    for w in 3 4 5 6 7; do
+    for w in 1 2; do
       send_prompt "$w" "$PROMPT"
     done
     ;;
@@ -73,7 +74,7 @@ case "$CMD" in
   clear)
     TARGET="${1:-all}"
     if [[ "$TARGET" == "all" ]]; then
-      for w in 3 4 5 6 7; do
+      for w in 1 2; do
         send_prompt "$w" "/clear"
       done
     else
@@ -88,7 +89,7 @@ case "$CMD" in
     ;;
 
   *)
-    echo "Usage: $0 {status|dispatch <target> <prompt>|broadcast <prompt>|clear <target|all>|verify [stage]}" >&2
+    echo "Usage: $0 {status|dispatch <main|be|fe> <prompt>|broadcast <prompt>|clear <main|be|fe|all>|verify [stage]}" >&2
     exit 2
     ;;
 esac

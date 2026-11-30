@@ -4,16 +4,22 @@
 
 ---
 
-## 一、Main 主控 Agent 的核心职责（只统筹与验收，不埋头单干）
+## 一、4 窗口精简拓扑与 Main 主控职责（只统筹与验收，不埋头单干）
 
-1. **按波次拆分子 Agent 并行干活**：严格按 [00_认知地图与执行总纲.md](00_认知地图与执行总纲.md) 的顺序推进 **Wave 1 → Wave 2 → Wave 3 → Wave 4**。
-2. **强制独占目录隔离**：派发子 Agent 时必须分配独立 Git Worktree 或明确独占目录，禁止两个子 Agent 同时改同一个文件。
-3. **端到端自己调试直到全绿**：每完成一个波次，Main 必须亲自拉起真实进程（PostgreSQL + `minna-core:18110` + `brain:18100` + `frontend:15173`），跑完整套自动化检测与端到端自调试；**有任何失败，必须分析日志、派子 Agent 修复、重跑，直到 0 FAIL**。
+> `tmux` 会话 `minna-swarm` 固定收敛为 **4 个窗口**，所有调度统一通过 `./scripts/swarm_ctl.sh` 与 `minna-swarm-dispatch` Skill 执行：
+> - **`0: main`**（主控 `cc-d`）：全局统筹、审查合 PR、跑四层体检、自动 `git push`、提 Issue/PR；
+> - **`1: worker-be`**（后端/引擎子 Agent `cc-d`，代号 `be`）：独占 `minna-core/` 与 `cv-engine/server/` 的 API/DB/Worker/Go 钩子开发与修复；
+> - **`2: worker-fe`**（前端/E2E 子 Agent `cc-d`，代号 `fe`）：独占 `cv-engine/frontend/` 的 Vue 3 家长端/管理后台、三语 `vue-i18n` 与 Playwright 回归；
+> - **`3: ops`**（运维与验收 Shell，代号 `ops`）：查看后端/前端/PG 服务日志，跑 `./scripts/swarm_ctl.sh status` 与 `verify`。
+
+1. **按 Spec 计划拆分前后端并行干活**：主控对照 `specs/01–08`，用 `./scripts/swarm_ctl.sh dispatch be "<后端任务>"` 和 `./scripts/swarm_ctl.sh dispatch fe "<前端任务>"` 并行派活，彻底消除同文件冲突（不再维护 6 个冗余窗口）。
+2. **新任务前先清上下文**：当子 Agent 上下文较大时，先执行 `./scripts/swarm_ctl.sh clear all`。
+3. **端到端自己调试直到全绿**：每完成一个阶段，主控必须运行 `./scripts/swarm_ctl.sh verify all` + `cd cv-engine/frontend && npm run build`；**有任何失败，立刻用 `dispatch be` 或 `dispatch fe` 打回修复，直到 0 FAIL**。
 4. **全绿自动 Push + GitHub 协同**：
    - 开发分支固定为：**`feat/swarm-full-skeleton`**；
-   - 每个波次通过 `./minna-core/scripts/verify_stage.sh <wave>` 后，**无需等人工确认，立即执行 `git commit && git push origin feat/swarm-full-skeleton`**；
-   - 遇到外部硬阻塞（如 OpenViking 402 欠费、腾讯云 COS 未开通、短信资质未过审、百度续费到期），先自动启用代码里的**双模 Local Adapter** 保证主线不中断，同时用 `gh issue create`（若 `gh` 可用）提一条清晰 Issue 记录阻塞点与复现日志；
-   - 全部核心波次跑通后，用 `gh pr create --base main --head feat/swarm-full-skeleton` 提汇总 PR（附每波次体检报告摘要）。
+   - 阶段全绿后无需等人工确认，立即 `git commit && git push origin feat/swarm-full-skeleton`；
+   - 遇外部硬阻塞（如 OV 402、COS/短信未开通）先用双模 Local Adapter 绕行，并用 `gh issue create` 登记 Issue；
+   - 收口完成后更新或创建指向 `main` 的汇总 PR（附体检报告摘要）。
 
 ---
 
