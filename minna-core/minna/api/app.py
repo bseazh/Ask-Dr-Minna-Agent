@@ -1,6 +1,7 @@
 """Unified minna-core business API assembling all 6 independent domain routers."""
 from __future__ import annotations
 
+import json
 import os
 from typing import AsyncIterator
 
@@ -33,6 +34,11 @@ BRAIN_BASE = os.environ.get("MINNA_BRAIN_API_BASE", "http://127.0.0.1:18100").rs
 
 class TextChatRequest(BaseModel):
     message: str
+
+
+def _sse_line(payload: dict) -> bytes:
+    """One SSE data event (bytes) in the same wire format brain speaks."""
+    return ("data: " + json.dumps(payload, ensure_ascii=False) + "\n\n").encode()
 
 
 def create_app() -> FastAPI:
@@ -78,18 +84,35 @@ def create_app() -> FastAPI:
         async def relay() -> AsyncIterator[bytes]:
             # Identity travels as a bare header (no PII beyond the internal user id)
             # so brain can fetch the M8 return-greeting for this parent.
-            async with httpx.AsyncClient(timeout=60, trust_env=False) as client:
-                async with client.stream(
-                    "POST",
-                    f"{BRAIN_BASE}/v1/chat/completions",
-                    headers={
-                        "Authorization": f"Bearer {internal_token}",
-                        "X-Parent-User-Id": actor.user_id,
-                    },
-                    json={"messages": [{"role": "user", "content": req.message[:2000]}]},
-                ) as upstream:
-                    async for chunk in upstream.aiter_bytes():
-                        yield chunk
+            try:
+                async with httpx.AsyncClient(timeout=60, trust_env=False) as client:
+                    async with client.stream(
+                        "POST",
+                        f"{BRAIN_BASE}/v1/chat/completions",
+                        headers={
+                            "Authorization": f"Bearer {internal_token}",
+                            "X-Parent-User-Id": actor.user_id,
+                        },
+                        json={"messages": [{"role": "user", "content": req.message[:2000]}]},
+                    ) as upstream:
+                        async for chunk in upstream.aiter_bytes():
+                            yield chunk
+            except (httpx.HTTPError, httpx.StreamError):
+                # Degraded-mode contract (Wave 5 M5): brain unreachable/slow must
+                # never crash the ASGI stack or hang the voice client. Emit one
+                # explicit SSE error event (speakable retry hint) and close the
+                # stream cleanly — the mid-stream case keeps the partial audio
+                # already relayed, then still lands on this terminator.
+                yield _sse_line(
+                    {
+                        "error": {
+                            "code": "BRAIN_UNAVAILABLE",
+                            "retryable": True,
+                            "message": "语音服务这会儿有点忙，请稍后再试一次。",
+                        }
+                    }
+                )
+                yield b"data: [DONE]\n\n"
 
         return StreamingResponse(relay(), media_type="text/event-stream")
 
