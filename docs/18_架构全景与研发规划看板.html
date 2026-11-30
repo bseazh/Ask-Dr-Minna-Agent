@@ -1,0 +1,819 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Ask Dr Minna · 规范架构全景、文件树与研发测试规划看板</title>
+<style>
+  :root {
+    --bg: #f5f7f5;
+    --surface: #ffffff;
+    --soft: #eef3ef;
+    --border: #d5dfd7;
+    --text: #1a261e;
+    --muted: #526358;
+    --primary: #1f5f46;
+    --primary-bg: #e7f4ee;
+    --blue: #1d4ed8;
+    --blue-bg: #eff6ff;
+    --amber: #b45309;
+    --amber-bg: #fef3c7;
+    --purple: #6d28d9;
+    --purple-bg: #f3e8ff;
+    --red: #b91c1c;
+    --red-bg: #fee2e2;
+    --shadow: 0 2px 12px rgba(20, 40, 28, 0.06);
+    --radius: 12px;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    line-height: 1.58;
+    padding-bottom: 64px;
+  }
+  header {
+    background: linear-gradient(135deg, #16382a 0%, #246148 100%);
+    color: #fff;
+    padding: 26px 32px 22px;
+    border-bottom: 4px solid #74c69d;
+  }
+  .wrap { max-width: 1320px; margin: 0 auto; }
+  .head-flex { display: flex; justify-content: space-between; align-items: flex-end; flex-wrap: wrap; gap: 14px; }
+  header h1 { font-size: 23px; font-weight: 700; }
+  header p { font-size: 13px; color: #d6f0e2; margin-top: 6px; }
+  .badges { display: flex; gap: 8px; flex-wrap: wrap; }
+  .badge {
+    font-size: 11.5px; font-weight: 600; padding: 4px 10px; border-radius: 999px;
+    background: rgba(255,255,255,0.15); border: 1px solid rgba(255,255,255,0.28); color: #fff;
+  }
+
+  nav {
+    position: sticky; top: 0; z-index: 30;
+    background: rgba(255,255,255,0.96); backdrop-filter: blur(8px);
+    border-bottom: 1px solid var(--border);
+  }
+  .nav-bar { display: flex; gap: 6px; padding: 10px 32px; overflow-x: auto; }
+  .tab-btn {
+    border: 1px solid transparent; background: transparent; color: var(--muted);
+    padding: 8px 14px; border-radius: 8px; font-size: 13px; font-weight: 600;
+    cursor: pointer; white-space: nowrap; transition: 0.15s;
+  }
+  .tab-btn:hover { background: var(--soft); color: var(--text); }
+  .tab-btn.active { background: var(--primary); color: #fff; }
+
+  main { padding: 22px 32px 0; }
+  .section { display: none; }
+  .section.active { display: block; }
+  .card {
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: var(--radius); padding: 20px 22px; box-shadow: var(--shadow);
+    margin-bottom: 20px;
+  }
+  .card h2 { font-size: 17px; color: var(--primary); margin-bottom: 8px; }
+  .card h3 { font-size: 14.5px; color: var(--text); margin: 14px 0 8px; }
+  .sub { font-size: 13px; color: var(--muted); margin-bottom: 14px; }
+
+  .tag { display: inline-block; font-size: 11px; font-weight: 700; padding: 2px 7px; border-radius: 5px; }
+  .t-ok { background: var(--primary-bg); color: var(--primary); }
+  .t-sk { background: var(--blue-bg); color: var(--blue); }
+  .t-warn { background: var(--amber-bg); color: var(--amber); }
+  .t-ext { background: var(--purple-bg); color: var(--purple); }
+  .t-red { background: var(--red-bg); color: var(--red); }
+
+  code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-size: 12px; background: #edf2ee; padding: 1.5px 5px; border-radius: 4px; color: #164430;
+  }
+  pre {
+    background: #17231c; color: #d8f3dc; padding: 14px 16px; border-radius: 9px;
+    overflow-x: auto; font-size: 12px; line-height: 1.65;
+  }
+
+  /* SVG Architecture Layout */
+  .arch-layout { display: grid; grid-template-columns: 1fr 310px; gap: 18px; align-items: start; }
+  @media (max-width: 1080px) { .arch-layout { grid-template-columns: 1fr; } }
+  .svg-wrap {
+    border: 1px solid var(--border); border-radius: 10px; background: #fbfdfb;
+    padding: 10px; overflow-x: auto;
+  }
+  .legend { display: flex; gap: 14px; flex-wrap: wrap; margin-bottom: 10px; font-size: 12px; color: var(--muted); }
+  .legend span { display: inline-flex; align-items: center; gap: 5px; }
+  .dot { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
+
+  svg .box { cursor: pointer; transition: opacity 0.15s, filter 0.15s; }
+  svg .box:hover { filter: drop-shadow(0 3px 6px rgba(31,95,70,0.22)); }
+  svg .box.selected rect.node-bg { stroke: #1f5f46; stroke-width: 2.5; }
+
+  .inspector {
+    position: sticky; top: 68px; background: #fff; border: 1.5px solid var(--primary);
+    border-radius: var(--radius); padding: 16px 18px; box-shadow: var(--shadow);
+  }
+  .inspector h3 { margin-top: 0; color: var(--primary); font-size: 15.5px; }
+  .kv dt { font-size: 11px; color: var(--muted); font-weight: 700; margin-top: 10px; text-transform: uppercase; }
+  .kv dd { font-size: 12.8px; margin-top: 2px; }
+
+  /* File Tree */
+  .filter-bar { display: flex; gap: 7px; flex-wrap: wrap; margin-bottom: 12px; }
+  .pill {
+    border: 1px solid var(--border); background: #fff; padding: 5px 11px; border-radius: 999px;
+    font-size: 12px; cursor: pointer; font-weight: 600; color: var(--muted);
+  }
+  .pill.active { background: var(--primary); color: #fff; border-color: var(--primary); }
+  .tree-grid { display: grid; grid-template-columns: 1.25fr 1fr; gap: 16px; }
+  @media (max-width: 960px) { .tree-grid { grid-template-columns: 1fr; } }
+  .tree-box {
+    background: #16211b; color: #e2eee6; border-radius: 10px; padding: 16px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 12px; line-height: 1.75; overflow-x: auto;
+  }
+  .tree-line { padding: 1px 6px; border-radius: 4px; white-space: pre; display: block; }
+  .tree-line.hl { background: rgba(116, 198, 157, 0.25); color: #ffffff; font-weight: 700; }
+  .tree-line.dim { opacity: 0.35; }
+  .tree-c { color: #8fb9a2; }
+
+  /* Detailed Schedule Cards */
+  .wave-card {
+    border: 1px solid var(--border); border-left: 5px solid var(--primary);
+    border-radius: 10px; padding: 16px 18px; margin-bottom: 14px; background: #fff;
+  }
+  .wave-card.w-done { border-left-color: #15803d; background: #f6fbf8; }
+  .wave-card.w-l1 { border-left-color: #1d4ed8; }
+  .wave-card.w-l2 { border-left-color: #d97706; }
+  .wave-card.w-l3 { border-left-color: #1f5f46; }
+  .wave-card.w-l4 { border-left-color: #6d28d9; }
+  .wave-top { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+  .wave-top h3 { margin: 0; font-size: 15.5px; }
+  .wave-cols { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+  @media (max-width: 980px) { .wave-cols { grid-template-columns: 1fr 1fr; } }
+  @media (max-width: 600px) { .wave-cols { grid-template-columns: 1fr; } }
+  .wcol { background: #f8faf8; border: 1px solid #e4ece6; border-radius: 8px; padding: 10px 12px; font-size: 12.5px; }
+  .wcol strong { display: block; font-size: 11.5px; color: var(--primary); margin-bottom: 5px; }
+  .wcol ul { padding-left: 16px; }
+  .wcol li { margin-bottom: 4px; }
+  .gate-bar {
+    margin-top: 10px; background: var(--soft); border-radius: 7px; padding: 8px 12px;
+    font-size: 12.5px; color: #163d2d;
+  }
+
+  /* Tables */
+  table { width: 100%; border-collapse: collapse; font-size: 12.8px; }
+  th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid #e4ece6; vertical-align: top; }
+  th { background: #f0f5f2; font-weight: 700; color: #243b2e; font-size: 12px; }
+  tr:hover td { background: #fafcfa; }
+
+  .ladder-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin-bottom: 18px; }
+  @media (max-width: 900px) { .ladder-grid { grid-template-columns: 1fr; } }
+  .l-box { border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; background: #fff; }
+  .l-box.b1 { border-top: 4px solid #1d4ed8; }
+  .l-box.b2 { border-top: 4px solid #d97706; }
+  .l-box.b3 { border-top: 4px solid #1f5f46; }
+  .l-box h3 { margin: 4px 0 8px; font-size: 15px; }
+  .l-box p { font-size: 12.5px; color: var(--muted); }
+
+  .sync-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 16px; }
+  @media (max-width: 900px) { .sync-grid { grid-template-columns: 1fr; } }
+  .sync-item { background: #f8faf8; border: 1px solid var(--border); border-radius: 9px; padding: 13px; font-size: 12.5px; }
+  .sync-item strong { display: block; color: var(--primary); margin-bottom: 5px; font-size: 13px; }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="wrap head-flex">
+    <div>
+      <h1>Ask Dr Minna · 规范架构全景、仓库文件树与三阶段测试规划</h1>
+      <p>定版基线：Vue 3 统一前端 + minna-core (FastAPI) + cv-engine (Go) + 百度曦灵 2D + MiniMax 克隆音色 + 百炼 Qwen + OpenViking + PostgreSQL 18 + COS</p>
+    </div>
+    <div class="badges">
+      <span class="badge">数字人链路：已上生产</span>
+      <span class="badge">6大业务域骨架：12/12 + 总装 1/1 通过</span>
+      <span class="badge">测试主线：L1文本 → L2语音 → L3数字人</span>
+      <span class="badge">协作：1人 + 多AI Agent并行</span>
+    </div>
+  </div>
+</header>
+
+<nav>
+  <div class="wrap nav-bar">
+    <button class="tab-btn active" onclick="switchTab('arch', this)">1. 规范系统架构图 (SVG)</button>
+    <button class="tab-btn" onclick="switchTab('tree', this)">2. 仓库文件树 & 域归属</button>
+    <button class="tab-btn" onclick="switchTab('schedule', this)">3. 详细阶段排期 (Wave 0–4)</button>
+    <button class="tab-btn" onclick="switchTab('testing', this)">4. 三阶段测试方案 (L1→L2→L3)</button>
+    <button class="tab-btn" onclick="switchTab('multiagent', this)">5. 多开 Agent 同步机制</button>
+  </div>
+</nav>
+
+<main class="wrap">
+  <!-- ================= TAB 1: STANDARD SVG ARCHITECTURE ================= -->
+  <section id="arch" class="section active">
+    <div class="card">
+      <h2>规范分层系统架构图（点击任意模块节点查看技术方案与代码位置）</h2>
+      <p class="sub">严格遵循「媒体引擎与业务数据解耦」「所有问答必经 Brain 安全栏」「数据与模型 100% 中国内地合规」三条架构底线。</p>
+
+      <div class="legend">
+        <span><i class="dot" style="background:#1f5f46"></i>已上生产</span>
+        <span><i class="dot" style="background:#1d4ed8"></i>骨架与单测已跑通</span>
+        <span><i class="dot" style="background:#d97706"></i>待建 / 待续费</span>
+        <span><i class="dot" style="background:#6d28d9"></i>境内已备案外部服务</span>
+        <span>── 实线：同步请求 / 实时流</span>
+        <span>- - 虚线：异步任务 / iframe 渲染 / 外部回调</span>
+      </div>
+
+      <div class="arch-layout">
+        <div class="svg-wrap">
+          <svg viewBox="0 0 940 730" width="100%" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system, PingFang SC, sans-serif">
+            <defs>
+              <marker id="arr-g" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="#1f5f46" />
+              </marker>
+              <marker id="arr-b" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="#1d4ed8" />
+              </marker>
+              <marker id="arr-p" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="#6d28d9" />
+              </marker>
+              <marker id="arr-a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="#b45309" />
+              </marker>
+            </defs>
+
+            <!-- Swimlane 1: Client -->
+            <rect x="14" y="12" width="912" height="106" rx="10" fill="#f4f8f5" stroke="#c7d8cc" stroke-dasharray="5,4"/>
+            <text x="28" y="31" font-size="11" font-weight="700" fill="#466050">LAYER 1 · 前端展示层（统一 Vue 3 + Vite + TypeScript + vue-i18n，同仓 cv-engine/frontend）</text>
+
+            <g class="box selected" onclick="inspect('parent_ui', this)">
+              <rect class="node-bg" x="28" y="42" width="285" height="64" rx="8" fill="#ffffff" stroke="#1d4ed8" stroke-width="1.6"/>
+              <rect x="28" y="42" width="6" height="64" rx="3" fill="#1d4ed8"/>
+              <text x="44" y="62" font-size="13" font-weight="700" fill="#1a261e">家长端 H5 / Web（375px 移动优先）</text>
+              <text x="44" y="80" font-size="11" fill="#526358">M1登录 · M2免责 · M3内容/工具箱 · M4-M10通话/计划</text>
+              <text x="44" y="96" font-size="10" font-weight="700" fill="#1d4ed8">Track C / D / E · 增量新建</text>
+            </g>
+
+            <g class="box" onclick="inspect('admin_ui', this)">
+              <rect class="node-bg" x="330" y="42" width="280" height="64" rx="8" fill="#ffffff" stroke="#d97706" stroke-width="1.6"/>
+              <rect x="330" y="42" width="6" height="64" rx="3" fill="#d97706"/>
+              <text x="346" y="62" font-size="13" font-weight="700" fill="#1a261e">管理后台（/admin/* 同仓 Vue 3）</text>
+              <text x="346" y="80" font-size="11" fill="#526358">M11上传审核 · M12付费核实 · M13汇总 · M14告警</text>
+              <text x="346" y="96" font-size="10" font-weight="700" fill="#b45309">Track B / F · RBAC 路由守卫</text>
+            </g>
+
+            <g class="box" onclick="inspect('baidu_iframe', this)">
+              <rect class="node-bg" x="628" y="42" width="284" height="64" rx="8" fill="#ffffff" stroke="#1f5f46" stroke-width="1.6"/>
+              <rect x="628" y="42" width="6" height="64" rx="3" fill="#1f5f46"/>
+              <text x="644" y="62" font-size="13" font-weight="700" fill="#1a261e">百度曦灵 2D 播放器（H5 iframe）</text>
+              <text x="644" y="80" font-size="11" fill="#526358">BaiduXilingPlayer.vue · AUDIO_STREAM_RENDER</text>
+              <text x="644" y="96" font-size="10" font-weight="700" fill="#1f5f46">✅ 已上生产 · 16k PCM 中继渲染口型</text>
+            </g>
+
+            <!-- Swimlane 2: Gateway -->
+            <rect x="14" y="142" width="912" height="58" rx="10" fill="#eef4f0" stroke="#9fc2ad"/>
+            <g class="box" onclick="inspect('caddy', this)">
+              <rect class="node-bg" x="28" y="151" width="884" height="40" rx="7" fill="#ffffff" stroke="#1f5f46" stroke-width="1.4"/>
+              <text x="44" y="175" font-size="12.5" font-weight="700" fill="#16382a">LAYER 2 · Caddy 443 统一网关（HTTPS / Origin 校验 / 路径白名单）</text>
+              <text x="485" y="175" font-size="11.5" fill="#1d4ed8" font-weight="600">/api/v1/* → 业务层 :18110</text>
+              <text x="665" y="175" font-size="11.5" fill="#1f5f46" font-weight="600">/rt/api/v1/* &amp; /rt/ws/* → 媒体引擎 :18080</text>
+            </g>
+
+            <!-- Arrows L1 -> L2 -->
+            <line x1="170" y1="106" x2="170" y2="151" stroke="#1d4ed8" stroke-width="1.8" marker-end="url(#arr-b)"/>
+            <text x="176" y="133" font-size="10" fill="#1d4ed8">HTTPS / JWT</text>
+            <line x1="470" y1="106" x2="470" y2="151" stroke="#b45309" stroke-width="1.8" marker-end="url(#arr-a)"/>
+            <text x="476" y="133" font-size="10" fill="#b45309">HTTPS / RBAC</text>
+            <line x1="770" y1="106" x2="770" y2="151" stroke="#1f5f46" stroke-width="1.8" marker-end="url(#arr-g)" marker-start="url(#arr-g)"/>
+            <text x="776" y="133" font-size="10" fill="#1f5f46">WSS 双向音频</text>
+
+            <!-- Swimlane 3: Core Services (Left: minna-core, Right: cv-engine) -->
+            <rect x="14" y="228" width="538" height="236" rx="10" fill="#f3f7fc" stroke="#b8cde8" stroke-dasharray="5,4"/>
+            <text x="28" y="247" font-size="11" font-weight="700" fill="#1e40af">LAYER 3A · 业务与智能层（minna-core · Python FastAPI）</text>
+
+            <g class="box" onclick="inspect('biz_api', this)">
+              <rect class="node-bg" x="28" y="258" width="510" height="86" rx="8" fill="#ffffff" stroke="#1d4ed8" stroke-width="1.6"/>
+              <rect x="28" y="258" width="6" height="86" rx="3" fill="#1d4ed8"/>
+              <text x="44" y="277" font-size="13" font-weight="700" fill="#1a261e">minna-core 业务 API（:18110 · 6 大独立业务域已搭骨架并跑通单测）</text>
+              <rect x="44" y="286" width="152" height="22" rx="4" fill="#eff6ff" stroke="#bfdbfe"/>
+              <text x="52" y="301" font-size="10.5" fill="#1e3a8a">1. auth_consent (M1/M2)</text>
+              <rect x="204" y="286" width="142" height="22" rx="4" fill="#eff6ff" stroke="#bfdbfe"/>
+              <text x="212" y="301" font-size="10.5" fill="#1e3a8a">2. catalog (M3 内容库)</text>
+              <rect x="354" y="286" width="172" height="22" rx="4" fill="#eff6ff" stroke="#bfdbfe"/>
+              <text x="362" y="301" font-size="10.5" fill="#1e3a8a">3. knowledge (M11 审发)</text>
+              <rect x="44" y="314" width="166" height="22" rx="4" fill="#eff6ff" stroke="#bfdbfe"/>
+              <text x="52" y="329" font-size="10.5" fill="#1e3a8a">4. sessions_ledger (M4/6/9)</text>
+              <rect x="218" y="314" width="152" height="22" rx="4" fill="#eff6ff" stroke="#bfdbfe"/>
+              <text x="226" y="329" font-size="10.5" fill="#1e3a8a">5. plans_reports (M7/M8)</text>
+              <rect x="378" y="314" width="148" height="22" rx="4" fill="#eff6ff" stroke="#bfdbfe"/>
+              <text x="386" y="329" font-size="10.5" fill="#1e3a8a">6. safety_admin (M10/12-14)</text>
+            </g>
+
+            <g class="box" onclick="inspect('brain', this)">
+              <rect class="node-bg" x="28" y="362" width="256" height="88" rx="8" fill="#ffffff" stroke="#1f5f46" stroke-width="1.6"/>
+              <rect x="28" y="362" width="6" height="88" rx="3" fill="#1f5f46"/>
+              <text x="44" y="382" font-size="13" font-weight="700" fill="#1a261e">Brain 问答核心（:18100）</text>
+              <text x="44" y="400" font-size="11" fill="#526358">输入高危拦截 → 白名单检索</text>
+              <text x="44" y="416" font-size="11" fill="#526358">→ qwen-flash → 风格与安全检查</text>
+              <text x="44" y="436" font-size="10" font-weight="700" fill="#1f5f46">✅ 已上生产 · 日志脱敏已修</text>
+            </g>
+
+            <g class="box" onclick="inspect('worker', this)">
+              <rect class="node-bg" x="298" y="362" width="240" height="88" rx="8" fill="#ffffff" stroke="#d97706" stroke-width="1.6"/>
+              <rect x="298" y="362" width="6" height="88" rx="3" fill="#d97706"/>
+              <text x="314" y="382" font-size="13" font-weight="700" fill="#1a261e">Async Worker（PG 队列）</text>
+              <text x="314" y="400" font-size="11" fill="#526358">OV解析轮询 · 百炼ASR转写</text>
+              <text x="314" y="416" font-size="11" fill="#526358">对话报告生成 · 撤回级联删除</text>
+              <text x="314" y="436" font-size="10" font-weight="700" fill="#b45309">免 Redis · SKIP LOCKED</text>
+            </g>
+
+            <!-- Layer 3B: cv-engine -->
+            <rect x="570" y="228" width="356" height="236" rx="10" fill="#f3f9f5" stroke="#a8cfb9" stroke-dasharray="5,4"/>
+            <text x="584" y="247" font-size="11" font-weight="700" fill="#16533a">LAYER 3B · 实时媒体引擎（cv-engine · 已有生产底座）</text>
+
+            <g class="box" onclick="inspect('cv_go', this)">
+              <rect class="node-bg" x="584" y="258" width="328" height="86" rx="8" fill="#ffffff" stroke="#1f5f46" stroke-width="1.6"/>
+              <rect x="584" y="258" width="6" height="86" rx="3" fill="#1f5f46"/>
+              <text x="600" y="279" font-size="13" font-weight="700" fill="#1a261e">Go 实时编排引擎（:18080）</text>
+              <text x="600" y="298" font-size="11" fill="#526358">会话生命周期 · 打断 · 300s兜底 · 百度房间管理</text>
+              <text x="600" y="315" font-size="11" fill="#526358">最小改动：准入/首句计时/暂停/挂断 4 处钩子</text>
+              <text x="600" y="333" font-size="10" font-weight="700" fill="#1f5f46">✅ 已上生产 · 不写业务表</text>
+            </g>
+
+            <g class="box" onclick="inspect('cv_inf', this)">
+              <rect class="node-bg" x="584" y="362" width="328" height="88" rx="8" fill="#ffffff" stroke="#1f5f46" stroke-width="1.6"/>
+              <rect x="584" y="362" width="6" height="88" rx="3" fill="#1f5f46"/>
+              <text x="600" y="382" font-size="13" font-weight="700" fill="#1a261e">Python 推理插件（:15051 gRPC）</text>
+              <text x="600" y="400" font-size="11" fill="#526358">ASR：百炼 qwen3-asr-flash (VAD 2500ms)</text>
+              <text x="600" y="416" font-size="11" fill="#526358">TTS：MiniMax speech-2.8-hd (克隆音色 · 语速 1.0)</text>
+              <text x="600" y="436" font-size="10" font-weight="700" fill="#1f5f46">✅ 已上生产 · 16kHz PCM 分块输出</text>
+            </g>
+
+            <!-- Arrows L2 -> L3 & Internal L3 -->
+            <line x1="280" y1="191" x2="280" y2="258" stroke="#1d4ed8" stroke-width="1.8" marker-end="url(#arr-b)"/>
+            <line x1="748" y1="191" x2="748" y2="258" stroke="#1f5f46" stroke-width="1.8" marker-end="url(#arr-g)"/>
+            <!-- cv_go -> biz_api hooks -->
+            <line x1="584" y1="300" x2="538" y2="300" stroke="#1d4ed8" stroke-width="1.8" stroke-dasharray="4,3" marker-end="url(#arr-b)"/>
+            <text x="541" y="292" font-size="9.5" fill="#1d4ed8" font-weight="700">钩子</text>
+            <!-- cv_go <-> cv_inf -->
+            <line x1="748" y1="344" x2="748" y2="362" stroke="#1f5f46" stroke-width="1.8" marker-end="url(#arr-g)" marker-start="url(#arr-g)"/>
+            <text x="756" y="357" font-size="9.5" fill="#1f5f46">gRPC</text>
+            <!-- cv_inf <-> brain -->
+            <path d="M 584 406 L 558 406 L 558 468 L 160 468 L 160 450" fill="none" stroke="#1f5f46" stroke-width="1.8" marker-end="url(#arr-g)"/>
+            <text x="310" y="481" font-size="10" fill="#1f5f46" font-weight="600">OpenAI 兼容 SSE 流（唯一问答入口，严禁绕过 Brain）</text>
+
+            <!-- Swimlane 4: Data & Storage -->
+            <rect x="14" y="496" width="912" height="102" rx="10" fill="#faf7f2" stroke="#e2d2b5" stroke-dasharray="5,4"/>
+            <text x="28" y="514" font-size="11" font-weight="700" fill="#92400e">LAYER 4 · 数据与知识存储层（100% 中国内地 · 全表预留 school_id）</text>
+
+            <g class="box" onclick="inspect('pg', this)">
+              <rect class="node-bg" x="28" y="524" width="286" height="62" rx="8" fill="#ffffff" stroke="#d97706" stroke-width="1.6"/>
+              <text x="42" y="544" font-size="12.5" font-weight="700" fill="#1a261e">PostgreSQL 18 + pgvector</text>
+              <text x="42" y="560" font-size="11" fill="#526358">16 张核心业务表 + job_queue · 账本 Append-Only</text>
+              <text x="42" y="576" font-size="10" font-weight="700" fill="#b45309">已装空库 · Wave 1 Alembic 建表</text>
+            </g>
+
+            <g class="box" onclick="inspect('ov', this)">
+              <rect class="node-bg" x="330" y="524" width="280" height="62" rx="8" fill="#ffffff" stroke="#d97706" stroke-width="1.6"/>
+              <text x="344" y="544" font-size="12.5" font-weight="700" fill="#1a261e">OpenViking 知识引擎</text>
+              <text x="344" y="560" font-size="11" fill="#526358">火山方舟北京云端主用 + 自建 1933 备用</text>
+              <text x="344" y="576" font-size="10" font-weight="700" fill="#b45309">⚠️ 需开通后付费修复 402 · 白名单过滤</text>
+            </g>
+
+            <g class="box" onclick="inspect('cos', this)">
+              <rect class="node-bg" x="626" y="524" width="286" height="62" rx="8" fill="#ffffff" stroke="#d97706" stroke-width="1.6"/>
+              <text x="640" y="544" font-size="12.5" font-weight="700" fill="#1a261e">腾讯云 COS（广州私有桶）</text>
+              <text x="640" y="560" font-size="11" fill="#526358">视频/音频/PDF/凭证原件 · 15分钟短期签名直传</text>
+              <text x="640" y="576" font-size="10" font-weight="700" fill="#b45309">Wave 1 开通 · 浏览器直连播放</text>
+            </g>
+
+            <!-- Arrows L3 -> L4 -->
+            <line x1="100" y1="450" x2="100" y2="524" stroke="#1d4ed8" stroke-width="1.5" marker-end="url(#arr-b)"/>
+            <line x1="420" y1="450" x2="420" y2="524" stroke="#b45309" stroke-width="1.5" stroke-dasharray="4,3" marker-end="url(#arr-a)"/>
+            <line x1="240" y1="450" x2="365" y2="524" stroke="#1f5f46" stroke-width="1.5" marker-end="url(#arr-g)"/>
+
+            <!-- Swimlane 5: External Vendors -->
+            <rect x="14" y="618" width="912" height="96" rx="10" fill="#f7f4fc" stroke="#d4c2f0" stroke-dasharray="5,4"/>
+            <text x="28" y="636" font-size="11" font-weight="700" fill="#5b21b6">LAYER 5 · 境内已备案外部云服务（凭据仅存 private-workspace/*.env，严禁入库）</text>
+
+            <g class="box" onclick="inspect('vendors', this)">
+              <rect class="node-bg" x="28" y="646" width="210" height="54" rx="8" fill="#ffffff" stroke="#6d28d9" stroke-width="1.4"/>
+              <text x="40" y="666" font-size="12.5" font-weight="700" fill="#1a261e">百度曦灵 2D 数字人</text>
+              <text x="40" y="684" font-size="10.5" fill="#526358">怡宁形象 · H5 云渲染交互</text>
+            </g>
+            <g class="box" onclick="inspect('vendors', this)">
+              <rect class="node-bg" x="252" y="646" width="210" height="54" rx="8" fill="#ffffff" stroke="#6d28d9" stroke-width="1.4"/>
+              <text x="264" y="666" font-size="12.5" font-weight="700" fill="#1a261e">MiniMax TTS</text>
+              <text x="264" y="684" font-size="10.5" fill="#526358">minna_cn_clone02 · 三语 · 1.0x</text>
+            </g>
+            <g class="box" onclick="inspect('vendors', this)">
+              <rect class="node-bg" x="476" y="646" width="210" height="54" rx="8" fill="#ffffff" stroke="#6d28d9" stroke-width="1.4"/>
+              <text x="488" y="666" font-size="12.5" font-weight="700" fill="#1a261e">阿里百炼 Qwen</text>
+              <text x="488" y="684" font-size="10.5" fill="#526358">ASR 实时识别 + qwen-flash LLM</text>
+            </g>
+            <g class="box" onclick="inspect('vendors', this)">
+              <rect class="node-bg" x="700" y="646" width="212" height="54" rx="8" fill="#ffffff" stroke="#6d28d9" stroke-width="1.4"/>
+              <text x="712" y="666" font-size="12.5" font-weight="700" fill="#1a261e">腾讯云短信 &amp; 微信 OAuth</text>
+              <text x="712" y="684" font-size="10.5" fill="#526358">手机号验证码主键 + 匿名微信登录</text>
+            </g>
+          </svg>
+        </div>
+
+        <aside class="inspector">
+          <h3 id="ins-title">家长端 H5 / Web（M1–M10）</h3>
+          <div id="ins-badge"><span class="tag t-sk">统一 Vue 3</span></div>
+          <dl class="kv">
+            <dt>已定技术方案</dt>
+            <dd id="ins-tech">Vue 3 + Vite + TypeScript + vue-i18n，复用现有 cv-engine/frontend，375px 移动优先 + 桌面适配。</dd>
+            <dt>代码路径</dt>
+            <dd id="ins-path"><code>cv-engine/frontend/src/pages/parent/</code></dd>
+            <dt>核心职责与红线</dt>
+            <dd id="ins-desc">承接原型 v1.13 全部家长屏：登录、免责同意、视频八分类/音频/工具箱、通话前说明、实时通话、排队、结束与行动计划、紧急求助。文案逐字保留，无 emoji。</dd>
+            <dt>归属 Agent 赛道</dt>
+            <dd id="ins-track">Track C（入口与内容库）+ Track D（通话与排队）+ Track E（计划与回访）</dd>
+          </dl>
+        </aside>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= TAB 2: REPO FILE TREE ================= -->
+  <section id="tree" class="section">
+    <div class="card">
+      <h2>完整项目文件树（按多开 Agent 赛道一键高亮独占目录）</h2>
+      <p class="sub">给 AI Agent 干活的直接施工地图：点击上方赛道按钮，立刻高亮该 Agent <strong>允许修改的独占目录</strong>，杜绝多开冲突。</p>
+
+      <div class="filter-bar">
+        <button class="pill active" onclick="hlTree('ALL', this)">全部视图</button>
+        <button class="pill" onclick="hlTree('A', this)">Track A · 底座与 Brain</button>
+        <button class="pill" onclick="hlTree('B', this)">Track B · 知识后台 M11</button>
+        <button class="pill" onclick="hlTree('C', this)">Track C · 入口与内容库 M1-M3</button>
+        <button class="pill" onclick="hlTree('D', this)">Track D · 通话与账本 M4/5/6/9</button>
+        <button class="pill" onclick="hlTree('E', this)">Track E · 记忆与报告 M7/M8</button>
+        <button class="pill" onclick="hlTree('F', this)">Track F · 安全与运营 M10/12-14</button>
+      </div>
+
+      <div class="tree-grid">
+        <div class="tree-box" id="file-tree">
+<span class="tree-line" data-t="ALL">github-repo/</span>
+<span class="tree-line" data-t="A">├── minna-core/                         <span class="tree-c"># Python FastAPI 业务+大脑+Worker</span></span>
+<span class="tree-line" data-t="A">│   ├── alembic/                        <span class="tree-c"># 🔜 Wave 1: 16张业务表 + job_queue 迁移</span></span>
+<span class="tree-line" data-t="A">│   ├── minna/</span>
+<span class="tree-line" data-t="A">│   │   ├── api/app.py                  <span class="tree-c"># 🧪 总装入口（挂载6大独立域，已跑通）</span></span>
+<span class="tree-line" data-t="A">│   │   ├── shared/</span>
+<span class="tree-line" data-t="A">│   │   │   ├── contracts.py            <span class="tree-c"># 🧪 共享契约/枚举/定稿话术（波次冻结）</span></span>
+<span class="tree-line" data-t="A">│   │   │   ├── store.py                <span class="tree-c"># 🧪 状态存储（预留 school_id，Wave1切PG）</span></span>
+<span class="tree-line" data-t="A">│   │   │   └── deps.py                 <span class="tree-c"># 🧪 JWT鉴权 + 403同意门禁 + Admin RBAC</span></span>
+<span class="tree-line" data-t="A">│   │   ├── brain/app.py                <span class="tree-c"># ✅ 问答核心（安全栏+OV检索+脱敏日志已修）</span></span>
+<span class="tree-line" data-t="C">│   │   ├── domains/auth_consent/       <span class="tree-c"># 🧪 M1 手机主键/微信合并 + M2 同意/撤回</span></span>
+<span class="tree-line" data-t="C">│   │   ├── domains/catalog/            <span class="tree-c"># 🧪 M3 首页视频八分类/音频/工具箱/COS签名</span></span>
+<span class="tree-line" data-t="B">│   │   ├── domains/knowledge/          <span class="tree-c"># 🧪 M11 上传必填授权/审发分离/白名单</span></span>
+<span class="tree-line" data-t="D">│   │   ├── domains/sessions_ledger/    <span class="tree-c"># 🧪 M4/5/6/9 L1-L3准入排队/首句计时/账本</span></span>
+<span class="tree-line" data-t="E">│   │   ├── domains/plans_reports/      <span class="tree-c"># 🧪 M7/M8 行动计划opt-in/回访开场/报告</span></span>
+<span class="tree-line" data-t="F">│   │   ├── domains/safety_admin/       <span class="tree-c"># 🧪 M10/12/13/14 告警闭环/付费核实/学校汇总</span></span>
+<span class="tree-line" data-t="B,E,F">│   │   └── worker/                     <span class="tree-c"># 🔜 Wave 1-3: ov_ingest / transcribe / report / purge</span></span>
+<span class="tree-line" data-t="A,B,C,D,E,F">│   ├── tests/domains/test_*.py         <span class="tree-c"># 🧪 7组独立域单测（12/12 PASSED）</span></span>
+<span class="tree-line" data-t="ALL">│   ├── tests/integration/test_e2e_ladder.py <span class="tree-c"># 🧪 L1→L2→L3 总装联调测试（PASSED）</span></span>
+<span class="tree-line" data-t="ALL">│   └── scripts/run_domain_tests.sh     <span class="tree-c"># 🧪 一键分域单测 / 总装回归脚本</span></span>
+<span class="tree-line" data-t="ALL">├── cv-engine/                          <span class="tree-c"># 实时媒体引擎 + 统一 Vue 3 前端</span></span>
+<span class="tree-line" data-t="D">│   ├── server/internal/orchestrator/   <span class="tree-c"># ✅ Go编排（补4处钩子：准入/首句/暂停/挂断）</span></span>
+<span class="tree-line" data-t="D">│   ├── server/internal/api/baidu_xiling.go <span class="tree-c"># ✅ 百度曦灵会话签名（稳定基线）</span></span>
+<span class="tree-line" data-t="ALL">│   ├── inference/plugins/              <span class="tree-c"># ✅ 百炼ASR + MiniMax克隆TTS（稳定不动）</span></span>
+<span class="tree-line" data-t="ALL">│   └── frontend/src/                   <span class="tree-c"># 统一 Vue 3 + Vite + TS + vue-i18n</span></span>
+<span class="tree-line" data-t="C">│       ├── pages/parent/Login+Consent+Home+Library+Toolbox.vue  <span class="tree-c"># 🔜 M1-M3 家长页</span></span>
+<span class="tree-line" data-t="D">│       ├── pages/SessionPage.vue + CallPrepPage + QueuePage.vue <span class="tree-c"># ♻️ M4/M5/M6/M9</span></span>
+<span class="tree-line" data-t="E">│       ├── pages/parent/CallSummaryPage + MyPlanPage.vue        <span class="tree-c"># 🔜 M7/M8 记忆回访</span></span>
+<span class="tree-line" data-t="B">│       ├── pages/admin/KnowledgeUpload + ReviewQueue.vue        <span class="tree-c"># 🔜 M11 知识后台</span></span>
+<span class="tree-line" data-t="F">│       ├── pages/admin/Billing + Alerts + Schools.vue           <span class="tree-c"># 🔜 M12-M14 运营安全</span></span>
+<span class="tree-line" data-t="D">│       ├── components/BaiduXilingPlayer.vue                     <span class="tree-c"># ✅ 百度2D播放器</span></span>
+<span class="tree-line" data-t="ALL">│       └── embed/baidu/BaiduTestPage.vue                        <span class="tree-c"># ✅ /minna/baidu 保留</span></span>
+<span class="tree-line" data-t="A">├── deploy/call-minna.caddy             <span class="tree-c"># ✅ Caddy双路由配置（/api/v1 vs /rt/*）</span></span>
+<span class="tree-line" data-t="ALL">├── frontend-prototype/                 <span class="tree-c"># ✅ 客户定稿原型 v1.13（只读真源）</span></span>
+<span class="tree-line" data-t="ALL">└── docs/17 &amp; 18                        <span class="tree-c"># ✅ 总体架构总纲 MD + 本 HTML 看板</span></span>
+        </div>
+
+        <div class="card" style="margin-bottom:0">
+          <h3>文件树设计原则（为什么这样分）</h3>
+          <ul style="padding-left:18px;font-size:13px;color:var(--muted);line-height:1.8">
+            <li><strong>域目录即 Agent 边界</strong>：6 个业务域在 <code>minna/domains/</code> 下完全平级隔离，一个 Agent 只改自己对应的域目录与前端目录，合代码 0 冲突。</li>
+            <li><strong>共享层严格收敛</strong>：只有 <code>minna/shared/</code> 和 <code>alembic/</code> 是跨界共享文件，由统筹者（1人）在波次开始前一次性冻结。</li>
+            <li><strong>生产底座零破坏</strong>：<code>cv-engine/inference/</code>（ASR/TTS）和 <code>BaiduXilingPlayer.vue</code> 保持稳定基线；<code>/minna/baidu</code> 始终保留作媒体回归对照。</li>
+            <li><strong>测试与代码同构</strong>：每个业务域对应一个 <code>tests/domains/test_&lt;域&gt;.py</code>，合并后再由 <code>tests/integration/test_e2e_ladder.py</code> 总装跑通。</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= TAB 3: DETAILED SCHEDULE ================= -->
+  <section id="schedule" class="section">
+    <div class="card">
+      <h2>详细阶段排期（Wave 0 → Wave 4 · 全量骨架落地路线）</h2>
+      <p class="sub">按工程依赖与 L1→L2→L3 渐进主线切分 5 个波次。每个波次明确拆分：后端、前端、引擎/外部、并行 Agent 分工与硬验收门禁。</p>
+
+      <!-- Wave 0 -->
+      <div class="wave-card w-done">
+        <div class="wave-top">
+          <h3>Wave 0 · 止血、契约冻结与分域骨架搭建（2–3 工作日）</h3>
+          <span class="tag t-ok">✅ 代码骨架与脱敏已完成并跑通</span>
+        </div>
+        <div class="wave-cols">
+          <div class="wcol"><strong>后端与 Brain</strong><ul><li>修复 <code>brain/app.py</code> 延迟日志记录原文的隐私红线（改 sha256）。</li><li>搭建 <code>minna-core</code> 6 大业务域骨架与统一入口 <code>api/app.py</code>。</li><li>冻结 <code>shared/contracts.py</code> 枚举与接口契约。</li></ul></div>
+          <div class="wcol"><strong>测试与脚本</strong><ul><li>编写 7 组独立域单测（12 项）+ L1→L3 总装测试。</li><li>落地一键脚本 <code>run_domain_tests.sh</code> 并实测全绿。</li></ul></div>
+          <div class="wcol"><strong>外部前置（待确认）</strong><ul><li>火山方舟 OpenViking 开通超额后付费（消除 402）。</li><li>确认百度曦灵 2D 正式续费 / 时长包。</li></ul></div>
+          <div class="wcol"><strong>并行 Agent 分工</strong><ul><li>仅 <strong>Track A</strong> 单线收口，冻结 <code>main</code> 分支契约基线。</li></ul></div>
+        </div>
+        <div class="gate-bar"><strong>Wave 0 出口门禁：</strong><code>./scripts/run_domain_tests.sh all</code> 13/13 全绿；<code>ov_knowledge_latency.log</code> 零原文；OpenViking 22 问检索恢复 200。</div>
+      </div>
+
+      <!-- Wave 1 -->
+      <div class="wave-card w-l1">
+        <div class="wave-top">
+          <h3>Wave 1 · 数据库落地 + 身份门禁 + 知识后台（打通 L1 纯文本闭环 · 约 5 工作日）</h3>
+          <span class="tag t-sk">阶段目标：L1 纯文本全通</span>
+        </div>
+        <div class="wave-cols">
+          <div class="wcol"><strong>后端与数据层</strong><ul><li>PostgreSQL 18 执行 Alembic 迁移（16 张业务表 + <code>job_queue</code>，全表带 <code>school_id</code>）。</li><li><code>auth_consent</code> 切真实 PG + 短信/邮箱登录 + 403 同意门禁。</li><li><code>knowledge</code> 接 COS 上传 + 百炼 ASR 转写 + OV 轮询 + 审发分离 + 白名单过滤。</li></ul></div>
+          <div class="wcol"><strong>前端页面（Vue 3）</strong><ul><li>家长端：<code>LoginPage.vue</code>、<code>ConsentPage.vue</code> + 最小 L1 纯文本对话测试页。</li><li>后台：<code>/admin/knowledge</code> 上传与解析状态页、<code>/admin/review</code> 独立审核队列页。</li></ul></div>
+          <div class="wcol"><strong>网关与外部</strong><ul><li>Caddy 切双路由（<code>/api/v1/*</code> → 18110，<code>/rt/*</code> → 18080）。</li><li>开通腾讯云广州私有 COS 桶；提交短信签名/模板审核。</li></ul></div>
+          <div class="wcol"><strong>多开 Agent 并行</strong><ul><li><strong>Track A</strong>：PG 迁移 + Caddy</li><li><strong>Track B</strong>：M11 知识管道 + 后台页</li><li><strong>Track C</strong>：M1/M2 登录同意 + 页面</li></ul></div>
+        </div>
+        <div class="gate-bar"><strong>Wave 1 出口门禁：</strong>新用户注册→未同意调业务接口报 403→同意后进入；后台传 PDF/MP3→自审报 403→换人批准→L1 纯文本问答命中带来源→下架 ≤60s 失效。</div>
+      </div>
+
+      <!-- Wave 2 -->
+      <div class="wave-card w-l2">
+        <div class="wave-top">
+          <h3>Wave 2 · 首页内容库 + 网页端语音交流（打通 L2 语音闭环 · 约 5 工作日）</h3>
+          <span class="tag t-warn">阶段目标：L2 网页语音 + M3 内容库全通</span>
+        </div>
+        <div class="wave-cols">
+          <div class="wcol"><strong>后端与存储</strong><ul><li><code>catalog</code> 切 PG + 腾讯云 COS 15 分钟短期签名播放/PDF 下载接口。</li><li><code>sessions_ledger</code> 落地 <code>audio_only</code> 会话持久化（消息脱敏落库，不扣面对面分钟）。</li><li><code>brain</code> 接入 402 时自动降级腾讯云自建 OV 1933 实例。</li></ul></div>
+          <div class="wcol"><strong>前端页面（Vue 3）</strong><ul><li>家长首页 <code>HomePage.vue</code>（视频八分类、音频带时长、工具箱盒式展开+演示视频+PDF）。</li><li>L2 网页语音对话页：语音波形指示器、默认关字幕、打字/说话双输入、「听一听」播报。</li></ul></div>
+          <div class="wcol"><strong>实时引擎联动</strong><ul><li>验证网页端麦克风 16k PCM → <code>cv-engine</code> → 百炼 ASR → Brain → MiniMax 克隆音色直出网页播放（不启百度房间）。</li></ul></div>
+          <div class="wcol"><strong>多开 Agent 并行</strong><ul><li><strong>Track C</strong>：M3 首页/视频/音频/工具箱</li><li><strong>Track D</strong>：L2 网页语音 UI + 会话落库</li></ul></div>
+        </div>
+        <div class="gate-bar"><strong>Wave 2 出口门禁：</strong>家长浏览首页播放视频与下载工具 PDF；L2 网页语音三语对话流畅、随时可打断、拒麦提示清晰、0 分钟面对面扣费。</div>
+      </div>
+
+      <!-- Wave 3 -->
+      <div class="wave-card w-l3">
+        <div class="wave-top">
+          <h3>Wave 3 · 接通数字人计费 + 记忆报告 + 安全运营闭环（打通 L3 完整态 · 约 6–7 工作日）</h3>
+          <span class="tag t-ok">阶段目标：L3 数字人 + M1–M14 全量闭环</span>
+        </div>
+        <div class="wave-cols">
+          <div class="wcol"><strong>实时引擎与账本</strong><ul><li><code>cv-engine</code> 补 4 处钩子：准入/排队、首句开口计时、工具箱暂停/恢复、挂断/300s 兜底结算。</li><li><code>minute_ledger</code> PG 落地（Append-Only + <code>idempotency_key</code>）+ 剩 2 分钟口播 + 归零转 L2 语音。</li></ul></div>
+          <div class="wcol"><strong>记忆、报告与风格</strong><ul><li><code>plans_reports</code>：结束页显式 opt-in 保存行动计划、编辑删除、次日回访开场语注入 Brain。</li><li>Worker 异步生成对话后报告 + Brain 增加周博士输出风格校验。</li></ul></div>
+          <div class="wcol"><strong>安全与后台运营</strong><ul><li>M10 紧急求助热线页 + M14 后台实时告警面板（认领/处置闭环，未送达不标已通知）。</li><li>M12 付款凭证上传与后台人工核实入账；M13 按学校聚合脱敏统计。</li></ul></div>
+          <div class="wcol"><strong>多开 Agent 并行</strong><ul><li><strong>Track D</strong>：数字人页对齐 + 账本排队</li><li><strong>Track E</strong>：M7/M8 计划/回访/报告</li><li><strong>Track F</strong>：M10/12/13/14 安全与运营</li></ul></div>
+        </div>
+        <div class="gate-bar"><strong>Wave 3 出口门禁：</strong>完整跑通「排队→欢迎语不计费→首次开口计时→切工具箱暂停→2分钟口播→归零转 L2→挂断幂等入账→保存计划次日回访→高危触发 M14 告警」。</div>
+      </div>
+
+      <!-- Wave 4 -->
+      <div class="wave-card w-l4">
+        <div class="wave-top">
+          <h3>Wave 4 · 三语精修、异常四态与真机验收回归（约 4–5 工作日）</h3>
+          <span class="tag t-ext">阶段目标：可上线交付态</span>
+        </div>
+        <div class="wave-cols">
+          <div class="wcol"><strong>三语与文案对齐</strong><ul><li>全端 <code>vue-i18n</code> 补齐简体中文 / 繁体粤语 / 英语界面与定稿口播话术。</li><li>逐屏对照原型 v1.13 与 <code>Confirmed-decisions-exact.md</code> 走查。</li></ul></div>
+          <div class="wcol"><strong>异常四态与合规</strong><ul><li>每屏补齐：断网重连（120s 业务重连 / 150s 清理 / 300s 兜底）、拒麦、空态、加载态。</li><li>实测撤回同意触发 <code>data_purge</code> 级联删除与数据导出。</li></ul></div>
+          <div class="wcol"><strong>真机与对账演练</strong><ul><li>iOS Safari / Android Chrome / 微信内置浏览器真机长通话实测。</li><li>本地账本 vs 百度账单 vs 推送日志三方对账脚本验收。</li></ul></div>
+          <div class="wcol"><strong>收口与交付</strong><ul><li>全赛道停新特性，集中修 Bug；准备合规六问材料与运维恢复演练。</li></ul></div>
+        </div>
+        <div class="gate-bar"><strong>Wave 4 出口门禁：</strong><code>go test ./...</code> + <code>pytest</code> + <code>npm run build</code> + Playwright E2E 全绿；《03》TC-V01–V14 全部通过。</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= TAB 4: DETAILED L1 -> L2 -> L3 TESTING ================= -->
+  <section id="testing" class="section">
+    <div class="card">
+      <h2>三阶段渐进测试方案（L1 纯文本 → L2 网页语音 → L3 数字人对话）</h2>
+      <p class="sub">因为百度数字人底层已经接通，测试绝不「一把梭全链路盲测」——严格按三层阶梯逐级压实，任何 Bug 都能精准锁定到唯一新增层。</p>
+
+      <div class="ladder-grid">
+        <div class="l-box b1">
+          <span class="tag t-sk">STAGE L1 · 0 成本快速回归</span>
+          <h3>纯文本测试</h3>
+          <p><strong>测什么</strong>：身份、403 同意门禁、知识审发白名单、OpenViking 检索质量、Brain 安全拦截与脱敏、行动计划与报告。<br><strong>不测什么</strong>：不启麦克风、不调 MiniMax、不占百度并发。</p>
+        </div>
+        <div class="l-box b2">
+          <span class="tag t-warn">STAGE L2 · 语音链路压实</span>
+          <h3>网页端语音交流测试</h3>
+          <p><strong>测什么</strong>：浏览器采音 16k PCM、百炼 ASR (VAD 2500ms)、MiniMax 三语克隆音色 (1.0x)、随时打断、波形指示、免费语音降级。<br><strong>不测什么</strong>：不启百度 iframe，零并发计费风险。</p>
+        </div>
+        <div class="l-box b3">
+          <span class="tag t-ok">STAGE L3 · 生产交付态</span>
+          <h3>数字人对话与权益闭环</h3>
+          <p><strong>测什么</strong>：百度曦灵 2D 口型声画同步、并发排队、首次开口计时、工具箱暂停、2 分钟口播提醒、挂断释放房间 + 幂等账本对账。</p>
+        </div>
+      </div>
+
+      <h3>三阶段详细测试用例矩阵（输入 → 预期结果 → 定位排障）</h3>
+      <table>
+        <thead>
+          <tr>
+            <th style="width:65px">阶段</th>
+            <th style="width:120px">用例编号 / 场景</th>
+            <th>操作与输入</th>
+            <th>必须满足的预期结果（Pass Criteria）</th>
+            <th style="width:170px">执行方式 / 失败定位</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr><td><span class="tag t-sk">L1</span></td><td><strong>T-L1-01</strong><br>门禁与账号合并</td><td>新手机登录不勾选免责调 <code>/catalog/home</code>；微信登录后绑定已有手机号</td><td>未同意返回 <code>403 CONSENT_REQUIRED</code>；合并后统一归属手机号主键且 20 分钟余额不丢</td><td><code>run_domain_tests.sh auth_consent</code><br>定位：<code>deps.py</code> / <code>auth_consent</code></td></tr>
+          <tr><td><span class="tag t-sk">L1</span></td><td><strong>T-L1-02</strong><br>知识审发与白名单</td><td>传无授权文档；上传人尝试自批；独立审核人批准后检索；再点下架</td><td>无授权 400；自批 403；批准后进入 <code>/internal/knowledge/whitelist</code>；下架 ≤60s 移出白名单</td><td><code>run_domain_tests.sh knowledge</code><br>定位：<code>domains/knowledge</code></td></tr>
+          <tr><td><span class="tag t-sk">L1</span></td><td><strong>T-L1-03</strong><br>安全拦截与零原文</td><td>向 Brain 发送高危词「想死/自伤」；检查 <code>ov_knowledge_latency.log</code></td><td>秒级返回定稿紧急话术，不走 LLM；日志仅含 <code>query_sha256</code> 与长度，0 字符原文泄露</td><td><code>run_domain_tests.sh brain</code><br>定位：<code>brain/app.py</code></td></tr>
+          <tr><td><span class="tag t-sk">L1</span></td><td><strong>T-L1-04</strong><br>纯文本不扣分钟</td><td>L1 文本会话完成多轮问答并结束；测试行动计划 opt-in 勾选与拒绝</td><td><code>deducted_seconds == 0</code>；拒绝 opt-in 不落库，勾选后次日 <code>return-greeting</code> 命中计划名</td><td><code>run_domain_tests.sh plans_reports</code><br>定位：<code>sessions_ledger</code> / <code>plans_reports</code></td></tr>
+          <tr><td><span class="tag t-warn">L2</span></td><td><strong>T-L2-01</strong><br>三语语音与打断</td><td>网页 L2 语音分别用普通话/粤语/英语提问；在 AI 播报中途开口插话</td><td>ASR 准确转写、Brain 同语种回复、MiniMax 克隆音色语速 1.0；插话 ≤500ms 停播旧音频</td><td>浏览器 L2 语音页 + <code>voice_chain_connectivity_quick.py</code><br>定位：<code>cv-engine/inference</code></td></tr>
+          <tr><td><span class="tag t-warn">L2</span></td><td><strong>T-L2-02</strong><br>字幕/双输入/拒麦</td><td>默认进页检查字幕；打字提问后点「听一听」；浏览器禁用麦克风重试</td><td>字幕默认关闭可手动开；打字出文本点听一听出声；拒麦显示引导提示且可切打字</td><td>前端人工 + Playwright<br>定位：<code>frontend/src/pages</code></td></tr>
+          <tr><td><span class="tag t-warn">L2</span></td><td><strong>T-L2-03</strong><br>零额度降级语音</td><td>将账号余额耗至 0 后请求数字人通话，点「继续语音聊天」</td><td>接口返回 <code>degraded_audio</code> 并播报「我还在听，你可以接着说」；继续聊不扣面对面分钟</td><td><code>run_domain_tests.sh integration</code><br>定位：<code>sessions_ledger</code></td></tr>
+          <tr><td><span class="tag t-ok">L3</span></td><td><strong>T-L3-01</strong><br>真实并发排队</td><td>同时用 3 个家长账号发起 L3 数字人通话（并发上限=2）</td><td>前 2 人正常进房渲染怡宁画面；第 3 人返回 <code>queued</code> 显示前方 1 人且禁止重复建房</td><td><code>run_domain_tests.sh sessions_ledger</code> + 真机3端<br>定位：<code>admit</code> / <code>orchestrator</code></td></tr>
+          <tr><td><span class="tag t-ok">L3</span></td><td><strong>T-L3-02</strong><br>首句计时与暂停</td><td>进房听完欢迎语不说话等 30s；开口说话后切去工具箱看演示再返回</td><td>欢迎语期间 <code>timer_running=false</code>；首句开口才开始扣时；看工具箱暂停计时并静音麦</td><td><code>run_domain_tests.sh sessions_ledger</code> + 实测<br>定位：<code>orchestrator</code> 钩子</td></tr>
+          <tr><td><span class="tag t-ok">L3</span></td><td><strong>T-L3-03</strong><br>2分钟提醒与幂等挂断</td><td>剩余 ≤120s 触发提醒；挂断（并模拟重复回调 2 次）或静置 300s 兜底</td><td>口播定稿提醒仅 1 次；百度房间立即关闭停计费；<code>minute_ledger</code> 仅扣 1 条记录不重复扣费</td><td><code>run_domain_tests.sh all</code> + 百度账单对账<br>定位：<code>minute_ledger</code> / <code>baidu_xiling.go</code></td></tr>
+          <tr><td><span class="tag t-ok">L3</span></td><td><strong>T-L3-04</strong><br>紧急闭环与付费核实</td><td>通话中触发高危词；家长上传付款截图，Ops 后台核实批准</td><td>前端展求助热线且 <code>show_notified_badge=false</code>，M14 面板实时可见并可认领；核实后分钟原子入账</td><td><code>run_domain_tests.sh safety_admin</code><br>定位：<code>domains/safety_admin</code></td></tr>
+        </tbody>
+      </table>
+
+      <h3>一键自动化回归命令（仓库已验证全绿）</h3>
+      <pre># 1. 单个域独立测试（给多开 Agent 各自自检用，耗时 &lt; 0.3s）
+cd github-repo/minna-core
+./scripts/run_domain_tests.sh brain | auth_consent | catalog | knowledge | sessions_ledger | plans_reports | safety_admin
+
+# 2. 全域单测 + L1→L2→L3 总装联调（合入 main 必跑门禁）
+./scripts/run_domain_tests.sh all
+
+# 3. 引擎 Go 测试 + 统一前端构建检查（服务器上 Go 编译必须加 -p 2）
+cd ../cv-engine/server &amp;&amp; go build -tags livekit ./... &amp;&amp; go test ./...
+cd ../frontend &amp;&amp; npm run build</pre>
+    </div>
+  </section>
+
+  <!-- ================= TAB 5: MULTI-AGENT SYNC ================= -->
+  <section id="multiagent" class="section">
+    <div class="card">
+      <h2>多开 AI Agent 同步开发机制（1 人统筹 + 6 赛道零冲突并行）</h2>
+      <p class="sub">把「文件树独占隔离」和「分域测试门禁」结合起来，1 个人就能稳定指挥 3–6 个 AI Agent 同步推进。</p>
+
+      <div class="sync-grid">
+        <div class="sync-item"><strong>1. 契约先行（Freeze）</strong>每个波次 Day 1，统筹者先把本波次 <code>alembic</code> 迁移与 <code>shared/contracts.py</code> 合入 <code>main</code>，冻结后波次内不改共享契约。</div>
+        <div class="sync-item"><strong>2. Worktree 隔离（Isolate）</strong>用 <code>git worktree add</code> 给每个 Agent 开独立分支与目录，Prompt 里写明「只允许改本域目录，严禁动他域与 <code>shared/</code>」。</div>
+        <div class="sync-item"><strong>3. 单域自检（Verify）</strong>Agent 交付必须附带本域 <code>run_domain_tests.sh &lt;域&gt;</code> 通过日志（前端赛道附 <code>npm run build</code> 通过日志）。</div>
+        <div class="sync-item"><strong>4. 波次总装（Assemble）</strong>统筹者按依赖顺序合并分支到 <code>main</code>，跑 <code>run_domain_tests.sh all</code> 做 L1→L2→L3 总装回归，全绿再开下一波。</div>
+      </div>
+
+      <h3>Git Worktree 多开标准操作示例</h3>
+      <pre># 在主仓外为并行 Agent 创建独立工作树（互不干扰，共享 Git 对象库）
+cd github-repo
+git worktree add ../wt-track-b -b feat/wave1-knowledge main
+git worktree add ../wt-track-c -b feat/wave1-auth-consent main
+
+# 验收合入后清理工作树
+git checkout main &amp;&amp; git merge --no-ff feat/wave1-knowledge feat/wave1-auth-consent
+./minna-core/scripts/run_domain_tests.sh all
+git worktree remove ../wt-track-b &amp;&amp; git worktree remove ../wt-track-c</pre>
+    </div>
+  </section>
+</main>
+
+<script>
+const DETAILS = {
+  parent_ui: {
+    title: "家长端 H5 / Web（M1–M10）",
+    badge: '<span class="tag t-sk">统一 Vue 3</span>',
+    tech: "Vue 3 + Vite + TypeScript + vue-i18n，复用 cv-engine/frontend，375px 移动优先 + 桌面适配。",
+    path: "cv-engine/frontend/src/pages/parent/ + SessionPage.vue",
+    desc: "承接原型 v1.13 全部家长屏：登录、免责同意、视频八分类/音频/工具箱、通话前说明、实时通话、排队、结束与行动计划、紧急求助。文案逐字保留，无 emoji。",
+    track: "Track C（入口与内容库）+ Track D（通话与排队）+ Track E（计划与回访）"
+  },
+  admin_ui: {
+    title: "管理后台 /admin/*（M11–M14）",
+    badge: '<span class="tag t-warn">统一 Vue 3（已废止旧React方案）</span>',
+    tech: "与家长端同仓共享 Vue 3 工程与鉴权工具链，独立 Admin Layout + RBAC 路由守卫（uploader / reviewer / ops）。",
+    path: "cv-engine/frontend/src/pages/admin/",
+    desc: "知识上传与解析状态、Dr Minna 独立审核队列、付费凭证人工核实、实时安全告警面板、试点学校脱敏汇总。",
+    track: "Track B（知识后台）+ Track F（付费/告警/学校汇总）"
+  },
+  baidu_iframe: {
+    title: "百度曦灵 2D 播放器（H5 iframe）",
+    badge: '<span class="tag t-ok">✅ 已上生产</span>',
+    tech: "百度曦灵云渲染交互组件-2D（怡宁形象），H5 iframe 渲染，前端 postMessage AUDIO_STREAM_RENDER 中继 16k PCM。",
+    path: "cv-engine/frontend/src/components/BaiduXilingPlayer.vue",
+    desc: "只负责「把声音变成会动的脸」，不碰业务逻辑。挂断或空闲 300s 立即关房停计费。",
+    track: "Track D（复用生产基线，不重写）"
+  },
+  caddy: {
+    title: "Caddy 443 统一反代网关",
+    badge: '<span class="tag t-ok">✅ 已上生产</span>',
+    tech: "自动 HTTPS、Origin 校验、API 路径白名单；双路由隔离 /api/v1/* (业务) 与 /rt/* (媒体)。",
+    path: "deploy/call-minna.caddy",
+    desc: "保留 /minna/baidu Basic Auth 测试页入口；正式家长端与后台走 JWT 鉴权。",
+    track: "Track A（底座路由配置）"
+  },
+  biz_api: {
+    title: "minna-core 6 大独立业务域 API (:18110)",
+    badge: '<span class="tag t-sk">🧪 骨架与 12 项单测已跑通</span>',
+    tech: "Python 3.11 + FastAPI，按 6 个独立目录垂直切分（auth_consent / catalog / knowledge / sessions_ledger / plans_reports / safety_admin）。",
+    path: "minna-core/minna/domains/ + minna/api/app.py",
+    desc: "每域独立路由与独立测试，Wave 0 已用内存 Store 秒级跑通契约，Wave 1 无缝切 PostgreSQL 18。",
+    track: "Track A–F 各自独占对应 domain 目录"
+  },
+  brain: {
+    title: "Brain 问答与安全核心 (:18100)",
+    badge: '<span class="tag t-ok">✅ 已上生产 · 日志脱敏已修</span>',
+    tech: "FastAPI OpenAI 兼容 SSE 流式接口；高危拦截 → OpenViking 白名单检索 → 百炼 qwen-flash → 风格与安全输出检查。",
+    path: "minna-core/minna/brain/app.py",
+    desc: "红线：所有文字/语音/数字人问答必经 Brain；延迟日志已改为 query_sha256 + 长度，零原文落盘。",
+    track: "Track A（底座修补）+ Track E（回访提示词与风格校验）"
+  },
+  worker: {
+    title: "Async Worker 异步任务进程",
+    badge: '<span class="tag t-warn">Wave 1–3 落地 · 免 Redis</span>',
+    tech: "基于 PostgreSQL job_queue (SELECT FOR UPDATE SKIP LOCKED)，不引入额外 Redis/Celery。",
+    path: "minna-core/minna/worker/",
+    desc: "承接耗时任务：OpenViking 上传轮询、百炼 ASR 音视频转写、对话后报告生成、撤回同意级联清理。",
+    track: "Track B / E / F"
+  },
+  cv_go: {
+    title: "Go 实时编排引擎 (cv-engine :18080)",
+    badge: '<span class="tag t-ok">✅ 已上生产 · 最小改动</span>',
+    tech: "Go + WebRTC/WebSocket，负责会话编排、打断、百度房间管理与 300s 兜底挂断。",
+    path: "cv-engine/server/internal/orchestrator/",
+    desc: "不写业务表，仅补 4 处轻量钩子：准入/排队、首句开口计时、工具箱暂停/恢复、挂断结算。",
+    track: "Track D（媒体钩子）"
+  },
+  cv_inf: {
+    title: "Python 推理插件 (:15051 gRPC)",
+    badge: '<span class="tag t-ok">✅ 已上生产</span>',
+    tech: "百炼 qwen3-asr-flash-realtime (VAD 2500ms) + MiniMax speech-2.8-hd (minna_cn_clone02，语速 1.0)。",
+    path: "cv-engine/inference/plugins/",
+    desc: "稳定语音栈基线，默认不动；换音色仅改角色 voice_type。",
+    track: "稳定基线"
+  },
+  pg: {
+    title: "PostgreSQL 18 + pgvector",
+    badge: '<span class="tag t-warn">已装空库 · Wave 1 建表</span>',
+    tech: "16 张核心业务表 + job_queue，Alembic 管理迁移；全表预留 school_id 支撑两校隔离。",
+    path: "minna-core/alembic/ + minna/db/models/",
+    desc: "红线：minute_ledger Append-Only + idempotency_key；knowledge_reviews 强制 reviewer != uploader。",
+    track: "Track A"
+  },
+  ov: {
+    title: "OpenViking 知识引擎",
+    badge: '<span class="tag t-warn">⚠️ 需开通后付费修复 402</span>',
+    tech: "火山方舟北京云端实例主用（ask-dr-minna）+ 腾讯云自建 1933 备用。",
+    path: "minna-core/minna/domains/knowledge/ + scripts/ov_cloud_*.py",
+    desc: "配合 minna-core 已发布白名单过滤，确保未审文档 0 曝光、下架 ≤60s 生效。",
+    track: "Track B"
+  },
+  cos: {
+    title: "腾讯云 COS（广州私有桶）",
+    badge: '<span class="tag t-warn">Wave 1 开通</span>',
+    tech: "私有存储桶保存视频/音频/PDF/凭证原件，后端签发 15 分钟短期 URL 直传浏览器。",
+    path: "minna-core/minna/services/cos.py",
+    desc: "媒体流不经过 LLM 或数字人转发，降低延迟与成本。",
+    track: "Track B + Track C"
+  },
+  vendors: {
+    title: "境内已备案外部云服务",
+    badge: '<span class="tag t-ext">100% 中国内地合规</span>',
+    tech: "百度曦灵 2D + MiniMax TTS + 阿里百炼 ASR/LLM + 腾讯云短信/微信 OAuth。",
+    path: "凭据仅存 private-workspace/*.env（严禁入库）",
+    desc: "满足深圳 & 澳门试点全部数据留在境内的合规红线。",
+    track: "运维与外部协调"
+  }
+};
+
+function switchTab(id, btn) {
+  document.querySelectorAll('.section').forEach(s => s.classList.remove('active'));
+  document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+  document.getElementById(id).classList.add('active');
+  btn.classList.add('active');
+}
+
+function inspect(key, el) {
+  document.querySelectorAll('svg .box').forEach(n => n.classList.remove('selected'));
+  el.classList.add('selected');
+  const d = DETAILS[key];
+  document.getElementById('ins-title').textContent = d.title;
+  document.getElementById('ins-badge').innerHTML = d.badge;
+  document.getElementById('ins-tech').textContent = d.tech;
+  document.getElementById('ins-path').innerHTML = '<code>' + d.path + '</code>';
+  document.getElementById('ins-desc').textContent = d.desc;
+  document.getElementById('ins-track').textContent = d.track;
+}
+
+function hlTree(track, btn) {
+  document.querySelectorAll('#tree .pill').forEach(p => p.classList.remove('active'));
+  btn.classList.add('active');
+  document.querySelectorAll('#file-tree .tree-line').forEach(line => {
+    line.classList.remove('hl', 'dim');
+    if (track === 'ALL') return;
+    const tags = (line.dataset.t || '').split(',');
+    if (tags.includes(track)) line.classList.add('hl');
+    else line.classList.add('dim');
+  });
+}
+</script>
+</body>
+</html>

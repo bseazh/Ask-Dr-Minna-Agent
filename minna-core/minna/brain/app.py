@@ -1,4 +1,5 @@
 """Local voice brain. General Q&A via LLM with optional OpenViking knowledge retrieval."""
+import hashlib
 import json
 import os
 import re
@@ -70,9 +71,10 @@ async def retrieve_context(query: str) -> tuple[str, int]:
         chunks.append(f"- {abstract.strip()[:300]}")
         if len(chunks) >= 3:
             break
+    # Privacy redline: never persist raw user utterance text in latency logs.
     _log_latency({
         'ts': time.strftime('%Y-%m-%dT%H:%M:%S'),
-        'query': query[:80],
+        'query_sha256': hashlib.sha256(query.encode('utf-8')).hexdigest()[:16],
         'query_len': len(query),
         'latency_ms': latency_ms,
         'raw_hits': len(hits),
