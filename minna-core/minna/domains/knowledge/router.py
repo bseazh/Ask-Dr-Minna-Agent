@@ -13,7 +13,9 @@ leaves the whitelist synchronously before the response is written.
 from __future__ import annotations
 
 import json
+from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ValidationError
@@ -46,6 +48,106 @@ class KnowledgeReviewRequest(BaseModel):
     comment: str = ""
 
 
+class KnowledgeUploadResponse(BaseModel):
+    """Both upload transports; ``job_id``/``storage`` only exist for multipart."""
+
+    asset_id: str
+    version_id: str
+    publish_status: str
+    parse_status: str
+    in_brain_whitelist: bool
+    queued: bool
+    job_id: str | None = None
+    storage: dict[str, Any] | None = None
+
+
+class KnowledgeVersionSummary(BaseModel):
+    version_id: str
+    asset_id: str
+    title: str
+    asset_type: str
+    version_no: int | None = None
+    parse_status: str
+    publish_status: str
+    license_source: str
+    ov_resource_uri: str
+    checksum_sha256: str
+    uploader_id: str
+    # PG rows carry raw datetimes; str ISO round-trips through datetime, and the
+    # JSON dump stays an ISO 8601 string either way.
+    created_at: datetime
+
+
+class KnowledgeVersionListResponse(BaseModel):
+    versions: list[KnowledgeVersionSummary]
+    count: int
+    scope: str
+
+
+class KnowledgeReviewEntry(BaseModel):
+    """PG rows omit ``school_id``; memory rows carry it (exclude_unset keeps both)."""
+
+    id: str
+    version_id: str
+    reviewer_id: str
+    decision: str
+    comment: str
+    created_at: datetime
+    school_id: str | None = None
+
+
+class KnowledgePreviewResponse(BaseModel):
+    version_id: str
+    asset_id: str
+    title: str
+    asset_type: str
+    license_source: str
+    parse_status: str
+    publish_status: str
+    ov_resource_uri: str
+    extracted_preview: str
+    uploader_id: str
+    checksum_sha256: str
+    storage_key: str
+    created_at: datetime
+    reviews: list[KnowledgeReviewEntry]
+
+
+class KnowledgeTickResponse(BaseModel):
+    """``job`` is None when the queue is empty, else the queue result envelope."""
+
+    job: dict[str, Any] | None = None
+    pending: int
+
+
+class KnowledgeReviewDecisionResponse(BaseModel):
+    version_id: str
+    publish_status: str
+    review_id: str
+    in_brain_whitelist: bool
+    ov_delete_queued: bool
+    ov_delete_job_id: str
+
+
+class KnowledgeWhitelistResponse(BaseModel):
+    published_uris: list[str]
+    count: int
+
+
+class KnowledgeSearchHit(BaseModel):
+    version_id: str
+    title: str
+    uri: str
+    snippet: str
+    score: int
+
+
+class KnowledgeSearchResponse(BaseModel):
+    hits: list[KnowledgeSearchHit]
+    count: int
+    query_fp: str
+
+
 def _is_multipart(request: Request) -> bool:
     return request.headers.get("content-type", "").lower().startswith("multipart/form-data")
 
@@ -56,7 +158,12 @@ def _guess_asset_type(filename: str, provided: str) -> str:
     return ASSET_TYPE_BY_SUFFIX.get(Path(filename).suffix.lower(), "tool")
 
 
-@router.post("/api/v1/admin/knowledge/upload")
+@router.post(
+    "/api/v1/admin/knowledge/upload",
+    summary="注册上传的知识资产（multipart 文件 / JSON 直录），强制 license 来源并入 ingest 队列",
+    response_model=KnowledgeUploadResponse,
+    response_model_exclude_unset=True,
+)
 async def upload_knowledge_asset(
     request: Request,
     actor: ActorContext = Depends(require_roles(UserRole.UPLOADER, UserRole.OPS)),
@@ -172,7 +279,11 @@ async def upload_knowledge_asset(
     }
 
 
-@router.get("/api/v1/admin/knowledge/versions")
+@router.get(
+    "/api/v1/admin/knowledge/versions",
+    summary="后台版本列表：scope=mine 仅本人上传，scope=all 为审核视角",
+    response_model=KnowledgeVersionListResponse,
+)
 def list_knowledge_versions(
     scope: str = "mine",
     publish_status: str | None = None,
@@ -209,7 +320,12 @@ def list_knowledge_versions(
     return {"versions": items, "count": len(items), "scope": "all" if uploader_filter is None else "mine"}
 
 
-@router.get("/api/v1/admin/knowledge/versions/{version_id}/preview")
+@router.get(
+    "/api/v1/admin/knowledge/versions/{version_id}/preview",
+    summary="审核侧版本预览 + 完整审核历史（老→新）",
+    response_model=KnowledgePreviewResponse,
+    response_model_exclude_unset=True,
+)
 def preview_knowledge_version(
     version_id: str,
     actor: ActorContext = Depends(require_roles(UserRole.UPLOADER, UserRole.REVIEWER, UserRole.OPS)),
@@ -237,7 +353,12 @@ def preview_knowledge_version(
     }
 
 
-@router.post("/api/v1/admin/knowledge/jobs/tick")
+@router.post(
+    "/api/v1/admin/knowledge/jobs/tick",
+    summary="内联执行一条排队中的 ingest/删除任务（手动 tick / 重试），队列空时 job 为 null",
+    response_model=KnowledgeTickResponse,
+    response_model_exclude_unset=True,
+)
 def tick_knowledge_jobs(
     actor: ActorContext = Depends(require_roles(UserRole.UPLOADER, UserRole.REVIEWER, UserRole.OPS)),
 ):
@@ -251,7 +372,11 @@ def tick_knowledge_jobs(
     return {"job": result, "pending": job_queue.pending_count()}
 
 
-@router.post("/api/v1/admin/knowledge/versions/{version_id}/review")
+@router.post(
+    "/api/v1/admin/knowledge/versions/{version_id}/review",
+    summary="审核决定（approved/rejected/unpublished），强制审核人与上传人分离",
+    response_model=KnowledgeReviewDecisionResponse,
+)
 def review_knowledge_version(
     version_id: str,
     req: KnowledgeReviewRequest,
@@ -317,14 +442,22 @@ def review_knowledge_version(
     }
 
 
-@router.get("/api/v1/internal/knowledge/whitelist")
+@router.get(
+    "/api/v1/internal/knowledge/whitelist",
+    summary="brain 检索器消费的已发布版本 OV URI 白名单",
+    response_model=KnowledgeWhitelistResponse,
+)
 def get_published_whitelist():
     """Consumed by the brain retriever so draft/unpublished docs are never retrieved."""
     uris = service.published_uris()
     return {"published_uris": uris, "count": len(uris)}
 
 
-@router.post("/api/v1/internal/knowledge/search")
+@router.post(
+    "/api/v1/internal/knowledge/search",
+    summary="brain 本地兜底检索：仅在已发布版本上做关键词打分，查询原文不落日志",
+    response_model=KnowledgeSearchResponse,
+)
 def search_published_knowledge(req: InternalSearchRequest):
     """Local fallback retrieval for the brain: published versions only.
 

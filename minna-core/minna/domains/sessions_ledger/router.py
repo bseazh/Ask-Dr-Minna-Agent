@@ -63,6 +63,90 @@ class SessionFinishRequest(BaseModel):
     end_reason: str = "user_hangup"
 
 
+class SessionAdmitResponse(BaseModel):
+    """Branch union: queued rows omit ``session_id``, degraded rows carry only the
+    4 fallback keys, L2 admits add the free-notice copy. ``exclude_unset`` keeps
+    each branch's exact key set."""
+
+    session_id: str | None = None
+    mode: str | None = None
+    status: str
+    queue_position: int | None = None
+    remaining_seconds: int
+    timer_started: bool | None = None
+    suggested_action: str | None = None
+    copy_zh: str | None = None
+    free_notice_zh: str | None = None
+    free_notice_en: str | None = None
+
+
+class QueueStatusResponse(BaseModel):
+    status: str
+    session_id: str | None = None
+    queue_position: int | None = None
+
+
+class QueueCancelResponse(BaseModel):
+    cancelled: bool
+    session_id: str | None = None
+
+
+class FirstUtteranceResponse(BaseModel):
+    session_id: str
+    status: str
+    timer_running: bool
+    first_utterance_at: str | None = None
+
+
+class TimerStateResponse(BaseModel):
+    session_id: str
+    status: str
+    timer_running: bool
+
+
+class UsageTickResponse(BaseModel):
+    session_id: str
+    projected_remaining_seconds: int
+    two_minute_reminder: str | None = None
+    degrade_to_audio: bool
+    audio_continue_copy: str | None = None
+    status: str
+
+
+class FinishSessionResponse(BaseModel):
+    session_id: str
+    status: str
+    deducted_seconds: int
+    remaining_seconds: int
+    ledger_entry_id: str | None = None
+
+
+class AppendMessageResponse(BaseModel):
+    message_id: str
+    session_id: str
+    role: str
+    content: str
+    created_at: str
+    persisted: bool
+
+
+class LedgerEntry(BaseModel):
+    id: str
+    user_id: str
+    school_id: str
+    delta_seconds: int
+    balance_after_seconds: int
+    event_type: str
+    ref_id: str
+    idempotency_key: str
+    created_at: str
+
+
+class LedgerMeResponse(BaseModel):
+    remaining_seconds: int
+    entries: list[LedgerEntry]
+
+
 def _utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
@@ -142,7 +226,12 @@ def _admit_queued_pg(actor: ActorContext, balance: int) -> dict[str, Any]:
     }
 
 
-@router.post("/api/v1/sessions/admit")
+@router.post(
+    "/api/v1/sessions/admit",
+    summary="进入 L1 文本/L2 语音/L3 数字人会话：带余额校验、M9 并发排队与降级",
+    response_model=SessionAdmitResponse,
+    response_model_exclude_unset=True,
+)
 def admit_session(
     req: SessionAdmitRequest,
     actor: ActorContext = Depends(require_consented_parent),
@@ -230,7 +319,11 @@ def admit_session(
     return response
 
 
-@router.get("/api/v1/sessions/queue/me")
+@router.get(
+    "/api/v1/sessions/queue/me",
+    summary="排队页轮询：当前家长自己的排队/活跃会话状态与晋升后的 session_id",
+    response_model=QueueStatusResponse,
+)
 def get_my_queue_status(
     actor: ActorContext = Depends(require_consented_parent),
     store: StateStore = Depends(get_store),
@@ -275,7 +368,11 @@ def get_my_queue_status(
     return {"status": "none", "session_id": None, "queue_position": None}
 
 
-@router.post("/api/v1/sessions/queue/cancel")
+@router.post(
+    "/api/v1/sessions/queue/cancel",
+    summary="家长显式退出 L3 排队：结束 queued 行/移除内存队列槽",
+    response_model=QueueCancelResponse,
+)
 def cancel_my_queue_entry(
     actor: ActorContext = Depends(require_consented_parent),
     store: StateStore = Depends(get_store),
@@ -297,7 +394,11 @@ def cancel_my_queue_entry(
     return {"cancelled": cancelled, "session_id": session_id}
 
 
-@router.post("/api/v1/sessions/{session_id}/first-utterance")
+@router.post(
+    "/api/v1/sessions/{session_id}/first-utterance",
+    summary="家长首次发言时启动计费计时器（仅 L3 真正计时），会话转 active",
+    response_model=FirstUtteranceResponse,
+)
 def mark_first_utterance(
     session_id: str,
     actor: ActorContext = Depends(require_consented_parent),
@@ -329,7 +430,11 @@ def mark_first_utterance(
     }
 
 
-@router.post("/api/v1/sessions/{session_id}/pause")
+@router.post(
+    "/api/v1/sessions/{session_id}/pause",
+    summary="工具箱演示/下载 PDF 期间暂停计费计时器",
+    response_model=TimerStateResponse,
+)
 def pause_timer(
     session_id: str,
     actor: ActorContext = Depends(require_consented_parent),
@@ -346,7 +451,11 @@ def pause_timer(
     return {"session_id": session_id, "status": s["status"], "timer_running": False}
 
 
-@router.post("/api/v1/sessions/{session_id}/resume")
+@router.post(
+    "/api/v1/sessions/{session_id}/resume",
+    summary="从工具箱返回后恢复计费计时器",
+    response_model=TimerStateResponse,
+)
 def resume_timer(
     session_id: str,
     actor: ActorContext = Depends(require_consented_parent),
@@ -362,7 +471,11 @@ def resume_timer(
     return {"session_id": session_id, "status": s["status"], "timer_running": s["timer_running"]}
 
 
-@router.post("/api/v1/sessions/{session_id}/tick")
+@router.post(
+    "/api/v1/sessions/{session_id}/tick",
+    summary="上报已用秒数：评估 2 分钟语音提醒与零余额降级到免费语音",
+    response_model=UsageTickResponse,
+)
 def tick_session_usage(
     session_id: str,
     elapsed_seconds: int,
@@ -412,7 +525,11 @@ def tick_session_usage(
     }
 
 
-@router.post("/api/v1/sessions/{session_id}/finish")
+@router.post(
+    "/api/v1/sessions/{session_id}/finish",
+    summary="结束会话并写幂等 append-only 扣费账（L1/L2 免费，扣 0 不写账）",
+    response_model=FinishSessionResponse,
+)
 def finish_session(
     session_id: str,
     req: SessionFinishRequest,
@@ -466,7 +583,11 @@ def finish_session(
     }
 
 
-@router.post("/api/v1/sessions/{session_id}/messages")
+@router.post(
+    "/api/v1/sessions/{session_id}/messages",
+    summary="持久化 L2 网页语音的一轮对话（家长问/医生答）",
+    response_model=AppendMessageResponse,
+)
 def append_session_message(
     session_id: str,
     req: SessionMessageRequest,
@@ -517,7 +638,11 @@ def append_session_message(
     }
 
 
-@router.get("/api/v1/ledger/me")
+@router.get(
+    "/api/v1/ledger/me",
+    summary="查询本人分钟账本：余额与 append-only 流水（仅限本人）",
+    response_model=LedgerMeResponse,
+)
 def get_my_ledger(
     actor: ActorContext = Depends(require_consented_parent),
     store: StateStore = Depends(get_store),
@@ -637,7 +762,12 @@ def _internal_admit_queued_pg(req: InternalAdmitRequest, balance: int) -> dict[s
     }
 
 
-@router.post("/api/v1/internal/sessions/admit")
+@router.post(
+    "/api/v1/internal/sessions/admit",
+    summary="引擎侧 admit：同队列/余额门禁，用引擎 session id 作行 id，幂等",
+    response_model=SessionAdmitResponse,
+    response_model_exclude_unset=True,
+)
 def internal_admit_session(
     req: InternalAdmitRequest,
     _token: None = Depends(require_internal_token),
@@ -729,7 +859,11 @@ def internal_admit_session(
     return _internal_session_payload(session, req.user_id, store)
 
 
-@router.post("/api/v1/internal/sessions/{session_id}/first-utterance")
+@router.post(
+    "/api/v1/internal/sessions/{session_id}/first-utterance",
+    summary="引擎 hook ②：家长首个有效 ASR 结果启动计费计时器",
+    response_model=FirstUtteranceResponse,
+)
 def internal_first_utterance(
     session_id: str,
     req: InternalSessionRequest,
@@ -762,7 +896,11 @@ def internal_first_utterance(
     }
 
 
-@router.post("/api/v1/internal/sessions/{session_id}/pause")
+@router.post(
+    "/api/v1/internal/sessions/{session_id}/pause",
+    summary="引擎 hook ③ pause：工具箱演示/PDF 挂起计费计时器",
+    response_model=TimerStateResponse,
+)
 def internal_pause_timer(
     session_id: str,
     req: InternalSessionRequest,
@@ -780,7 +918,11 @@ def internal_pause_timer(
     return {"session_id": session_id, "status": s["status"], "timer_running": False}
 
 
-@router.post("/api/v1/internal/sessions/{session_id}/resume")
+@router.post(
+    "/api/v1/internal/sessions/{session_id}/resume",
+    summary="引擎 hook ③ resume：离开工具箱，计时器恢复",
+    response_model=TimerStateResponse,
+)
 def internal_resume_timer(
     session_id: str,
     req: InternalSessionRequest,
@@ -798,7 +940,11 @@ def internal_resume_timer(
     return {"session_id": session_id, "status": s["status"], "timer_running": s["timer_running"]}
 
 
-@router.post("/api/v1/internal/sessions/{session_id}/finish")
+@router.post(
+    "/api/v1/internal/sessions/{session_id}/finish",
+    summary="引擎 hook ④ teardown：结算真实 billable_seconds，幂等只扣一次",
+    response_model=FinishSessionResponse,
+)
 def internal_finish_session(
     session_id: str,
     req: InternalFinishRequest,

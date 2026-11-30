@@ -19,6 +19,7 @@ from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import FileResponse
+from pydantic import BaseModel
 
 from minna.domains.catalog import service
 from minna.domains.catalog.signing import (
@@ -37,7 +38,47 @@ from minna.shared.store import StateStore
 router = APIRouter(tags=["domain:catalog"])
 
 
-@router.get("/api/v1/catalog/home")
+class CatalogItemPublic(BaseModel):
+    """Public catalog item shape (storage keys and publish state never leak)."""
+
+    id: str
+    section: str
+    category_code: str
+    category_label_zh: str
+    title_zh: str
+    title_en: str
+    duration_sec: int
+    sort_order: int
+    has_printable: bool
+
+
+class HomeCatalogResponse(BaseModel):
+    user_id: str
+    school_id: str
+    remaining_seconds: int
+    billing_rule_copy_zh: str
+    billing_rule_note_zh: str
+    video_category_order: list[str]
+    video_library: list[CatalogItemPublic]
+    audio_calm: list[CatalogItemPublic]
+    toolbox: list[CatalogItemPublic]
+
+
+class SignedPlayUrlResponse(BaseModel):
+    item_id: str
+    section: str | None = None
+    play_url: str
+    printable_url: str | None = None
+    expires_in_sec: int
+    expires_at: str
+    storage_backend: str
+
+
+@router.get(
+    "/api/v1/catalog/home",
+    summary="家长首页三大内容块（视频/安抚音频/工具箱）+ 余额与计费文案",
+    response_model=HomeCatalogResponse,
+)
 def get_home_catalog(
     actor: ActorContext = Depends(require_consented_parent),
     store: StateStore = Depends(get_store),
@@ -66,7 +107,11 @@ def _signed_link(storage_key: str | None, user_id: str) -> str | None:
     return local_media_url(storage_key, user_id, PLAY_URL_TTL_SECONDS)
 
 
-@router.get("/api/v1/catalog/items/{item_id}/play-url")
+@router.get(
+    "/api/v1/catalog/items/{item_id}/play-url",
+    summary="签发 15 分钟有效的播放链接（工具类附带可打印 PDF 链接）",
+    response_model=SignedPlayUrlResponse,
+)
 def get_signed_play_url(
     item_id: str,
     actor: ActorContext = Depends(require_consented_parent),
@@ -92,7 +137,10 @@ def get_signed_play_url(
     }
 
 
-@router.get("/api/v1/catalog/media")
+@router.get(
+    "/api/v1/catalog/media",
+    summary="本地媒体流式端点：凭 HMAC 签名 (key,uid,exp,sig) 免 header 访问，返回文件字节流",
+)
 def stream_signed_media(key: str, uid: str, exp: int, sig: str):
     """Stream a local storage file for a valid, unexpired signature.
 

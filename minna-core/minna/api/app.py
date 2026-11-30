@@ -36,6 +36,14 @@ class TextChatRequest(BaseModel):
     message: str
 
 
+class HealthResponse(BaseModel):
+    status: str
+    store_backend: str
+    postgres_ready: bool | None = None
+    domains: list[str]
+    ladder: list[str]
+
+
 def _sse_line(payload: dict) -> bytes:
     """One SSE data event (bytes) in the same wire format brain speaks."""
     return ("data: " + json.dumps(payload, ensure_ascii=False) + "\n\n").encode()
@@ -54,7 +62,11 @@ def create_app() -> FastAPI:
     app.include_router(plans_reports_router)
     app.include_router(safety_admin_router)
 
-    @app.get("/api/v1/health")
+    @app.get(
+        "/api/v1/health",
+        summary="健康检查：存储后端、PG 就绪与 6 域清单",
+        response_model=HealthResponse,
+    )
     def health():
         postgres_ready = ping_database() if is_pg_enabled() else None
         return {
@@ -65,7 +77,14 @@ def create_app() -> FastAPI:
             "ladder": ["L1_TEXT", "L2_WEB_VOICE", "L3_DIGITAL_HUMAN"],
         }
 
-    @app.post("/api/v1/chat/text")
+    @app.post(
+        "/api/v1/chat/text",
+        summary="L1 纯文本问答：经 consent 门禁代理 brain SSE 流（text/event-stream，非 JSON）",
+        responses={
+            200: {"content": {"text/event-stream": {"schema": {"type": "string"}}}},
+            503: {"description": "BRAIN_NOT_CONFIGURED：内部 token 未配置"},
+        },
+    )
     async def chat_text(
         req: TextChatRequest,
         actor: ActorContext = Depends(require_consented_parent),

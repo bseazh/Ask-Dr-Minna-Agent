@@ -281,7 +281,7 @@ def test_forged_jwt_privilege_escalation_rejected(client):
     wrong_secret = pyjwt.encode(
         {"school": "sz_pilot", "role": "ops", "iat": now, "exp": now + 600,
          "jti": "forged-wrong-key", "sub": "forged-sub"},
-        "attacker-owned-secret",
+        "attacker-owned-secret-0123456789abcdefgh",
         algorithm="HS256",
     )
     for label, token in (("elevated-claims", elevated), ("wrong-secret", wrong_secret)):
