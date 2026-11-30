@@ -14,10 +14,9 @@ import { fetchMyLedger, savePlan, triggerReport } from '../../services/plans'
 type SaveState = 'idle' | 'saving' | 'saved' | 'declined' | 'error'
 type LoadState = 'loading' | 'ready' | 'error'
 
-const { locale } = useI18n()
+const { t } = useI18n()
 const router = useRouter()
 const route = useRoute()
-const zh = computed(() => locale.value.startsWith('zh'))
 
 const state = ref<LoadState>('loading')
 const remainingSeconds = ref<number | null>(null)
@@ -43,17 +42,15 @@ const durationLabel = computed(() => {
 })
 
 const remainingLabel = computed(() => {
-  if (remainingSeconds.value === null) return zh.value ? '统计中' : 'Counting'
+  if (remainingSeconds.value === null) return t('parent.summary.counting')
   const minutes = Math.round(remainingSeconds.value / 60)
-  return zh.value ? `约 ${minutes} 分钟` : `about ${minutes} min`
+  return t('parent.summary.aboutMin', { n: minutes })
 })
 
 function friendlyError(error: unknown): string {
   const apiError = error as ParentApiError
-  if (apiError?.status === 0) {
-    return zh.value ? '网络不太顺畅，请检查后重试。' : 'The network seems offline. Please try again.'
-  }
-  return zh.value ? '内容加载失败，请稍后再试。' : 'Could not load the content. Please try again later.'
+  if (apiError?.status === 0) return t('u.netOffline')
+  return t('u.loadFailed')
 }
 
 async function load(): Promise<void> {
@@ -86,7 +83,7 @@ async function confirmSave(): Promise<void> {
     return
   }
   if (!planTitle.value.trim()) {
-    saveError.value = zh.value ? '先给这个小约定起个名字。' : 'Give this plan a short name first.'
+    saveError.value = t('parent.plan.nameRequired')
     return
   }
   saveState.value = 'saving'
@@ -131,10 +128,10 @@ onMounted(() => {
 <template>
   <main class="parent-page">
     <header class="page-head">
-      <button type="button" class="back-link" @click="goHome">{{ zh ? '返回首页' : 'Home' }}</button>
+      <button type="button" class="back-link" @click="goHome">{{ t('parent.summary.homeLink') }}</button>
       <p class="page-mark">Ask Dr Minna</p>
-      <h1 class="page-title">{{ zh ? '这次通话' : 'This session' }}</h1>
-      <p class="page-copy">{{ zh ? '先歇一歇。要不要留一点这次的内容，由你决定。' : 'Take a breath. What stays from this call is up to you.' }}</p>
+      <h1 class="page-title">{{ t('parent.summary.title') }}</h1>
+      <p class="page-copy">{{ t('parent.summary.copy') }}</p>
     </header>
 
     <div v-if="state === 'loading'" class="state-block" aria-busy="true">
@@ -144,69 +141,63 @@ onMounted(() => {
 
     <div v-else-if="state === 'error'" class="state-block">
       <p class="state-text">{{ errorMessage }}</p>
-      <button type="button" class="ghost-button" @click="load">{{ zh ? '重试' : 'Retry' }}</button>
+      <button type="button" class="ghost-button" @click="load">{{ t('u.retry') }}</button>
     </div>
 
     <template v-else>
       <section class="metric-card">
         <div class="metric-row">
-          <span class="metric-label">{{ zh ? '本次通话时长' : 'Talk time' }}</span>
+          <span class="metric-label">{{ t('parent.summary.talkTime') }}</span>
           <span class="metric-value mono">{{ durationLabel }}</span>
         </div>
         <div class="metric-row">
-          <span class="metric-label">{{ zh ? '这个月剩余' : 'Left this month' }}</span>
+          <span class="metric-label">{{ t('parent.summary.leftThisMonth') }}</span>
           <span class="metric-value mono">{{ remainingLabel }}</span>
         </div>
         <p class="metric-note">
           {{
             reportQueued
-              ? zh
-                ? '这次交流的记录正在整理，稍后可以在"我的记录"里回看。'
-                : 'The session notes are being prepared. You can read them later in "My records".'
-              : zh
-                ? '这次交流的记录稍后可以在"我的记录"里回看。'
-                : 'You can read the session notes later in "My records".'
+              ? t('parent.summary.reportPreparing')
+              : t('parent.summary.reportLater')
           }}
         </p>
       </section>
 
       <section class="plan-card">
-        <h2 class="section-title">{{ zh ? '留下这次的小约定' : 'Keep this session plan' }}</h2>
-        <p class="section-copy">
-          {{ zh ? '勾选后我们才会保存。不保存，这次的内容就不会留下来。' : 'Nothing is stored unless you tick this box.' }}
-        </p>
+        <h2 class="section-title">{{ t('parent.summary.planTitle') }}</h2>
+        <p class="section-copy">{{ t('parent.summary.planCopy') }}</p>
 
         <label class="optin-row" for="plan-optin">
           <input id="plan-optin" v-model="optIn" type="checkbox" />
-          <span>{{ zh ? '帮我记住这次的行动计划' : 'Save this action plan for me' }}</span>
+          <span>{{ t('parent.summary.optinLabel') }}</span>
         </label>
 
         <div v-if="optIn" class="plan-fields">
-          <label class="field-label" for="plan-title">{{ zh ? '约定名称' : 'Plan name' }}</label>
+          <label class="field-label" for="plan-title">{{ t('parent.plan.nameLabel') }}</label>
           <input
             id="plan-title"
             v-model="planTitle"
             class="field-input"
             type="text"
             :maxlength="40"
-            :placeholder="zh ? '例如：起床小游戏' : 'e.g. Morning wake-up game'"
+            :placeholder="t('parent.plan.namePlaceholder')"
           />
-          <label class="field-label" for="plan-detail">{{ zh ? '具体怎么试（可选）' : 'How to try it (optional)' }}</label>
+          <label class="field-label" for="plan-detail">{{ t('parent.plan.howLabel') }}</label>
           <textarea
             id="plan-detail"
             v-model="planDetail"
             class="field-input area"
             rows="3"
             :maxlength="120"
-            :placeholder="zh ? '例如：明早起床先玩五分钟猜动物叫声' : 'e.g. Play the animal-sound game for five minutes'"
+            :placeholder="t('parent.plan.detailPlaceholder')"
           ></textarea>
         </div>
 
         <p v-if="saveState === 'saved'" class="notice calm">
-          {{ zh ? '已经保存好。你随时可以在"我的计划"里修改或删除。' : 'Saved. You can edit or delete it any time in "My plan".' }}
+          {{ t('parent.summary.saved') }}
         </p>
         <p v-if="saveState === 'declined'" class="notice calm">
-          {{ zh ? '好的，这次的内容不会被保存。' : 'All right, nothing will be saved from this session.' }}
+          {{ t('parent.summary.declined') }}
         </p>
         <p v-if="saveState === 'error'" class="notice warn">{{ saveError }}</p>
 
@@ -218,13 +209,13 @@ onMounted(() => {
             :disabled="saveState === 'saving'"
             @click="confirmSave"
           >
-            {{ saveState === 'saving' ? (zh ? '正在保存…' : 'Saving…') : zh ? '保存' : 'Save' }}
+            {{ saveState === 'saving' ? t('u.saving') : t('u.save') }}
           </button>
           <button v-if="saveState === 'idle'" type="button" class="ghost-button" @click="skipSaving">
-            {{ zh ? '这次先不保存' : 'Not this time' }}
+            {{ t('parent.summary.skipSave') }}
           </button>
           <button type="button" class="ghost-button" @click="goPlan">
-            {{ zh ? '查看我的计划' : 'View my plan' }}
+            {{ t('parent.summary.viewPlan') }}
           </button>
         </div>
       </section>

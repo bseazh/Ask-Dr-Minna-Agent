@@ -16,7 +16,7 @@ import type { ParentApiError } from '../../services/parentAuth'
 
 type LoadState = 'loading' | 'ready' | 'error'
 
-const { locale } = useI18n()
+const { locale, t } = useI18n()
 const router = useRouter()
 const zh = computed(() => locale.value.startsWith('zh'))
 
@@ -26,13 +26,17 @@ const errorMessage = ref('')
 const toolboxOpen = ref(false)
 
 const remaining = computed(() => remainingMinutes(catalog.value?.remaining_seconds ?? 0))
-const ruleNote = computed(() => catalog.value?.billing_rule_note_zh ?? '')
+const ruleNote = computed(() =>
+  zh.value ? catalog.value?.billing_rule_note_zh || t('parent.home.minuteRule') : t('parent.home.minuteRule'),
+)
 
 function itemTitle(item: CatalogItem): string {
   return zh.value ? item.title_zh || item.title_en : item.title_en || item.title_zh
 }
 
 function categoryLabel(item: CatalogItem): string {
+  // Backend ships Simplified-Chinese category labels only; they fall through
+  // for zh-TW/en until the catalog data grows localized labels.
   return item.category_label_zh
 }
 
@@ -66,10 +70,8 @@ function openToolbox(itemId?: string): void {
 
 function friendlyError(error: unknown): string {
   const apiError = error as ParentApiError
-  if (apiError?.status === 0) {
-    return zh.value ? '网络不太顺畅，请检查后重试。' : 'The network seems offline. Please try again.'
-  }
-  return zh.value ? '内容加载失败，请稍后再试。' : 'Could not load the content. Please try again later.'
+  if (apiError?.status === 0) return t('u.netOffline')
+  return t('u.loadFailed')
 }
 
 onMounted(() => {
@@ -86,44 +88,42 @@ onMounted(() => {
       <div class="skeleton avatar-skeleton"></div>
       <div class="skeleton line-skeleton"></div>
       <div class="skeleton line-skeleton short"></div>
-      <p class="state-text">{{ zh ? '正在准备首页…' : 'Preparing the home screen…' }}</p>
+      <p class="state-text">{{ t('parent.home.preparing') }}</p>
     </div>
 
     <!-- State: offline / failure with retry -->
     <div v-else-if="state === 'error'" class="state-block">
       <p class="state-text">{{ errorMessage }}</p>
       <button type="button" class="ghost-button" @click="load">
-        {{ zh ? '重试' : 'Retry' }}
+        {{ t('u.retry') }}
       </button>
     </div>
 
     <!-- State: ready -->
     <template v-else-if="catalog">
       <section class="hero">
-        <div class="avatar" role="img" :aria-label="zh ? 'Dr Minna 数字人形象' : 'Dr Minna avatar'">
+        <div class="avatar" role="img" :aria-label="t('parent.home.avatarAlt')">
           <span class="avatar-face"></span>
         </div>
         <p class="avatar-caption">Dr Minna</p>
 
         <div class="talk-entry">
           <p class="minute-note">
-            <strong>
-              {{ zh ? `本月面对面聊天还剩 ${remaining} 分钟` : `${remaining} minute${remaining === 1 ? '' : 's'} left this month` }}
-            </strong>
-            <small v-if="ruleNote">{{ zh ? ruleNote : '20 minutes each month with Dr Minna. The clock starts only when you begin to speak. Afterwards you can keep talking by voice.' }}</small>
+            <strong>{{ t('parent.home.minuteNote', { n: remaining }) }}</strong>
+            <small v-if="ruleNote">{{ ruleNote }}</small>
           </p>
           <button type="button" class="talk-button" @click="openTalk">
-            {{ zh ? '和 Dr Minna 聊聊' : 'Talk with Dr Minna' }}
+            {{ t('parent.home.talkButton') }}
           </button>
-          <p class="timer-hint">{{ zh ? '首次开口才计时' : 'The timer starts at your first word' }}</p>
+          <p class="timer-hint">{{ t('parent.home.timerHint') }}</p>
         </div>
       </section>
 
       <!-- Block 1: video library, eight categories in the fixed order -->
       <section class="block">
-        <h2 class="block-title">{{ zh ? '育儿视频库' : 'Parenting video library' }}</h2>
+        <h2 class="block-title">{{ t('parent.home.videoLibTitle') }}</h2>
         <p v-if="catalog.video_library.length === 0" class="empty-text">
-          {{ zh ? '视频正在整理中，很快可以观看。' : 'Videos are being prepared and will be ready soon.' }}
+          {{ t('parent.home.videoEmpty') }}
         </p>
         <ul v-else class="topic-list">
           <li v-for="item in catalog.video_library" :key="item.id">
@@ -140,17 +140,17 @@ onMounted(() => {
 
       <!-- Block 2: calm audio -->
       <section class="block audio-block">
-        <h2 class="block-title">{{ zh ? '给疲惫的你' : 'For the tired you' }}</h2>
-        <p class="block-copy">{{ zh ? '听一段来自 Dr Minna 的温暖声音' : 'A warm voice from Dr Minna' }}</p>
+        <h2 class="block-title">{{ t('parent.audio.title') }}</h2>
+        <p class="block-copy">{{ t('parent.audio.copy') }}</p>
         <p v-if="catalog.audio_calm.length === 0" class="empty-text">
-          {{ zh ? '录音正在整理中，很快可以收听。' : 'Recordings are being prepared and will be ready soon.' }}
+          {{ t('parent.home.audioEmpty') }}
         </p>
         <ul v-else class="audio-list">
           <li v-for="item in catalog.audio_calm" :key="item.id">
             <span class="audio-title">{{ itemTitle(item) }}</span>
             <span class="topic-duration">{{ formatDuration(item.duration_sec) }}</span>
             <button type="button" class="ghost-button" @click="openAudio">
-              {{ zh ? '听一听' : 'Listen' }}
+              {{ t('parent.audio.listen') }}
             </button>
           </li>
         </ul>
@@ -159,22 +159,22 @@ onMounted(() => {
       <!-- Block 3: toolbox box -->
       <section class="block toolbox-block">
         <button type="button" class="toolbox-head" @click="toolboxOpen = !toolboxOpen">
-          <h2 class="block-title">{{ zh ? '实用工具箱' : 'Practical toolbox' }}</h2>
-          <span class="toolbox-toggle">{{ toolboxOpen ? (zh ? '收起' : 'Close') : zh ? '打开' : 'Open' }}</span>
+          <h2 class="block-title">{{ t('parent.toolbox.title') }}</h2>
+          <span class="toolbox-toggle">{{ toolboxOpen ? t('u.close') : t('u.open') }}</span>
         </button>
         <p v-if="!toolboxOpen" class="block-copy">
-          {{ zh ? '可以打印的小工具，先用起来。' : 'Printable tools you can start using today.' }}
+          {{ t('parent.home.toolboxCopy') }}
         </p>
         <template v-else>
           <p v-if="catalog.toolbox.length === 0" class="empty-text">
-            {{ zh ? '工具正在整理中，很快可以使用。' : 'Tools are being prepared and will be ready soon.' }}
+            {{ t('parent.toolbox.empty') }}
           </p>
           <ul v-else class="tool-list">
             <li v-for="item in catalog.toolbox" :key="item.id">
               <button type="button" class="tool-row" @click="openToolbox(item.id)">
                 <span class="tool-name">{{ itemTitle(item) }}</span>
                 <span class="tool-meta">
-                  <span>{{ zh ? '先看演示视频' : 'Watch the demo first' }}</span>
+                  <span>{{ t('parent.home.demoHint') }}</span>
                   <span class="topic-duration">{{ formatDuration(item.duration_sec) }}</span>
                 </span>
               </button>
@@ -184,9 +184,9 @@ onMounted(() => {
       </section>
 
       <nav class="footer-nav">
-        <button type="button" class="nav-link" @click="openAudio">{{ zh ? '音频' : 'Audio' }}</button>
-        <button type="button" class="nav-link" @click="openToolbox()">{{ zh ? '工具箱' : 'Toolbox' }}</button>
-        <button type="button" class="nav-link" @click="openLibrary('')">{{ zh ? '全部视频' : 'All videos' }}</button>
+        <button type="button" class="nav-link" @click="openAudio">{{ t('parent.home.navAudio') }}</button>
+        <button type="button" class="nav-link" @click="openToolbox()">{{ t('parent.home.navToolbox') }}</button>
+        <button type="button" class="nav-link" @click="openLibrary('')">{{ t('parent.home.navAllVideos') }}</button>
       </nav>
     </template>
   </main>

@@ -5,8 +5,7 @@ import { computed, nextTick, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { streamChatText, type ParentApiError } from '../../services/parentAuth'
 
-const { locale } = useI18n()
-const zh = computed(() => locale.value.startsWith('zh'))
+const { t } = useI18n()
 
 interface ChatBubble {
   id: number
@@ -33,20 +32,17 @@ function scrollToBottom() {
 
 function friendlyError(error: unknown): string {
   const apiError = error as ParentApiError
+  if (apiError?.status === 0) return t('u.netOffline')
   if (apiError?.status === 404) {
-    return zh.value
-      ? '文本问答端点尚未上线（/chat/text），服务端就绪后即可对话。'
-      : 'The text Q&A endpoint (/chat/text) is not live yet; chat unlocks once the server ships it.'
+    return t('parent.textChat.errEndpointMissing')
   }
   if (apiError?.status === 503 || apiError?.code === 'BRAIN_NOT_CONFIGURED') {
-    return zh.value
-      ? 'AI 助手正在准备中，请稍后再试。'
-      : 'The AI assistant is warming up. Please try again shortly.'
+    return t('parent.textChat.errBrainWarming')
   }
   if (apiError?.code === 'CONSENT_REQUIRED') {
-    return zh.value ? '请先同意最新免责声明。' : 'Please accept the latest disclaimer first.'
+    return t('parent.textChat.errConsent')
   }
-  return zh.value ? '发送失败，请稍后再试。' : 'Sending failed. Please try again later.'
+  return t('parent.textChat.errSend')
 }
 
 async function onSend() {
@@ -90,10 +86,10 @@ async function onSend() {
         Ask Dr Minna · L1
       </p>
       <h1 class="cv-display-title mt-1 text-xl text-[color:var(--color-cv-text)]">
-        {{ zh ? '文字问答' : 'Text Chat' }}
+        {{ t('parent.textChat.title') }}
       </h1>
       <p class="mt-1 text-xs text-[color:var(--color-cv-text-muted)]">
-        {{ zh ? '文字问答不消耗面对面额度。' : 'Text chat never consumes your face-to-face allowance.' }}
+        {{ t('parent.textChat.freeNote') }}
       </p>
     </header>
 
@@ -102,7 +98,7 @@ async function onSend() {
         v-if="messages.length === 0"
         class="cv-mono mt-10 text-center text-xs text-[color:var(--color-cv-text-muted)]"
       >
-        {{ zh ? '问点什么吧，比如：孩子早上不肯起床怎么办？' : 'Ask something, e.g. how do I handle morning wake-up battles?' }}
+        {{ t('parent.textChat.emptyHint') }}
       </p>
 
       <div
@@ -129,7 +125,7 @@ async function onSend() {
         v-model="draft"
         rows="2"
         class="w-full resize-none border border-[color:var(--color-cv-border)] bg-[color:var(--color-cv-elevated)] px-3 py-2 text-sm text-[color:var(--color-cv-text)] outline-none focus:border-[color:var(--color-cv-accent)]"
-        :placeholder="zh ? '输入您想聊的问题…' : 'Type your question…'"
+        :placeholder="t('parent.textChat.placeholder')"
         @keydown.enter.exact.prevent="onSend"
       />
       <button
@@ -137,7 +133,7 @@ async function onSend() {
         :disabled="!canSend"
         class="cv-pi-button !text-sm disabled:opacity-40"
       >
-        {{ thinking || streaming ? (zh ? '回复中…' : 'Replying…') : zh ? '发送' : 'Send' }}
+        {{ thinking || streaming ? t('parent.textChat.replying') : t('u.send') }}
       </button>
     </form>
   </main>

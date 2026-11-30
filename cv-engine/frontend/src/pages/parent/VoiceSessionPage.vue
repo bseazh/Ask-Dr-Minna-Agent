@@ -6,7 +6,9 @@
 //
 // Speech-to-text uses the in-browser Web Speech API (zh-CN) instead of
 // MediaRecorder: it returns text directly, so no server-side ASR hop is needed.
-// Browsers without it degrade to the typing input automatically.
+// Browsers without it degrade to the typing input automatically. When the
+// microphone permission is refused, a dedicated guidance block points the
+// parent to the browser/site settings so they can unblock it.
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
@@ -18,8 +20,7 @@ import {
   type SessionMessageRole,
 } from '../../services/sessions'
 
-const { locale } = useI18n()
-const zh = computed(() => locale.value.startsWith('zh'))
+const { t } = useI18n()
 
 interface Turn {
   id: number
@@ -71,6 +72,7 @@ const streaming = ref(false)
 const subtitlesOn = ref(false)
 const speaking = ref(false)
 const voiceSupported = ref(true)
+const micDenied = ref(false)
 const errorMessage = ref('')
 const persistWarning = ref('')
 
@@ -83,28 +85,24 @@ const canSend = computed(() => draft.value.trim().length > 0 && !busy.value && s
 const showAnswer = computed(() => subtitlesOn.value)
 
 const statusLine = computed(() => {
-  if (!sessionReady.value) return errorMessage.value || (zh.value ? '正在准备会话…' : 'Preparing your session…')
-  if (listening.value) return zh.value ? '正在听你说，再说一次结束并发送。' : 'Listening. Tap again to finish and send.'
-  if (thinking.value) return zh.value ? 'Minna 正在想…' : 'Minna is thinking…'
-  if (streaming.value) return zh.value ? 'Minna 正在回答…' : 'Minna is answering…'
-  if (speaking.value) return zh.value ? '正在播报，可以随时停止。' : 'Speaking. You can stop it anytime.'
-  return zh.value ? '按一下开始说话，也可以直接打字。' : 'Tap to talk, or just type.'
+  if (!sessionReady.value) return errorMessage.value || t('parent.voice.preparing')
+  if (micDenied.value) return t('parent.voice.denyTitle')
+  if (listening.value) return t('parent.voice.listening')
+  if (thinking.value) return t('parent.voice.thinking')
+  if (streaming.value) return t('parent.voice.answering')
+  if (speaking.value) return t('parent.voice.speaking')
+  return t('parent.voice.idleHint')
 })
 
 function friendlyError(error: unknown): string {
   const apiError = error as ParentApiError
-  if (apiError?.status === 404) {
-    return zh.value
-      ? '文本问答端点尚未上线，服务端就绪后即可对话。'
-      : 'The text Q&A endpoint is not live yet; chat unlocks once the server ships it.'
-  }
+  if (apiError?.status === 0) return t('u.netOffline')
+  if (apiError?.status === 404) return t('parent.voice.errEndpointMissing')
   if (apiError?.status === 503 || apiError?.code === 'BRAIN_NOT_CONFIGURED') {
-    return zh.value ? 'AI 助手正在准备中，请稍后再试。' : 'The AI assistant is warming up. Please try again shortly.'
+    return t('parent.voice.errBrainWarming')
   }
-  if (apiError?.code === 'CONSENT_REQUIRED') {
-    return zh.value ? '请先同意最新免责声明。' : 'Please accept the latest disclaimer first.'
-  }
-  return zh.value ? '发送失败，请稍后再试。' : 'Sending failed. Please try again later.'
+  if (apiError?.code === 'CONSENT_REQUIRED') return t('parent.voice.errConsent')
+  return t('parent.voice.sendFailed')
 }
 
 // --- Speech recognition ----------------------------------------------------
@@ -130,8 +128,12 @@ function resolveRecognition(): SpeechRecognitionLike | null {
     }
     interim.value = (finalTranscript + pending).trim()
   }
-  instance.onerror = () => {
-    // surfaced through onend: nothing captured -> fall back to typing.
+  instance.onerror = (event: { error?: string }) => {
+    // Microphone permission refused -> keep the typing input as the fallback
+    // and surface a guidance block telling the parent where to unblock it.
+    if (event?.error === 'not-allowed' || event?.error === 'service-not-allowed') {
+      micDenied.value = true
+    }
   }
   instance.onend = () => {
     listening.value = false
@@ -151,6 +153,7 @@ function toggleListening() {
   }
   if (speaking.value) stopSpeaking()
   errorMessage.value = ''
+  micDenied.value = false
   finalTranscript = ''
   interim.value = ''
   try {
@@ -194,9 +197,7 @@ async function persistTurn(role: SessionMessageRole, content: string) {
     await sendSessionMessage(sessionId.value, role, content)
     persistWarning.value = ''
   } catch {
-    persistWarning.value = zh.value
-      ? '这条记录没有保存下来，对话仍在继续。'
-      : 'This turn was not saved; the conversation continues.'
+    persistWarning.value = t('parent.voice.persistLost')
   }
 }
 
@@ -247,13 +248,9 @@ async function endSession() {
   try {
     const result = await finishSession(sessionId.value, 0)
     remainingSeconds.value = result.remaining_seconds
-    endSummary.value = zh.value
-      ? `这次网页语音是免费的，没有扣减面对面分钟，剩余 ${result.remaining_seconds} 秒。`
-      : `This web-voice session was free: no face-to-face minutes used, ${result.remaining_seconds}s left.`
+    endSummary.value = t('parent.voice.endSummaryFree', { n: result.remaining_seconds })
   } catch {
-    endSummary.value = zh.value
-      ? '通话已结束。本次网页语音免费，不扣减面对面分钟。'
-      : 'Session closed. This web-voice call was free, no face-to-face minutes used.'
+    endSummary.value = t('parent.voice.endSummaryFreeFallback')
   } finally {
     ended.value = true
   }
@@ -284,22 +281,10 @@ onUnmounted(() => {
     <div class="voice-shell">
       <header class="voice-header">
         <p class="voice-kicker">Ask Dr Minna · L2</p>
-        <h1 class="voice-title">{{ zh ? '网页语音 · 免费' : 'Web voice · Free' }}</h1>
-        <p class="voice-sub">
-          {{
-            zh
-              ? '免费的网页语音，不扣减面对面分钟。'
-              : 'Free web voice: it never uses your face-to-face minutes.'
-          }}
-        </p>
-        <p class="voice-balance">
-          {{
-            remainingSeconds === null
-              ? ''
-              : zh
-                ? `面对面分钟剩余 ${remainingSeconds} 秒`
-                : `${remainingSeconds}s of face-to-face minutes left`
-          }}
+        <h1 class="voice-title">{{ t('parent.voice.title') }}</h1>
+        <p class="voice-sub">{{ t('parent.voice.freeSub') }}</p>
+        <p v-if="remainingSeconds !== null" class="voice-balance">
+          {{ t('parent.voice.balanceSec', { n: remainingSeconds }) }}
         </p>
       </header>
 
@@ -309,8 +294,14 @@ onUnmounted(() => {
         </div>
         <p class="voice-status">{{ statusLine }}</p>
         <p v-if="interim" class="voice-interim">{{ interim }}</p>
-        <p v-if="!voiceSupported" class="voice-hint">
-          {{ zh ? '当前浏览器不支持网页语音，可以直接打字。' : 'This browser has no web speech; please type instead.' }}
+
+        <div v-if="micDenied" class="voice-deny" role="alert">
+          <p class="deny-title">{{ t('parent.voice.denyTitle') }}</p>
+          <p class="deny-copy">{{ t('parent.voice.denyCopy') }}</p>
+          <p class="deny-hint">{{ t('parent.voice.denyHint') }}</p>
+        </div>
+        <p v-else-if="!voiceSupported" class="voice-hint">
+          {{ t('parent.voice.noWebSpeech') }}
         </p>
 
         <button
@@ -320,7 +311,7 @@ onUnmounted(() => {
           :disabled="!voiceSupported || !sessionReady || ended"
           @click="toggleListening"
         >
-          {{ listening ? (zh ? '结束并发送' : 'Finish & send') : zh ? '开始说话' : 'Start talking' }}
+          {{ listening ? t('parent.voice.finishSend') : t('parent.voice.startTalk') }}
         </button>
         <div class="mic-row">
           <button
@@ -329,31 +320,27 @@ onUnmounted(() => {
             :disabled="!speaking"
             @click="stopSpeaking"
           >
-            {{ zh ? '停止播报' : 'Stop' }}
+            {{ t('parent.voice.stopSpeaking') }}
           </button>
           <label class="switch">
             <input v-model="subtitlesOn" type="checkbox" />
-            <span>{{ zh ? '字幕' : 'Subtitles' }}</span>
+            <span>{{ t('parent.voice.subtitles') }}</span>
           </label>
         </div>
         <p v-if="!showAnswer" class="voice-hint">
-          {{ zh ? '回答默认只听不说，打开字幕可看文字。' : 'Answers are spoken only; turn on subtitles to read them.' }}
+          {{ t('parent.voice.subtitleHint') }}
         </p>
       </section>
 
       <section class="voice-log">
         <p v-if="turns.length === 0" class="voice-empty">
-          {{
-            zh
-              ? '说一句试试，比如：孩子早上不肯起床怎么办？'
-              : 'Try asking: how do I handle morning wake-up battles?'
-          }}
+          {{ t('parent.voice.emptyHint') }}
         </p>
         <template v-for="turn in turns" :key="turn.id">
           <p v-if="turn.role === 'parent'" class="bubble bubble-parent">{{ turn.content }}</p>
           <p v-else-if="showAnswer" class="bubble bubble-doctor">{{ turn.content }}</p>
           <p v-else class="bubble bubble-doctor bubble-hidden">
-            {{ thinking || streaming ? '…' : zh ? '已回答，可以听一听。' : 'Answered. Tap listen.' }}
+            {{ thinking || streaming ? '…' : t('parent.voice.answeredHidden') }}
           </p>
         </template>
       </section>
@@ -365,15 +352,15 @@ onUnmounted(() => {
         <textarea
           v-model="draft"
           rows="2"
-          :placeholder="zh ? '也可以直接打字…' : 'Or type your question…'"
+          :placeholder="t('parent.voice.placeholder')"
           @keydown.enter.exact.prevent="onSend"
         />
-        <button type="submit" :disabled="!canSend">{{ zh ? '发送' : 'Send' }}</button>
+        <button type="submit" :disabled="!canSend">{{ t('u.send') }}</button>
       </form>
 
       <footer class="voice-footer">
         <button type="button" class="ghost" :disabled="ended || !sessionReady" @click="endSession">
-          {{ ended ? (zh ? '已结束' : 'Closed') : zh ? '结束通话' : 'End session' }}
+          {{ ended ? t('parent.voice.ended') : t('parent.voice.endSession') }}
         </button>
         <p v-if="endSummary" class="voice-summary">{{ endSummary }}</p>
       </footer>
@@ -500,6 +487,36 @@ onUnmounted(() => {
   margin: 8px 0 0;
   font-size: 11px;
   color: #93a096;
+}
+
+.voice-deny {
+  margin: 12px 0 0;
+  border: 1px solid #e0cbb8;
+  border-radius: 12px;
+  background: #f9efe4;
+  padding: 10px 12px;
+  text-align: left;
+}
+
+.deny-title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: #a4543f;
+}
+
+.deny-copy {
+  margin: 6px 0 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: #6d5a4b;
+}
+
+.deny-hint {
+  margin: 6px 0 0;
+  font-size: 11px;
+  line-height: 1.6;
+  color: #93816f;
 }
 
 .mic {

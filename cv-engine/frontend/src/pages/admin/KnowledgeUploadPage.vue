@@ -16,8 +16,7 @@ import {
   type KnowledgeVersionRow,
 } from '../../services/adminKnowledge'
 
-const { locale } = useI18n()
-const zh = computed(() => locale.value.startsWith('zh'))
+const { t } = useI18n()
 
 const ASSET_TYPES = ['pdf', 'docx', 'text', 'audio', 'video', 'tool'] as const
 const ROLES: AdminRole[] = ['uploader', 'reviewer', 'ops']
@@ -69,8 +68,8 @@ async function onLogin() {
     const apiError = error as AdminApiError
     loginError.value =
       apiError.code === 'INVALID_OTP'
-        ? zh.value ? '验证码无效（开发环境固定 123456）。' : 'Invalid code (dev environment uses 123456).'
-        : zh.value ? `登录失败：${apiError.message}` : `Sign-in failed: ${apiError.message}`
+        ? t('admin.alerts.errInvalidOtp')
+        : t('admin.alerts.errLogin', { msg: apiError.message })
   } finally {
     signingIn.value = false
   }
@@ -115,8 +114,8 @@ async function onUpload() {
     const apiError = error as AdminApiError
     uploadError.value =
       apiError.code === 'LICENSE_REQUIRED'
-        ? zh.value ? '授权来源必填，请补充后再上传。' : 'License source is required before uploading.'
-        : zh.value ? `上传失败：${apiError.message}` : `Upload failed: ${apiError.message}`
+        ? t('admin.upload.errLicenseRequired')
+        : t('admin.upload.errUpload', { msg: apiError.message })
   } finally {
     uploading.value = false
   }
@@ -139,8 +138,8 @@ async function refreshVersions() {
   } catch (error) {
     const apiError = error as AdminApiError
     listError.value = apiError.status === 401
-      ? zh.value ? '登录状态已失效，请重新登录。' : 'Session expired, please sign in again.'
-      : zh.value ? `列表加载失败：${apiError.message}` : `Failed to load versions: ${apiError.message}`
+      ? t('u.sessionExpired')
+      : t('admin.upload.errList', { msg: apiError.message })
   } finally {
     loadingVersions.value = false
   }
@@ -159,26 +158,24 @@ const statusTone = (status: string): string =>
     <section class="mx-auto w-full max-w-4xl space-y-8">
       <header>
         <p class="cv-mono text-xs uppercase tracking-widest text-[color:var(--color-cv-text-secondary)]">
-          {{ zh ? '知识库 · 上传与解析' : 'Knowledge base · Upload & parse' }}
+          {{ t('admin.upload.kicker') }}
         </p>
         <h1 class="cv-display-title mt-1 text-2xl text-[color:var(--color-cv-text)]">
-          {{ zh ? '知识资产上传' : 'Knowledge Asset Upload' }}
+          {{ t('admin.upload.title') }}
         </h1>
         <p class="mt-2 text-sm text-[color:var(--color-cv-text-secondary)]">
-          {{ zh
-            ? '授权来源必填；音视频会先转写，再进入独立审核，审核通过才会进入 Dr Minna 检索白名单。'
-            : 'License source is mandatory. Audio/video is transcribed first, then reviewed independently before Dr Minna may retrieve it.' }}
+          {{ t('admin.upload.copy') }}
         </p>
       </header>
 
       <!-- Sign-in card -->
       <section v-if="!signedIn" class="border border-[color:var(--color-cv-border)] bg-[color:var(--color-cv-surface)] p-6">
         <h2 class="text-sm font-semibold text-[color:var(--color-cv-text)]">
-          {{ zh ? '管理员登录' : 'Admin sign-in' }}
+          {{ t('admin.upload.signInTitle') }}
         </h2>
         <div class="mt-4 grid gap-4 sm:grid-cols-3">
           <label class="block">
-            <span class="text-[13px] text-[color:var(--color-cv-text-secondary)]">{{ zh ? '手机号' : 'Phone' }}</span>
+            <span class="text-[13px] text-[color:var(--color-cv-text-secondary)]">{{ t('u.phone') }}</span>
             <input
               v-model="phone"
               type="tel"
@@ -187,7 +184,7 @@ const statusTone = (status: string): string =>
             />
           </label>
           <label class="block">
-            <span class="text-[13px] text-[color:var(--color-cv-text-secondary)]">{{ zh ? '验证码' : 'OTP code' }}</span>
+            <span class="text-[13px] text-[color:var(--color-cv-text-secondary)]">{{ t('u.otpCode') }}</span>
             <input
               v-model="otp"
               type="text"
@@ -195,7 +192,7 @@ const statusTone = (status: string): string =>
             />
           </label>
           <label class="block">
-            <span class="text-[13px] text-[color:var(--color-cv-text-secondary)]">{{ zh ? '角色' : 'Role' }}</span>
+            <span class="text-[13px] text-[color:var(--color-cv-text-secondary)]">{{ t('u.role') }}</span>
             <select
               v-model="role"
               class="mt-1.5 h-[42px] w-full border border-[color:var(--color-cv-border)] bg-[color:var(--color-cv-surface)] px-3 text-sm text-[color:var(--color-cv-text)] focus:border-[color:var(--color-cv-accent)] focus:outline-none"
@@ -206,7 +203,7 @@ const statusTone = (status: string): string =>
         </div>
         <p v-if="loginError" class="mt-3 text-xs text-[color:var(--color-cv-danger)]">{{ loginError }}</p>
         <button type="button" :disabled="signingIn || !phone.trim()" class="cv-pi-button mt-4 !text-sm disabled:opacity-40" @click="onLogin">
-          {{ signingIn ? (zh ? '登录中…' : 'Signing in…') : zh ? '登录后台' : 'Sign in' }}
+          {{ signingIn ? t('admin.alerts.signingIn') : t('admin.upload.signIn') }}
         </button>
       </section>
 
@@ -214,11 +211,11 @@ const statusTone = (status: string): string =>
         <!-- Upload form -->
         <section class="border border-[color:var(--color-cv-border)] bg-[color:var(--color-cv-surface)] p-6">
           <h2 class="text-sm font-semibold text-[color:var(--color-cv-text)]">
-            {{ zh ? '新建上传' : 'New upload' }}
+            {{ t('admin.upload.newUploadTitle') }}
           </h2>
           <div class="mt-4 grid gap-4">
             <label class="block">
-              <span class="text-[13px] text-[color:var(--color-cv-text-secondary)]">{{ zh ? '标题' : 'Title' }}</span>
+              <span class="text-[13px] text-[color:var(--color-cv-text-secondary)]">{{ t('u.titleLabel') }}</span>
               <input
                 v-model="title"
                 type="text"
@@ -228,7 +225,7 @@ const statusTone = (status: string): string =>
 
             <div class="grid gap-4 sm:grid-cols-2">
               <label class="block">
-                <span class="text-[13px] text-[color:var(--color-cv-text-secondary)]">{{ zh ? '资产类型' : 'Asset type' }}</span>
+                <span class="text-[13px] text-[color:var(--color-cv-text-secondary)]">{{ t('admin.upload.assetType') }}</span>
                 <select
                   v-model="assetType"
                   class="mt-1.5 h-[42px] w-full border border-[color:var(--color-cv-border)] bg-[color:var(--color-cv-surface)] px-3 text-sm text-[color:var(--color-cv-text)] focus:border-[color:var(--color-cv-accent)] focus:outline-none"
@@ -238,12 +235,12 @@ const statusTone = (status: string): string =>
               </label>
               <label class="block">
                 <span class="text-[13px] text-[color:var(--color-cv-text-secondary)]">
-                  {{ zh ? '授权来源（必填）' : 'License source (required)' }}
+                  {{ t('admin.upload.licenseSource') }}
                 </span>
                 <input
                   v-model="licenseSource"
                   type="text"
-                  :placeholder="zh ? '例如：Dr Minna 官方教学包 2026' : 'e.g. Dr Minna Official Teaching Pack 2026'"
+                  :placeholder="t('admin.upload.licensePlaceholder')"
                   class="mt-1.5 h-[42px] w-full border border-[color:var(--color-cv-border)] bg-[color:var(--color-cv-surface)] px-3 text-sm text-[color:var(--color-cv-text)] placeholder:text-[color:var(--color-cv-text-muted)] focus:border-[color:var(--color-cv-accent)] focus:outline-none"
                 />
               </label>
@@ -251,7 +248,7 @@ const statusTone = (status: string): string =>
 
             <label class="block">
               <span class="text-[13px] text-[color:var(--color-cv-text-secondary)]">
-                {{ zh ? '选择文件（PDF / DOCX / MP3 / MP4 / TXT）' : 'Pick a file (PDF / DOCX / MP3 / MP4 / TXT)' }}
+                {{ t('admin.upload.pickFile') }}
               </span>
               <input
                 type="file"
@@ -262,7 +259,7 @@ const statusTone = (status: string): string =>
 
             <label class="block">
               <span class="text-[13px] text-[color:var(--color-cv-text-secondary)]">
-                {{ zh ? '或直接粘贴文本（无文件时生效）' : 'Or paste text (used when no file is picked)' }}
+                {{ t('admin.upload.pasteText') }}
               </span>
               <textarea
                 v-model="pastedText"
@@ -276,24 +273,24 @@ const statusTone = (status: string): string =>
 
           <div class="mt-4 flex items-center gap-3">
             <button type="button" :disabled="!canSubmit || uploading" class="cv-pi-button !text-sm disabled:opacity-40" @click="onUpload">
-              {{ uploading ? (zh ? '上传中…' : 'Uploading…') : zh ? '上传并进入解析' : 'Upload & parse' }}
+              {{ uploading ? t('admin.upload.uploading') : t('admin.upload.uploadAndParse') }}
             </button>
             <button type="button" class="cv-pi-button cv-pi-button--compact !text-sm" @click="runTick().then(refreshVersions)">
-              {{ zh ? '处理解析队列' : 'Process queue' }}
+              {{ t('admin.upload.processQueue') }}
             </button>
             <button type="button" class="cv-pi-button cv-pi-button--compact !text-sm" @click="refreshVersions">
-              {{ zh ? '刷新列表' : 'Refresh list' }}
+              {{ t('admin.upload.refreshList') }}
             </button>
             <span v-if="pendingJobs" class="cv-mono text-xs text-[color:var(--color-cv-text-muted)]">
-              {{ zh ? `待处理任务 ${pendingJobs}` : `${pendingJobs} jobs pending` }}
+              {{ t('admin.upload.jobsPending', { n: pendingJobs }) }}
             </span>
           </div>
 
           <p v-if="uploadResult" class="cv-mono mt-4 text-xs text-[color:var(--color-cv-text-secondary)]">
-            {{ zh ? '已创建版本' : 'Version created' }}: {{ uploadResult.version_id }} ·
-            {{ zh ? '解析状态' : 'parse' }} {{ uploadResult.parse_status }} ·
-            {{ zh ? '发布状态' : 'publish' }} {{ uploadResult.publish_status }} ·
-            {{ zh ? '存储' : 'storage' }} {{ uploadResult.storage?.backend ?? '—' }}
+            {{ t('admin.upload.versionCreated') }}: {{ uploadResult.version_id }} ·
+            {{ t('admin.upload.parseShort') }} {{ uploadResult.parse_status }} ·
+            {{ t('admin.upload.publishShort') }} {{ uploadResult.publish_status }} ·
+            {{ t('admin.upload.storage') }} {{ uploadResult.storage?.backend ?? '—' }}
           </p>
         </section>
 
@@ -301,17 +298,17 @@ const statusTone = (status: string): string =>
         <section class="border border-[color:var(--color-cv-border)] bg-[color:var(--color-cv-surface)] p-6">
           <div class="flex items-center justify-between">
             <h2 class="text-sm font-semibold text-[color:var(--color-cv-text)]">
-              {{ zh ? '我上传的版本' : 'My uploads' }}
+              {{ t('admin.upload.myUploads') }}
             </h2>
             <span class="cv-mono text-xs text-[color:var(--color-cv-text-muted)]">{{ versions.length }}</span>
           </div>
 
           <p v-if="listError" class="mt-3 text-xs text-[color:var(--color-cv-danger)]">{{ listError }}</p>
           <p v-else-if="loadingVersions" class="mt-3 text-sm text-[color:var(--color-cv-text-secondary)]">
-            {{ zh ? '加载中…' : 'Loading…' }}
+            {{ t('u.loading') }}
           </p>
           <p v-else-if="!versions.length" class="mt-3 text-sm text-[color:var(--color-cv-text-secondary)]">
-            {{ zh ? '还没有上传记录。' : 'No uploads yet.' }}
+            {{ t('admin.upload.uploadsEmpty') }}
           </p>
 
           <ul v-else class="mt-4 divide-y divide-[color:var(--color-cv-border)]">
@@ -322,10 +319,10 @@ const statusTone = (status: string): string =>
               </div>
               <div class="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-xs">
                 <span :class="statusTone(row.parse_status)">
-                  {{ zh ? '解析' : 'parse' }}: {{ row.parse_status }}
+                  {{ t('admin.upload.parseShort') }}: {{ row.parse_status }}
                 </span>
                 <span :class="statusTone(row.publish_status)">
-                  {{ zh ? '发布' : 'publish' }}: {{ row.publish_status }}
+                  {{ t('admin.upload.publishShort') }}: {{ row.publish_status }}
                 </span>
                 <span class="text-[color:var(--color-cv-text-muted)]">{{ row.license_source }}</span>
                 <span class="cv-mono text-[color:var(--color-cv-text-muted)]">{{ row.version_id }}</span>

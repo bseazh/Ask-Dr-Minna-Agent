@@ -2,7 +2,7 @@
 // Parent billing desk (Spec 07 M12): upload a transfer screenshot with the
 // claimed minutes, then watch each proof move through pending/approved/rejected.
 // The money amount is never computed here — only ops approval credits minutes.
-import { computed, onMounted, ref } from 'vue'
+import { onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
   fetchMyBilling,
@@ -13,8 +13,7 @@ import {
   type SafetyApiError,
 } from '../../services/safetyAdmin'
 
-const { locale } = useI18n()
-const zh = computed(() => locale.value.startsWith('zh'))
+const { t } = useI18n()
 
 const billing = ref<MyBilling | null>(null)
 const loading = ref(true)
@@ -28,9 +27,11 @@ const uploadMessage = ref('')
 const uploadError = ref('')
 
 const statusLabel = (status: ProofStatus): string =>
-  zh.value
-    ? { pending: '待核实', approved: '已入账', rejected: '未通过' }[status]
-    : { pending: 'In review', approved: 'Credited', rejected: 'Not accepted' }[status]
+  ({
+    pending: t('parent.billing.statusPending'),
+    approved: t('parent.billing.statusApproved'),
+    rejected: t('parent.billing.statusRejected'),
+  })[status]
 
 function onFileChange(event: Event): void {
   const input = event.target as HTMLInputElement
@@ -49,13 +50,7 @@ async function reload(): Promise<void> {
   } catch (error) {
     const apiError = error as SafetyApiError
     loadError.value =
-      apiError.status === 401
-        ? zh.value
-          ? '登录状态已失效，请重新登录后再查看。'
-          : 'Your session expired. Please sign in again.'
-        : zh.value
-          ? '暂时无法获取计费信息，请稍后重试。'
-          : 'Billing details are unavailable right now. Please try again later.'
+      apiError.status === 401 ? t('u.sessionExpired') : t('parent.billing.loadFailed')
   } finally {
     loading.value = false
   }
@@ -65,11 +60,11 @@ async function onSubmit(): Promise<void> {
   const parsedMinutes = Number.parseInt(minutes.value, 10)
   if (uploading.value) return
   if (!file.value) {
-    uploadError.value = zh.value ? '请选择转账凭证截图。' : 'Please choose a screenshot of the transfer.'
+    uploadError.value = t('parent.billing.chooseProof')
     return
   }
   if (!Number.isFinite(parsedMinutes) || parsedMinutes <= 0) {
-    uploadError.value = zh.value ? '请填写有效的申请分钟数。' : 'Please enter a valid number of minutes.'
+    uploadError.value = t('parent.billing.minutesInvalid')
     return
   }
   uploading.value = true
@@ -81,9 +76,7 @@ async function onSubmit(): Promise<void> {
       requestedMinutes: parsedMinutes,
       note: note.value.trim(),
     })
-    uploadMessage.value = zh.value
-      ? `凭证已提交（${proof.requested_minutes} 分钟），等待后台核实后才会入账。`
-      : `Proof submitted for ${proof.requested_minutes} minutes. Minutes are credited only after ops verification.`
+    uploadMessage.value = t('parent.billing.submitted', { n: proof.requested_minutes })
     file.value = null
     note.value = ''
     const input = document.getElementById('proof-file-input') as HTMLInputElement | null
@@ -93,10 +86,8 @@ async function onSubmit(): Promise<void> {
     const apiError = error as SafetyApiError
     uploadError.value =
       apiError.code === 'INVALID_REQUESTED_SECONDS' || apiError.code === 'REQUESTED_SECONDS_REQUIRED'
-        ? zh.value ? '申请分钟数超出可接受范围。' : 'The requested minutes are out of range.'
-        : zh.value
-          ? '上传没有完成，请稍后重试。'
-          : 'The upload did not complete. Please try again later.'
+        ? t('parent.billing.minutesOutOfRange')
+        : t('parent.billing.uploadFailed')
   } finally {
     uploading.value = false
   }
@@ -109,30 +100,26 @@ function proofRows(proofs: PaymentProof[] | undefined): PaymentProof[] {
 
 <template>
   <main class="parent-page">
-    <p class="page-mark">Dr Minna · {{ zh ? '我的时长' : 'My minutes' }}</p>
-    <h1 class="page-title">{{ zh ? '付费核实' : 'Billing verification' }}</h1>
+    <p class="page-mark">Dr Minna · {{ t('parent.billing.kicker') }}</p>
+    <h1 class="page-title">{{ t('parent.billing.title') }}</h1>
 
-    <p v-if="loading" class="muted-line">{{ zh ? '加载中…' : 'Loading…' }}</p>
+    <p v-if="loading" class="muted-line">{{ t('u.loading') }}</p>
     <p v-else-if="loadError" class="warn-line">{{ loadError }}</p>
 
     <template v-else>
       <section class="balance-card">
-        <p class="balance-label">{{ zh ? '当前可用面对面时长' : 'Remaining face-to-face minutes' }}</p>
+        <p class="balance-label">{{ t('parent.billing.balanceLabel') }}</p>
         <p class="balance-value">
           {{ Math.floor((billing?.balance_seconds ?? 0) / 60) }}
-          <span class="balance-unit">{{ zh ? '分钟' : 'min' }}</span>
+          <span class="balance-unit">{{ t('u.minutes') }}</span>
         </p>
-        <p class="balance-note">
-          {{ zh
-            ? '新转账需要后台人工核实，核实通过后才会加入上面的余额。'
-            : 'New transfers are verified by the team first; minutes appear above only after approval.' }}
-        </p>
+        <p class="balance-note">{{ t('parent.billing.balanceNote') }}</p>
       </section>
 
       <section class="upload-block">
-        <h2 class="block-title">{{ zh ? '提交转账凭证' : 'Submit a transfer proof' }}</h2>
+        <h2 class="block-title">{{ t('parent.billing.uploadTitle') }}</h2>
         <label class="field">
-          <span class="field-label">{{ zh ? '凭证截图' : 'Proof screenshot' }}</span>
+          <span class="field-label">{{ t('parent.billing.proofLabel') }}</span>
           <input
             id="proof-file-input"
             type="file"
@@ -142,15 +129,15 @@ function proofRows(proofs: PaymentProof[] | undefined): PaymentProof[] {
           />
         </label>
         <label class="field">
-          <span class="field-label">{{ zh ? '申请分钟数' : 'Requested minutes' }}</span>
+          <span class="field-label">{{ t('parent.billing.minutesLabel') }}</span>
           <input v-model="minutes" type="number" min="1" class="text-input" />
         </label>
         <label class="field">
-          <span class="field-label">{{ zh ? '说明（选填）' : 'Note (optional)' }}</span>
+          <span class="field-label">{{ t('parent.billing.noteLabel') }}</span>
           <textarea v-model="note" rows="2" class="text-input" />
         </label>
         <button type="button" class="primary-button" :disabled="uploading" @click="onSubmit">
-          {{ uploading ? (zh ? '提交中…' : 'Submitting…') : zh ? '提交凭证' : 'Submit proof' }}
+          {{ uploading ? t('u.submitting') : t('parent.billing.submit') }}
         </button>
         <p v-if="uploadMessage" class="ok-line">{{ uploadMessage }}</p>
         <p v-if="uploadError" class="warn-line">{{ uploadError }}</p>
@@ -158,18 +145,18 @@ function proofRows(proofs: PaymentProof[] | undefined): PaymentProof[] {
 
       <section class="list-block">
         <div class="list-head">
-          <h2 class="block-title">{{ zh ? '我的凭证' : 'My proofs' }}</h2>
+          <h2 class="block-title">{{ t('parent.billing.proofsTitle') }}</h2>
           <button type="button" class="ghost-button" :disabled="loading" @click="reload">
-            {{ zh ? '刷新' : 'Refresh' }}
+            {{ t('u.refresh') }}
           </button>
         </div>
         <p v-if="proofRows(billing?.proofs).length === 0" class="muted-line">
-          {{ zh ? '还没有提交过凭证。' : 'No proof submitted yet.' }}
+          {{ t('parent.billing.proofsEmpty') }}
         </p>
         <ul v-else class="proof-list">
           <li v-for="proof in proofRows(billing?.proofs)" :key="proof.id" class="proof-row">
             <div class="proof-line">
-              <span class="proof-minutes">{{ proof.requested_minutes }} {{ zh ? '分钟' : 'min' }}</span>
+              <span class="proof-minutes">{{ proof.requested_minutes }} {{ t('u.minutes') }}</span>
               <span class="status-pill" :class="`status-pill--${proof.status}`">{{ statusLabel(proof.status) }}</span>
             </div>
             <p class="proof-meta">{{ proof.created_at?.slice(0, 16).replace('T', ' ') }}</p>

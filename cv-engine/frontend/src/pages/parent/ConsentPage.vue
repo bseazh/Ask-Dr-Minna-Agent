@@ -11,9 +11,8 @@ import {
   type ParentApiError,
 } from '../../services/parentAuth'
 
-const { locale } = useI18n()
+const { locale, t } = useI18n()
 const router = useRouter()
-const zh = computed(() => locale.value.startsWith('zh'))
 
 const policy = ref<ConsentLatest | null>(null)
 const agreed = ref(false)
@@ -25,16 +24,16 @@ const items = computed<string[]>(() => {
   if (!policy.value) return []
   const zhItems = policy.value.body_zh ?? []
   const enItems = policy.value.body_en ?? []
-  return zh.value ? zhItems : enItems.length ? enItems : zhItems
+  return locale.value.startsWith('zh') ? zhItems : enItems.length ? enItems : zhItems
 })
 
 onMounted(async () => {
   try {
     policy.value = await getLatestConsent()
-  } catch {
-    errorMessage.value = zh.value
-      ? '无法获取最新免责声明，请稍后重试。'
-      : 'Could not load the latest disclaimer. Please try again.'
+  } catch (error) {
+    const apiError = error as ParentApiError
+    errorMessage.value =
+      apiError?.status === 0 ? t('u.netOffline') : t('parent.consent.loadFailed')
   } finally {
     loading.value = false
   }
@@ -51,8 +50,8 @@ async function onAccept() {
     const apiError = error as ParentApiError
     errorMessage.value =
       apiError?.code === 'STALE_POLICY_VERSION'
-        ? zh.value ? '免责声明已更新，请刷新后重新阅读。' : 'The disclaimer was updated. Please refresh and read it again.'
-        : zh.value ? '提交失败，请稍后再试。' : 'Submission failed. Please try again later.'
+        ? t('parent.consent.errStale')
+        : t('parent.consent.errSubmit')
   } finally {
     submitting.value = false
   }
@@ -63,14 +62,14 @@ async function onAccept() {
   <main class="min-h-screen flex items-start justify-center px-4 py-10">
     <section class="w-full max-w-2xl border border-[color:var(--color-cv-border)] bg-[color:var(--color-cv-surface)] p-8">
       <p class="cv-mono text-xs uppercase tracking-widest text-[color:var(--color-cv-text-secondary)]">
-        {{ zh ? '版本' : 'Version' }} · {{ policy?.policy_version ?? '—' }}
+        {{ t('parent.consent.versionLabel') }} · {{ policy?.policy_version ?? '—' }}
       </p>
       <h1 class="cv-display-title mt-2 text-2xl text-[color:var(--color-cv-text)]">
-        {{ policy ? (zh ? policy.title_zh : policy.title_en) : zh ? '使用说明与免责声明' : 'Disclaimer & Informed Consent' }}
+        {{ policy ? (locale.startsWith('zh') ? policy.title_zh : policy.title_en) : t('parent.consent.title') }}
       </h1>
 
       <p v-if="loading" class="mt-4 text-sm text-[color:var(--color-cv-text-secondary)]">
-        {{ zh ? '加载中…' : 'Loading…' }}
+        {{ t('u.loading') }}
       </p>
 
       <template v-else>
@@ -90,9 +89,7 @@ async function onAccept() {
         <label class="mt-8 flex items-start gap-3 text-sm text-[color:var(--color-cv-text)]">
           <input v-model="agreed" type="checkbox" class="mt-1 size-4 accent-[color:var(--color-cv-accent)]">
           <span>
-            {{ zh
-              ? '我已阅读并理解以上内容，同意 Dr Minna 团队在脱敏后复核对话以保障服务质量。'
-              : 'I have read and understood the above and consent to the Dr Minna team reviewing desensitised conversations for quality assurance.' }}
+            {{ t('parent.consent.agreeCheckbox') }}
           </span>
         </label>
 
@@ -105,10 +102,10 @@ async function onAccept() {
             class="cv-pi-button !text-sm disabled:opacity-40"
             @click="onAccept"
           >
-            {{ submitting ? (zh ? '提交中…' : 'Submitting…') : zh ? '同意并进入' : 'Agree & continue' }}
+            {{ submitting ? t('parent.consent.submitting') : t('parent.consent.submit') }}
           </button>
           <span class="cv-mono text-xs text-[color:var(--color-cv-text-muted)]">
-            {{ zh ? '撤回同意会立即删除对话并注销登录。' : 'Withdrawing consent deletes conversations and signs you out.' }}
+            {{ t('parent.consent.withdrawNote') }}
           </span>
         </div>
       </template>

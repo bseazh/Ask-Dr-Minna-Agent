@@ -16,7 +16,7 @@ import {
 
 type LoadState = 'loading' | 'ready' | 'error'
 
-const { locale } = useI18n()
+const { locale, t } = useI18n()
 const router = useRouter()
 const route = useRoute()
 const zh = computed(() => locale.value.startsWith('zh'))
@@ -61,9 +61,9 @@ async function openTool(itemId: string): Promise<void> {
     const link = await fetchPlayUrl(itemId)
     demoUrl.value = toMediaUrl(link.play_url)
     printableUrl.value = toMediaUrl(link.printable_url)
-    if (!demoUrl.value) errorMessage.value = zh.value ? '演示视频还没有准备好。' : 'The demo video is not ready yet.'
+    if (!demoUrl.value) errorMessage.value = t('parent.toolbox.demoNotReady')
   } catch {
-    errorMessage.value = zh.value ? '工具地址获取失败，请重试。' : 'Could not get the tool links. Please retry.'
+    errorMessage.value = t('parent.toolbox.linkFailed')
   } finally {
     loadingTool.value = ''
   }
@@ -88,26 +88,26 @@ onMounted(() => {
 <template>
   <main class="parent-page">
     <header class="page-head">
-      <button type="button" class="back-link" @click="goBack">{{ zh ? '返回' : 'Back' }}</button>
+      <button type="button" class="back-link" @click="goBack">{{ t('u.back') }}</button>
       <p class="page-mark">Ask Dr Minna</p>
-      <h1 class="page-title">{{ zh ? '实用工具箱' : 'Practical toolbox' }}</h1>
-      <p class="page-copy">{{ zh ? '先看演示视频，再下载可以打印的版本。' : 'Watch the demo first, then print the tool.' }}</p>
+      <h1 class="page-title">{{ t('parent.toolbox.title') }}</h1>
+      <p class="page-copy">{{ t('parent.toolbox.copy') }}</p>
     </header>
 
     <div v-if="state === 'loading'" class="state-block" aria-busy="true">
       <div class="skeleton line-skeleton"></div>
       <div class="skeleton line-skeleton short"></div>
-      <p class="state-text">{{ zh ? '正在打开工具箱…' : 'Opening the toolbox…' }}</p>
+      <p class="state-text">{{ t('parent.toolbox.preparing') }}</p>
     </div>
 
     <div v-else-if="state === 'error'" class="state-block">
-      <p class="state-text">{{ zh ? '内容加载失败，请稍后再试。' : 'Could not load the content. Please try again later.' }}</p>
-      <button type="button" class="ghost-button" @click="load">{{ zh ? '重试' : 'Retry' }}</button>
+      <p class="state-text">{{ t('u.loadFailed') }}</p>
+      <button type="button" class="ghost-button" @click="load">{{ t('u.retry') }}</button>
     </div>
 
     <template v-else>
       <p v-if="tools.length === 0" class="empty-text">
-        {{ zh ? '工具正在整理中，很快可以使用。' : 'Tools are being prepared and will be ready soon.' }}
+        {{ t('parent.toolbox.empty') }}
       </p>
 
       <template v-else>
@@ -121,7 +121,7 @@ onMounted(() => {
             >
               <span class="tool-name">{{ itemTitle(tool) }}</span>
               <span class="tool-meta">
-                <span>{{ zh ? '演示视频' : 'Demo video' }}</span>
+                <span>{{ t('parent.toolbox.demoLabel') }}</span>
                 <span class="duration">{{ formatDuration(tool.duration_sec) }}</span>
               </span>
             </button>
@@ -130,24 +130,24 @@ onMounted(() => {
 
         <section v-if="activeTool" class="tool-detail">
           <h2 class="detail-title">{{ itemTitle(activeTool) }}</h2>
-          <p class="detail-step">{{ zh ? '第一步：看演示视频' : 'Step 1: watch the demo' }}</p>
+          <p class="detail-step">{{ t('parent.toolbox.step1') }}</p>
 
-          <p v-if="loadingTool" class="player-note">{{ zh ? '正在获取工具地址…' : 'Getting the tool links…' }}</p>
+          <p v-if="loadingTool" class="player-note">{{ t('parent.toolbox.gettingLinks') }}</p>
           <p v-else-if="errorMessage" class="player-note error">
             {{ errorMessage }}
-            <button type="button" class="inline-retry" @click="reloadActive">{{ zh ? '重试' : 'Retry' }}</button>
+            <button type="button" class="inline-retry" @click="reloadActive">{{ t('u.retry') }}</button>
           </p>
 
           <video v-if="demoUrl" :key="demoUrl" class="player" :src="demoUrl" controls playsinline preload="metadata"></video>
 
-          <p class="detail-step">{{ zh ? '第二步：下载可打印版本' : 'Step 2: download the printable version' }}</p>
+          <p class="detail-step">{{ t('parent.toolbox.step2') }}</p>
           <a
             v-if="printableUrl"
             class="download-button"
             :href="printableUrl"
             download
-          >{{ zh ? '下载可打印 PDF' : 'Download the printable PDF' }}</a>
-          <p v-else class="player-note">{{ zh ? '这个工具暂无可打印版本。' : 'No printable version for this tool yet.' }}</p>
+          >{{ t('parent.toolbox.downloadPdf') }}</a>
+          <p v-else class="player-note">{{ t('parent.toolbox.noPrintable') }}</p>
         </section>
       </template>
     </template>

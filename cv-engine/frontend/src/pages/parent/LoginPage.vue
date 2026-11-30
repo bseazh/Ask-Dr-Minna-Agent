@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // Parent phone login (Spec 02 M1). Dev backend uses the fixed OTP 123456.
-import { computed, onUnmounted, ref } from 'vue'
+import { onUnmounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import {
@@ -10,10 +10,9 @@ import {
   type ParentApiError,
 } from '../../services/parentAuth'
 
-const { locale } = useI18n()
+const { t } = useI18n()
 const router = useRouter()
 const route = useRoute()
-const zh = computed(() => locale.value.startsWith('zh'))
 
 const phone = ref('')
 const otp = ref('')
@@ -45,13 +44,14 @@ function friendlyError(error: unknown): string {
   const apiError = error as ParentApiError
   switch (apiError?.code) {
     case 'INVALID_OTP':
-      return zh.value ? '验证码不正确，请重新输入。' : 'That code is incorrect. Please try again.'
+      return t('parent.login.errInvalidOtp')
     case 'SMS_BACKEND_UNAVAILABLE':
-      return zh.value ? '短信服务暂不可用，请稍后再试。' : 'SMS service is unavailable. Please try again later.'
+      return t('parent.login.errSmsUnavailable')
     case 'WECHAT_BACKEND_UNAVAILABLE':
-      return zh.value ? '微信登录暂不可用，请使用手机号登录。' : 'WeChat sign-in is unavailable. Use phone login.'
+      return t('parent.login.errWechatUnavailable')
     default:
-      return zh.value ? '登录失败，请稍后再试。' : 'Sign-in failed. Please try again later.'
+      if (apiError?.status === 0) return t('u.netOffline')
+      return t('parent.login.errDefault')
   }
 }
 
@@ -63,15 +63,13 @@ async function onSendCode() {
   errorMessage.value = ''
   infoMessage.value = ''
   if (!isE164(phone.value)) {
-    errorMessage.value = zh.value ? '请输入 + 国家码开头的手机号。' : 'Enter a phone number starting with + and the country code.'
+    errorMessage.value = t('parent.login.phoneInvalid')
     return
   }
   sending.value = true
   try {
     await sendSmsCode(phone.value.trim())
-    infoMessage.value = zh.value
-      ? '验证码已发送。开发环境固定验证码：123456'
-      : 'Code sent. Dev environment fixed code: 123456'
+    infoMessage.value = t('parent.login.otpSent')
     startResendCountdown()
   } catch (error) {
     errorMessage.value = friendlyError(error)
@@ -84,11 +82,11 @@ async function onLogin() {
   errorMessage.value = ''
   infoMessage.value = ''
   if (!isE164(phone.value)) {
-    errorMessage.value = zh.value ? '请输入 + 国家码开头的手机号。' : 'Enter a phone number starting with + and the country code.'
+    errorMessage.value = t('parent.login.phoneInvalid')
     return
   }
   if (otp.value.trim().length < 4) {
-    errorMessage.value = zh.value ? '请输入 6 位验证码。' : 'Enter the 6-digit code.'
+    errorMessage.value = t('parent.login.otpTooShort')
     return
   }
   submitting.value = true
@@ -113,16 +111,16 @@ async function onLogin() {
         Ask Dr Minna
       </p>
       <h1 class="cv-display-title mt-2 text-2xl text-[color:var(--color-cv-text)]">
-        {{ zh ? '家长登录' : 'Parent Sign-in' }}
+        {{ t('parent.login.title') }}
       </h1>
       <p class="mt-2 text-sm text-[color:var(--color-cv-text-secondary)]">
-        {{ zh ? '手机号是您的唯一账号，余额与记录都会绑定到它。' : 'Your phone number is the single account key for balance and history.' }}
+        {{ t('parent.login.subtitle') }}
       </p>
 
       <form class="mt-6 space-y-4" @submit.prevent="onLogin">
         <label class="block">
           <span class="cv-mono text-xs text-[color:var(--color-cv-text-secondary)]">
-            {{ zh ? '手机号（含国家码）' : 'Phone (with country code)' }}
+            {{ t('parent.login.phoneLabel') }}
           </span>
           <input
             v-model="phone"
@@ -136,7 +134,7 @@ async function onLogin() {
 
         <label class="block">
           <span class="cv-mono text-xs text-[color:var(--color-cv-text-secondary)]">
-            {{ zh ? '验证码' : 'Verification code' }}
+            {{ t('u.otpCode') }}
           </span>
           <div class="mt-1 flex gap-2">
             <input
@@ -154,13 +152,13 @@ async function onLogin() {
               class="cv-mono shrink-0 border border-[color:var(--color-cv-border)] px-3 py-2 text-xs text-[color:var(--color-cv-text)] transition-colors hover:border-[color:var(--color-cv-accent)] disabled:opacity-40"
               @click="onSendCode"
             >
-              {{ resendIn > 0 ? `${resendIn}s` : zh ? '发送验证码' : 'Send code' }}
+              {{ resendIn > 0 ? `${resendIn}s` : t('parent.login.sendCode') }}
             </button>
           </div>
         </label>
 
         <p class="cv-mono text-xs text-[color:var(--color-cv-warning)]">
-          {{ zh ? '开发环境固定验证码：123456' : 'Dev environment fixed code: 123456' }}
+          {{ t('u.devOtpHint') }}
         </p>
 
         <p v-if="infoMessage" class="text-xs text-[color:var(--color-cv-success)]">{{ infoMessage }}</p>
@@ -171,14 +169,12 @@ async function onLogin() {
           :disabled="submitting"
           class="cv-pi-button w-full !text-sm disabled:opacity-40"
         >
-          {{ submitting ? (zh ? '登录中…' : 'Signing in…') : zh ? '登录' : 'Sign in' }}
+          {{ submitting ? t('u.signingIn') : t('parent.login.signIn') }}
         </button>
       </form>
 
       <p class="mt-6 text-xs leading-relaxed text-[color:var(--color-cv-text-muted)]">
-        {{ zh
-          ? '登录即表示您已阅读并同意最新版免责声明；未同意前无法进入对话。'
-          : 'By signing in you agree to the latest disclaimer; conversations stay locked until you accept it.' }}
+        {{ t('parent.login.disclaimerFooter') }}
       </p>
     </section>
   </main>

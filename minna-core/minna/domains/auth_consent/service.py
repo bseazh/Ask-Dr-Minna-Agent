@@ -13,8 +13,10 @@ Business rules (Spec 02 redlines):
 - ``users.phone_e164`` is the canonical unique primary key; merging re-points
   every identity of the anonymous account onto the phone-primary account and
   never loses balance or action plans.
-- Withdrawing consent cascades into message/plan deletion, a completed
-  ``deletion_requests`` row and revocation of every active token.
+- Withdrawing consent cascades into message/plan deletion and revocation of
+  every active token; the ``deletion_requests`` row starts ``pending`` so the
+  data-purge worker finishes ``chat_sessions`` / ``session_reports`` /
+  ``payment_proofs`` (+ stored files) and flips it to ``purged``.
 """
 from __future__ import annotations
 
@@ -473,7 +475,9 @@ def withdraw_consent(
     actor_user_id: str,
     actor_school_id: str,
 ) -> dict[str, Any]:
-    """Withdraw consent -> cascade delete messages/plans + revoke active tokens."""
+    """Withdraw consent -> delete messages/plans now, revoke tokens, and leave
+    a ``pending`` deletion request for the async purge worker (sessions,
+    reports, proof rows + files)."""
     if not is_pg_enabled():
         store.users[actor_user_id]["consent_version"] = None
         store.consent_records.append(
@@ -494,13 +498,14 @@ def withdraw_consent(
             k for k, v in store.action_plans.items() if v["user_id"] == actor_user_id
         ]:
             del store.action_plans[pid]
+        # ``pending`` keeps the async purge worker in charge of the remaining
+        # buckets (sessions / reports / proofs + files) and the final audit.
         del_req = {
             "id": new_id("del"),
             "user_id": actor_user_id,
             "school_id": actor_school_id,
             "trigger": "withdraw_consent",
-            "status": "completed",
-            "completed_at": utc_now_iso(),
+            "status": "pending",
         }
         store.deletion_requests.append(del_req)
         revoke_all_user_tokens(actor_user_id)
@@ -527,14 +532,15 @@ def withdraw_consent(
         )
         session.execute(delete(ChatMessage).where(ChatMessage.user_id == actor_user_id))
         session.execute(delete(ActionPlan).where(ActionPlan.user_id == actor_user_id))
+        # ``pending``: the data-purge worker finishes chat_sessions /
+        # session_reports / payment_proofs (+ files) and flips this to purged.
         session.add(
             DeletionRequest(
                 id=del_id,
                 school_id=actor_school_id,
                 user_id=actor_user_id,
                 trigger="withdraw_consent",
-                status="completed",
-                completed_at=utcnow(),
+                status="pending",
             )
         )
         user.consent_version = None

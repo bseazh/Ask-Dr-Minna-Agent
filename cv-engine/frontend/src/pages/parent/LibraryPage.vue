@@ -16,7 +16,7 @@ import {
 
 type LoadState = 'loading' | 'ready' | 'error'
 
-const { locale } = useI18n()
+const { locale, t } = useI18n()
 const router = useRouter()
 const route = useRoute()
 const zh = computed(() => locale.value.startsWith('zh'))
@@ -88,9 +88,9 @@ async function play(item: CatalogItem): Promise<void> {
   try {
     const link = await fetchPlayUrl(item.id)
     playerUrl.value = toMediaUrl(link.play_url)
-    if (!playerUrl.value) playerError.value = zh.value ? '视频还没有准备好。' : 'This video is not ready yet.'
+    if (!playerUrl.value) playerError.value = t('parent.library.notReady')
   } catch {
-    playerError.value = zh.value ? '播放地址获取失败，请重试。' : 'Could not get the playback link. Please retry.'
+    playerError.value = t('parent.library.linkFailed')
   } finally {
     playerLoading.value = false
   }
@@ -108,24 +108,24 @@ onMounted(() => {
 <template>
   <main class="parent-page">
     <header class="page-head">
-      <button type="button" class="back-link" @click="goBack">{{ zh ? '返回' : 'Back' }}</button>
+      <button type="button" class="back-link" @click="goBack">{{ t('u.back') }}</button>
       <p class="page-mark">Ask Dr Minna</p>
-      <h1 class="page-title">{{ zh ? '育儿视频库' : 'Parenting video library' }}</h1>
+      <h1 class="page-title">{{ t('parent.library.title') }}</h1>
     </header>
 
     <div v-if="state === 'loading'" class="state-block" aria-busy="true">
       <div class="skeleton line-skeleton"></div>
       <div class="skeleton line-skeleton short"></div>
-      <p class="state-text">{{ zh ? '正在整理视频…' : 'Preparing the videos…' }}</p>
+      <p class="state-text">{{ t('parent.library.preparing') }}</p>
     </div>
 
     <div v-else-if="state === 'error'" class="state-block">
-      <p class="state-text">{{ zh ? '内容加载失败，请稍后再试。' : 'Could not load the content. Please try again later.' }}</p>
-      <button type="button" class="ghost-button" @click="load">{{ zh ? '重试' : 'Retry' }}</button>
+      <p class="state-text">{{ t('u.loadFailed') }}</p>
+      <button type="button" class="ghost-button" @click="load">{{ t('u.retry') }}</button>
     </div>
 
     <template v-else-if="catalog">
-      <nav class="category-grid" :aria-label="zh ? '视频分类' : 'Video categories'">
+      <nav class="category-grid" :aria-label="t('parent.library.catAria')">
         <button
           v-for="category in categories"
           :key="category.code"
@@ -139,7 +139,7 @@ onMounted(() => {
       </nav>
 
       <p v-if="currentItems.length === 0" class="empty-text">
-        {{ zh ? '这个分类的视频正在整理中。' : 'Videos in this category are being prepared.' }}
+        {{ t('parent.library.catEmpty') }}
       </p>
 
       <ul v-else class="video-list">
@@ -149,11 +149,11 @@ onMounted(() => {
             <span class="duration">{{ formatDuration(item.duration_sec) }}</span>
           </button>
           <p v-if="playingId === item.id && playerLoading" class="player-note">
-            {{ zh ? '正在获取播放地址…' : 'Getting the playback link…' }}
+            {{ t('parent.library.gettingLink') }}
           </p>
           <p v-if="playingId === item.id && playerError" class="player-note error">
             {{ playerError }}
-            <button type="button" class="inline-retry" @click="play(item)">{{ zh ? '重试' : 'Retry' }}</button>
+            <button type="button" class="inline-retry" @click="play(item)">{{ t('u.retry') }}</button>
           </p>
           <video
             v-if="playingId === item.id && playerUrl"

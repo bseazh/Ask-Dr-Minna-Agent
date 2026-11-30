@@ -6,7 +6,9 @@ The first three cases run on the in-memory store; the ``pg_*`` cases flip
 """
 from __future__ import annotations
 
+import json
 import uuid
+from pathlib import Path
 
 import pytest
 from sqlalchemy import text
@@ -17,10 +19,32 @@ from minna.shared.identity import lookup_user
 from minna.shared.security import decode_access_token, looks_like_jwt
 from tests.conftest import login_and_consent
 
+# Sentinel that must never survive a withdraw into any purged table or audit row.
+SECRET_SENTINEL = "撤回密语-明天早饭吃包子"
+
 
 def test_unconsented_parent_blocked_with_403(client):
     _, headers = login_and_consent(client, accept_consent=False)
     res = client.get("/api/v1/catalog/home", headers=headers)
+    assert res.status_code == 403
+    assert res.json()["detail"]["code"] == "CONSENT_REQUIRED"
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "payload"),
+    [
+        ("get", "/api/v1/catalog/home", None),  # domain: catalog
+        ("get", "/api/v1/plans", None),  # domain: plans_reports
+        ("post", "/api/v1/sessions/admit", {"mode": "text"}),  # domain: sessions_ledger
+        ("get", "/api/v1/billing/me", None),  # domain: safety_admin
+        ("post", "/api/v1/chat/text", {"message": "你好"}),  # brain chat proxy
+    ],
+)
+def test_unconsented_parent_blocked_on_every_business_domain(client, method, path, payload):
+    """红线3 sampling: >= 4 business domains, every one 403 CONSENT_REQUIRED."""
+    _, headers = login_and_consent(client, accept_consent=False)
+    kwargs = {"json": payload} if payload is not None else {}
+    res = getattr(client, method)(path, headers=headers, **kwargs)
     assert res.status_code == 403
     assert res.json()["detail"]["code"] == "CONSENT_REQUIRED"
 
@@ -54,6 +78,22 @@ def test_withdraw_consent_deletes_plans_and_revokes_token(client):
     # Revoked token can no longer access API.
     after = client.get("/api/v1/plans", headers=headers)
     assert after.status_code == 401
+
+
+def test_withdraw_leaves_pending_request_for_purge_worker(client):
+    """Memory parity: withdraw creates a ``pending`` request, not a terminal one.
+
+    The async data-purge worker owns the remaining buckets (sessions / reports /
+    proof rows + files); only it may flip the request forward."""
+    from minna.shared.store import default_store
+
+    _, headers = login_and_consent(client, phone="+8613900007777")
+    w = client.post("/api/v1/consent/withdraw", headers=headers)
+    assert w.status_code == 200
+    request = default_store.deletion_requests[-1]
+    assert request["status"] == "pending"
+    assert request["trigger"] == "withdraw_consent"
+    assert request.get("completed_at") is None
 
 
 # ---------------------------------------------------------------------------
@@ -129,6 +169,8 @@ _PG_TABLES_BY_USER: tuple[tuple[str, str], ...] = (
     ("chat_messages", "user_id"),
     ("chat_sessions", "user_id"),
     ("action_plans", "user_id"),
+    ("session_reports", "user_id"),
+    ("payment_proofs", "user_id"),
     ("consent_records", "user_id"),
     ("deletion_requests", "user_id"),
     ("user_identities", "user_id"),
@@ -174,6 +216,11 @@ def pg_users(pg_backend):
                     text(f"DELETE FROM {table} WHERE {column} = ANY(:ids)"),
                     {"ids": ids},
                 )
+            # audit_logs has no user_id: it references the user via target/actor.
+            conn.execute(
+                text("DELETE FROM audit_logs WHERE target_id = ANY(:ids) OR actor_id = ANY(:ids)"),
+                {"ids": ids},
+            )
         finally:
             conn.exec_driver_sql(
                 "ALTER TABLE minute_ledger ENABLE TRIGGER trg_minute_ledger_append_only"
@@ -304,14 +351,15 @@ def test_pg_withdraw_purges_rows_and_revokes_jwt(client, pg_users):
     assert w.status_code == 200
     assert w.json()["withdrawn"] is True
 
-    # Cascade delete cleared chat_messages / action_plans for this user only.
+    # Cascade delete cleared chat_messages / action_plans for this user only;
+    # the deletion request waits for the purge worker as ``pending``.
     with get_session_factory()() as session:
         remaining = session.execute(
             text(
                 "SELECT "
                 "(SELECT count(*) FROM chat_messages WHERE user_id = :uid) AS msgs, "
                 "(SELECT count(*) FROM action_plans WHERE user_id = :uid) AS plans, "
-                "(SELECT count(*) FROM deletion_requests WHERE user_id = :uid AND status = 'completed') AS dels, "
+                "(SELECT count(*) FROM deletion_requests WHERE user_id = :uid AND status = 'pending') AS dels, "
                 "(SELECT count(*) FROM consent_records WHERE user_id = :uid AND action = 'withdrawn') AS withdrawn"
             ),
             {"uid": uid},
@@ -322,3 +370,149 @@ def test_pg_withdraw_purges_rows_and_revokes_jwt(client, pg_users):
     # The original JWT is now dead (T-02-03).
     after = client.get("/api/v1/plans", headers=headers)
     assert after.status_code == 401
+
+
+def test_pg_withdraw_full_cascade_via_purge_worker(client, pg_users):
+    """Wave 4 gate (Spec 08 §二): the whole withdraw chain on real PostgreSQL.
+
+    POST /consent/withdraw must (a) wipe chat_messages/action_plans inline,
+    (b) revoke the JWT so business endpoints return 401, and (c) leave a
+    ``pending`` deletion request; the data-purge worker then deletes
+    chat_sessions / session_reports / payment_proofs, physically removes the
+    stored proof file, flips the request to ``purged`` and writes a
+    counts-only audit row. A second tick is a no-op (idempotent).
+    """
+    from minna.db.adapters import get_storage
+    from minna.worker import data_purge
+
+    phone = _pg_phone()
+    body = client.post(
+        "/api/v1/auth/sms/verify", json={"phone_e164": phone, "otp_code": "123456"}
+    ).json()
+    uid = body["user_id"]
+    headers = {"Authorization": f"Bearer {body['access_token']}"}
+    pg_users.append(uid)
+    assert client.post("/api/v1/consent/accept", json={}, headers=headers).status_code == 200
+
+    # Conversation, report and plan artefacts owned by the user.
+    with get_session_factory()() as session:
+        session.execute(
+            text(
+                "INSERT INTO chat_sessions (id, school_id, user_id, mode) "
+                "VALUES (:sid, 'sz_pilot', :uid, 'text')"
+            ),
+            {"sid": f"chs_{uid[-8:]}", "uid": uid},
+        )
+        session.execute(
+            text(
+                "INSERT INTO chat_messages (id, school_id, session_id, user_id, role, content) "
+                "VALUES (:mid, 'sz_pilot', :sid, :uid, 'parent', :content)"
+            ),
+            {"mid": f"msg_{uid[-8:]}", "sid": f"chs_{uid[-8:]}", "uid": uid, "content": SECRET_SENTINEL},
+        )
+        session.execute(
+            text(
+                "INSERT INTO session_reports (id, school_id, user_id, session_id, report_status, content) "
+                "VALUES (:rid, 'sz_pilot', :uid, :sid, 'ready', :content)"
+            ),
+            {"rid": f"rep_{uid[-8:]}", "sid": f"chs_{uid[-8:]}", "uid": uid, "content": SECRET_SENTINEL},
+        )
+        session.execute(
+            text(
+                "INSERT INTO action_plans (id, school_id, user_id, session_id, title, detail, opt_in_confirmed) "
+                "VALUES (:pid, 'sz_pilot', :uid, :sid, '晨起过渡', '先共情再给选择', true)"
+            ),
+            {"pid": f"pln_{uid[-8:]}", "uid": uid, "sid": f"chs_{uid[-8:]}"},
+        )
+        session.commit()
+
+    # A real proof file through the storage adapter, exactly like the multipart
+    # upload endpoint writes it, plus its payment_proofs metadata row.
+    storage = get_storage()
+    storage_key, _checksum = storage.save("proof.png", b"\x89PNG-withdraw-proof", prefix="payment_proofs")
+    proof_path = Path(storage.root) / storage_key
+    assert proof_path.exists()
+    with get_session_factory()() as session:
+        session.execute(
+            text(
+                "INSERT INTO payment_proofs (id, school_id, user_id, proof_type, storage_key, "
+                "declared_seconds, status) VALUES (:pay, 'sz_pilot', :uid, 'screenshot', :key, 300, 'pending')"
+            ),
+            {"pay": f"pay_{uid[-8:]}", "uid": uid, "key": storage_key},
+        )
+        session.commit()
+
+    # --- withdraw: immediate effects ----------------------------------------
+    w = client.post("/api/v1/consent/withdraw", headers=headers)
+    assert w.status_code == 200
+    assert w.json()["withdrawn"] is True
+    del_id = w.json()["deletion_request_id"]
+
+    with get_session_factory()() as session:
+        phase1 = session.execute(
+            text(
+                "SELECT "
+                "(SELECT count(*) FROM chat_messages WHERE user_id = :uid), "
+                "(SELECT count(*) FROM action_plans WHERE user_id = :uid), "
+                "(SELECT count(*) FROM chat_sessions WHERE user_id = :uid), "
+                "(SELECT count(*) FROM session_reports WHERE user_id = :uid), "
+                "(SELECT count(*) FROM payment_proofs WHERE user_id = :uid), "
+                "(SELECT status FROM deletion_requests WHERE id = :del)"
+            ),
+            {"uid": uid, "del": del_id},
+        ).one()
+    # Inline: messages/plans gone at once; the rest waits for the purge worker.
+    assert tuple(phase1) == (0, 0, 1, 1, 1, "pending")
+
+    # The revoked JWT is locked out of every business domain (Spec 02 redline #3).
+    for path in ("/api/v1/plans", "/api/v1/catalog/home", "/api/v1/billing/me"):
+        assert client.get(path, headers=headers).status_code == 401
+
+    # --- purge worker: full cascade + file removal ---------------------------
+    summary = data_purge.process_pending_once()
+    assert summary["backend"] == "postgres"
+    mine = [row for row in summary["processed"] if row["request_id"] == del_id]
+    assert mine, "the withdraw-created request must be drained by this tick"
+    purged = mine[0]["purged_rows"]
+    assert purged["chat_messages"] == 0  # already gone from the inline wipe
+    assert purged["chat_sessions"] == 1
+    assert purged["action_plans"] == 0  # already gone from the inline wipe
+    assert purged["session_reports"] == 1
+    assert purged["payment_proofs"] == 1
+    assert mine[0]["proof_files_removed"] == 1
+
+    with get_session_factory()() as session:
+        phase2 = session.execute(
+            text(
+                "SELECT "
+                "(SELECT count(*) FROM chat_messages WHERE user_id = :uid), "
+                "(SELECT count(*) FROM chat_sessions WHERE user_id = :uid), "
+                "(SELECT count(*) FROM action_plans WHERE user_id = :uid), "
+                "(SELECT count(*) FROM session_reports WHERE user_id = :uid), "
+                "(SELECT count(*) FROM payment_proofs WHERE user_id = :uid)"
+            ),
+            {"uid": uid},
+        ).one()
+        request_row = session.execute(
+            text("SELECT status, completed_at FROM deletion_requests WHERE id = :del"),
+            {"del": del_id},
+        ).one()
+        audit = session.execute(
+            text(
+                "SELECT detail FROM audit_logs WHERE action = 'data_purge_completed' "
+                "AND target_id = :uid ORDER BY created_at DESC LIMIT 1"
+            ),
+            {"uid": uid},
+        ).scalar_one()
+    # All five cascade targets are physically empty for this user.
+    assert tuple(phase2) == (0, 0, 0, 0, 0)
+    assert request_row.status == "purged"
+    assert request_row.completed_at is not None
+    # The audit row carries counts only — never the conversation text.
+    assert SECRET_SENTINEL not in json.dumps(audit, ensure_ascii=False)
+    # The uploaded proof file is physically gone from the storage root.
+    assert not proof_path.exists()
+
+    # Idempotent: a second tick has nothing left to do for this request.
+    again = data_purge.process_pending_once()
+    assert all(row["request_id"] != del_id for row in again["processed"])

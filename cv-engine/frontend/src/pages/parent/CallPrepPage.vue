@@ -27,7 +27,7 @@ import {
 } from '../../services/sessionHooks'
 
 const router = useRouter()
-const { locale } = useI18n()
+const { locale, t } = useI18n()
 const zh = computed(() => locale.value.startsWith('zh'))
 
 const preparing = ref(false)
@@ -42,22 +42,19 @@ const remainingText = computed(() => {
   const total = Math.max(0, remainingSeconds.value)
   const minutes = Math.floor(total / 60)
   const seconds = total % 60
-  if (minutes > 0) {
-    return zh.value ? `本月面对面分钟剩余 ${minutes} 分 ${seconds} 秒` : `${minutes}m ${seconds}s of face-to-face minutes left this month`
-  }
-  return zh.value ? `本月面对面分钟剩余 ${seconds} 秒` : `${seconds}s of face-to-face minutes left this month`
+  if (minutes > 0) return t('parent.prep.balanceMs', { m: minutes, s: seconds })
+  return t('parent.prep.balanceS', { s: seconds })
 })
 
 function friendlyError(error: unknown): string {
   const apiError = error as ParentApiError
+  if (apiError?.status === 0) return t('u.netOffline')
   if (apiError?.status === 409 || apiError?.code === 'DUPLICATE_ACTIVE_SESSION') {
     duplicateCall.value = true
-    return zh.value
-      ? '你已有一通视频通话在进行。一次只有一通视频通话，结束后再来就好。'
-      : 'A video call is already running. One call at a time — come back after it ends.'
+    return t('parent.prep.errDuplicate')
   }
-  if (apiError?.status === 401) return zh.value ? '登录状态已过期，请重新登录。' : 'Your session expired. Please sign in again.'
-  return zh.value ? '现在连接不上，请稍后再试。' : 'Cannot connect right now. Please try again later.'
+  if (apiError?.status === 401) return t('u.sessionExpired')
+  return t('parent.prep.errConnect')
 }
 
 async function startCall() {
@@ -71,7 +68,10 @@ async function startCall() {
     remainingSeconds.value = admitted.remaining_seconds
     if (admitted.status === 'degraded_audio') {
       degraded.value = true
-      degradedCopy.value = admitted.copy_zh || ''
+      // The backend copy is Simplified Chinese only (copy_zh); Chinese locales
+      // show it verbatim (prototype wording wins), other locales fall back to
+      // the i18n text so the fallback never becomes a dead end.
+      degradedCopy.value = zh.value ? admitted.copy_zh || t('parent.prep.degradedFallback') : t('parent.prep.degradedFallback')
       return
     }
     if (admitted.status === 'queued') {
@@ -111,50 +111,30 @@ onMounted(async () => {
     <div class="prep-shell">
       <header class="prep-header">
         <p class="prep-kicker">Ask Dr Minna · L3</p>
-        <h1 class="prep-title">{{ zh ? '和 Minna 视频通话' : 'Video call with Minna' }}</h1>
-        <p class="prep-sub">
-          {{
-            zh
-              ? 'Minna 会用嘴型和你说面对面的话。'
-              : 'Minna talks with you face to face, lip-synced to her voice.'
-          }}
-        </p>
+        <h1 class="prep-title">{{ t('parent.prep.title') }}</h1>
+        <p class="prep-sub">{{ t('parent.prep.sub') }}</p>
         <p v-if="remainingText" class="prep-balance">{{ remainingText }}</p>
       </header>
 
       <section class="prep-rules" aria-live="polite">
         <div class="rule">
           <span class="rule-index">1</span>
-          <p class="rule-text">
-            {{ zh ? '每个月有 20 分钟视频通话时间。' : 'You get 20 minutes of video call each month.' }}
-          </p>
+          <p class="rule-text">{{ t('parent.prep.rule1') }}</p>
         </div>
         <div class="rule">
           <span class="rule-index">2</span>
-          <p class="rule-text">
-            {{
-              zh
-                ? '从你第一次开口说话才开始计时，Minna 的问候语不算时间。'
-                : 'The clock starts on your first spoken word; Minna\'s greeting is free.'
-            }}
-          </p>
+          <p class="rule-text">{{ t('parent.prep.rule2') }}</p>
         </div>
         <div class="rule">
           <span class="rule-index">3</span>
-          <p class="rule-text">
-            {{
-              zh
-                ? '快用完时会提前提醒你；用完之后还可以继续免费的语音聊天。'
-                : 'We remind you before time runs out; free voice chat continues afterwards.'
-            }}
-          </p>
+          <p class="rule-text">{{ t('parent.prep.rule3') }}</p>
         </div>
       </section>
 
       <section v-if="degraded" class="prep-degraded">
         <p class="degraded-copy">{{ degradedCopy }}</p>
         <button type="button" class="primary" @click="router.push('/parent/voice')">
-          {{ zh ? '继续语音聊天' : 'Continue with voice chat' }}
+          {{ t('parent.prep.continueVoice') }}
         </button>
       </section>
 
@@ -165,7 +145,7 @@ onMounted(async () => {
         :disabled="preparing"
         @click="startCall"
       >
-        {{ preparing ? (zh ? '正在准备通话…' : 'Preparing your call…') : zh ? '开始通话' : 'Start the call' }}
+        {{ preparing ? t('parent.prep.preparing') : t('parent.prep.start') }}
       </button>
 
       <p v-if="duplicateCall" class="prep-notice" role="alert">{{ errorMessage }}</p>
@@ -173,15 +153,9 @@ onMounted(async () => {
 
       <div class="prep-footer">
         <button type="button" class="ghost" @click="router.push('/parent')">
-          {{ zh ? '返回首页' : 'Back home' }}
+          {{ t('parent.prep.backHome') }}
         </button>
-        <p class="prep-hint">
-          {{
-            zh
-              ? '通话免费开始，计时只算你说话的时间。'
-              : 'Starting the call is free; only your speaking time is counted.'
-          }}
-        </p>
+        <p class="prep-hint">{{ t('parent.prep.hint') }}</p>
       </div>
     </div>
   </main>

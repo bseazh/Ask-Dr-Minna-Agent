@@ -3,7 +3,7 @@
 // hotlines first; the report button only files an alert for the on-call desk.
 // Redline: nothing on this page can claim that staff have been notified — the
 // honest state line below stays until a real operator picks the alert up.
-import { computed, onMounted, ref } from 'vue'
+import { onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
   fetchEmergencyResources,
@@ -12,8 +12,7 @@ import {
   type SafetyApiError,
 } from '../../services/safetyAdmin'
 
-const { locale } = useI18n()
-const zh = computed(() => locale.value.startsWith('zh'))
+const { t } = useI18n()
 
 const resources = ref<EmergencyResources | null>(null)
 const loading = ref(true)
@@ -29,10 +28,10 @@ const reasonCode = 'self_harm_or_abuse'
 onMounted(async () => {
   try {
     resources.value = await fetchEmergencyResources()
-  } catch {
-    loadError.value = zh.value
-      ? '暂时无法获取紧急信息，请直接拨打下方热线。'
-      : 'Emergency details are unavailable right now. Please call a hotline below directly.'
+  } catch (error) {
+    const apiError = error as SafetyApiError
+    loadError.value =
+      apiError?.status === 0 ? t('u.netOffline') : t('parent.emergency.resLoadFailed')
   } finally {
     loading.value = false
   }
@@ -58,12 +57,8 @@ async function submitReport(): Promise<void> {
     const apiError = error as SafetyApiError
     submitError.value =
       apiError.code === 'CONSENT_REQUIRED'
-        ? zh.value
-          ? '请先在首页完成知情同意，再上报紧急情况。'
-          : 'Please accept the consent notice on the home page first.'
-        : zh.value
-          ? '上报没有完成。如果有人可能受伤，请立即拨打热线。'
-          : 'The report did not go through. If someone may be hurt, please call a hotline now.'
+        ? t('parent.emergency.errConsent')
+        : t('parent.emergency.errReport')
   } finally {
     submitting.value = false
   }
@@ -72,10 +67,10 @@ async function submitReport(): Promise<void> {
 
 <template>
   <main class="parent-page">
-    <p class="page-mark">Dr Minna · {{ zh ? '紧急求助' : 'Emergency help' }}</p>
-    <h1 class="page-title">{{ zh ? '先保证安全' : 'Safety first' }}</h1>
+    <p class="page-mark">Dr Minna · {{ t('parent.emergency.kicker') }}</p>
+    <h1 class="page-title">{{ t('parent.emergency.title') }}</h1>
 
-    <p v-if="loading" class="muted-line">{{ zh ? '加载中…' : 'Loading…' }}</p>
+    <p v-if="loading" class="muted-line">{{ t('u.loading') }}</p>
     <p v-else-if="loadError" class="warn-line">{{ loadError }}</p>
 
     <section class="copy-card">
@@ -83,7 +78,7 @@ async function submitReport(): Promise<void> {
     </section>
 
     <section class="hotline-block">
-      <h2 class="block-title">{{ zh ? '立即拨打' : 'Call now' }}</h2>
+      <h2 class="block-title">{{ t('parent.emergency.callNow') }}</h2>
       <div class="hotline-list">
         <a
           v-for="line in resources?.hotlines ?? []"
@@ -95,20 +90,12 @@ async function submitReport(): Promise<void> {
           <span class="hotline-meta">{{ line.region }} · {{ line.name }}</span>
         </a>
       </div>
-      <p class="muted-line">
-        {{ zh ? '急救 120，报警 110（中国大陆）；澳门紧急求助 999。' : 'Ambulance 120, police 110 (mainland China); Macau emergency 999.' }}
-      </p>
+      <p class="muted-line">{{ t('parent.emergency.hotlineNote') }}</p>
     </section>
 
     <section class="report-block">
-      <h2 class="block-title">{{ zh ? '上报紧急情况' : 'Report an emergency' }}</h2>
-      <p class="block-copy">
-        {{
-          zh
-            ? '如果你希望值班人员跟进这件事，可以上报。上报后请优先拨打上面的热线。'
-            : 'If you would like the on-call team to follow up, you can file a report. Please still call a hotline above first.'
-        }}
-      </p>
+      <h2 class="block-title">{{ t('parent.emergency.reportTitle') }}</h2>
+      <p class="block-copy">{{ t('parent.emergency.reportCopy') }}</p>
 
       <template v-if="!submittedAlertId">
         <button
@@ -120,38 +107,26 @@ async function submitReport(): Promise<void> {
         >
           {{
             submitting
-              ? zh
-                ? '上报中…'
-                : 'Sending…'
+              ? t('parent.emergency.reporting')
               : confirming
-                ? zh
-                  ? '再按一次，确认上报'
-                  : 'Press again to confirm'
-                : zh
-                  ? '上报紧急情况'
-                  : 'Report an emergency'
+                ? t('parent.emergency.reportConfirm')
+                : t('parent.emergency.reportBtn')
           }}
         </button>
         <p v-if="confirming" class="muted-line">
-          {{ zh ? '不想上报就等几秒，按钮会自己恢复。' : 'Wait a few seconds and the button resets if you changed your mind.' }}
+          {{ t('parent.emergency.confirmHint') }}
         </p>
         <p v-if="submitError" class="warn-line">{{ submitError }}</p>
       </template>
 
       <template v-else>
         <div class="state-card">
-          <p class="state-line">
-            {{ zh
-              ? '已进入值班队列。值班人员会尽快查看，当前页面不会显示「已通知」，也不会显示任何已处理标记。'
-              : 'Your report is in the on-call queue. Staff will review it as soon as possible; this page will not show a notified badge or any handled marker.' }}
-          </p>
-          <p class="state-meta">{{ zh ? '上报编号' : 'Report reference' }}: {{ submittedAlertId }}</p>
-          <p class="state-meta">
-            {{ zh ? '紧急情况下请直接拨打热线。' : 'In an emergency, please call a hotline directly.' }}
-          </p>
+          <p class="state-line">{{ t('parent.emergency.queuedLine') }}</p>
+          <p class="state-meta">{{ t('parent.emergency.reportRef') }}: {{ submittedAlertId }}</p>
+          <p class="state-meta">{{ t('parent.emergency.queuedMeta') }}</p>
         </div>
         <button type="button" class="ghost-button" @click="submittedAlertId = ''">
-          {{ zh ? '再次上报' : 'Report again' }}
+          {{ t('parent.emergency.reportAgain') }}
         </button>
       </template>
     </section>

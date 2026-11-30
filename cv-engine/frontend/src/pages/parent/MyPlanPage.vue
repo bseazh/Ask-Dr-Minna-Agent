@@ -19,9 +19,8 @@ import {
 
 type LoadState = 'loading' | 'ready' | 'error'
 
-const { locale } = useI18n()
+const { t } = useI18n()
 const router = useRouter()
-const zh = computed(() => locale.value.startsWith('zh'))
 
 const state = ref<LoadState>('loading')
 const errorMessage = ref('')
@@ -40,10 +39,8 @@ const notice = ref('')
 
 function friendlyError(error: unknown): string {
   const apiError = error as ParentApiError
-  if (apiError?.status === 0) {
-    return zh.value ? '网络不太顺畅，请检查后重试。' : 'The network seems offline. Please try again.'
-  }
-  return zh.value ? '内容加载失败，请稍后再试。' : 'Could not load the content. Please try again later.'
+  if (apiError?.status === 0) return t('u.netOffline')
+  return t('u.loadFailed')
 }
 
 async function load(): Promise<void> {
@@ -85,13 +82,13 @@ function cancelEdit(): void {
 async function saveEdit(): Promise<void> {
   const planId = editingId.value
   if (!planId || !editTitle.value.trim()) {
-    notice.value = zh.value ? '先给这个小约定起个名字。' : 'Give this plan a short name first.'
+    notice.value = t('parent.plan.nameRequired')
     return
   }
   busyPlanId.value = planId
   try {
     await updatePlan(planId, { title: editTitle.value.trim(), detail: editDetail.value.trim() })
-    notice.value = zh.value ? '已经改好了。' : 'Saved.'
+    notice.value = t('parent.plan.saved')
     cancelEdit()
     const res = await listPlans()
     plans.value = res.plans
@@ -131,7 +128,7 @@ async function confirmDelete(): Promise<void> {
   try {
     await deletePlan(planId)
     plans.value = plans.value.filter(plan => plan.id !== planId)
-    notice.value = zh.value ? '已经删除。' : 'Deleted.'
+    notice.value = t('parent.plan.deleted')
     await refreshGreeting()
   } catch (error) {
     notice.value = friendlyError(error)
@@ -142,15 +139,15 @@ async function confirmDelete(): Promise<void> {
 }
 
 function reportTitle(report: SessionReportListItem): string {
-  if (report.status === 'ready') return zh.value ? '这份记录已经整理好' : 'Notes ready'
-  if (report.status === 'pending') return zh.value ? '这份记录正在整理' : 'Notes being prepared'
-  return zh.value ? '这份记录没有生成完整' : 'Notes not completed'
+  if (report.status === 'ready') return t('parent.plan.notesReady')
+  if (report.status === 'pending') return t('parent.plan.notesPending')
+  return t('parent.plan.notesFailed')
 }
 
 const remainingLabel = computed(() => {
   if (remainingSeconds.value === null) return ''
   const minutes = Math.round(remainingSeconds.value / 60)
-  return zh.value ? `这个月还剩约 ${minutes} 分钟` : `about ${minutes} min left this month`
+  return t('parent.plan.balanceAbout', { n: minutes })
 })
 
 function goHome(): void {
@@ -165,11 +162,11 @@ onMounted(() => {
 <template>
   <main class="parent-page">
     <header class="page-head">
-      <button type="button" class="back-link" @click="goHome">{{ zh ? '返回首页' : 'Home' }}</button>
+      <button type="button" class="back-link" @click="goHome">{{ t('parent.summary.homeLink') }}</button>
       <p class="page-mark">Ask Dr Minna</p>
-      <h1 class="page-title">{{ zh ? '我的计划与记录' : 'My plans and notes' }}</h1>
+      <h1 class="page-title">{{ t('parent.plan.title') }}</h1>
       <p class="page-copy">
-        {{ zh ? '这里只留你自己选择保存的内容，随时可以修改或删除。' : 'Only what you chose to keep lives here. Edit or delete it any time.' }}
+        {{ t('parent.plan.copy') }}
       </p>
       <p v-if="remainingLabel" class="page-balance">{{ remainingLabel }}</p>
     </header>
@@ -181,34 +178,30 @@ onMounted(() => {
 
     <div v-else-if="state === 'error'" class="state-block">
       <p class="state-text">{{ errorMessage }}</p>
-      <button type="button" class="ghost-button" @click="load">{{ zh ? '重试' : 'Retry' }}</button>
+      <button type="button" class="ghost-button" @click="load">{{ t('u.retry') }}</button>
     </div>
 
     <template v-else>
       <section class="card">
-        <h2 class="section-title">{{ zh ? '行动计划' : 'Action plans' }}</h2>
+        <h2 class="section-title">{{ t('parent.plan.plansTitle') }}</h2>
         <p v-if="notice" class="notice calm">{{ notice }}</p>
 
         <p v-if="plans.length === 0" class="empty-text">
-          {{
-            zh
-              ? '还没有保存的计划。通话结束后勾选保存，下一次就能接着聊。'
-              : 'No saved plan yet. Tick "save" after a call to continue next time.'
-          }}
+          {{ t('parent.plan.plansEmpty') }}
         </p>
 
         <ul v-else class="plan-list">
           <li v-for="plan in plans" :key="plan.id" class="plan-item">
             <template v-if="editingId === plan.id">
-              <label class="field-label" for="edit-title">{{ zh ? '约定名称' : 'Plan name' }}</label>
+              <label class="field-label" for="edit-title">{{ t('parent.plan.nameLabel') }}</label>
               <input id="edit-title" v-model="editTitle" class="field-input" type="text" :maxlength="40" />
-              <label class="field-label" for="edit-detail">{{ zh ? '具体怎么试' : 'How to try it' }}</label>
+              <label class="field-label" for="edit-detail">{{ t('parent.plan.howLabel') }}</label>
               <textarea id="edit-detail" v-model="editDetail" class="field-input area" rows="3" :maxlength="120"></textarea>
               <div class="row-actions">
                 <button type="button" class="primary-button small" :disabled="busyPlanId === plan.id" @click="saveEdit">
-                  {{ zh ? '保存修改' : 'Save' }}
+                  {{ t('parent.plan.saveEdit') }}
                 </button>
-                <button type="button" class="ghost-button" @click="cancelEdit">{{ zh ? '不改了' : 'Cancel' }}</button>
+                <button type="button" class="ghost-button" @click="cancelEdit">{{ t('parent.plan.cancelEdit') }}</button>
               </div>
             </template>
 
@@ -216,13 +209,13 @@ onMounted(() => {
               <p class="plan-title">{{ plan.title }}</p>
               <p class="plan-detail">{{ plan.detail }}</p>
               <p class="confirm-copy">
-                {{ zh ? '删除后，下次通话就不会再提到这个约定。确定删除吗？' : 'Once deleted, the next call will not mention it again. Delete it?' }}
+                {{ t('parent.plan.deleteConfirm') }}
               </p>
               <div class="row-actions">
                 <button type="button" class="danger-button" :disabled="busyPlanId === plan.id" @click="confirmDelete">
-                  {{ zh ? '确定删除' : 'Delete' }}
+                  {{ t('parent.plan.confirmDelete') }}
                 </button>
-                <button type="button" class="ghost-button" @click="cancelDelete">{{ zh ? '再想想' : 'Keep it' }}</button>
+                <button type="button" class="ghost-button" @click="cancelDelete">{{ t('parent.plan.keepIt') }}</button>
               </div>
             </template>
 
@@ -230,24 +223,24 @@ onMounted(() => {
               <p class="plan-title">{{ plan.title }}</p>
               <p class="plan-detail">{{ plan.detail }}</p>
               <div class="row-actions">
-                <button type="button" class="ghost-button" @click="beginEdit(plan)">{{ zh ? '修改' : 'Edit' }}</button>
-                <button type="button" class="ghost-button danger" @click="askDelete(plan.id)">{{ zh ? '删除' : 'Delete' }}</button>
+                <button type="button" class="ghost-button" @click="beginEdit(plan)">{{ t('u.edit') }}</button>
+                <button type="button" class="ghost-button danger" @click="askDelete(plan.id)">{{ t('u.delete') }}</button>
               </div>
             </template>
           </li>
         </ul>
 
         <p v-if="hasPlan && greeting" class="greeting-block">
-          <span class="greeting-label">{{ zh ? '下次通话会这样开始' : 'Your next call starts like this' }}</span>
+          <span class="greeting-label">{{ t('parent.plan.greetingLabel') }}</span>
           <span class="greeting-text">{{ greeting }}</span>
         </p>
       </section>
 
       <section class="card">
-        <h2 class="section-title">{{ zh ? '通话记录' : 'Session notes' }}</h2>
+        <h2 class="section-title">{{ t('parent.plan.notesTitle') }}</h2>
 
         <p v-if="reports.length === 0" class="empty-text">
-          {{ zh ? '还没有通话记录。每次通话结束后，这里会多一份温和的小结。' : 'No notes yet. A gentle summary appears here after each call.' }}
+          {{ t('parent.plan.notesEmpty') }}
         </p>
 
         <ul v-else class="report-list">
@@ -261,23 +254,23 @@ onMounted(() => {
                 {{
                   report.status === 'ready'
                     ? report.style_check_passed
-                      ? zh ? '表达校验通过' : 'Style check passed'
-                      : zh ? '表达需复查' : 'Needs review'
-                    : zh ? '整理中' : 'Preparing'
+                      ? t('parent.plan.stylePassed')
+                      : t('parent.plan.styleReview')
+                    : t('parent.plan.preparingBadge')
                 }}
               </span>
             </div>
 
             <template v-if="report.status === 'ready'">
-              <p class="report-line"><span class="line-label">{{ zh ? '核心困扰' : 'Core concern' }}</span>{{ report.core_concern || '—' }}</p>
-              <p class="report-line"><span class="line-label">{{ zh ? '共情肯定' : 'Empathy' }}</span>{{ report.empathy_affirmation || '—' }}</p>
-              <p class="report-line"><span class="line-label">{{ zh ? '下一步尝试' : 'Next step' }}</span>{{ report.next_step_try || '—' }}</p>
+              <p class="report-line"><span class="line-label">{{ t('parent.plan.coreConcern') }}</span>{{ report.core_concern || '—' }}</p>
+              <p class="report-line"><span class="line-label">{{ t('parent.plan.empathy') }}</span>{{ report.empathy_affirmation || '—' }}</p>
+              <p class="report-line"><span class="line-label">{{ t('parent.plan.nextStep') }}</span>{{ report.next_step_try || '—' }}</p>
             </template>
             <p v-else-if="report.status === 'pending'" class="report-line">
-              {{ zh ? '正在整理这次的交流，稍后再来看一眼。' : 'Being prepared. Please check back a little later.' }}
+              {{ t('parent.plan.pendingLine') }}
             </p>
             <p v-else class="report-line">
-              {{ zh ? '这份记录没有生成完整，不影响你下次通话。' : 'This summary was not completed. Your next call is not affected.' }}
+              {{ t('parent.plan.failedLine') }}
             </p>
           </li>
         </ul>

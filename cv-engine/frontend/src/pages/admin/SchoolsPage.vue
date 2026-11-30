@@ -12,8 +12,7 @@ import {
   type SchoolsSummary,
 } from '../../services/safetyAdmin'
 
-const { locale } = useI18n()
-const zh = computed(() => locale.value.startsWith('zh'))
+const { t } = useI18n()
 
 const ROLES: AdminRole[] = ['ops', 'reviewer']
 
@@ -35,14 +34,14 @@ const rows = computed<{ school_id: string; row: SchoolSummaryRow }[]>(() => {
     .map(school_id => ({ school_id, row: schools[school_id] }))
 })
 
-const columns = computed<{ key: keyof SchoolSummaryRow; zh: string; en: string }[]>(() => [
-  { key: 'parent_count', zh: '家长数', en: 'Parents' },
-  { key: 'session_count', zh: '会话数', en: 'Sessions' },
-  { key: 'billable_seconds', zh: '计费秒数', en: 'Billable s' },
-  { key: 'manual_topup_seconds', zh: '人工入账秒数', en: 'Manual top-up s' },
-  { key: 'manual_topup_count', zh: '人工入账笔数', en: 'Top-ups' },
-  { key: 'open_alert_count', zh: '未认领告警', en: 'Open alerts' },
-])
+const COLUMN_KEYS: { key: keyof SchoolSummaryRow; label: string }[] = [
+  { key: 'parent_count', label: 'admin.schools.colParents' },
+  { key: 'session_count', label: 'admin.schools.colSessions' },
+  { key: 'billable_seconds', label: 'admin.schools.colBillable' },
+  { key: 'manual_topup_seconds', label: 'admin.schools.colTopupSeconds' },
+  { key: 'manual_topup_count', label: 'admin.schools.colTopupCount' },
+  { key: 'open_alert_count', label: 'admin.schools.colOpenAlerts' },
+]
 
 const minutes = (seconds: number): number => Math.round(seconds / 60)
 
@@ -65,8 +64,8 @@ async function onLogin(): Promise<void> {
     const apiError = error as AdminApiError
     loginError.value =
       apiError.code === 'INVALID_OTP'
-        ? zh.value ? '验证码无效（开发环境固定 123456）。' : 'Invalid code (dev environment uses 123456).'
-        : zh.value ? `登录失败：${apiError.message}` : `Sign-in failed: ${apiError.message}`
+        ? t('admin.alerts.errInvalidOtp')
+        : t('admin.alerts.errLogin', { msg: apiError.message })
   } finally {
     signingIn.value = false
   }
@@ -87,8 +86,8 @@ async function refresh(): Promise<void> {
     const apiError = error as SafetyApiError
     loadError.value =
       apiError.status === 401
-        ? zh.value ? '登录状态已失效，请重新登录。' : 'Session expired, please sign in again.'
-        : zh.value ? `汇总加载失败：${apiError.message}` : `Failed to load the summary: ${apiError.message}`
+        ? t('u.sessionExpired')
+        : t('admin.schools.errLoad', { msg: apiError.message })
   } finally {
     loading.value = false
   }
@@ -99,67 +98,65 @@ async function refresh(): Promise<void> {
   <main class="desk-page">
     <header class="desk-header">
       <div>
-        <p class="desk-mark">Dr Minna · {{ zh ? '试点学校' : 'Pilot schools' }}</p>
-        <h1 class="desk-title">{{ zh ? '学校汇总' : 'School summary' }}</h1>
+        <p class="desk-mark">Dr Minna · {{ t('admin.schools.deskMark') }}</p>
+        <h1 class="desk-title">{{ t('admin.schools.title') }}</h1>
       </div>
       <button v-if="signedIn" type="button" class="ghost-button" @click="signOut">
-        {{ zh ? '退出' : 'Sign out' }}
+        {{ t('admin.alerts.signOut') }}
       </button>
     </header>
 
     <section v-if="!signedIn" class="card">
-      <h2 class="card-title">{{ zh ? '运营登录' : 'Ops sign-in' }}</h2>
+      <h2 class="card-title">{{ t('admin.billing.signInTitle') }}</h2>
       <label class="field">
-        <span class="field-label">{{ zh ? '手机号' : 'Phone' }}</span>
+        <span class="field-label">{{ t('u.phone') }}</span>
         <input v-model="phone" type="tel" class="text-input" placeholder="+8613800000000" />
       </label>
       <label class="field">
-        <span class="field-label">{{ zh ? '验证码' : 'OTP code' }}</span>
+        <span class="field-label">{{ t('u.otpCode') }}</span>
         <input v-model="otp" type="text" class="text-input" />
       </label>
       <label class="field">
-        <span class="field-label">{{ zh ? '角色' : 'Role' }}</span>
+        <span class="field-label">{{ t('u.role') }}</span>
         <select v-model="role" class="text-input">
           <option v-for="item in ROLES" :key="item" :value="item">{{ item }}</option>
         </select>
       </label>
       <p v-if="loginError" class="warn-line">{{ loginError }}</p>
       <button type="button" class="primary-button" :disabled="signingIn || !phone.trim()" @click="onLogin">
-        {{ signingIn ? (zh ? '登录中…' : 'Signing in…') : zh ? '查看汇总' : 'View summary' }}
+        {{ signingIn ? t('admin.alerts.signingIn') : t('admin.schools.viewSummary') }}
       </button>
     </section>
 
     <template v-else>
       <p class="privacy-note">
-        {{ zh
-          ? '本页只显示学校维度的汇总数字，不含任何家长或孩子的个人信息。'
-          : 'This page shows school-level counters only, with no parent or child personal data.' }}
+        {{ t('admin.schools.privacyNote') }}
       </p>
 
       <div class="toolbar">
         <span class="toolbar-note">
-          {{ summary ? `${zh ? '生成于' : 'Generated'} ${summary.generated_at.slice(11, 19)} UTC` : '' }}
+          {{ summary ? `${t('admin.schools.generatedAt')} ${summary.generated_at.slice(11, 19)} UTC` : '' }}
         </span>
         <button type="button" class="ghost-button" :disabled="loading" @click="refresh">
-          {{ zh ? '刷新' : 'Refresh' }}
+          {{ t('u.refresh') }}
         </button>
       </div>
 
       <p v-if="loadError" class="warn-line">{{ loadError }}</p>
-      <p v-else-if="rows.length === 0" class="muted-line">{{ zh ? '还没有可汇总的数据。' : 'No data to aggregate yet.' }}</p>
+      <p v-else-if="rows.length === 0" class="muted-line">{{ t('admin.schools.empty') }}</p>
 
       <div v-else class="table-wrap">
         <table class="summary-table">
           <thead>
             <tr>
-              <th scope="col">{{ zh ? '学校' : 'School' }}</th>
-              <th v-for="col in columns" :key="col.key" scope="col">{{ zh ? col.zh : col.en }}</th>
+              <th scope="col">{{ t('admin.schools.colSchool') }}</th>
+              <th v-for="col in COLUMN_KEYS" :key="col.key" scope="col">{{ t(col.label) }}</th>
             </tr>
           </thead>
           <tbody>
             <tr v-for="entry in rows" :key="entry.school_id">
               <th scope="row">{{ entry.school_id }}</th>
-              <td v-for="col in columns" :key="col.key">{{ entry.row[col.key] }}</td>
+              <td v-for="col in COLUMN_KEYS" :key="col.key">{{ entry.row[col.key] }}</td>
             </tr>
           </tbody>
         </table>
@@ -169,11 +166,11 @@ async function refresh(): Promise<void> {
         <article v-for="entry in rows" :key="`card-${entry.school_id}`" class="school-card">
           <h2 class="school-name">{{ entry.school_id }}</h2>
           <dl class="school-metrics">
-            <div v-for="col in columns" :key="col.key" class="metric">
-              <dt>{{ zh ? col.zh : col.en }}</dt>
+            <div v-for="col in COLUMN_KEYS" :key="col.key" class="metric">
+              <dt>{{ t(col.label) }}</dt>
               <dd>
                 {{ col.key === 'billable_seconds' || col.key === 'manual_topup_seconds'
-                  ? `${minutes(entry.row[col.key])} ${zh ? '分钟' : 'min'}`
+                  ? `${minutes(entry.row[col.key])} ${t('u.minutes')}`
                   : entry.row[col.key] }}
               </dd>
             </div>

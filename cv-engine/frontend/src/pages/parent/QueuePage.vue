@@ -18,7 +18,7 @@ import {
 } from '../../services/sessionHooks'
 
 const router = useRouter()
-const { locale } = useI18n()
+const { locale, t } = useI18n()
 const zh = computed(() => locale.value.startsWith('zh'))
 
 const POLL_INTERVAL_MS = 5000
@@ -36,26 +36,19 @@ let pollTimer: ReturnType<typeof setInterval> | null = null
 const peopleAhead = computed(() => (queuePosition.value && queuePosition.value > 0 ? queuePosition.value - 1 : 0))
 
 const positionLine = computed(() => {
-  if (queuePosition.value === null) {
-    return zh.value ? '正在确认你的位置…' : 'Finding your place in line…'
-  }
-  if (peopleAhead.value === 0) {
-    return zh.value ? '马上就到你了。' : 'You are next.'
-  }
-  return zh.value
-    ? `你排在第 ${queuePosition.value} 位，前面还有 ${peopleAhead.value} 位家长。`
-    : `You are number ${queuePosition.value} in line, ${peopleAhead.value} parent(s) ahead of you.`
+  if (queuePosition.value === null) return t('parent.queue.finding')
+  if (peopleAhead.value === 0) return t('parent.queue.next')
+  return t('parent.queue.position', { n: queuePosition.value, ahead: peopleAhead.value })
 })
 
 function friendlyError(error: unknown): string {
   const apiError = error as ParentApiError
+  if (apiError?.status === 0) return t('u.netOffline')
   if (apiError?.status === 409 || apiError?.code === 'DUPLICATE_ACTIVE_SESSION') {
     duplicateCall.value = true
-    return zh.value
-      ? '你已有一通视频通话在进行。一次只有一通视频通话，结束后再来就好。'
-      : 'A video call is already running. One call at a time — come back after it ends.'
+    return t('parent.prep.errDuplicate')
   }
-  return zh.value ? '现在连接不上，请稍后再试。' : 'Cannot connect right now. Please try again later.'
+  return t('parent.prep.errConnect')
 }
 
 async function handOff(sessionId: string) {
@@ -76,7 +69,7 @@ async function pollAdmit() {
     if (admitted.status === 'degraded_audio') {
       stopPolling()
       degraded.value = true
-      degradedCopy.value = admitted.copy_zh || ''
+      degradedCopy.value = zh.value ? admitted.copy_zh || t('parent.prep.degradedFallback') : t('parent.prep.degradedFallback')
       return
     }
     if (admitted.status === 'queued') {
@@ -112,9 +105,7 @@ async function pollQueueStatus() {
     if (status.status === 'active') {
       // A live call already exists (e.g. opened in another tab).
       duplicateCall.value = true
-      errorMessage.value = zh.value
-        ? '你已有一通视频通话在进行。一次只有一通视频通话，结束后再来就好。'
-        : 'A video call is already running. One call at a time — come back after it ends.'
+      errorMessage.value = t('parent.prep.errDuplicate')
       return
     }
     // 'none': our queued row vanished (server restart / purge) — re-enqueue.
@@ -159,14 +150,8 @@ onUnmounted(stopPolling)
     <div class="queue-shell">
       <header class="queue-header">
         <p class="queue-kicker">Ask Dr Minna · L3</p>
-        <h1 class="queue-title">{{ zh ? '排队等候' : 'Waiting in line' }}</h1>
-        <p class="queue-sub">
-          {{
-            zh
-              ? '现在通话的家长比较多，等一小会儿就好。'
-              : 'A few parents are on a call right now; it will be your turn shortly.'
-          }}
-        </p>
+        <h1 class="queue-title">{{ t('parent.queue.title') }}</h1>
+        <p class="queue-sub">{{ t('parent.queue.sub') }}</p>
       </header>
 
       <section v-if="waiting" class="queue-card" aria-live="polite">
@@ -174,19 +159,13 @@ onUnmounted(stopPolling)
           <span v-for="bar in 5" :key="bar" class="wave-bar" />
         </div>
         <p class="queue-position">{{ positionLine }}</p>
-        <p class="queue-hint">
-          {{
-            zh
-              ? '排到你的位置时，会自动进入通话，不需要一直盯着屏幕。'
-              : 'When your turn comes the call starts by itself; you do not have to watch the screen.'
-          }}
-        </p>
+        <p class="queue-hint">{{ t('parent.queue.hint') }}</p>
       </section>
 
       <section v-if="degraded" class="queue-degraded">
         <p class="degraded-copy">{{ degradedCopy }}</p>
         <button type="button" class="primary" @click="router.push('/parent/voice')">
-          {{ zh ? '继续语音聊天' : 'Continue with voice chat' }}
+          {{ t('parent.prep.continueVoice') }}
         </button>
       </section>
 
@@ -195,11 +174,9 @@ onUnmounted(stopPolling)
 
       <div class="queue-footer">
         <button type="button" class="ghost" @click="leaveQueue">
-          {{ zh ? '返回首页' : 'Back home' }}
+          {{ t('parent.prep.backHome') }}
         </button>
-        <p class="queue-footnote">
-          {{ zh ? '排队不扣时间，计时从你开口说话开始。' : 'Waiting costs nothing; the clock starts when you speak.' }}
-        </p>
+        <p class="queue-footnote">{{ t('parent.queue.footnote') }}</p>
       </div>
     </div>
   </main>

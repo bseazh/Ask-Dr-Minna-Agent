@@ -128,6 +128,55 @@ def test_knowledge_review_separation_and_whitelist_lifecycle(client):
     assert unpub.json()["in_brain_whitelist"] is False
 
 
+def test_takedown_exits_brain_whitelist_within_60s_sla(client):
+    """红线4: publish -> takedown -> whitelist exit must fit the 60s SLA.
+
+    The takedown path is synchronous (the review transaction rewrites the
+    whitelist before responding), so the wall-clock bound is asserted directly
+    instead of being inferred from a code comment."""
+    import time
+
+    _, uploader_h = login_and_consent(client, phone="+8613800000201", role="uploader")
+    _, reviewer_h = login_and_consent(client, phone="+8613800000202", role="reviewer")
+
+    up = client.post(
+        "/api/v1/admin/knowledge/upload",
+        json={
+            "title": "SLA timing doc",
+            "asset_type": "pdf",
+            "license_source": "Dr Minna Official Teaching Pack 2026",
+            "ov_resource_uri": "viking://user/default/resources/sla_timing.md",
+        },
+        headers=uploader_h,
+    )
+    assert up.status_code == 200
+    ver_id = up.json()["version_id"]
+    assert (
+        client.post(
+            f"/api/v1/admin/knowledge/versions/{ver_id}/review",
+            json={"decision": "approved"},
+            headers=reviewer_h,
+        ).status_code
+        == 200
+    )
+    assert "viking://user/default/resources/sla_timing.md" in client.get(
+        "/api/v1/internal/knowledge/whitelist"
+    ).json()["published_uris"]
+
+    started = time.monotonic()
+    unpub = client.post(
+        f"/api/v1/admin/knowledge/versions/{ver_id}/review",
+        json={"decision": "unpublished"},
+        headers=reviewer_h,
+    )
+    elapsed = time.monotonic() - started
+    assert unpub.status_code == 200
+    assert unpub.json()["in_brain_whitelist"] is False
+    wl = client.get("/api/v1/internal/knowledge/whitelist").json()["published_uris"]
+    assert "viking://user/default/resources/sla_timing.md" not in wl
+    assert elapsed < 60
+
+
 # ---------------------------------------------------------------------------
 # Wave 1: multipart ingest pipeline (storage -> transcribe -> OV fallback)
 # ---------------------------------------------------------------------------

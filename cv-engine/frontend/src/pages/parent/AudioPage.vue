@@ -15,7 +15,7 @@ import {
 
 type LoadState = 'loading' | 'ready' | 'error'
 
-const { locale } = useI18n()
+const { locale, t } = useI18n()
 const router = useRouter()
 const zh = computed(() => locale.value.startsWith('zh'))
 
@@ -62,9 +62,9 @@ async function listen(item: CatalogItem): Promise<void> {
   try {
     const link = await fetchPlayUrl(item.id)
     audioUrl.value = toMediaUrl(link.play_url)
-    if (!audioUrl.value) errorMessage.value = zh.value ? '这段录音还没有准备好。' : 'This recording is not ready yet.'
+    if (!audioUrl.value) errorMessage.value = t('parent.audio.notReady')
   } catch {
-    errorMessage.value = zh.value ? '播放地址获取失败，请重试。' : 'Could not get the playback link. Please retry.'
+    errorMessage.value = t('parent.library.linkFailed')
   } finally {
     loadingId.value = ''
   }
@@ -82,26 +82,26 @@ onMounted(() => {
 <template>
   <main class="parent-page">
     <header class="page-head">
-      <button type="button" class="back-link" @click="goBack">{{ zh ? '返回' : 'Back' }}</button>
+      <button type="button" class="back-link" @click="goBack">{{ t('u.back') }}</button>
       <p class="page-mark">Ask Dr Minna</p>
-      <h1 class="page-title">{{ zh ? '给疲惫的你' : 'For the tired you' }}</h1>
-      <p class="page-copy">{{ zh ? '听一段来自 Dr Minna 的温暖声音' : 'A warm voice from Dr Minna' }}</p>
+      <h1 class="page-title">{{ t('parent.audio.title') }}</h1>
+      <p class="page-copy">{{ t('parent.audio.copy') }}</p>
     </header>
 
     <div v-if="state === 'loading'" class="state-block" aria-busy="true">
       <div class="skeleton line-skeleton"></div>
       <div class="skeleton line-skeleton short"></div>
-      <p class="state-text">{{ zh ? '正在整理录音…' : 'Preparing the recordings…' }}</p>
+      <p class="state-text">{{ t('parent.audio.preparing') }}</p>
     </div>
 
     <div v-else-if="state === 'error'" class="state-block">
-      <p class="state-text">{{ zh ? '内容加载失败，请稍后再试。' : 'Could not load the content. Please try again later.' }}</p>
-      <button type="button" class="ghost-button" @click="load">{{ zh ? '重试' : 'Retry' }}</button>
+      <p class="state-text">{{ t('u.loadFailed') }}</p>
+      <button type="button" class="ghost-button" @click="load">{{ t('u.retry') }}</button>
     </div>
 
     <template v-else>
       <p v-if="items.length === 0" class="empty-text">
-        {{ zh ? '录音正在整理中，很快可以收听。' : 'Recordings are being prepared and will be ready soon.' }}
+        {{ t('parent.audio.empty') }}
       </p>
 
       <ul v-else class="audio-list">
@@ -110,15 +110,15 @@ onMounted(() => {
             <span class="audio-title">{{ itemTitle(item) }}</span>
             <span class="duration">{{ formatDuration(item.duration_sec) }}</span>
             <button type="button" class="listen-button" @click="listen(item)">
-              {{ openId === item.id ? (zh ? '收起' : 'Close') : zh ? '听一听' : 'Listen' }}
+              {{ openId === item.id ? t('u.close') : t('parent.audio.listen') }}
             </button>
           </div>
           <p v-if="openId === item.id && loadingId === item.id" class="player-note">
-            {{ zh ? '正在获取播放地址…' : 'Getting the playback link…' }}
+            {{ t('parent.library.gettingLink') }}
           </p>
           <p v-if="openId === item.id && errorMessage" class="player-note error">
             {{ errorMessage }}
-            <button type="button" class="inline-retry" @click="listen(item)">{{ zh ? '重试' : 'Retry' }}</button>
+            <button type="button" class="inline-retry" @click="listen(item)">{{ t('u.retry') }}</button>
           </p>
           <audio v-if="openId === item.id && audioUrl" :key="audioUrl" class="player" :src="audioUrl" controls></audio>
         </li>

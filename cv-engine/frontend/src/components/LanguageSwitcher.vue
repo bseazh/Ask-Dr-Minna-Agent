@@ -10,8 +10,9 @@ const open = ref(false)
 const containerRef = ref<HTMLElement | null>(null)
 
 const languageOptions = computed(() => [
-  { locale: 'en-US' as const, label: t('locale.en'), flag: '🇺🇸' },
-  { locale: 'zh-CN' as const, label: t('locale.zh'), flag: '🇨🇳' },
+  { locale: 'en-US' as const, label: t('locale.en'), badge: 'EN' },
+  { locale: 'zh-CN' as const, label: t('locale.zhHans'), badge: '简' },
+  { locale: 'zh-TW' as const, label: t('locale.zhHant'), badge: '繁' },
 ])
 
 const activeOption = computed(() =>
@@ -61,8 +62,8 @@ onUnmounted(() => {
       aria-haspopup="listbox"
       @click="open = !open"
     >
-      <span class="grid h-5 w-5 place-items-center rounded-full text-[18px] leading-none">
-        {{ activeOption.flag }}
+      <span class="grid h-5 w-5 place-items-center rounded-full bg-cv-hover text-[11px] font-semibold leading-none text-cv-text-secondary">
+        {{ activeOption.badge }}
       </span>
       <span class="flex-1 text-left text-[13px] font-medium">
         {{ activeOption.label }}
@@ -102,8 +103,8 @@ onUnmounted(() => {
           :aria-selected="option.locale === currentLocale"
           @click="switchLocale(option.locale)"
         >
-          <span class="grid h-6 w-6 place-items-center rounded-full text-[21px] leading-none">
-            {{ option.flag }}
+          <span class="grid h-6 w-6 place-items-center rounded-full bg-cv-hover text-[12px] font-semibold leading-none text-cv-text-secondary">
+            {{ option.badge }}
           </span>
           <span class="min-w-0 flex-1 truncate">{{ option.label }}</span>
           <svg

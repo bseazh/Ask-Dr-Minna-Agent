@@ -2,7 +2,7 @@
 // Ops billing desk (Spec 07 M12): verify submitted transfer proofs. Approving
 // credits the ledger atomically server-side; a duplicate decision answers 409
 // and this page answers with a calm line instead of an error wall.
-import { computed, onMounted, ref } from 'vue'
+import { onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { adminLogin, clearAdminToken, getAdminToken, type AdminApiError, type AdminRole } from '../../services/adminKnowledge'
 import {
@@ -15,8 +15,7 @@ import {
   type VerifyResult,
 } from '../../services/safetyAdmin'
 
-const { locale } = useI18n()
-const zh = computed(() => locale.value.startsWith('zh'))
+const { t } = useI18n()
 
 const ROLES: AdminRole[] = ['ops', 'reviewer']
 
@@ -36,9 +35,11 @@ const actionMessage = ref('')
 const actionError = ref('')
 
 const statusLabel = (status: ProofStatus): string =>
-  zh.value
-    ? { pending: '待核实', approved: '已入账', rejected: '已驳回' }[status]
-    : { pending: 'Pending', approved: 'Approved', rejected: 'Rejected' }[status]
+  ({
+    pending: t('admin.billing.statusPending'),
+    approved: t('admin.billing.statusApproved'),
+    rejected: t('admin.billing.statusRejected'),
+  })[status]
 
 onMounted(async () => {
   if (getAdminToken()) {
@@ -59,8 +60,8 @@ async function onLogin(): Promise<void> {
     const apiError = error as AdminApiError
     loginError.value =
       apiError.code === 'INVALID_OTP'
-        ? zh.value ? '验证码无效（开发环境固定 123456）。' : 'Invalid code (dev environment uses 123456).'
-        : zh.value ? `登录失败：${apiError.message}` : `Sign-in failed: ${apiError.message}`
+        ? t('admin.alerts.errInvalidOtp')
+        : t('admin.alerts.errLogin', { msg: apiError.message })
   } finally {
     signingIn.value = false
   }
@@ -82,8 +83,8 @@ async function refresh(): Promise<void> {
     const apiError = error as SafetyApiError
     loadError.value =
       apiError.status === 401
-        ? zh.value ? '登录状态已失效，请重新登录。' : 'Session expired, please sign in again.'
-        : zh.value ? `凭证列表加载失败：${apiError.message}` : `Failed to load proofs: ${apiError.message}`
+        ? t('u.sessionExpired')
+        : t('admin.billing.errLoad', { msg: apiError.message })
   } finally {
     loading.value = false
   }
@@ -99,30 +100,22 @@ async function decide(proof: PaymentProof, approved: boolean): Promise<void> {
     const result: VerifyResult = await verifyPaymentProof(proof.id, approved, reason)
     actionMessage.value =
       result.status === 'approved'
-        ? zh.value
-          ? `已批准入账 ${result.credited_seconds ?? 0} 秒，家长当前余额 ${result.new_balance_seconds ?? 0} 秒。`
-          : `Approved ${result.credited_seconds ?? 0} s; parent balance is now ${result.new_balance_seconds ?? 0} s.`
-        : zh.value
-          ? '已驳回，该凭证未入账。'
-          : 'Rejected; no minutes were credited.'
+        ? t('admin.billing.approvedMsg', { credited: result.credited_seconds ?? 0, balance: result.new_balance_seconds ?? 0 })
+        : t('admin.billing.rejectedMsg')
     await refresh()
   } catch (error) {
     const apiError = error as SafetyApiError
     if (apiError.status === 409) {
       // A teammate already processed this proof: say so gently, nothing broke.
-      actionMessage.value = zh.value
-        ? '这张凭证已经处理过了，没有重复入账。'
-        : 'This proof was already processed; nothing was credited twice.'
+      actionMessage.value = t('admin.billing.alreadyDone')
       await refresh()
       return
     }
     if (apiError.status === 403) {
-      actionError.value = zh.value
-        ? '只有 ops 角色可以核实凭证。'
-        : 'Only the ops role can verify proofs.'
+      actionError.value = t('admin.billing.errForbidden')
       return
     }
-    actionError.value = zh.value ? `操作失败：${apiError.message}` : `Action failed: ${apiError.message}`
+    actionError.value = t('admin.alerts.errAction', { msg: apiError.message })
   } finally {
     actingId.value = ''
   }
@@ -133,66 +126,66 @@ async function decide(proof: PaymentProof, approved: boolean): Promise<void> {
   <main class="desk-page">
     <header class="desk-header">
       <div>
-        <p class="desk-mark">Dr Minna · {{ zh ? '付费核实台' : 'Billing desk' }}</p>
-        <h1 class="desk-title">{{ zh ? '付费凭证核实' : 'Payment proofs' }}</h1>
+        <p class="desk-mark">Dr Minna · {{ t('admin.billing.deskMark') }}</p>
+        <h1 class="desk-title">{{ t('admin.billing.title') }}</h1>
       </div>
       <button v-if="signedIn" type="button" class="ghost-button" @click="signOut">
-        {{ zh ? '退出' : 'Sign out' }}
+        {{ t('admin.alerts.signOut') }}
       </button>
     </header>
 
     <section v-if="!signedIn" class="card">
-      <h2 class="card-title">{{ zh ? '运营登录' : 'Ops sign-in' }}</h2>
+      <h2 class="card-title">{{ t('admin.billing.signInTitle') }}</h2>
       <label class="field">
-        <span class="field-label">{{ zh ? '手机号' : 'Phone' }}</span>
+        <span class="field-label">{{ t('u.phone') }}</span>
         <input v-model="phone" type="tel" class="text-input" placeholder="+8613800000000" />
       </label>
       <label class="field">
-        <span class="field-label">{{ zh ? '验证码' : 'OTP code' }}</span>
+        <span class="field-label">{{ t('u.otpCode') }}</span>
         <input v-model="otp" type="text" class="text-input" />
       </label>
       <label class="field">
-        <span class="field-label">{{ zh ? '角色' : 'Role' }}</span>
+        <span class="field-label">{{ t('u.role') }}</span>
         <select v-model="role" class="text-input">
           <option v-for="item in ROLES" :key="item" :value="item">{{ item }}</option>
         </select>
       </label>
       <p v-if="loginError" class="warn-line">{{ loginError }}</p>
       <button type="button" class="primary-button" :disabled="signingIn || !phone.trim()" @click="onLogin">
-        {{ signingIn ? (zh ? '登录中…' : 'Signing in…') : zh ? '进入核实台' : 'Enter the desk' }}
+        {{ signingIn ? t('admin.alerts.signingIn') : t('admin.billing.enterDesk') }}
       </button>
     </section>
 
     <template v-else>
       <div class="toolbar">
-        <span class="toolbar-note">{{ zh ? '金额由人工核实，系统不自动计费' : 'Amounts are verified by people, never auto-charged' }}</span>
+        <span class="toolbar-note">{{ t('admin.billing.toolbarNote') }}</span>
         <button type="button" class="ghost-button" :disabled="loading" @click="refresh">
-          {{ zh ? '刷新' : 'Refresh' }}
+          {{ t('u.refresh') }}
         </button>
       </div>
 
       <p v-if="loadError" class="warn-line">{{ loadError }}</p>
       <p v-else-if="proofs.length === 0" class="muted-line">
-        {{ zh ? '还没有家长提交凭证。' : 'No proofs submitted yet.' }}
+        {{ t('admin.billing.empty') }}
       </p>
 
       <ul v-else class="proof-list">
         <li v-for="proof in proofs" :key="proof.id" class="proof-card">
           <div class="proof-top">
-            <span class="proof-minutes">{{ proof.requested_minutes }} {{ zh ? '分钟' : 'min' }}</span>
+            <span class="proof-minutes">{{ proof.requested_minutes }} {{ t('u.minutes') }}</span>
             <span class="status-pill" :class="`status-pill--${proof.status}`">{{ statusLabel(proof.status) }}</span>
           </div>
           <p class="proof-meta">
             {{ proof.school_id }} · {{ proof.created_at?.slice(5, 16).replace('T', ' ') }}
           </p>
-          <p class="proof-meta mono">{{ zh ? '编号' : 'Ref' }} {{ proof.id }}</p>
+          <p class="proof-meta mono">{{ t('admin.alerts.ref') }} {{ proof.id }}</p>
           <p class="proof-meta mono">
-            {{ zh ? '文件校验' : 'Checksum' }} {{ proof.checksum_sha256 ? proof.checksum_sha256.slice(0, 12) : '—' }}
+            {{ t('admin.billing.checksum') }} {{ proof.checksum_sha256 ? proof.checksum_sha256.slice(0, 12) : '—' }}
           </p>
 
           <template v-if="proof.status === 'pending'">
             <label class="field">
-              <span class="field-label">{{ zh ? '驳回原因（仅驳回时填写）' : 'Rejection reason (reject only)' }}</span>
+              <span class="field-label">{{ t('admin.billing.rejectReasonLabel') }}</span>
               <input v-model="rejectDrafts[proof.id]" type="text" class="text-input" />
             </label>
             <div class="proof-actions">
@@ -202,7 +195,7 @@ async function decide(proof: PaymentProof, approved: boolean): Promise<void> {
                 :disabled="actingId === proof.id"
                 @click="decide(proof, true)"
               >
-                {{ zh ? '批准入账' : 'Approve' }}
+                {{ t('admin.billing.approve') }}
               </button>
               <button
                 type="button"
@@ -210,12 +203,12 @@ async function decide(proof: PaymentProof, approved: boolean): Promise<void> {
                 :disabled="actingId === proof.id"
                 @click="decide(proof, false)"
               >
-                {{ zh ? '驳回' : 'Reject' }}
+                {{ t('admin.billing.reject') }}
               </button>
             </div>
           </template>
           <p v-else-if="proof.reviewed_at" class="proof-meta">
-            {{ zh ? '处理时间' : 'Reviewed' }} {{ proof.reviewed_at.slice(5, 16).replace('T', ' ') }}
+            {{ t('admin.billing.reviewedAt') }} {{ proof.reviewed_at.slice(5, 16).replace('T', ' ') }}
           </p>
         </li>
       </ul>

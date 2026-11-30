@@ -82,6 +82,84 @@ else
   record "L2 分域+红线" "Brain 日志零原文静态审计" "PASS" "已使用 query_sha256 脱敏"
 fi
 
+# --- Layer 2 (Wave 4 additions): specs/08 §四 上线红线可执行检查 ---
+PGSQL_URL="$(printf '%s' "${MINNA_DATABASE_URL:-postgresql://postgres@127.0.0.1:5432/minna_dev}" | sed 's|postgresql+psycopg://|postgresql://|')"
+LOG_DIR="${REPO_DIR}/cv-engine/private_runtime/logs"
+
+# 红线1: LLM 插件只指向 Brain(:18100)，voice-test 插件白名单不注册直连大模型通道。
+if grep -qF 'base_url: http://127.0.0.1:18100/v1' "${REPO_DIR}/cv-engine/config/cyberverse.yaml" \
+  && grep -qF 'allowed = {"llm": ["openai"], "asr": ["qwen"], "tts": ["qwen", "minimax"]}' "${REPO_DIR}/cv-engine/inference/server.py"; then
+  record "L2 红线1" "问答必经 Brain（插件 base_url + voice-test 白名单静态审计）" "PASS" "llm.openai→:18100/v1；白名单无 omni/persona 直连通道"
+else
+  record "L2 红线1" "问答必经 Brain（插件 base_url + voice-test 白名单静态审计）" "FAIL" "LLM 插件未指向 Brain 或白名单放行直连通道"
+fi
+
+# 红线2①②: 落盘日志实盘扫描（ov_knowledge_latency.log / engine.jsonl 等）。
+if ls "${LOG_DIR}"/*.log "${LOG_DIR}"/*.jsonl >/dev/null 2>&1 \
+  && ! grep -rilE 'eyJ|bearer|api_key|sk-[A-Za-z0-9]{16,}|AKID|LTAI' "${LOG_DIR}"/*.log "${LOG_DIR}"/*.jsonl >/dev/null 2>&1; then
+  record "L2 红线2" "日志零原文实盘扫描（ov_knowledge_latency.log / engine.jsonl）" "PASS" "$(ls "${LOG_DIR}"/*.log "${LOG_DIR}"/*.jsonl 2>/dev/null | wc -l | tr -d ' ') 个日志文件敏感形态 0 命中（query 仅 sha256+长度）"
+else
+  record "L2 红线2" "日志零原文实盘扫描（ov_knowledge_latency.log / engine.jsonl）" "FAIL" "日志缺失或检出原文/JWT/密钥形态，人工复核 ${LOG_DIR}"
+fi
+
+# 红线2③: audit_logs detail 只允许 reason_code / hash 指纹 / 行数。
+if AUDIT_BAD=$(psql "${PGSQL_URL}" -t -A -c "SELECT count(*) FROM audit_logs WHERE detail::text ~* 'eyJ|bearer|sk-[a-z0-9]{16,}|api_key|AKID[0-9a-z]{8,}|LTAI[0-9a-z]{8,}'" 2>/dev/null); then
+  if [[ "${AUDIT_BAD// /}" == "0" ]]; then
+    record "L2 红线2" "audit_logs 零原文实盘扫描（PG）" "PASS" "detail 可疑形态 0 行（写入点仅 reason_code/hash_text/行数）"
+  else
+    record "L2 红线2" "audit_logs 零原文实盘扫描（PG）" "FAIL" "audit_logs ${AUDIT_BAD} 行含可疑形态"
+  fi
+else
+  record "L2 红线2" "audit_logs 零原文实盘扫描（PG）" "WARN" "psql 不可达，跳过实盘扫描（pytest 断言兜底）"
+fi
+
+# 红线7: MiniMax 语速 1.0 / 克隆音色 minna_cn_clone02 定版锁定静态审计。
+if grep -qF 'voice: minna_cn_clone02' "${REPO_DIR}/cv-engine/config/cyberverse.yaml" \
+  && grep -qF 'speech_rate: 1.0' "${REPO_DIR}/cv-engine/config/cyberverse.yaml" \
+  && grep -qF 'DEFAULT_MINIMAX_VOICE = "minna_cn_clone02"' "${REPO_DIR}/cv-engine/inference/plugins/tts/minimax_tts_plugin.py" \
+  && grep -qF 'self.speech_rate = 1.0' "${REPO_DIR}/cv-engine/inference/plugins/tts/minimax_tts_plugin.py"; then
+  record "L2 红线7" "MiniMax 语速 1.0 / 克隆音色 minna_cn_clone02 锁定审计" "PASS" "cyberverse.yaml + minimax_tts_plugin.py 定版值未动"
+else
+  record "L2 红线7" "MiniMax 语速 1.0 / 克隆音色 minna_cn_clone02 锁定审计" "FAIL" "定版值被改动，禁止上线"
+fi
+
+# Wave4 门禁: PG 真库回归——撤回同意级联删除 + Token 吊销端到端 + 各域 pg_ 变体。
+if PG_OUT=$(cd "${CORE_DIR}" && MINNA_STORE_BACKEND=postgres "${PYTEST_BIN}" -q tests/domains -k "pg_" 2>&1); then
+  record "L2 红线5" "PG 真库回归（撤回级联+账本幂等+审发分离 pg_ 变体）" "PASS" "$(printf '%s' "${PG_OUT}" | tail -n 1)"
+else
+  record "L2 红线5" "PG 真库回归（撤回级联+账本幂等+审发分离 pg_ 变体）" "FAIL" "$(printf '%s' "${PG_OUT}" | tail -n 3 | tr '\n' ' ')"
+fi
+
+# 红线8: 生产凭据零入库——凭据形态文件名的内容扫描 + 全仓 AKID/LTAI 原始形态扫描。
+# 已核实的两处误报不参评：go.sum（模块校验串里碰巧含 LTAI 子串）、
+# frontend-prototype/*.html（内嵌 base64 字体/图片数据流里的 AKID/LTAI 子串）。
+CRED_BAD=0
+while IFS= read -r rel; do
+  [[ -z "${rel}" ]] && continue
+  if grep -qE '(access[_-]?key[_-]?id|secret[_-]?access[_-]?key|api[_-]?key|apikey|secret[_-]?key)["'"'"' ]*[:=]["'"'"' ]*["'"'"'][A-Za-z0-9+/_-]{16,}["'"'"']|-----BEGIN [A-Z ]*PRIVATE KEY-----' "${REPO_DIR}/${rel}" 2>/dev/null; then
+    CRED_BAD=$((CRED_BAD + 1))
+  fi
+done <<EOF
+$(git -C "${REPO_DIR}" ls-files | grep -iE '\.env|private-workspace|\.pem$|\.key$|credential|secret' || true)
+EOF
+RAW_HITS="$(git -C "${REPO_DIR}" ls-files -z | xargs -0 grep -lIE 'AKID[0-9A-Za-z]{13,}|LTAI[0-9A-Za-z]{13,}' 2>/dev/null | grep -vE '(go\.sum|go\.mod)$|^frontend-prototype/' | tr '\n' ' ' || true)"
+if [[ "${CRED_BAD}" == "0" && -z "${RAW_HITS// /}" ]]; then
+  record "L2 红线8" "生产凭据零入库（git ls-files 全仓扫描）" "PASS" "凭据形态文件内容干净；AKID/LTAI 仅 go.sum 校验串与 prototype 内嵌 base64 两类已核实误报（扫描中注明排除）"
+else
+  record "L2 红线8" "生产凭据零入库（git ls-files 全仓扫描）" "FAIL" "${CRED_BAD} 个凭据文件命中 / 原始形态命中: ${RAW_HITS}"
+fi
+
+# 红线9: 全表 school_id（information_schema 逐表核对；alembic_version/schools 本体除外）。
+if MISSING_SCHOOL=$(psql "${PGSQL_URL}" -t -A -c "SELECT string_agg(table_name, ',') FROM (SELECT t.table_name FROM information_schema.tables t LEFT JOIN (SELECT DISTINCT table_name FROM information_schema.columns WHERE table_schema='public' AND column_name='school_id') c ON c.table_name = t.table_name WHERE t.table_schema='public' AND t.table_type='BASE TABLE' AND c.table_name IS NULL AND t.table_name NOT IN ('alembic_version','schools')) m" 2>/dev/null); then
+  if [[ -z "${MISSING_SCHOOL// /}" ]]; then
+    record "L2 红线9" "全表 school_id（information_schema 逐表核对）" "PASS" "全部业务表携带 school_id（仅 alembic_version/schools 除外）"
+  else
+    record "L2 红线9" "全表 school_id（information_schema 逐表核对）" "FAIL" "缺 school_id: ${MISSING_SCHOOL}"
+  fi
+else
+  record "L2 红线9" "全表 school_id（information_schema 逐表核对）" "WARN" "psql 不可达，跳过"
+fi
+
 # --- Layer 3: L1 -> L2 -> L3 Assembled Integration Ladder ---
 if INT_OUT=$("${PYTEST_BIN}" -q "${CORE_DIR}/tests/integration" 2>&1); then
   SUMMARY=$(echo "${INT_OUT}" | tail -n 1)
