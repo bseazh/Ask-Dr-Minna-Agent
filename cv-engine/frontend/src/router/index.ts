@@ -1,5 +1,6 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import { loadLaunchWorkspaceMode } from '../utils/launchModePreference'
+import { getParentToken } from '../services/parentAuth'
 import { installWave1Guards } from './guards'
 import LaunchConfigPage from '../pages/LaunchConfigPage.vue'
 import OfflineVideoPage from '../pages/OfflineVideoPage.vue'
@@ -93,6 +94,33 @@ const router = createRouter({
       name: 'parent-text-chat',
       component: () => import('../pages/parent/TextChatPage.vue'),
     },
+    // ---- Wave 2: parent home catalog & toolbox (owned by catalog domain) ----
+    {
+      path: '/parent',
+      name: 'parent-home',
+      component: () => import('../pages/parent/HomePage.vue'),
+    },
+    {
+      path: '/parent/library',
+      name: 'parent-library',
+      component: () => import('../pages/parent/LibraryPage.vue'),
+    },
+    {
+      path: '/parent/audio',
+      name: 'parent-audio',
+      component: () => import('../pages/parent/AudioPage.vue'),
+    },
+    {
+      path: '/parent/toolbox',
+      name: 'parent-toolbox',
+      component: () => import('../pages/parent/ToolboxPage.vue'),
+    },
+    // ---- Wave 2: L2 web voice session (owned by sessions_ledger domain) ----
+    {
+      path: '/parent/voice',
+      name: 'parent-voice-session',
+      component: () => import('../pages/parent/VoiceSessionPage.vue'),
+    },
     // ---- Wave 1: knowledge admin (owned by knowledge domain) ----
     {
       path: '/admin/knowledge',
@@ -108,5 +136,28 @@ const router = createRouter({
 })
 
 installWave1Guards(router)
+
+/**
+ * Wave 2 parent catalog routes reuse the same rule as installWave1Guards:
+ * no token on a parent route -> /login with a redirect hint. The API-level
+ * funnel (401 -> /login, 403 CONSENT_REQUIRED -> /consent) stays in parentAuth.
+ * Kept here because guards.ts is owned by the auth_consent domain.
+ */
+const PARENT_CATALOG_ROUTES = new Set([
+  '/parent',
+  '/parent/library',
+  '/parent/audio',
+  '/parent/toolbox',
+  '/parent/voice',
+])
+
+router.beforeEach(to => {
+  if (!PARENT_CATALOG_ROUTES.has(to.path)) return true
+  if (getParentToken()) return true
+  return {
+    path: '/login',
+    query: to.fullPath === '/login' ? {} : { redirect: to.fullPath },
+  }
+})
 
 export default router

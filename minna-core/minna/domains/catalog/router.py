@@ -1,10 +1,37 @@
-"""Domain 2: Parent Home Catalog & Toolbox (M3)."""
+"""Domain 2: Parent Home Catalog & Toolbox (M3, Spec 04).
+
+Browse is always free: nothing in this router writes ``minute_ledger`` and the
+only balance call is the read-only ``resolve_balance_seconds`` seam shared with
+the sessions/ledger domains.
+
+Endpoints:
+- ``GET /api/v1/catalog/home``                       -> 3 blocks + balance
+- ``GET /api/v1/catalog/items/{id}/play-url``        -> 15-min signed link(s)
+- ``GET /api/v1/catalog/media``                      -> local streaming endpoint
+  consumed by the signed link (header-free, HMAC + expiry checked).
+"""
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException
+import mimetypes
+import time
+from datetime import datetime, timezone
+from pathlib import Path
 
+from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import FileResponse
+
+from minna.domains.catalog import service
+from minna.domains.catalog.signing import (
+    PLAY_URL_TTL_SECONDS,
+    cos_presigned_get_url,
+    local_media_url,
+    resolve_local_media_path,
+    storage_backend_mode,
+    verify_media_signature,
+)
 from minna.shared.contracts import ActorContext
 from minna.shared.deps import get_store, require_consented_parent
+from minna.shared.ledger import resolve_balance_seconds
 from minna.shared.store import StateStore
 
 router = APIRouter(tags=["domain:catalog"])
@@ -16,16 +43,27 @@ def get_home_catalog(
     store: StateStore = Depends(get_store),
 ):
     """Return home screen sections: 8 video categories, audio list, toolbox, and balance."""
-    published = [item for item in store.catalog_items if item.get("is_published")]
+    service.ensure_catalog_seed(actor.school_id)
+    sections = service.grouped_home_sections(actor.school_id)
     return {
         "user_id": actor.user_id,
         "school_id": actor.school_id,
-        "remaining_seconds": store.get_balance_seconds(actor.user_id),
-        "billing_rule_copy_zh": "每月 20 分钟面对面交流，从你第一次开口说话才开始计时。",
-        "video_library": [i for i in published if i["section"] == "video_library"],
-        "audio_calm": [i for i in published if i["section"] == "audio_calm"],
-        "toolbox": [i for i in published if i["section"] == "toolbox"],
+        "remaining_seconds": resolve_balance_seconds(actor.user_id, store),
+        "billing_rule_copy_zh": service.BILLING_RULE_COPY_ZH,
+        "billing_rule_note_zh": service.BILLING_RULE_NOTE_ZH,
+        "video_category_order": list(service.VIDEO_CATEGORY_ORDER),
+        "video_library": sections[service.SECTION_VIDEO],
+        "audio_calm": sections[service.SECTION_AUDIO],
+        "toolbox": sections[service.SECTION_TOOLBOX],
     }
+
+
+def _signed_link(storage_key: str | None, user_id: str) -> str | None:
+    if not storage_key:
+        return None
+    if storage_backend_mode() == "cos":
+        return cos_presigned_get_url(storage_key, PLAY_URL_TTL_SECONDS)
+    return local_media_url(storage_key, user_id, PLAY_URL_TTL_SECONDS)
 
 
 @router.get("/api/v1/catalog/items/{item_id}/play-url")
@@ -34,17 +72,47 @@ def get_signed_play_url(
     actor: ActorContext = Depends(require_consented_parent),
     store: StateStore = Depends(get_store),
 ):
-    """Issue a short-lived signed COS playback/download URL (skeleton mock)."""
-    item = next((i for i in store.catalog_items if i["id"] == item_id and i["is_published"]), None)
+    """Issue a 15-minute signed playback URL (and printable PDF URL for tools)."""
+    service.ensure_catalog_seed(actor.school_id)
+    item = service.get_published_item(item_id, actor.school_id)
     if not item:
         raise HTTPException(status_code=404, detail={"code": "CATALOG_ITEM_NOT_FOUND"})
+    if not item.get("cos_key"):
+        raise HTTPException(status_code=404, detail={"code": "CATALOG_MEDIA_NOT_READY"})
+
+    exp = int(time.time()) + PLAY_URL_TTL_SECONDS
     return {
-        "item_id": item_id,
-        "play_url": f"https://cos.ap-guangzhou.myqcloud.com/signed/{item['cos_key']}?exp=900",
-        "printable_url": (
-            f"https://cos.ap-guangzhou.myqcloud.com/signed/{item['printable_cos_key']}?exp=900"
-            if item.get("printable_cos_key")
-            else None
-        ),
-        "expires_in_sec": 900,
+        "item_id": item["id"],
+        "section": item.get("section"),
+        "play_url": _signed_link(item.get("cos_key"), actor.user_id),
+        "printable_url": _signed_link(item.get("printable_cos_key"), actor.user_id),
+        "expires_in_sec": PLAY_URL_TTL_SECONDS,
+        "expires_at": datetime.fromtimestamp(exp, tz=timezone.utc).isoformat(),
+        "storage_backend": storage_backend_mode(),
     }
+
+
+@router.get("/api/v1/catalog/media")
+def stream_signed_media(key: str, uid: str, exp: int, sig: str):
+    """Stream a local storage file for a valid, unexpired signature.
+
+    Deliberately bearer-token-free: ``<video>``/``<audio>``/``<a download>`` tags
+    cannot send headers, so the HMAC token bound to (key, uid, exp) is the
+    credential. Path containment is enforced against the storage root.
+    """
+    if not verify_media_signature(key, uid, exp, sig):
+        expired = exp > 0 and int(exp) < int(time.time())
+        code = "MEDIA_LINK_EXPIRED" if expired else "MEDIA_LINK_INVALID"
+        raise HTTPException(status_code=403, detail={"code": code})
+
+    try:
+        path: Path = resolve_local_media_path(key)
+    except PermissionError:
+        raise HTTPException(status_code=403, detail={"code": "MEDIA_PATH_FORBIDDEN"}) from None
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail={"code": "MEDIA_FILE_NOT_FOUND"})
+
+    media_type = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+    # Inline disposition keeps <video>/<audio> streaming instead of triggering a
+    # download dialog; the PDF download button relies on the `download` attribute.
+    return FileResponse(path, media_type=media_type, filename=path.name, content_disposition_type="inline")

@@ -6,7 +6,7 @@ import { getParentToken, registerParentRedirect } from '../services/parentAuth'
  * The backend enforces consent with 403 CONSENT_REQUIRED on every business
  * endpoint; this guard only keeps unauthenticated users out of the funnel.
  */
-const PARENT_PROTECTED_ROUTES = new Set(['/parent/chat', '/consent'])
+const PARENT_PROTECTED_ROUTES = new Set(['/parent/chat', '/parent/voice', '/consent'])
 
 /**
  * Wave 1 navigation guards (parent login/consent funnel).

@@ -2,12 +2,24 @@
 
 Explicitly models the 3-stage ladder:
   L1_TEXT (pure text Q&A) -> L2_WEB_VOICE (web voice chat) -> L3_DIGITAL_HUMAN (Baidu 2D avatar).
+
+Wave 2 (Spec 05 Step 2): every handler now branches exactly once on
+``minna.db.session.is_pg_enabled()`` and persists through
+``minna.domains.sessions_ledger.persistence`` (``chat_sessions`` /
+``chat_messages`` / ``minute_ledger``) while the memory-mode ``StateStore``
+behaviour stays byte-for-byte identical.
 """
 from __future__ import annotations
+
+import os
+from datetime import datetime, timezone
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
+from minna.db.session import is_pg_enabled
+from minna.domains.sessions_ledger import persistence as pg
 from minna.shared.contracts import (
     AUDIO_CONTINUE_COPY,
     TWO_MINUTE_REMINDER_COPY,
@@ -17,9 +29,16 @@ from minna.shared.contracts import (
     SessionStatus,
 )
 from minna.shared.deps import get_store, require_consented_parent
+from minna.shared.ledger import resolve_balance_seconds
 from minna.shared.store import StateStore, new_id, utc_now_iso
 
 router = APIRouter(tags=["domain:sessions_ledger"])
+
+# Wave 2 copy, domain-local on purpose: shared/contracts.py is read-only here.
+# The L2 web-voice stage is free and never touches the face-to-face ledger.
+L2_FREE_NOTICE_ZH = "网页语音聊天是免费的，不会扣减面对面分钟。"
+L2_FREE_NOTICE_EN = "Web voice chat is free: it never uses your face-to-face minutes."
+MAX_CONCURRENT_AVATAR_ENV = "MINNA_MAX_CONCURRENT_AVATAR"
 
 
 class SessionAdmitRequest(BaseModel):
@@ -31,9 +50,66 @@ class TextTurnRequest(BaseModel):
     message: str
 
 
+class SessionMessageRequest(BaseModel):
+    """One persisted conversation turn of an L2 web-voice session (Spec 05 Step 2)."""
+
+    role: Literal["parent", "doctor"] = "parent"
+    content: str
+
+
 class SessionFinishRequest(BaseModel):
     billable_seconds: int = 0
     end_reason: str = "user_hangup"
+
+
+def _utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _max_concurrent_avatar(store: StateStore) -> int:
+    """Injectable M9 concurrency cap: env override wins, else the store default."""
+    raw = os.environ.get(MAX_CONCURRENT_AVATAR_ENV, "").strip()
+    if raw.isdigit():
+        return int(raw)
+    return store.max_concurrent_avatar
+
+
+def _load_owned_session(
+    session_id: str,
+    actor: ActorContext,
+    store: StateStore,
+) -> dict[str, Any]:
+    """Load a session the caller owns; 404 for missing *and* foreign sessions."""
+    if is_pg_enabled():
+        session = pg.fetch_session(session_id)
+    else:
+        session = store.sessions.get(session_id)
+    if not session or session["user_id"] != actor.user_id:
+        raise HTTPException(status_code=404, detail={"code": "SESSION_NOT_FOUND"})
+    return session
+
+
+def _admit_queued_pg(actor: ActorContext, balance: int) -> dict[str, Any]:
+    """Insert a queued ``chat_sessions`` row so the M9 slot survives restarts."""
+    session_id = pg.find_queued_session_id(actor.user_id)
+    if session_id is None:
+        session_id = new_id("ses")
+        pg.insert_session(
+            session_id=session_id,
+            school_id=actor.school_id,
+            user_id=actor.user_id,
+            mode=InteractionStage.L3_DIGITAL_HUMAN.value,
+            status=SessionStatus.QUEUED.value,
+        )
+        position = pg.queue_position(session_id)
+        if position is not None:
+            pg.update_session(session_id, queued_position=position)
+    return {
+        "session_id": session_id,
+        "status": SessionStatus.QUEUED.value,
+        "queue_position": pg.queue_position(session_id),
+        "remaining_seconds": balance,
+    }
 
 
 @router.post("/api/v1/sessions/admit")
@@ -43,7 +119,8 @@ def admit_session(
     store: StateStore = Depends(get_store),
 ):
     """Admit L1 text / L2 voice / L3 digital human session with real queue & balance check."""
-    balance = store.get_balance_seconds(actor.user_id)
+    use_pg = is_pg_enabled()
+    balance = resolve_balance_seconds(actor.user_id, store)
     if req.mode == InteractionStage.L3_DIGITAL_HUMAN:
         if balance <= 0:
             return {
@@ -52,11 +129,21 @@ def admit_session(
                 "suggested_action": "continue_audio_chat",
                 "copy_zh": AUDIO_CONTINUE_COPY,
             }
-        active = store.active_avatar_sessions()
-        # Prevent duplicate session initiation by the same user.
-        if any(s["user_id"] == actor.user_id for s in active):
-            raise HTTPException(status_code=409, detail={"code": "DUPLICATE_ACTIVE_SESSION"})
-        if len(active) >= store.max_concurrent_avatar:
+        if use_pg:
+            # Real queueing counts chat_sessions rows, not in-process state.
+            if pg.user_has_active_avatar_session(actor.user_id):
+                raise HTTPException(status_code=409, detail={"code": "DUPLICATE_ACTIVE_SESSION"})
+            active_count = pg.count_active_avatar_sessions()
+        else:
+            active = store.active_avatar_sessions()
+            # Prevent duplicate session initiation by the same user.
+            if any(s["user_id"] == actor.user_id for s in active):
+                raise HTTPException(status_code=409, detail={"code": "DUPLICATE_ACTIVE_SESSION"})
+            active_count = len(active)
+
+        if active_count >= _max_concurrent_avatar(store):
+            if use_pg:
+                return _admit_queued_pg(actor, balance)
             if actor.user_id not in store.session_queue:
                 store.session_queue.append(actor.user_id)
             pos = store.session_queue.index(actor.user_id) + 1
@@ -67,28 +154,41 @@ def admit_session(
             }
 
     sid = new_id("ses")
-    session = {
-        "id": sid,
-        "user_id": actor.user_id,
-        "school_id": actor.school_id,
-        "mode": req.mode.value,
-        "language": req.language,
-        "status": SessionStatus.READY.value,
-        "timer_running": False,
-        "first_utterance_at": None,
-        "billable_seconds": 0,
-        "warning_2min_sent": False,
-        "created_at": utc_now_iso(),
-        "ended_at": None,
-    }
-    store.sessions[sid] = session
-    return {
+    if use_pg:
+        pg.insert_session(
+            session_id=sid,
+            school_id=actor.school_id,
+            user_id=actor.user_id,
+            mode=req.mode.value,
+            status=SessionStatus.READY.value,
+        )
+    else:
+        session = {
+            "id": sid,
+            "user_id": actor.user_id,
+            "school_id": actor.school_id,
+            "mode": req.mode.value,
+            "language": req.language,
+            "status": SessionStatus.READY.value,
+            "timer_running": False,
+            "first_utterance_at": None,
+            "billable_seconds": 0,
+            "warning_2min_sent": False,
+            "created_at": utc_now_iso(),
+            "ended_at": None,
+        }
+        store.sessions[sid] = session
+    response = {
         "session_id": sid,
         "mode": req.mode.value,
         "status": SessionStatus.READY.value,
         "remaining_seconds": balance,
         "timer_started": False,
     }
+    if req.mode == InteractionStage.L2_WEB_VOICE:
+        response["free_notice_zh"] = L2_FREE_NOTICE_ZH
+        response["free_notice_en"] = L2_FREE_NOTICE_EN
+    return response
 
 
 @router.post("/api/v1/sessions/{session_id}/first-utterance")
@@ -98,17 +198,27 @@ def mark_first_utterance(
     store: StateStore = Depends(get_store),
 ):
     """Billing timer starts ONLY on the parent's first spoken utterance (M4/M6)."""
-    s = store.sessions.get(session_id)
-    if not s or s["user_id"] != actor.user_id:
-        raise HTTPException(status_code=404, detail={"code": "SESSION_NOT_FOUND"})
-    if s["first_utterance_at"] is None:
-        s["first_utterance_at"] = utc_now_iso()
-    s["status"] = SessionStatus.ACTIVE.value
-    s["timer_running"] = s["mode"] == InteractionStage.L3_DIGITAL_HUMAN.value
+    s = _load_owned_session(session_id, actor, store)
+    if is_pg_enabled():
+        updates: dict[str, Any] = {"status": SessionStatus.ACTIVE.value}
+        if s["first_utterance_at"] is None:
+            now = _utcnow()
+            updates["first_utterance_at"] = now
+            updates["started_at"] = now
+        pg.update_session(session_id, **updates)
+        s = pg.fetch_session(session_id) or s
+    else:
+        if s["first_utterance_at"] is None:
+            s["first_utterance_at"] = utc_now_iso()
+        s["status"] = SessionStatus.ACTIVE.value
+        s["timer_running"] = s["mode"] == InteractionStage.L3_DIGITAL_HUMAN.value
+    timer_running = s["mode"] == InteractionStage.L3_DIGITAL_HUMAN.value and (
+        s["status"] == SessionStatus.ACTIVE.value
+    )
     return {
         "session_id": session_id,
         "status": s["status"],
-        "timer_running": s["timer_running"],
+        "timer_running": timer_running,
         "first_utterance_at": s["first_utterance_at"],
     }
 
@@ -120,11 +230,13 @@ def pause_timer(
     store: StateStore = Depends(get_store),
 ):
     """Pause billing timer while parent watches a tool demo or downloads a PDF (M6)."""
-    s = store.sessions.get(session_id)
-    if not s or s["user_id"] != actor.user_id:
-        raise HTTPException(status_code=404, detail={"code": "SESSION_NOT_FOUND"})
-    s["status"] = SessionStatus.PAUSED.value
-    s["timer_running"] = False
+    s = _load_owned_session(session_id, actor, store)
+    if is_pg_enabled():
+        pg.update_session(session_id, status=SessionStatus.PAUSED.value)
+        s = pg.fetch_session(session_id) or s
+    else:
+        s["status"] = SessionStatus.PAUSED.value
+        s["timer_running"] = False
     return {"session_id": session_id, "status": s["status"], "timer_running": False}
 
 
@@ -134,11 +246,13 @@ def resume_timer(
     actor: ActorContext = Depends(require_consented_parent),
     store: StateStore = Depends(get_store),
 ):
-    s = store.sessions.get(session_id)
-    if not s or s["user_id"] != actor.user_id:
-        raise HTTPException(status_code=404, detail={"code": "SESSION_NOT_FOUND"})
-    s["status"] = SessionStatus.ACTIVE.value
-    s["timer_running"] = s["mode"] == InteractionStage.L3_DIGITAL_HUMAN.value
+    s = _load_owned_session(session_id, actor, store)
+    if is_pg_enabled():
+        pg.update_session(session_id, status=SessionStatus.ACTIVE.value)
+        s = pg.fetch_session(session_id) or s
+    else:
+        s["status"] = SessionStatus.ACTIVE.value
+        s["timer_running"] = s["mode"] == InteractionStage.L3_DIGITAL_HUMAN.value
     return {"session_id": session_id, "status": s["status"], "timer_running": s["timer_running"]}
 
 
@@ -150,10 +264,8 @@ def tick_session_usage(
     store: StateStore = Depends(get_store),
 ):
     """Evaluate 2-minute spoken reminder and zero-balance audio fallback."""
-    s = store.sessions.get(session_id)
-    if not s or s["user_id"] != actor.user_id:
-        raise HTTPException(status_code=404, detail={"code": "SESSION_NOT_FOUND"})
-    balance = store.get_balance_seconds(actor.user_id)
+    s = _load_owned_session(session_id, actor, store)
+    balance = resolve_balance_seconds(actor.user_id, store)
     projected_remaining = max(0, balance - elapsed_seconds)
     reminder = None
     if (
@@ -161,20 +273,36 @@ def tick_session_usage(
         and 0 < projected_remaining <= TWO_MINUTE_WARNING_SECONDS
         and not s["warning_2min_sent"]
     ):
-        s["warning_2min_sent"] = True
         reminder = TWO_MINUTE_REMINDER_COPY
     degrade_to_audio = (
         s["mode"] == InteractionStage.L3_DIGITAL_HUMAN.value and projected_remaining == 0
     )
-    if degrade_to_audio:
-        s["status"] = SessionStatus.DEGRADED_AUDIO.value
-        s["timer_running"] = False
+    status_value = s["status"]
+    if reminder or degrade_to_audio:
+        if is_pg_enabled():
+            updates: dict[str, Any] = {}
+            if reminder:
+                updates["warning_2min_sent"] = True
+            if degrade_to_audio:
+                updates["status"] = SessionStatus.DEGRADED_AUDIO.value
+                updates["free_audio_offered"] = True
+            if updates:
+                pg.update_session(session_id, **updates)
+            status_value = updates.get("status", s["status"])
+        else:
+            if reminder:
+                s["warning_2min_sent"] = True
+            if degrade_to_audio:
+                status_value = SessionStatus.DEGRADED_AUDIO.value
+                s["status"] = SessionStatus.DEGRADED_AUDIO.value
+                s["timer_running"] = False
     return {
         "session_id": session_id,
         "projected_remaining_seconds": projected_remaining,
         "two_minute_reminder": reminder,
         "degrade_to_audio": degrade_to_audio,
         "audio_continue_copy": AUDIO_CONTINUE_COPY if degrade_to_audio else None,
+        "status": status_value,
     }
 
 
@@ -185,31 +313,98 @@ def finish_session(
     actor: ActorContext = Depends(require_consented_parent),
     store: StateStore = Depends(get_store),
 ):
-    """End session and write an idempotent append-only ledger deduction (M6)."""
-    s = store.sessions.get(session_id)
-    if not s or s["user_id"] != actor.user_id:
-        raise HTTPException(status_code=404, detail={"code": "SESSION_NOT_FOUND"})
-    s["status"] = SessionStatus.ENDED.value
-    s["timer_running"] = False
-    s["ended_at"] = utc_now_iso()
+    """End session and write an idempotent append-only ledger deduction (M6).
+
+    L1_TEXT / L2_WEB_VOICE are free: they deduct 0 and never write a ledger row.
+    """
+    s = _load_owned_session(session_id, actor, store)
     deduct = req.billable_seconds if s["mode"] == InteractionStage.L3_DIGITAL_HUMAN.value else 0
-    s["billable_seconds"] = deduct
-    ledger_row = None
-    if deduct > 0:
-        ledger_row = store.append_ledger(
-            user_id=actor.user_id,
-            school_id=actor.school_id,
-            delta_seconds=-deduct,
-            event_type="session_deduct",
-            ref_id=session_id,
-            idempotency_key=f"session_deduct:{session_id}",
+    ledger_row: dict[str, Any] | None = None
+    if is_pg_enabled():
+        pg.update_session(
+            session_id,
+            status=SessionStatus.ENDED.value,
+            ended_at=_utcnow(),
+            billable_seconds=deduct,
         )
+        if deduct > 0:
+            ledger_row = pg.append_session_deduct(
+                user_id=actor.user_id,
+                school_id=actor.school_id,
+                session_id=session_id,
+                deduct_seconds=deduct,
+            )
+    else:
+        s["status"] = SessionStatus.ENDED.value
+        s["timer_running"] = False
+        s["ended_at"] = utc_now_iso()
+        s["billable_seconds"] = deduct
+        if deduct > 0:
+            ledger_row = store.append_ledger(
+                user_id=actor.user_id,
+                school_id=actor.school_id,
+                delta_seconds=-deduct,
+                event_type="session_deduct",
+                ref_id=session_id,
+                idempotency_key=f"session_deduct:{session_id}",
+            )
     return {
         "session_id": session_id,
-        "status": s["status"],
+        "status": SessionStatus.ENDED.value,
         "deducted_seconds": deduct,
-        "remaining_seconds": store.get_balance_seconds(actor.user_id),
+        "remaining_seconds": resolve_balance_seconds(actor.user_id, store),
         "ledger_entry_id": ledger_row["id"] if ledger_row else None,
+    }
+
+
+@router.post("/api/v1/sessions/{session_id}/messages")
+def append_session_message(
+    session_id: str,
+    req: SessionMessageRequest,
+    actor: ActorContext = Depends(require_consented_parent),
+    store: StateStore = Depends(get_store),
+):
+    """Persist one L2 web-voice turn (parent question / doctor answer).
+
+    Wave 2 seam for the web-voice page: both sides land in ``chat_messages`` so
+    the Spec 02 consent-withdrawal cascade can purge the transcript and Wave 3
+    can replay the session history.
+    """
+    content = req.content.strip()
+    if not content:
+        raise HTTPException(status_code=400, detail={"code": "EMPTY_MESSAGE"})
+    _load_owned_session(session_id, actor, store)
+    if is_pg_enabled():
+        persisted = pg.insert_message(
+            session_id=session_id,
+            school_id=actor.school_id,
+            user_id=actor.user_id,
+            role=req.role,
+            content=content,
+        )
+        message_id = persisted["id"]
+        created_at = persisted["created_at"]
+    else:
+        message_id = new_id("msg")
+        created_at = utc_now_iso()
+        store.chat_messages.append(
+            {
+                "id": message_id,
+                "school_id": actor.school_id,
+                "session_id": session_id,
+                "user_id": actor.user_id,
+                "role": req.role,
+                "content": content,
+                "created_at": created_at,
+            }
+        )
+    return {
+        "message_id": message_id,
+        "session_id": session_id,
+        "role": req.role,
+        "content": content,
+        "created_at": created_at,
+        "persisted": True,
     }
 
 
@@ -218,8 +413,11 @@ def get_my_ledger(
     actor: ActorContext = Depends(require_consented_parent),
     store: StateStore = Depends(get_store),
 ):
-    entries = [e for e in store.minute_ledger if e["user_id"] == actor.user_id]
+    if is_pg_enabled():
+        entries = pg.fetch_ledger_entries(actor.user_id)
+    else:
+        entries = [e for e in store.minute_ledger if e["user_id"] == actor.user_id]
     return {
-        "remaining_seconds": store.get_balance_seconds(actor.user_id),
+        "remaining_seconds": resolve_balance_seconds(actor.user_id, store),
         "entries": entries,
     }

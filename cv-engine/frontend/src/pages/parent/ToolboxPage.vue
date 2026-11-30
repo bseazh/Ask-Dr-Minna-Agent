@@ -1,0 +1,378 @@
+<script setup lang="ts">
+// Toolbox page (Spec 04): the tool list, a demo video first, then the printable
+// PDF download. While a parent watches or downloads, the talk timer stays
+// untouched - browsing is free.
+import { computed, onMounted, ref } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { useI18n } from 'vue-i18n'
+import {
+  fetchHomeCatalog,
+  fetchPlayUrl,
+  formatDuration,
+  toMediaUrl,
+  type CatalogItem,
+  type HomeCatalog,
+} from '../../services/catalog'
+
+type LoadState = 'loading' | 'ready' | 'error'
+
+const { locale } = useI18n()
+const router = useRouter()
+const route = useRoute()
+const zh = computed(() => locale.value.startsWith('zh'))
+
+const state = ref<LoadState>('loading')
+const catalog = ref<HomeCatalog | null>(null)
+const activeId = ref('')
+const demoUrl = ref('')
+const printableUrl = ref('')
+const loadingTool = ref('')
+const errorMessage = ref('')
+
+const tools = computed<CatalogItem[]>(() => catalog.value?.toolbox ?? [])
+const activeTool = computed<CatalogItem | null>(() => tools.value.find(tool => tool.id === activeId.value) ?? null)
+
+function itemTitle(item: CatalogItem): string {
+  return zh.value ? item.title_zh || item.title_en : item.title_en || item.title_zh
+}
+
+async function load(): Promise<void> {
+  state.value = 'loading'
+  try {
+    catalog.value = await fetchHomeCatalog()
+    const requested = typeof route.query.item === 'string' ? route.query.item : ''
+    const firstTool = tools.value[0]?.id ?? ''
+    const target = tools.value.some(tool => tool.id === requested) ? requested : firstTool
+    state.value = 'ready'
+    if (target) await openTool(target)
+  } catch {
+    state.value = 'error'
+  }
+}
+
+async function openTool(itemId: string): Promise<void> {
+  if (loadingTool.value || activeId.value === itemId) return
+  activeId.value = itemId
+  demoUrl.value = ''
+  printableUrl.value = ''
+  errorMessage.value = ''
+  loadingTool.value = itemId
+  try {
+    const link = await fetchPlayUrl(itemId)
+    demoUrl.value = toMediaUrl(link.play_url)
+    printableUrl.value = toMediaUrl(link.printable_url)
+    if (!demoUrl.value) errorMessage.value = zh.value ? '演示视频还没有准备好。' : 'The demo video is not ready yet.'
+  } catch {
+    errorMessage.value = zh.value ? '工具地址获取失败，请重试。' : 'Could not get the tool links. Please retry.'
+  } finally {
+    loadingTool.value = ''
+  }
+}
+
+async function reloadActive(): Promise<void> {
+  const current = activeId.value
+  if (!current) return
+  activeId.value = ''
+  await openTool(current)
+}
+
+function goBack(): void {
+  void router.push('/parent')
+}
+
+onMounted(() => {
+  void load()
+})
+</script>
+
+<template>
+  <main class="parent-page">
+    <header class="page-head">
+      <button type="button" class="back-link" @click="goBack">{{ zh ? '返回' : 'Back' }}</button>
+      <p class="page-mark">Ask Dr Minna</p>
+      <h1 class="page-title">{{ zh ? '实用工具箱' : 'Practical toolbox' }}</h1>
+      <p class="page-copy">{{ zh ? '先看演示视频，再下载可以打印的版本。' : 'Watch the demo first, then print the tool.' }}</p>
+    </header>
+
+    <div v-if="state === 'loading'" class="state-block" aria-busy="true">
+      <div class="skeleton line-skeleton"></div>
+      <div class="skeleton line-skeleton short"></div>
+      <p class="state-text">{{ zh ? '正在打开工具箱…' : 'Opening the toolbox…' }}</p>
+    </div>
+
+    <div v-else-if="state === 'error'" class="state-block">
+      <p class="state-text">{{ zh ? '内容加载失败，请稍后再试。' : 'Could not load the content. Please try again later.' }}</p>
+      <button type="button" class="ghost-button" @click="load">{{ zh ? '重试' : 'Retry' }}</button>
+    </div>
+
+    <template v-else>
+      <p v-if="tools.length === 0" class="empty-text">
+        {{ zh ? '工具正在整理中，很快可以使用。' : 'Tools are being prepared and will be ready soon.' }}
+      </p>
+
+      <template v-else>
+        <ul class="tool-list">
+          <li v-for="tool in tools" :key="tool.id">
+            <button
+              type="button"
+              class="tool-row"
+              :class="{ active: tool.id === activeId }"
+              @click="openTool(tool.id)"
+            >
+              <span class="tool-name">{{ itemTitle(tool) }}</span>
+              <span class="tool-meta">
+                <span>{{ zh ? '演示视频' : 'Demo video' }}</span>
+                <span class="duration">{{ formatDuration(tool.duration_sec) }}</span>
+              </span>
+            </button>
+          </li>
+        </ul>
+
+        <section v-if="activeTool" class="tool-detail">
+          <h2 class="detail-title">{{ itemTitle(activeTool) }}</h2>
+          <p class="detail-step">{{ zh ? '第一步：看演示视频' : 'Step 1: watch the demo' }}</p>
+
+          <p v-if="loadingTool" class="player-note">{{ zh ? '正在获取工具地址…' : 'Getting the tool links…' }}</p>
+          <p v-else-if="errorMessage" class="player-note error">
+            {{ errorMessage }}
+            <button type="button" class="inline-retry" @click="reloadActive">{{ zh ? '重试' : 'Retry' }}</button>
+          </p>
+
+          <video v-if="demoUrl" :key="demoUrl" class="player" :src="demoUrl" controls playsinline preload="metadata"></video>
+
+          <p class="detail-step">{{ zh ? '第二步：下载可打印版本' : 'Step 2: download the printable version' }}</p>
+          <a
+            v-if="printableUrl"
+            class="download-button"
+            :href="printableUrl"
+            download
+          >{{ zh ? '下载可打印 PDF' : 'Download the printable PDF' }}</a>
+          <p v-else class="player-note">{{ zh ? '这个工具暂无可打印版本。' : 'No printable version for this tool yet.' }}</p>
+        </section>
+      </template>
+    </template>
+  </main>
+</template>
+
+<style scoped>
+.parent-page {
+  max-width: 375px;
+  margin: 0 auto;
+  min-height: 100vh;
+  padding: 20px 16px 32px;
+  background: #f7f6ee;
+  color: #2b4b3a;
+  font-family: 'Noto Serif SC', 'Songti SC', serif;
+  box-sizing: border-box;
+}
+
+.page-head {
+  border: 1px solid #dfe5d9;
+  border-radius: 18px;
+  background: #fffdf5;
+  padding: 16px;
+  margin-bottom: 18px;
+}
+
+.back-link {
+  display: block;
+  border: none;
+  background: transparent;
+  font-family: inherit;
+  font-size: 13px;
+  color: #445c4e;
+  padding: 0 0 8px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.page-mark {
+  margin: 0;
+  font-family: 'Azeret Mono', ui-monospace, monospace;
+  font-size: 11px;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: #7d8b80;
+}
+
+.page-title {
+  margin: 4px 0 6px;
+  font-size: 20px;
+  color: #294d39;
+  font-weight: 600;
+}
+
+.page-copy {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.6;
+  color: #6b7a6f;
+}
+
+.tool-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.tool-row {
+  width: 100%;
+  border: 1px solid #dfe5d9;
+  border-radius: 14px;
+  background: #f4f5ef;
+  padding: 11px 13px;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.tool-row.active {
+  border-color: #3d5d49;
+  background: #fffdf5;
+}
+
+.tool-name {
+  display: block;
+  font-size: 15px;
+  color: #294d39;
+  font-weight: 600;
+}
+
+.tool-meta {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 4px;
+  font-size: 12px;
+  color: #6b7a6f;
+}
+
+.duration {
+  font-family: 'Azeret Mono', ui-monospace, monospace;
+  font-size: 12px;
+}
+
+.tool-detail {
+  margin-top: 18px;
+  border-radius: 18px;
+  background: linear-gradient(115deg, #e4eddd, #f3eddf 74%, #eceee7);
+  padding: 16px;
+}
+
+.detail-title {
+  margin: 0 0 10px;
+  font-size: 18px;
+  color: #294d39;
+  font-weight: 600;
+}
+
+.detail-step {
+  margin: 12px 0 6px;
+  font-size: 13px;
+  color: #445c4e;
+  font-weight: 600;
+}
+
+.player {
+  width: 100%;
+  margin-top: 6px;
+  border-radius: 14px;
+  background: #1f2d24;
+  aspect-ratio: 16 / 9;
+}
+
+.download-button {
+  display: block;
+  text-align: center;
+  border-radius: 999px;
+  background: #3d5d49;
+  color: #fffdf5;
+  font-family: inherit;
+  font-size: 14px;
+  padding: 12px 16px;
+  text-decoration: none;
+}
+
+.download-button:active {
+  background: #2f4d3a;
+}
+
+.player-note {
+  margin: 6px 0;
+  font-size: 12px;
+  color: #6b7a6f;
+}
+
+.player-note.error {
+  color: #a4562f;
+}
+
+.inline-retry {
+  border: none;
+  background: transparent;
+  font-family: inherit;
+  font-size: 12px;
+  color: #3d5d49;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.ghost-button {
+  border: 1px solid #3d5d49;
+  border-radius: 999px;
+  background: transparent;
+  color: #3d5d49;
+  font-family: inherit;
+  font-size: 13px;
+  padding: 7px 16px;
+  cursor: pointer;
+}
+
+.state-block {
+  padding: 24px 0;
+  text-align: center;
+}
+
+.skeleton {
+  border-radius: 12px;
+  background: #e4e9dd;
+  animation: pulse 1.4s ease-in-out infinite;
+}
+
+.line-skeleton {
+  height: 14px;
+  margin: 8px auto;
+  width: 70%;
+}
+
+.line-skeleton.short {
+  width: 45%;
+}
+
+.state-text {
+  margin: 14px 0;
+  font-size: 13px;
+  line-height: 1.6;
+  color: #6b7a6f;
+}
+
+.empty-text {
+  margin: 0;
+  font-size: 13px;
+  color: #6b7a6f;
+}
+
+@keyframes pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.55;
+  }
+}
+</style>
