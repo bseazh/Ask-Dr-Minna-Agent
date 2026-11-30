@@ -3,8 +3,13 @@ call-minna.hehaizhao.site {
     route {
     @foreign expression `{http.request.header.Origin} != "" && {http.request.header.Origin} != "https://call-minna.hehaizhao.site"`
     respond @foreign 403
-    @session_api path /api/v1/sessions /api/v1/sessions/* /api/v1/health
-    handle @session_api {
+    # Wave 5 strict dual-route (docs/17 §Caddy): business API on minna-core,
+    # realtime media/sessions on the cv-engine. No overlap, unknown /api/*
+    # and /ws/* paths fall through to @blocked 404 below.
+    handle /api/v1/* {
+        reverse_proxy 127.0.0.1:18110
+    }
+    handle /rt/* {
         reverse_proxy 127.0.0.1:18080
     }
     handle /ws/chat/* {
