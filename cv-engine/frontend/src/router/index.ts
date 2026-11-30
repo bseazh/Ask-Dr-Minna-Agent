@@ -1,5 +1,6 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import { loadLaunchWorkspaceMode } from '../utils/launchModePreference'
+import { loadSession } from '../pages/parent/session'
 import LaunchConfigPage from '../pages/LaunchConfigPage.vue'
 import OfflineVideoPage from '../pages/OfflineVideoPage.vue'
 
@@ -23,6 +24,37 @@ const router = createRouter({
       path: '/',
       name: 'landing',
       component: () => import('../pages/LandingPage.vue'),
+    },
+    // Ask Dr Minna 家长端（Spec 02/04, Track C）。/ 保留给 cv-engine landing。
+    {
+      path: '/login',
+      name: 'parent-login',
+      component: () => import('../pages/parent/LoginPage.vue'),
+    },
+    {
+      path: '/consent',
+      name: 'parent-consent',
+      component: () => import('../pages/parent/ConsentPage.vue'),
+    },
+    {
+      path: '/parent',
+      name: 'parent-home',
+      component: () => import('../pages/parent/HomePage.vue'),
+    },
+    {
+      path: '/parent/library',
+      name: 'parent-library',
+      component: () => import('../pages/parent/LibraryPage.vue'),
+    },
+    {
+      path: '/parent/audio',
+      name: 'parent-audio',
+      component: () => import('../pages/parent/AudioPage.vue'),
+    },
+    {
+      path: '/parent/toolbox',
+      name: 'parent-toolbox',
+      component: () => import('../pages/parent/ToolboxPage.vue'),
     },
     {
       path: '/kanshan',
@@ -77,6 +109,16 @@ const router = createRouter({
       component: () => import('../pages/SettingsPage.vue'),
     },
   ],
+})
+
+// 家长端守卫：受保护页面未登录跳 /login；登录后仍需同意免责声明的跳 /consent。
+const PARENT_PROTECTED = new Set(['parent-home', 'parent-library', 'parent-audio', 'parent-toolbox'])
+router.beforeEach(to => {
+  if (!PARENT_PROTECTED.has(to.name as string)) return true
+  const session = loadSession()
+  if (!session) return { name: 'parent-login' }
+  if (session.needsConsent && to.name !== 'parent-consent') return { name: 'parent-consent' }
+  return true
 })
 
 export default router
