@@ -1,10 +1,11 @@
 <script setup lang="ts">
-// Ops billing desk (Spec 07 M12): verify submitted transfer proofs. Approving
-// credits the ledger atomically server-side; a duplicate decision answers 409
-// and this page answers with a calm line instead of an error wall.
-import { onMounted, ref } from 'vue'
+// Ops billing desk (Spec 07 M12) in the Wave 6 workbench shell: verify
+// submitted transfer proofs at full width with KPI cards and a wide table.
+// Approving credits the ledger atomically server-side; a duplicate decision
+// answers 409 and this page answers with a calm line instead of an error wall.
+import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { adminLogin, clearAdminToken, getAdminToken, type AdminApiError, type AdminRole } from '../../services/adminKnowledge'
+import { getAdminToken } from '../../services/adminKnowledge'
 import {
   fetchAllProofs,
   verifyPaymentProof,
@@ -17,15 +18,6 @@ import {
 
 const { t } = useI18n()
 
-const ROLES: AdminRole[] = ['ops', 'reviewer']
-
-const signedIn = ref(false)
-const phone = ref('')
-const otp = ref('123456')
-const role = ref<AdminRole>('ops')
-const signingIn = ref(false)
-const loginError = ref('')
-
 const proofs = ref<PaymentProof[]>([])
 const loading = ref(false)
 const loadError = ref('')
@@ -33,6 +25,18 @@ const actingId = ref('')
 const rejectDrafts = ref<Record<string, string>>({})
 const actionMessage = ref('')
 const actionError = ref('')
+
+const counts = computed(() => {
+  const pending = proofs.value.filter(proof => proof.status === 'pending')
+  const approved = proofs.value.filter(proof => proof.status === 'approved')
+  const rejected = proofs.value.filter(proof => proof.status === 'rejected')
+  return {
+    pending: pending.length,
+    approved: approved.length,
+    rejected: rejected.length,
+    pendingMinutes: pending.reduce((sum, proof) => sum + proof.requested_minutes, 0),
+  }
+})
 
 const statusLabel = (status: ProofStatus): string =>
   ({
@@ -43,35 +47,9 @@ const statusLabel = (status: ProofStatus): string =>
 
 onMounted(async () => {
   if (getAdminToken()) {
-    signedIn.value = true
     await refresh()
   }
 })
-
-async function onLogin(): Promise<void> {
-  if (signingIn.value) return
-  signingIn.value = true
-  loginError.value = ''
-  try {
-    await adminLogin(phone.value.trim(), otp.value.trim(), role.value)
-    signedIn.value = true
-    await refresh()
-  } catch (error) {
-    const apiError = error as AdminApiError
-    loginError.value =
-      apiError.code === 'INVALID_OTP'
-        ? t('admin.alerts.errInvalidOtp')
-        : t('admin.alerts.errLogin', { msg: apiError.message })
-  } finally {
-    signingIn.value = false
-  }
-}
-
-function signOut(): void {
-  clearAdminToken()
-  signedIn.value = false
-  proofs.value = []
-}
 
 async function refresh(): Promise<void> {
   loading.value = true
@@ -120,248 +98,336 @@ async function decide(proof: PaymentProof, approved: boolean): Promise<void> {
     actingId.value = ''
   }
 }
+
+function timeLabel(proof: PaymentProof): string {
+  return proof.created_at?.slice(5, 16).replace('T', ' ') ?? '—'
+}
 </script>
 
 <template>
-  <main class="desk-page">
-    <header class="desk-header">
-      <div>
-        <p class="desk-mark">Dr Minna · {{ t('admin.billing.deskMark') }}</p>
-        <h1 class="desk-title">{{ t('admin.billing.title') }}</h1>
-      </div>
-      <button v-if="signedIn" type="button" class="ghost-button" @click="signOut">
-        {{ t('admin.alerts.signOut') }}
-      </button>
-    </header>
+  <div class="billing-page">
+    <nav class="page-tabs" :aria-label="t('admin.workbench.navBilling')">
+      <router-link to="/admin/billing" class="page-tab page-tab--active">{{ t('admin.billing.tabProofs') }}</router-link>
+      <router-link to="/admin/schools" class="page-tab">{{ t('admin.schools.title') }}</router-link>
+    </nav>
 
-    <section v-if="!signedIn" class="card">
-      <h2 class="card-title">{{ t('admin.billing.signInTitle') }}</h2>
-      <label class="field">
-        <span class="field-label">{{ t('u.phone') }}</span>
-        <input v-model="phone" type="tel" class="text-input" placeholder="+8613800000000" />
-      </label>
-      <label class="field">
-        <span class="field-label">{{ t('u.otpCode') }}</span>
-        <input v-model="otp" type="text" class="text-input" />
-      </label>
-      <label class="field">
-        <span class="field-label">{{ t('u.role') }}</span>
-        <select v-model="role" class="text-input">
-          <option v-for="item in ROLES" :key="item" :value="item">{{ item }}</option>
-        </select>
-      </label>
-      <p v-if="loginError" class="warn-line">{{ loginError }}</p>
-      <button type="button" class="primary-button" :disabled="signingIn || !phone.trim()" @click="onLogin">
-        {{ signingIn ? t('admin.alerts.signingIn') : t('admin.billing.enterDesk') }}
-      </button>
+    <section class="kpi-row">
+      <article class="kpi-card kpi-card--amber">
+        <span class="kpi-value">{{ counts.pending }}</span>
+        <span class="kpi-label">{{ t('admin.billing.kpiPending', { minutes: counts.pendingMinutes }) }}</span>
+      </article>
+      <article class="kpi-card kpi-card--green">
+        <span class="kpi-value">{{ counts.approved }}</span>
+        <span class="kpi-label">{{ t('admin.billing.kpiApproved') }}</span>
+      </article>
+      <article class="kpi-card kpi-card--red">
+        <span class="kpi-value">{{ counts.rejected }}</span>
+        <span class="kpi-label">{{ t('admin.billing.kpiRejected') }}</span>
+      </article>
     </section>
 
-    <template v-else>
-      <div class="toolbar">
-        <span class="toolbar-note">{{ t('admin.billing.toolbarNote') }}</span>
+    <section class="panel">
+      <div class="panel-head">
+        <div>
+          <h2 class="panel-title">{{ t('admin.billing.title') }}</h2>
+          <p class="panel-sub">{{ t('admin.billing.toolbarNote') }}</p>
+        </div>
         <button type="button" class="ghost-button" :disabled="loading" @click="refresh">
           {{ t('u.refresh') }}
         </button>
       </div>
 
       <p v-if="loadError" class="warn-line">{{ loadError }}</p>
+      <p v-else-if="loading && proofs.length === 0" class="muted-line">{{ t('u.loading') }}</p>
       <p v-else-if="proofs.length === 0" class="muted-line">
         {{ t('admin.billing.empty') }}
       </p>
 
-      <ul v-else class="proof-list">
-        <li v-for="proof in proofs" :key="proof.id" class="proof-card">
-          <div class="proof-top">
-            <span class="proof-minutes">{{ proof.requested_minutes }} {{ t('u.minutes') }}</span>
-            <span class="status-pill" :class="`status-pill--${proof.status}`">{{ statusLabel(proof.status) }}</span>
-          </div>
-          <p class="proof-meta">
-            {{ proof.school_id }} · {{ proof.created_at?.slice(5, 16).replace('T', ' ') }}
-          </p>
-          <p class="proof-meta mono">{{ t('admin.alerts.ref') }} {{ proof.id }}</p>
-          <p class="proof-meta mono">
-            {{ t('admin.billing.checksum') }} {{ proof.checksum_sha256 ? proof.checksum_sha256.slice(0, 12) : '—' }}
-          </p>
-
-          <template v-if="proof.status === 'pending'">
-            <label class="field">
-              <span class="field-label">{{ t('admin.billing.rejectReasonLabel') }}</span>
-              <input v-model="rejectDrafts[proof.id]" type="text" class="text-input" />
-            </label>
-            <div class="proof-actions">
-              <button
-                type="button"
-                class="primary-button"
-                :disabled="actingId === proof.id"
-                @click="decide(proof, true)"
-              >
-                {{ t('admin.billing.approve') }}
-              </button>
-              <button
-                type="button"
-                class="ghost-button"
-                :disabled="actingId === proof.id"
-                @click="decide(proof, false)"
-              >
-                {{ t('admin.billing.reject') }}
-              </button>
-            </div>
-          </template>
-          <p v-else-if="proof.reviewed_at" class="proof-meta">
-            {{ t('admin.billing.reviewedAt') }} {{ proof.reviewed_at.slice(5, 16).replace('T', ' ') }}
-          </p>
-        </li>
-      </ul>
+      <div v-else class="table-wrap">
+        <table class="proofs-table">
+          <thead>
+            <tr>
+              <th scope="col">{{ t('admin.alerts.colTime') }}</th>
+              <th scope="col">{{ t('admin.billing.colMinutes') }}</th>
+              <th scope="col">{{ t('admin.alerts.colSchool') }}</th>
+              <th scope="col">{{ t('admin.billing.checksum') }}</th>
+              <th scope="col">{{ t('admin.alerts.colStatus') }}</th>
+              <th scope="col">{{ t('admin.billing.colDecide') }}</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="proof in proofs" :key="proof.id">
+              <td class="mono-cell">
+                {{ timeLabel(proof) }}
+                <span class="ref-line">{{ t('admin.alerts.ref') }} {{ proof.id }}</span>
+              </td>
+              <td class="minutes-cell">{{ proof.requested_minutes }} {{ t('u.minutes') }}</td>
+              <td>{{ proof.school_id }}</td>
+              <td class="mono-cell checksum">{{ proof.checksum_sha256 ? proof.checksum_sha256.slice(0, 12) : '—' }}</td>
+              <td><span class="status-pill" :class="`status-pill--${proof.status}`">{{ statusLabel(proof.status) }}</span></td>
+              <td class="decide-cell">
+                <template v-if="proof.status === 'pending'">
+                  <input
+                    v-model="rejectDrafts[proof.id]"
+                    type="text"
+                    class="note-input"
+                    :placeholder="t('admin.billing.rejectReasonLabel')"
+                    :aria-label="t('admin.billing.rejectReasonLabel')"
+                  />
+                  <button type="button" class="primary-button" :disabled="actingId === proof.id" @click="decide(proof, true)">
+                    {{ t('admin.billing.approve') }}
+                  </button>
+                  <button type="button" class="ghost-button" :disabled="actingId === proof.id" @click="decide(proof, false)">
+                    {{ t('admin.billing.reject') }}
+                  </button>
+                </template>
+                <span v-else-if="proof.reviewed_at" class="mono-cell">
+                  {{ t('admin.billing.reviewedAt') }} {{ proof.reviewed_at.slice(5, 16).replace('T', ' ') }}
+                </span>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
 
       <p v-if="actionMessage" class="ok-line">{{ actionMessage }}</p>
       <p v-if="actionError" class="warn-line">{{ actionError }}</p>
-    </template>
-  </main>
+    </section>
+  </div>
 </template>
 
 <style scoped>
-.desk-page {
-  max-width: 375px;
-  margin: 0 auto;
-  min-height: 100vh;
-  padding: 20px 16px 32px;
-  background: #f7f6ee;
-  color: #2b4b3a;
-  font-family: 'Noto Serif SC', 'Songti SC', serif;
-  box-sizing: border-box;
+.billing-page {
+  display: grid;
+  gap: 16px;
 }
 
-.desk-header {
+.page-tabs {
+  display: inline-flex;
+  gap: 6px;
+  border: 1px solid #dfe5d9;
+  border-radius: 999px;
+  background: #fffdf5;
+  padding: 4px;
+  justify-self: start;
+}
+
+.page-tab {
+  border-radius: 999px;
+  padding: 7px 18px;
+  font-size: 13px;
+  color: #6b7a6f;
+  text-decoration: none;
+}
+
+.page-tab--active {
+  background: #2d6a4f;
+  color: #fffdf5;
+  font-weight: 600;
+}
+
+.kpi-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.kpi-card {
+  display: grid;
+  gap: 4px;
+  border: 1px solid #dfe5d9;
+  border-radius: 16px;
+  background: #fffdf5;
+  padding: 16px 20px 14px;
+  position: relative;
+  overflow: hidden;
+}
+
+.kpi-card::before {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 4px;
+  background: #2d6a4f;
+}
+
+.kpi-card--amber::before {
+  background: #c98a2d;
+}
+
+.kpi-card--green::before {
+  background: #40618e;
+}
+
+.kpi-card--red::before {
+  background: #b0532f;
+}
+
+.kpi-value {
+  font-size: 26px;
+  font-weight: 600;
+  color: #294d39;
+  line-height: 1.15;
+}
+
+.kpi-label {
+  font-size: 12.5px;
+  color: #6b7a6f;
+}
+
+.panel {
+  border: 1px solid #dfe5d9;
+  border-radius: 16px;
+  background: #fffdf5;
+  padding: 20px 22px;
+}
+
+.panel-head {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 8px;
-  margin-bottom: 16px;
+  gap: 12px;
+  margin-bottom: 8px;
 }
 
-.desk-mark {
-  margin: 0 0 8px;
-  font-family: 'Azeret Mono', ui-monospace, monospace;
-  font-size: 11px;
-  letter-spacing: 0.18em;
-  text-transform: uppercase;
-  color: #7d8b80;
-}
-
-.desk-title {
+.panel-title {
   margin: 0;
-  font-size: 24px;
+  font-size: 15px;
   font-weight: 600;
   color: #294d39;
 }
 
-.card {
-  border: 1px solid #dfe5d9;
-  border-radius: 16px;
-  background: #fffdf5;
-  padding: 16px;
-}
-
-.card-title {
-  margin: 0 0 12px;
-  font-size: 16px;
-  font-weight: 600;
-  color: #294d39;
-}
-
-.field {
-  display: block;
-  margin-bottom: 12px;
-}
-
-.field-label {
-  display: block;
-  margin-bottom: 4px;
-  font-size: 13px;
-  color: #6b7a6f;
-}
-
-.text-input {
-  width: 100%;
-  border: 1px solid #dfe5d9;
-  border-radius: 12px;
-  background: #fffdf5;
-  padding: 10px 12px;
-  font-size: 14px;
-  font-family: inherit;
-  color: #2b4b3a;
-  box-sizing: border-box;
-}
-
-.toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  margin-bottom: 12px;
-}
-
-.toolbar-note {
-  font-size: 11px;
-  color: #7d8b80;
-}
-
-.proof-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: grid;
-  gap: 10px;
-}
-
-.proof-card {
-  border: 1px solid #dfe5d9;
-  border-radius: 16px;
-  background: #fffdf5;
-  padding: 14px 16px;
-}
-
-.proof-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.proof-minutes {
-  font-size: 16px;
-  font-weight: 600;
-  color: #294d39;
-}
-
-.proof-meta {
-  margin: 8px 0 0;
+.panel-sub {
+  margin: 4px 0 0;
   font-size: 12px;
-  color: #6b7a6f;
+  color: #7d8b80;
 }
 
-.proof-meta.mono,
-.mono {
+.table-wrap {
+  margin-top: 10px;
+  border: 1px solid #e2e8dd;
+  border-radius: 14px;
+  overflow-x: auto;
+}
+
+.proofs-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+  min-width: 900px;
+}
+
+.proofs-table th,
+.proofs-table td {
+  border-bottom: 1px solid #eceee0;
+  padding: 11px 14px;
+  text-align: left;
+  vertical-align: middle;
+}
+
+.proofs-table thead th {
   font-family: 'Azeret Mono', ui-monospace, monospace;
-  font-size: 11px;
-  word-break: break-all;
+  font-size: 10.5px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #6b7a6f;
+  font-weight: 500;
+  background: #f4f6ec;
+  white-space: nowrap;
 }
 
-.proof-actions {
-  display: flex;
-  gap: 10px;
-  margin-top: 12px;
+.proofs-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.proofs-table tbody tr:hover {
+  background: #fafbf3;
+}
+
+.mono-cell {
+  font-family: 'Azeret Mono', ui-monospace, monospace;
+  font-size: 11.5px;
+  color: #6b7a6f;
+  white-space: nowrap;
+}
+
+.ref-line {
+  display: block;
+  margin-top: 2px;
+  word-break: break-all;
+  white-space: normal;
+}
+
+.minutes-cell {
+  font-size: 15px;
+  font-weight: 600;
+  color: #294d39;
+  white-space: nowrap;
+}
+
+.checksum {
+  word-break: break-all;
+  white-space: normal;
+}
+
+.status-pill {
+  display: inline-block;
+  border-radius: 999px;
+  padding: 3px 10px;
+  font-size: 12px;
+}
+
+.status-pill--pending {
+  background: #f1eee0;
+  color: #7a6f4e;
+}
+
+.status-pill--approved {
+  background: #e6efe4;
+  color: #3d6b4f;
+}
+
+.status-pill--rejected {
+  background: #f5e7e0;
+  color: #a4553f;
+}
+
+.decide-cell {
+  min-width: 380px;
+}
+
+.decide-cell .primary-button,
+.decide-cell .ghost-button {
+  margin-right: 8px;
+}
+
+.note-input {
+  width: 210px;
+  border: 1px solid #dfe5d9;
+  border-radius: 10px;
+  background: #fafbf6;
+  padding: 8px 10px;
+  font-family: inherit;
+  font-size: 12.5px;
+  color: #294d39;
+  margin-right: 8px;
+  box-sizing: border-box;
+  outline: none;
+}
+
+.note-input:focus {
+  border-color: #2d6a4f;
 }
 
 .primary-button {
-  flex: 1;
   border: none;
   border-radius: 999px;
-  padding: 11px 16px;
-  font-size: 14px;
+  padding: 8px 16px;
+  font-size: 12.5px;
   font-family: inherit;
+  font-weight: 600;
   color: #fffdf5;
-  background: #3d5d49;
+  background: #2d6a4f;
   cursor: pointer;
 }
 
@@ -384,44 +450,22 @@ async function decide(proof: PaymentProof, approved: boolean): Promise<void> {
   opacity: 0.5;
 }
 
-.status-pill {
-  border-radius: 999px;
-  padding: 3px 10px;
-  font-size: 12px;
-}
-
-.status-pill--pending {
-  background: #f1eee0;
-  color: #7a6f4e;
-}
-
-.status-pill--approved {
-  background: #e6efe4;
-  color: #3d6b4f;
-}
-
-.status-pill--rejected {
-  background: #f5e7e0;
-  color: #a4553f;
-}
-
-.muted-line,
-.warn-line,
-.ok-line {
-  margin: 10px 0 0;
-  font-size: 12px;
+.warn-line {
+  margin: 12px 0 0;
+  font-size: 12.5px;
   line-height: 1.7;
+  color: #a4553f;
 }
 
 .muted-line {
+  margin: 8px 0 0;
+  font-size: 12.5px;
   color: #7d8b80;
 }
 
-.warn-line {
-  color: #a4553f;
-}
-
 .ok-line {
+  margin: 12px 0 0;
+  font-size: 12.5px;
   color: #3d6b4f;
 }
 </style>

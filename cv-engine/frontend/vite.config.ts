@@ -7,6 +7,8 @@ import tailwindcss from '@tailwindcss/vite'
 // playwright.config.ts webServer.env); defaults keep local dev unchanged.
 const minnaCoreTarget = process.env.MINNA_CORE_PROXY_TARGET || 'http://127.0.0.1:18110'
 const cvEngineTarget = process.env.CV_ENGINE_PROXY_TARGET || 'http://127.0.0.1:18080'
+// Self-hosted OpenViking knowledge base (admin workbench book shelf + test search).
+const openVikingTarget = process.env.OPENVIKING_PROXY_TARGET || 'http://127.0.0.1:1933'
 
 export default defineConfig({
   plugins: [vue(), tailwindcss()],
@@ -18,6 +20,12 @@ export default defineConfig({
         target: minnaCoreTarget,
         changeOrigin: true,
         rewrite: (p: string) => p.replace(/^\/business-api/, ''),
+      },
+      // OpenViking self-hosted instance; production Caddy maps /openviking-api here.
+      '/openviking-api': {
+        target: openVikingTarget,
+        changeOrigin: true,
+        rewrite: (p: string) => p.replace(/^\/openviking-api/, ''),
       },
       '/api': {
         target: cvEngineTarget,

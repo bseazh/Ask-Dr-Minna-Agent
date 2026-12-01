@@ -153,32 +153,63 @@ const router = createRouter({
       name: 'parent-billing',
       component: () => import('../pages/parent/MyBillingPage.vue'),
     },
-    // ---- Wave 3: admin operations console (self-gated via adminKnowledge.adminLogin) ----
+    // ---- Wave 3/6: admin operations console. Every workbench page renders
+    // inside AdminLayout (full-width desktop shell, 220px sidebar, 6-section
+    // nav). Auth is gated by AdminLayout's mounted check -> /admin/login;
+    // the standalone login page deliberately sits outside the layout. ----
     {
-      path: '/admin/alerts',
-      name: 'admin-alerts',
-      component: () => import('../pages/admin/AlertsPage.vue'),
+      path: '/admin/login',
+      name: 'admin-login',
+      component: () => import('../pages/admin/AdminLoginPage.vue'),
     },
     {
-      path: '/admin/billing',
-      name: 'admin-billing',
-      component: () => import('../pages/admin/BillingPage.vue'),
-    },
-    {
-      path: '/admin/schools',
-      name: 'admin-schools',
-      component: () => import('../pages/admin/SchoolsPage.vue'),
-    },
-    // ---- Wave 1: knowledge admin (owned by knowledge domain) ----
-    {
-      path: '/admin/knowledge',
-      name: 'admin-knowledge',
-      component: () => import('../pages/admin/KnowledgeUploadPage.vue'),
-    },
-    {
-      path: '/admin/review',
-      name: 'admin-review',
-      component: () => import('../pages/admin/KnowledgeReviewPage.vue'),
+      path: '/admin',
+      component: () => import('../components/admin/AdminLayout.vue'),
+      children: [
+        { path: '', redirect: { name: 'admin-knowledge' } },
+        {
+          path: 'knowledge',
+          name: 'admin-knowledge',
+          component: () => import('../pages/admin/KnowledgeUploadPage.vue'),
+          meta: { workbenchKicker: 'admin.knowledge.kicker', workbenchTitle: 'admin.knowledge.title' },
+        },
+        {
+          path: 'videos',
+          name: 'admin-videos',
+          component: () => import('../pages/admin/VideosPage.vue'),
+          meta: { workbenchKicker: 'admin.videos.kicker', workbenchTitle: 'admin.videos.title' },
+        },
+        {
+          path: 'review',
+          name: 'admin-review',
+          component: () => import('../pages/admin/KnowledgeReviewPage.vue'),
+          meta: { workbenchKicker: 'admin.review.kicker', workbenchTitle: 'admin.review.title' },
+        },
+        {
+          path: 'users',
+          name: 'admin-users',
+          component: () => import('../pages/admin/UsersPage.vue'),
+          meta: { workbenchKicker: 'admin.users.kicker', workbenchTitle: 'admin.users.title' },
+        },
+        {
+          path: 'alerts',
+          name: 'admin-alerts',
+          component: () => import('../pages/admin/AlertsPage.vue'),
+          meta: { workbenchKicker: 'admin.alerts.kicker', workbenchTitle: 'admin.alerts.title' },
+        },
+        {
+          path: 'billing',
+          name: 'admin-billing',
+          component: () => import('../pages/admin/BillingPage.vue'),
+          meta: { workbenchKicker: 'admin.billing.kicker', workbenchTitle: 'admin.billing.title' },
+        },
+        {
+          path: 'schools',
+          name: 'admin-schools',
+          component: () => import('../pages/admin/SchoolsPage.vue'),
+          meta: { workbenchKicker: 'admin.schools.kicker', workbenchTitle: 'admin.schools.title' },
+        },
+      ],
     },
   ],
 })

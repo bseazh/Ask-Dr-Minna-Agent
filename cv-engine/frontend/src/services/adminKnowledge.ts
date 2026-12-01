@@ -136,7 +136,7 @@ async function parseError(res: Response): Promise<AdminApiError> {
   return err
 }
 
-async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+export async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const res = await fetch(`${BUSINESS_API}${path}`, { ...init, headers: authHeaders(init.headers) })
   if (!res.ok) throw await parseError(res)
   return (await res.json()) as T
@@ -148,6 +148,19 @@ export async function adminLogin(phone: string, otp: string, role: AdminRole): P
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ phone_e164: phone, otp_code: otp, school_id: 'sz_pilot', role }),
+  })
+  if (!res.ok) throw await parseError(res)
+  const body = (await res.json()) as AdminLoginResponse
+  setAdminToken(body.access_token)
+  return body
+}
+
+/** Wave 6 admin workbench sign-in: account (username/phone) + password. */
+export async function adminPasswordLogin(account: string, password: string): Promise<AdminLoginResponse> {
+  const res = await fetch(`${BUSINESS_API}/auth/password/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ account, password }),
   })
   if (!res.ok) throw await parseError(res)
   const body = (await res.json()) as AdminLoginResponse
@@ -214,4 +227,78 @@ export function searchKnowledge(query: string, limit = 3): Promise<{ hits: Inter
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ query, limit }),
   })
+}
+
+// ---- Wave 6 admin workbench: live retrieval test + OpenViking book shelf ----
+
+export interface TestSearchHit {
+  title: string
+  uri: string
+  snippet: string
+  score: number | null
+  in_whitelist: boolean
+}
+
+export interface TestSearchResult {
+  hits: TestSearchHit[]
+  count: number
+  latency_ms: number
+  backend: string
+}
+
+/** POST /admin/knowledge/test-search — the workbench retrieval tester. */
+export function testSearch(query: string, limit = 5): Promise<TestSearchResult> {
+  return request('/admin/knowledge/test-search', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ query, limit }),
+  })
+}
+
+export interface OvResourceEntry {
+  uri: string
+  size: number
+  isDir: boolean
+  modTime: string
+  abstract: string
+}
+
+export interface OvBook {
+  uri: string
+  slug: string
+  title: string
+  abstract: string
+  updatedAt: string
+}
+
+const OV_API = '/openviking-api/api/v1'
+
+function titleFromSlug(slug: string): string {
+  const words = slug.replace(/_+/g, ' ').replace(/-([a-z0-9]{8,})$/, '').split(/[\s-]+/)
+  const cnLike = /[一-鿿]/.test(slug)
+  if (cnLike) return slug
+  return words
+    .filter(Boolean)
+    .map(word => (word.length > 2 ? word[0].toUpperCase() + word.slice(1) : word.toUpperCase()))
+    .join(' ')
+}
+
+/** GET /fs/ls on the self-hosted OpenViking: the real ingested book shelf. */
+export async function listOvBooks(dir = 'viking://resources/parenting-books/'): Promise<OvBook[]> {
+  const res = await fetch(`${OV_API}/fs/ls?uri=${encodeURIComponent(dir)}`)
+  if (!res.ok) throw await parseError(res)
+  const body = (await res.json()) as { status: string; result?: OvResourceEntry[] | null }
+  const entries = body.result ?? []
+  return entries
+    .filter(entry => entry.isDir)
+    .map(entry => {
+      const slug = entry.uri.replace(/\/+$/, '').split('/').pop() ?? entry.uri
+      return {
+        uri: entry.uri,
+        slug,
+        title: titleFromSlug(slug),
+        abstract: entry.abstract ?? '',
+        updatedAt: entry.modTime ?? '',
+      }
+    })
 }
