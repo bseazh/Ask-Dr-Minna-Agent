@@ -14,11 +14,11 @@ from typing import Any
 
 from sqlalchemy import select
 
-from minna.db.models import User, UserIdentity
+from minna.db.models import MinuteLedger, User, UserIdentity
 from minna.db.session import get_session_factory, is_pg_enabled
 from minna.domains.auth_consent import service as auth_service
 from minna.shared.contracts import CURRENT_CONSENT_VERSION, UserRole
-from minna.shared.ledger import append_ledger_entry, resolve_balance_seconds
+from minna.shared.ledger import resolve_balance_seconds
 from minna.shared.store import StateStore, new_id, utc_now_iso
 
 DEFAULT_ADMIN_USERNAME = "admin"
@@ -317,18 +317,53 @@ def adjust_user_minutes(
                 raise auth_service.ServiceError(404, "USER_NOT_FOUND")
             school_id = u.school_id
 
-    row = append_ledger_entry(
-        store,
-        user_id=user_id,
-        school_id=school_id,
-        delta_seconds=delta_minutes * 60,
-        event_type="admin_adjust",
-        ref_id=f"admin:{actor_id}:{reason[:40]}",
-        idempotency_key=idempotency_key,
-    )
-    return {
-        "user_id": user_id,
-        "ledger_entry_id": row["id"],
-        "delta_seconds": row["delta_seconds"],
-        "balance_after_seconds": row["balance_after_seconds"],
-    }
+    if not is_pg_enabled():
+        row = store.append_ledger(
+            user_id=user_id,
+            school_id=school_id,
+            delta_seconds=delta_minutes * 60,
+            event_type="admin_adjust",
+            ref_id=f"admin:{actor_id}:{reason[:40]}",
+            idempotency_key=idempotency_key,
+        )
+        return {
+            "user_id": user_id,
+            "ledger_entry_id": row["id"],
+            "delta_seconds": row["delta_seconds"],
+            "balance_after_seconds": row["balance_after_seconds"],
+        }
+
+    with get_session_factory()() as db:
+        existing = db.scalar(
+            select(MinuteLedger).where(MinuteLedger.idempotency_key == idempotency_key)
+        )
+        if existing:
+            return {
+                "user_id": user_id,
+                "ledger_entry_id": existing.id,
+                "delta_seconds": int(existing.delta_seconds),
+                "balance_after_seconds": int(existing.balance_after_seconds),
+            }
+        cur = resolve_balance_seconds(user_id, store)
+        delta_sec = delta_minutes * 60
+        new_bal = max(0, cur + delta_sec)
+        lid = new_id("ldg")
+        db.add(
+            MinuteLedger(
+                id=lid,
+                user_id=user_id,
+                school_id=school_id,
+                delta_seconds=delta_sec,
+                balance_after_seconds=new_bal,
+                event_type="admin_adjust",
+                ref_id=f"admin:{actor_id}:{reason[:40]}",
+                idempotency_key=idempotency_key,
+            )
+        )
+        db.commit()
+        return {
+            "user_id": user_id,
+            "ledger_entry_id": lid,
+            "delta_seconds": delta_sec,
+            "balance_after_seconds": new_bal,
+        }
