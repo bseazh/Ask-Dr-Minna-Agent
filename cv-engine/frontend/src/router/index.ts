@@ -21,9 +21,17 @@ const router = createRouter({
     { path: '/minna/baidu', component: () => import('../embed/baidu/BaiduTestPage.vue') },
     { path: '/minna/anam', component: () => import('../embed/anam/AnamTestPage.vue') },
     { path: '/minna', component: () => import('../pages/MinnaTestPage.vue') },
+    // Parents open the root domain: they must always land on the parent home,
+    // never on the CyberVerse landing page (Spec 12 / prototype P0 decision).
+    // The CyberVerse marketing page stays reachable at /cyberverse.
     {
       path: '/',
       name: 'landing',
+      redirect: { path: '/parent' },
+    },
+    {
+      path: '/cyberverse',
+      name: 'cyberverse-landing',
       component: () => import('../pages/LandingPage.vue'),
     },
     {

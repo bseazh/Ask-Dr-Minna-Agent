@@ -32,6 +32,14 @@ const errorMessage = ref('')
 const tools = computed<CatalogItem[]>(() => catalog.value?.toolbox ?? [])
 const activeTool = computed<CatalogItem | null>(() => tools.value.find(tool => tool.id === activeId.value) ?? null)
 
+// Spec 12: entering from a live session (?from=session&session_id=...) turns
+// the back button into "返回继续聊天" so the parent returns to the same
+// conversation instead of the home page.
+const fromSession = computed(() => route.query.from === 'session')
+const sessionBackId = computed(() =>
+  typeof route.query.session_id === 'string' ? route.query.session_id : '',
+)
+
 function itemTitle(item: CatalogItem): string {
   return zh.value ? item.title_zh || item.title_en : item.title_en || item.title_zh
 }
@@ -77,6 +85,10 @@ async function reloadActive(): Promise<void> {
 }
 
 function goBack(): void {
+  if (fromSession.value && sessionBackId.value) {
+    void router.push(`/session/${sessionBackId.value}`)
+    return
+  }
   void router.push('/parent')
 }
 
@@ -88,7 +100,9 @@ onMounted(() => {
 <template>
   <main class="parent-page">
     <header class="page-head">
-      <button type="button" class="back-link" @click="goBack">{{ t('u.back') }}</button>
+      <button type="button" class="back-link" @click="goBack">
+        {{ fromSession && sessionBackId ? t('parent.toolbox.backToChat') : t('u.back') }}
+      </button>
       <p class="page-mark">Ask Dr Minna</p>
       <h1 class="page-title">{{ t('parent.toolbox.title') }}</h1>
       <p class="page-copy">{{ t('parent.toolbox.copy') }}</p>

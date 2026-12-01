@@ -1008,6 +1008,18 @@ async function endL3Call(target: string) {
   stopLedgerWatchers()
   ledgerDegrade.value = false
   const returnPath = target || '/characters'
+  // Spec 12: parent-flow hangups land on the call summary where the parent
+  // opts in to saving the action plan (default unticked). The mirrored talk
+  // seconds drive the summary duration label; vendor smoke flows unchanged.
+  const parentSummary = ledgerMirrorEnabled.value && sessionId.value
+    ? {
+        path: '/parent/call-summary',
+        query: {
+          session_id: sessionId.value,
+          duration_seconds: String(ledgerElapsedSeconds()),
+        },
+      }
+    : null
   if (sessionId.value) {
     await deleteSession(sessionId.value, false).catch(() => {})
     // Hangup backstop at 0s: engine hook ④ owns the real deduction, this
@@ -1017,6 +1029,10 @@ async function endL3Call(target: string) {
       await finishL3Call(sessionId.value, 0, 'user_hangup').catch(() => {})
     }
     clearSessionLaunchState(sessionId.value)
+  }
+  if (parentSummary) {
+    router.push(parentSummary)
+    return
   }
   router.push(returnPath)
 }

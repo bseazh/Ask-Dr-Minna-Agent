@@ -45,7 +45,12 @@ async function onAccept() {
   errorMessage.value = ''
   try {
     await acceptConsent()
-    void router.push('/parent/chat')
+    // Spec 12: after agreeing, land on the parent home (the redirect hint
+    // wins when the gate was hit mid-navigation).
+    const redirect = typeof router.currentRoute.value.query.redirect === 'string'
+      ? router.currentRoute.value.query.redirect
+      : ''
+    void router.push(redirect || '/parent')
   } catch (error) {
     const apiError = error as ParentApiError
     errorMessage.value =
