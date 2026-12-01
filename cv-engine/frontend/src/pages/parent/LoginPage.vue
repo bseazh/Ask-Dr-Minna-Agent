@@ -83,7 +83,11 @@ function isE164(phone: string): boolean {
 function enterApp(res: SmsVerifyResponse) {
   setParentToken(res.access_token)
   const redirect = typeof route.query.redirect === 'string' ? route.query.redirect : ''
-  const target = res.needs_consent ? '/consent' : redirect || '/parent/chat'
+  // Carry the redirect hint through the consent gate so the parent lands where
+  // they were heading before being stopped; otherwise the home page.
+  const target = res.needs_consent
+    ? { path: '/consent', query: redirect ? { redirect } : {} }
+    : redirect || '/parent'
   void router.push(target)
 }
 

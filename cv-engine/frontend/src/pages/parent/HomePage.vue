@@ -41,17 +41,26 @@ const TRUST_BADGES: { icon: string; labelKey: string }[] = [
   { icon: 'globe', labelKey: 'parent.home.trustBilingual' },
 ]
 
-// Linear icon paths per video category code; the last path set is the
-// fallback for codes the seed catalog may add later.
+// Linear icon paths per video category code. Keys mirror the backend
+// VIDEO_CATEGORY_ORDER exactly (minna/domains/catalog/service.py) so every
+// category gets its own semantic icon instead of the fallback circle.
 const CATEGORY_ICONS: Record<string, string[]> = {
+  // 情绪与行为 — heart
   emotion_behavior: ['M12 20.5 4.8 13a4.7 4.7 0 0 1 7.2-6l.5.5.5-.5a4.7 4.7 0 0 1 7.2 6Z'],
-  sleep: ['M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5Z'],
-  learning: ['M4 5.5A2.5 2.5 0 0 1 6.5 3H20v15.5H6.5A2.5 2.5 0 0 0 4 21V5.5Z', 'M8 8h8M8 12h5'],
-  screen_time: ['M4 5h16v11H4V5Z', 'M9 20h6M12 16v4'],
-  communication: ['M4 6.5A2.5 2.5 0 0 1 6.5 4h11A2.5 2.5 0 0 1 20 6.5v6a2.5 2.5 0 0 1-2.5 2.5H9.4L4 19.5V6.5Z'],
-  safety: ['M12 3l7 2.5v5.7c0 4.3-2.9 7.4-7 9.3-4.1-1.9-7-5-7-9.3V5.5L12 3Z'],
-  self_care: ['M12 3l2.2 5.6L20 10l-4.4 3.6L16.8 20 12 16.8 7.2 20l1.2-6.4L4 10l5.8-1.4L12 3Z'],
-  parent_self: ['M15.4 8.4a3.4 3.4 0 1 1-6.8 0 3.4 3.4 0 0 1 6.8 0Z', 'M5 19.6c.8-3.5 3.4-5.5 7-5.5s6.2 2 7 5.5'],
+  // ADHD 注意力问题 — target rings
+  adhd_attention: ['M12 4a8 8 0 1 1 0 16 8 8 0 0 1 0-16Z', 'M12 8.6a3.4 3.4 0 1 1 0 6.8 3.4 3.4 0 0 1 0-6.8Z'],
+  // 自闭谱系 — spectrum arcs
+  autism_spectrum: ['M4 18.5a8 8 0 0 1 16 0', 'M7.6 18.5a4.4 4.4 0 0 1 8.8 0', 'M11 18.5a1 1 0 0 1 2 0'],
+  // 学习困难 — open book
+  learning_difficulty: ['M12 6.8C10.1 5.3 7.6 4.7 4.5 4.7v13c3.1 0 5.6.6 7.5 2.1 1.9-1.5 4.4-2.1 7.5-2.1v-13c-3.1 0-5.6.6-7.5 2.1Z', 'M12 6.8v13'],
+  // 电子产品与游戏 — screen with game D-pad
+  screens_games: ['M4 5h16v11H4V5Z', 'M9 20h6M12 16v4', 'M8.5 10.5h3M10 9v3'],
+  // 亲子关系 — parent & child
+  family_relation: ['M8.6 7.4a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0Z', 'M2.6 18.8c.5-3 2.7-4.7 6-4.7s5.5 1.7 6 4.7', 'M17.7 11.3a1.9 1.9 0 1 1-3.8 0 1.9 1.9 0 0 1 3.8 0Z', 'M14.6 18.8c.3-1.9 1.6-3 3.5-3 1.3 0 2.3.5 2.9 1.3'],
+  // 学校问题 — graduation cap
+  school_issues: ['M12 5 2.5 9.3 12 13.6l9.5-4.3L12 5Z', 'M6.5 11.4v3.8c0 1.3 2.5 2.5 5.5 2.5s5.5-1.2 5.5-2.5v-3.8', 'M21.5 9.3v4.5'],
+  // 青春期 — growth arrow
+  adolescence: ['M4 19l5.3-5.6 3.4 3.4L19 10.6', 'M14.8 10h4.4v4.5'],
 }
 const FALLBACK_ICON = ['M12 4a8 8 0 1 1 0 16 8 8 0 0 1 0-16Z']
 
@@ -100,8 +109,26 @@ async function load(): Promise<void> {
   }
 }
 
+// Prototype decision: with face-to-face minutes left the talk button opens
+// the L3 avatar call prep; at zero it degrades to the free L2 voice page.
 function openTalk(): void {
+  void router.push(remaining.value > 0 ? '/parent/call-prep' : '/parent/voice')
+}
+
+function openVoice(): void {
   void router.push('/parent/voice')
+}
+
+function openTextChat(): void {
+  void router.push('/parent/chat')
+}
+
+function openBilling(): void {
+  void router.push('/parent/billing')
+}
+
+function openEmergency(): void {
+  void router.push('/parent/emergency')
 }
 
 function openPlan(): void {
@@ -175,6 +202,16 @@ onMounted(() => {
             <button type="button" class="talk-button" @click="openTalk">
               {{ t('parent.home.talkButton') }}
             </button>
+            <!-- Secondary entries so voice and text chat stay reachable even
+                 when the primary button targets the avatar call. -->
+            <div class="alt-chat-row">
+              <button type="button" class="alt-chat" @click="openVoice">
+                {{ t('parent.home.freeVoice') }}
+              </button>
+              <button type="button" class="alt-chat alt-chat--text" @click="openTextChat">
+                {{ t('parent.home.textChat') }}
+              </button>
+            </div>
           </div>
           <ul class="trust-row" :aria-label="t('parent.home.trustAria')">
             <li v-for="badge in TRUST_BADGES" :key="badge.labelKey" class="trust-badge">
@@ -288,6 +325,10 @@ onMounted(() => {
         <button type="button" class="nav-link" @click="openAudio()">{{ t('parent.home.navAudio') }}</button>
         <button type="button" class="nav-link" @click="openToolbox()">{{ t('parent.home.navToolbox') }}</button>
         <button type="button" class="nav-link" @click="openLibrary('')">{{ t('parent.home.navAllVideos') }}</button>
+        <!-- Spec 12: billing and emergency must be reachable from the home
+             page so no parent page is an orphan. -->
+        <button type="button" class="nav-link" @click="openBilling">{{ t('parent.home.navBilling') }}</button>
+        <button type="button" class="nav-link nav-link--sos" @click="openEmergency">{{ t('parent.home.navEmergency') }}</button>
       </nav>
     </template>
   </main>
@@ -390,16 +431,49 @@ onMounted(() => {
   width: 100%;
   border: none;
   border-radius: 999px;
-  padding: 12px 16px;
-  font-size: 15px;
+  padding: 13px 6px;
+  font-size: 13.5px;
   font-family: inherit;
   color: #fffdf5;
   background: #2d6a4f;
   cursor: pointer;
+  /* 375px single line: the label never wraps (143px hero column fits the
+     zh label with headroom for wider serif fonts). */
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .talk-button:active {
   background: #1b4332;
+}
+
+.alt-chat-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.alt-chat {
+  border: 1px solid #3d5d49;
+  border-radius: 999px;
+  background: transparent;
+  color: #3d5d49;
+  font-family: inherit;
+  font-size: 13px;
+  padding: 10px 8px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.alt-chat:active {
+  background: rgba(61, 93, 73, 0.1);
+}
+
+.alt-chat--text {
+  border-color: #7d8b80;
+  color: #445c4e;
 }
 
 .trust-row {
@@ -716,7 +790,8 @@ onMounted(() => {
 
 .footer-nav {
   display: flex;
-  gap: 12px;
+  flex-wrap: wrap;
+  gap: 10px 16px;
   margin-top: 24px;
   justify-content: center;
 }
@@ -730,6 +805,10 @@ onMounted(() => {
   text-decoration: underline;
   text-underline-offset: 3px;
   cursor: pointer;
+}
+
+.nav-link--sos {
+  color: #a4562f;
 }
 
 .state-block {

@@ -2,7 +2,7 @@
 // Parent video library (Spec 04): the eight fixed categories, a title list with
 // durations, and in-page playback through the 15-minute signed play_url.
 // Browsing never touches the face-to-face allowance.
-import { computed, onMounted, ref } from 'vue'
+import { computed, nextTick, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import {
@@ -28,6 +28,7 @@ const playingId = ref('')
 const playerUrl = ref('')
 const playerLoading = ref(false)
 const playerError = ref('')
+const guideOpen = ref(false)
 
 const categories = computed(() => {
   const items = catalog.value?.video_library ?? []
@@ -69,6 +70,7 @@ async function load(): Promise<void> {
 function selectCategory(code: string): void {
   if (activeCategory.value === code) return
   activeCategory.value = code
+  guideOpen.value = false
   stopPlayback()
 }
 
@@ -79,8 +81,11 @@ function stopPlayback(): void {
   playerLoading.value = false
 }
 
+// Prototype P1: selecting a title starts playback immediately - the element
+// mounts with autoplay and we also nudge play() once the signed URL lands.
 async function play(item: CatalogItem): Promise<void> {
   if (playerLoading.value) return
+  guideOpen.value = false
   playingId.value = item.id
   playerUrl.value = ''
   playerError.value = ''
@@ -88,12 +93,37 @@ async function play(item: CatalogItem): Promise<void> {
   try {
     const link = await fetchPlayUrl(item.id)
     playerUrl.value = toMediaUrl(link.play_url)
-    if (!playerUrl.value) playerError.value = t('parent.library.notReady')
+    if (!playerUrl.value) {
+      playerError.value = t('parent.library.notReady')
+    } else {
+      await nextTick()
+      const video = document.querySelector<HTMLVideoElement>('video.player')
+      await video?.play().catch(() => {})
+    }
   } catch {
     playerError.value = t('parent.library.linkFailed')
   } finally {
     playerLoading.value = false
   }
+}
+
+// Prototype closing line after a video ends: invite the parent to talk or
+// keep browsing the same category (wording approved verbatim by Dr Minna).
+function onPlayerEnded(): void {
+  guideOpen.value = true
+}
+
+function guideStay(): void {
+  guideOpen.value = false
+  stopPlayback()
+}
+
+function guideTalk(): void {
+  void router.push('/parent/call-prep')
+}
+
+function guideHome(): void {
+  void router.push('/parent')
 }
 
 function goBack(): void {
@@ -161,11 +191,29 @@ onMounted(() => {
             class="player"
             :src="playerUrl"
             controls
+            autoplay
             playsinline
             preload="metadata"
+            @ended="onPlayerEnded"
           ></video>
         </li>
       </ul>
+
+      <!-- Dr Minna's post-video invitation (prototype P1, verbatim copy). -->
+      <div v-if="guideOpen" class="guide-card" role="dialog" aria-labelledby="guide-title">
+        <p id="guide-title" class="guide-copy">{{ t('parent.library.guideCopy') }}</p>
+        <div class="guide-actions">
+          <button type="button" class="guide-button guide-button--primary" @click="guideStay">
+            {{ t('parent.library.guideSameCategory') }}
+          </button>
+          <button type="button" class="guide-button" @click="guideTalk">
+            {{ t('parent.library.guideTalk') }}
+          </button>
+          <button type="button" class="guide-button guide-button--ghost" @click="guideHome">
+            {{ t('parent.library.guideHome') }}
+          </button>
+        </div>
+      </div>
     </template>
   </main>
 </template>
@@ -290,6 +338,56 @@ onMounted(() => {
   border-radius: 14px;
   background: #1f2d24;
   aspect-ratio: 16 / 9;
+}
+
+.guide-card {
+  margin-top: 16px;
+  border: 1px solid #dfe5d9;
+  border-radius: 16px;
+  background: #fffdf5;
+  padding: 16px 14px;
+  box-shadow: 0 10px 24px rgba(43, 75, 58, 0.12);
+}
+
+.guide-copy {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.7;
+  color: #294d39;
+}
+
+.guide-actions {
+  display: grid;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.guide-button {
+  width: 100%;
+  border: 1px solid #3d5d49;
+  border-radius: 999px;
+  background: transparent;
+  color: #3d5d49;
+  font-family: inherit;
+  font-size: 13.5px;
+  padding: 10px 14px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.guide-button--primary {
+  background: #2d6a4f;
+  border-color: #2d6a4f;
+  color: #fffdf5;
+}
+
+.guide-button--primary:active {
+  background: #1b4332;
+}
+
+.guide-button--ghost {
+  border-color: #dfe5d9;
+  color: #445c4e;
 }
 
 .player-note {

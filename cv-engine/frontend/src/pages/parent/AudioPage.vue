@@ -1,8 +1,8 @@
 <script setup lang="ts">
 // Calm audio page (Spec 04): the recording list under "给疲惫的你", each title
 // with its duration. Tapping 听一听 expands the player for that recording.
-import { computed, onMounted, ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { computed, nextTick, onMounted, ref } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import {
   fetchHomeCatalog,
@@ -17,6 +17,7 @@ type LoadState = 'loading' | 'ready' | 'error'
 
 const { locale, t } = useI18n()
 const router = useRouter()
+const route = useRoute()
 const zh = computed(() => locale.value.startsWith('zh'))
 
 const state = ref<LoadState>('loading')
@@ -25,6 +26,7 @@ const openId = ref('')
 const audioUrl = ref('')
 const loadingId = ref('')
 const errorMessage = ref('')
+const guideOpen = ref(false)
 
 const items = computed<CatalogItem[]>(() => catalog.value?.audio_calm ?? [])
 
@@ -37,6 +39,12 @@ async function load(): Promise<void> {
   try {
     catalog.value = await fetchHomeCatalog()
     state.value = 'ready'
+    // Home's 听一听 deep-link (?item=<id>) must land expanded and playing.
+    const requested = typeof route.query.item === 'string' ? route.query.item : ''
+    const target = items.value.find(item => item.id === requested)
+    if (target) {
+      await listen(target, true)
+    }
   } catch {
     state.value = 'error'
   }
@@ -49,12 +57,13 @@ function close(): void {
   loadingId.value = ''
 }
 
-async function listen(item: CatalogItem): Promise<void> {
+async function listen(item: CatalogItem, autoplay = false): Promise<void> {
   if (loadingId.value) return
-  if (openId.value === item.id) {
+  if (openId.value === item.id && !autoplay) {
     close()
     return
   }
+  guideOpen.value = false
   openId.value = item.id
   audioUrl.value = ''
   errorMessage.value = ''
@@ -62,12 +71,37 @@ async function listen(item: CatalogItem): Promise<void> {
   try {
     const link = await fetchPlayUrl(item.id)
     audioUrl.value = toMediaUrl(link.play_url)
-    if (!audioUrl.value) errorMessage.value = t('parent.audio.notReady')
+    if (!audioUrl.value) {
+      errorMessage.value = t('parent.audio.notReady')
+    } else if (autoplay) {
+      await nextTick()
+      const audio = document.querySelector<HTMLAudioElement>('audio.player')
+      await audio?.play().catch(() => {})
+    }
   } catch {
     errorMessage.value = t('parent.library.linkFailed')
   } finally {
     loadingId.value = ''
   }
+}
+
+// Prototype P1: after a recording ends the parent picks another one, talks,
+// or goes home.
+function onAudioEnded(): void {
+  guideOpen.value = true
+}
+
+function guideAnother(): void {
+  guideOpen.value = false
+  close()
+}
+
+function guideTalk(): void {
+  void router.push('/parent/call-prep')
+}
+
+function guideHome(): void {
+  void router.push('/parent')
 }
 
 function goBack(): void {
@@ -120,9 +154,32 @@ onMounted(() => {
             {{ errorMessage }}
             <button type="button" class="inline-retry" @click="listen(item)">{{ t('u.retry') }}</button>
           </p>
-          <audio v-if="openId === item.id && audioUrl" :key="audioUrl" class="player" :src="audioUrl" controls></audio>
+          <audio
+            v-if="openId === item.id && audioUrl"
+            :key="audioUrl"
+            class="player"
+            :src="audioUrl"
+            controls
+            @ended="onAudioEnded"
+          ></audio>
         </li>
       </ul>
+
+      <!-- Prototype P1 invitation after a recording ends. -->
+      <div v-if="guideOpen" class="guide-card" role="dialog" aria-labelledby="audio-guide-title">
+        <p id="audio-guide-title" class="guide-copy">{{ t('parent.audio.guideCopy') }}</p>
+        <div class="guide-actions">
+          <button type="button" class="guide-button guide-button--primary" @click="guideAnother">
+            {{ t('parent.audio.guideAnother') }}
+          </button>
+          <button type="button" class="guide-button" @click="guideTalk">
+            {{ t('parent.audio.guideTalk') }}
+          </button>
+          <button type="button" class="guide-button guide-button--ghost" @click="guideHome">
+            {{ t('parent.audio.guideHome') }}
+          </button>
+        </div>
+      </div>
     </template>
   </main>
 </template>
@@ -237,6 +294,56 @@ onMounted(() => {
 .player {
   width: 100%;
   margin-top: 10px;
+}
+
+.guide-card {
+  margin-top: 16px;
+  border: 1px solid #dfe5d9;
+  border-radius: 16px;
+  background: #fffdf5;
+  padding: 16px 14px;
+  box-shadow: 0 10px 24px rgba(43, 75, 58, 0.12);
+}
+
+.guide-copy {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.7;
+  color: #294d39;
+}
+
+.guide-actions {
+  display: grid;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.guide-button {
+  width: 100%;
+  border: 1px solid #3d5d49;
+  border-radius: 999px;
+  background: transparent;
+  color: #3d5d49;
+  font-family: inherit;
+  font-size: 13.5px;
+  padding: 10px 14px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.guide-button--primary {
+  background: #2d6a4f;
+  border-color: #2d6a4f;
+  color: #fffdf5;
+}
+
+.guide-button--primary:active {
+  background: #1b4332;
+}
+
+.guide-button--ghost {
+  border-color: #dfe5d9;
+  color: #445c4e;
 }
 
 .player-note {
