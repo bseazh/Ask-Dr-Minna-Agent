@@ -4,3 +4,8 @@ httpx==0.28.1
 pytest==9.2.0
 websockets==17.4
 pytest-asyncio==1.4.1.post1
+sqlalchemy[asyncio]>=2.0
+alembic>=1.13
+psycopg[binary]>=3.1
+pyjwt>=2.8
+python-multipart>=0.0.9

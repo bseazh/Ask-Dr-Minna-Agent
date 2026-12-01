@@ -1,0 +1,188 @@
+{
+ "generated_at": "2026-11-30T10:42:55-0800",
+ "acceptance": "Wave5-M1: self-hosted OpenViking answers from 18 real parenting books",
+ "ov_service": {
+  "base": "http://127.0.0.1:1933",
+  "version": "0.5.6",
+  "auth_mode": "dev",
+  "health": "ok",
+  "ready": "ready",
+  "embedding": "dashscope text-embedding-v4 dim=1024",
+  "vlm": "dashscope qwen3-vl-plus",
+  "log": "/Users/haizhao/project/minna/OV/ov.log"
+ },
+ "brain_service": {
+  "base": "http://127.0.0.1:18101",
+  "endpoint": "POST /v1/chat/completions",
+  "kb_fallback_mode": "cloud",
+  "selfhost_base_env": "http://127.0.0.1:1933",
+  "note": "port 18100 was occupied by an older brain from the main checkout; this acceptance run used the equivalent brain endpoint on 18101"
+ },
+ "ingest": {
+  "books_total": 18,
+  "task_status": "18/18 completed",
+  "manifest": "/Users/haizhao/project/minna/OV/books_manifest.json",
+  "tree": "viking://resources/parenting-books/<slug>/"
+ },
+ "questions": [
+  {
+   "question": "Time-out 怎么做才有效",
+   "mode": "selfhosted",
+   "book_hits": [
+    {
+     "uri": "viking://resources/parenting-books/iy-time-out-to-calm-down/Incredible_Years_-_Time-out_to_calm_down/Time_Out_to_Calm_Down/Time_Out_to_Calm_Down_6.md",
+     "score": 0.7948,
+     "abstract_head": "This document is a brief behavioral guidance note explaining the use of “Time Out” as a strategy for managing oppositional behavior in children. It covers the rationale—specificall",
+     "book_slug": "iy-time-out-to-calm-down",
+     "book_title": "Incredible Years: Time-out to Calm Down",
+     "author": "Carolyn Webster-Stratton (Incredible Years)",
+     "language": "English"
+    },
+    {
+     "uri": "viking://resources/parenting-books/iy-time-out-to-calm-down/Incredible_Years_-_Time-out_to_calm_down/Time_Out_to_Calm_Down/Time_Out_to_Calm_Down_1.md",
+     "score": 0.7944,
+     "abstract_head": "This document is a parenting guide section titled “Time Out to Calm Down,” aimed at explaining how to implement time-out effectively as a disciplinary strategy. It covers key topic",
+     "book_slug": "iy-time-out-to-calm-down",
+     "book_title": "Incredible Years: Time-out to Calm Down",
+     "author": "Carolyn Webster-Stratton (Incredible Years)",
+     "language": "English"
+    },
+    {
+     "uri": "viking://resources/parenting-books/iy-time-out-to-calm-down/.overview.md",
+     "score": 0.792,
+     "abstract_head": "# iy-time-out-to-calm-down\n\nThis directory organizes resources related to the “Time Out to Calm Down” strategy—an evidence-based, ethical, and nonviolent discipline method intended",
+     "book_slug": "iy-time-out-to-calm-down",
+     "book_title": "Incredible Years: Time-out to Calm Down",
+     "author": "Carolyn Webster-Stratton (Incredible Years)",
+     "language": "English"
+    },
+    {
+     "uri": "viking://resources/parenting-books/iy-time-out-to-calm-down/Incredible_Years_-_Time-out_to_calm_down/Time_Out_to_Calm_Down/Time_Out_to_Calm_Down_13.md",
+     "score": 0.7908,
+     "abstract_head": "This document is a parenting guide excerpt from Chapter Six, “Time Out to Calm Down,” aimed at helping caregivers implement effective time-out strategies. It covers key topics incl",
+     "book_slug": "iy-time-out-to-calm-down",
+     "book_title": "Incredible Years: Time-out to Calm Down",
+     "author": "Carolyn Webster-Stratton (Incredible Years)",
+     "language": "English"
+    },
+    {
+     "uri": "viking://resources/parenting-books/iy-time-out-from-stress-anger/Incredible_Years_-_Time_out_from_stress_and_anger/Incredible_Years_-_Time_out_from_stress_and_anger_7.md",
+     "score": 0.7862,
+     "abstract_head": "This document is a parenting guide excerpt from Chapter Twelve of *Incredible Years*, titled “Time Out From Stress and Anger,” aimed at helping adults manage stress and anger throu",
+     "book_slug": "iy-time-out-from-stress-anger",
+     "book_title": "Incredible Years: Time Out from Stress and Anger",
+     "author": "Carolyn Webster-Stratton (Incredible Years)",
+     "language": "English"
+    },
+    {
+     "uri": "viking://resources/parenting-books/iy-time-out-to-calm-down/Incredible_Years_-_Time-out_to_calm_down/.overview.md",
+     "score": 0.7824,
+     "abstract_head": "# Incredible_Years_-_Time-out_to_calm_down\n\nThis directory houses a curated collection of materials centered on the “Time Out to Calm Down” approach—an evidence-based, ethical, and",
+     "book_slug": "iy-time-out-to-calm-down",
+     "book_title": "Incredible Years: Time-out to Calm Down",
+     "author": "Carolyn Webster-Stratton (Incredible Years)",
+     "language": "English"
+    }
+   ],
+   "hit_count": 6,
+   "brain_answer": "我理解，想让Time-out有效确实需要技巧。  \n根据《Incredible Years》这本书的建议，要选个安静、安全的地方，比如孩子能看见你但不被干扰的角落，时间按年龄算（1岁1分钟），别超过5分钟。  \n关键是要冷静地告诉孩子：“现在我们要暂停一下，等你平静了再聊。”  \n你试过用这个方法吗？（参考书目：Incredible Years: Time-out to Calm Down）",
+   "answer_names_book": true
+  },
+  {
+   "question": "孩子发脾气怎么先连心再教路",
+   "mode": "selfhosted",
+   "book_hits": [
+    {
+     "uri": "viking://resources/parenting-books/dr-minna-library-xian-lian-xin-zai-jiao-lu/Dr-Minna-Library_先連心再教路_Traditional-Chinese_v0.2_2/Dr-Minna-Library_先連心再教路_Traditional-Chine_c8ac2282/Dr-Minna-Library_先連心再教路_Traditional-Chine_c8ac2282_1.md",
+     "score": 0.8077,
+     "abstract_head": "本文是一份面向華人家庭的低衝突教養指南草案（v0.2），旨在重新詮釋「管教」——強調「先連心，再教路」，即建立情感連結優先於行為糾正。全文分四章：第一章闡明管教目的在於「教會孩子」而非「贏過孩子」，結合大腦發展觀點指出「行為停止≠能力長出」；第二章區分「不肯」與「做不到」，援引「因材施教」文化傳統；第三章以「大禹治水」比喻情緒疏導，主張先穩定情緒再引導；第四",
+     "book_slug": "dr-minna-library-xian-lian-xin-zai-jiao-lu",
+     "book_title": "先連心再教路（Dr Minna Library v0.2）",
+     "author": "Dr Minna Library",
+     "language": "Traditional Chinese"
+    },
+    {
+     "uri": "viking://resources/parenting-books/dr-minna-library-xian-lian-xin-zai-jiao-lu/Dr-Minna-Library_先連心再教路_Traditional-Chinese_v0.2_2/第三章_情緒像水先疏導再引流.md",
+     "score": 0.8045,
+     "abstract_head": "本文是一份育儿指导手册章节，旨在教导家长如何在公共场合及危机情境中科学应对儿童情绪爆发与危险行为。主要分为两部分：一是“情绪像水：先疏导，再引流”，以商场冰淇淋事件为例，提出“黄灯—绿灯”情绪阶段判断法，并强调三步策略——先降火（降低声量、移离刺激）、守界线（立即制止危险/伤人行为）、再教路（平静后教授替代表达与补救方法）；二是“危险先处理，教育后补上”，借",
+     "book_slug": "dr-minna-library-xian-lian-xin-zai-jiao-lu",
+     "book_title": "先連心再教路（Dr Minna Library v0.2）",
+     "author": "Dr Minna Library",
+     "language": "Traditional Chinese"
+    },
+    {
+     "uri": "viking://resources/parenting-books/dr-minna-library-xian-lian-xin-zai-jiao-lu/Dr-Minna-Library_先連心再教路_Traditional-Chinese_v0.2_2/Dr-Minna-Library_先連心再教路_Traditional-Chine_c8ac2282/.overview.md",
+     "score": 0.8014,
+     "abstract_head": "# Dr-Minna-Library_先連心再教路_Traditional-Chine_c8ac2282\n\n本目录为一份面向华人家长的低冲突教养指南草案（v0.2），核心理念是「先連心，再教路」——强调在行为引导前优先建立情感联结，而非急于纠正或压制。内容融合华人文化传统（如因材施教、大禹治水、司马光砸缸、孟母三迁）与现代脑科学知识，聚焦真实家庭场景中的常见",
+     "book_slug": "dr-minna-library-xian-lian-xin-zai-jiao-lu",
+     "book_title": "先連心再教路（Dr Minna Library v0.2）",
+     "author": "Dr Minna Library",
+     "language": "Traditional Chinese"
+    },
+    {
+     "uri": "viking://resources/parenting-books/dr-minna-library-xian-lian-xin-zai-jiao-lu/Dr-Minna-Library_先連心再教路_Traditional-Chinese_v0.2_2/.abstract.md",
+     "score": 0.7925,
+     "abstract_head": "本目录为一份面向华语家长与教育工作者的低冲突育儿指南草案（v0.2版），核心理念是「先連心，再教路」——强调在行为引导前优先建立情感联结，而非急于纠正或压制。内容深度融合中国传统文化典故（如大禹治水、孟母三迁、司马光砸缸、曾子杀彘、孔融让梨、曹冲称象）与现代脑科学知识（如执行功能、神经可塑性、反应系统／调節與思考系統），聚焦真实家庭场景中的常见挑战：情绪爆发",
+     "book_slug": "dr-minna-library-xian-lian-xin-zai-jiao-lu",
+     "book_title": "先連心再教路（Dr Minna Library v0.2）",
+     "author": "Dr Minna Library",
+     "language": "Traditional Chinese"
+    },
+    {
+     "uri": "viking://resources/parenting-books/dr-minna-library-xian-lian-xin-zai-jiao-lu/Dr-Minna-Library_先連心再教路_Traditional-Chinese_v0.2_2/第四章_危險先處理教育後補上司馬_2more_5cce32c3.md",
+     "score": 0.7923,
+     "abstract_head": "本文是一份育儿教育指南章节，旨在指导家长在冲突危机中优先保障安全、延后说教，并通过环境调整预防行为爆发。主要涵盖两部分：一是“危险先处理，教育后补上”，强调危机时用简短清晰指令稳定情绪，待冷静后再进行四步法（Stop-Stabilize-Understand-Repair），并应对长辈要求即时道歉的压力；二是引入“孟母三迁”理念，倡导从环境设计与生理状态（H",
+     "book_slug": "dr-minna-library-xian-lian-xin-zai-jiao-lu",
+     "book_title": "先連心再教路（Dr Minna Library v0.2）",
+     "author": "Dr Minna Library",
+     "language": "Traditional Chinese"
+    }
+   ],
+   "hit_count": 5,
+   "brain_answer": "宝贝发脾气时，先抱抱他，说“妈妈知道你现在特别难过”。等情绪平一点，再轻轻问：“刚才是不是很想吃那个冰淇淋呀？”这样孩子会感觉被理解，之后才愿意听你讲道理。（参考书目：先連心再教路（Dr Minna Library v0.2））",
+   "answer_names_book": true
+  }
+ ],
+ "brain_latency_log_tail": [
+  {
+   "ts": "2026-11-30T10:42:01",
+   "query_sha256": "a33eac883a82e79e",
+   "query_len": 15,
+   "latency_ms": 1301,
+   "raw_hits": 6,
+   "used_hits": 3,
+   "status": "ok",
+   "mode": "selfhosted"
+  },
+  {
+   "ts": "2026-11-30T10:42:04",
+   "query_sha256": "010f8224cf73c04b",
+   "query_len": 13,
+   "latency_ms": 199,
+   "raw_hits": 5,
+   "used_hits": 3,
+   "status": "ok",
+   "mode": "selfhosted"
+  },
+  {
+   "ts": "2026-11-30T10:42:20",
+   "query_sha256": "a33eac883a82e79e",
+   "query_len": 15,
+   "latency_ms": 157,
+   "raw_hits": 6,
+   "used_hits": 3,
+   "status": "ok",
+   "mode": "selfhosted"
+  },
+  {
+   "ts": "2026-11-30T10:42:23",
+   "query_sha256": "010f8224cf73c04b",
+   "query_len": 13,
+   "latency_ms": 154,
+   "raw_hits": 5,
+   "used_hits": 3,
+   "status": "ok",
+   "mode": "selfhosted"
+  }
+ ]
+}

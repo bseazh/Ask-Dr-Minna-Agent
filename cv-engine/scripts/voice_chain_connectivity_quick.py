@@ -1,10 +1,13 @@
 import json
+import os
 import time
 import urllib.request
 
 import websocket
 
-BASE_HTTP = "http://localhost:8080"
+# Base HTTP URL of the cv-engine server. Env-overridable so the quick test can
+# point at any running instance (e.g. :18080) without editing the script.
+BASE_HTTP = os.environ.get("VOICE_TEST_BASE_HTTP", "http://localhost:8080").rstrip("/")
 
 def http_post_json(url: str, payload: dict, timeout_s: int = 30):
     data = json.dumps(payload).encode("utf-8")
@@ -27,14 +30,17 @@ def http_delete(url: str, timeout_s: int = 10):
 def main():
     # Allow the wait time to be controlled by env vars so video chunks can be observed.
     duration_s = int(__import__("os").environ.get("VOICE_TEST_DURATION_S", "180"))
+    # Pipeline mode to create. Test workspaces run with MINNA_VOICE_TEST=true and
+    # only accept "standard"; full workspaces use the "omni" default.
+    mode_name = os.environ.get("VOICE_TEST_MODE", "omni")
 
-    # Create omni session
-    resp = http_post_json(BASE_HTTP + "/api/v1/sessions", {"mode": "omni"})
+    # Create session
+    resp = http_post_json(BASE_HTTP + "/api/v1/sessions", {"mode": mode_name})
     session_id = resp.get("session_id")
     if not session_id:
         raise RuntimeError(f"missing session_id: {resp}")
 
-    ws_url = f"ws://localhost:8080/ws/chat/{session_id}"
+    ws_url = BASE_HTTP.replace("http://", "ws://", 1) + f"/ws/chat/{session_id}"
     print(f"[voice] session_id={session_id}")
     print(f"[voice] connecting ws: {ws_url}")
 

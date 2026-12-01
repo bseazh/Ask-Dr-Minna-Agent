@@ -1,7 +1,7 @@
 import { createI18n } from 'vue-i18n'
 import { baseMessages } from './messages'
 
-export const SUPPORTED_LOCALES = ['zh-CN', 'en-US'] as const
+export const SUPPORTED_LOCALES = ['zh-CN', 'zh-TW', 'en-US'] as const
 export type SupportedLocale = (typeof SUPPORTED_LOCALES)[number]
 
 export const LOCALE_STORAGE_KEY = 'cyberverse.locale'
@@ -12,7 +12,10 @@ function isSupportedLocale(value: string | null | undefined): value is Supported
 
 function normalizeLocale(value: string | null | undefined): SupportedLocale {
   if (!value) return 'en-US'
-  return value.toLowerCase().startsWith('zh') ? 'zh-CN' : 'en-US'
+  const lower = value.toLowerCase()
+  if (!lower.startsWith('zh')) return 'en-US'
+  // Traditional-Chinese hints (zh-TW, zh-HK, zh-Hant, zh-Hant-TW ...) map to zh-TW.
+  return /-tw|-hk|-mo|-hant|^zh_(tw|hk|mo|hant)/.test(lower) ? 'zh-TW' : 'zh-CN'
 }
 
 export function detectInitialLocale(): SupportedLocale {
@@ -25,7 +28,7 @@ export function detectInitialLocale(): SupportedLocale {
 export const i18n = createI18n({
   legacy: false,
   locale: detectInitialLocale(),
-  fallbackLocale: 'en-US',
+  fallbackLocale: 'zh-CN',
   messages: baseMessages,
 })
 

@@ -469,7 +469,7 @@ function mergeCombinedStream() {
 
   el.srcObject = new MediaStream(tracks)
   console.log(
-    `[AVSync][${ts()}] ✅ combined stream set on <video>: video=${!!_videoMST} audio=${!!_audioMST}` +
+    `[AVSync][${ts()}] combined stream set on <video>: video=${!!_videoMST} audio=${!!_audioMST}` +
       ` (browser will synchronize audio and video natively)`
   )
 }
@@ -477,7 +477,7 @@ function mergeCombinedStream() {
 function logIncomingTrack(kind: 'audio' | 'video', track: RemoteTrack) {
   const mediaTrack = track.mediaStreamTrack
   console.log(
-    `[AVSync][${ts()}] ${kind === 'audio' ? '🔊 AUDIO' : '🎬 VIDEO'} received: sid=${track.sid}` +
+    `[AVSync][${ts()}] ${kind === 'audio' ? ' AUDIO' : ' VIDEO'} received: sid=${track.sid}` +
       ` readyState=${mediaTrack.readyState} muted=${mediaTrack.muted} enabled=${mediaTrack.enabled}`
   )
 }
@@ -504,7 +504,7 @@ function attachVideoFrameCallback(elParam: HTMLVideoElement) {
             ? ((videoFirstFrameTime - audioPlayWallMs) / 1000).toFixed(3)
             : 'N/A'
         console.log(
-          `[AVSync][${ts()}] 🎬 VIDEO first frame (timeupdate): currentTime=${el.currentTime.toFixed(3)}s` +
+          `[AVSync][${ts()}] VIDEO first frame (timeupdate): currentTime=${el.currentTime.toFixed(3)}s` +
             ` | ${delay}s after audio.play`
         )
       }
@@ -525,7 +525,7 @@ function attachVideoFrameCallback(elParam: HTMLVideoElement) {
           ? ((now - audioPlayWallMs) / 1000).toFixed(3)
           : 'N/A'
       console.log(
-        `[AVSync][${ts()}] 🎬 VIDEO first frame: mediaTime=${meta.mediaTime.toFixed(3)}s` +
+        `[AVSync][${ts()}] VIDEO first frame: mediaTime=${meta.mediaTime.toFixed(3)}s` +
           ` presentedFrames=${meta.presentedFrames}` +
           ` | ${delay}s after audio.play`
       )
@@ -538,7 +538,7 @@ function attachVideoFrameCallback(elParam: HTMLVideoElement) {
         const dCt = ct - rvfcCheckpointCurrentTime
         const seg = dVm - dCt
         console.log(
-          `[AVSync][${ts()}] 📊 per-50 frames: segment dMedia=${dVm.toFixed(3)}s segment dCurrentTime=${dCt.toFixed(3)}s` +
+          `[AVSync][${ts()}] per-50 frames: segment dMedia=${dVm.toFixed(3)}s segment dCurrentTime=${dCt.toFixed(3)}s` +
             ` segment drift(media-ct)=${seg.toFixed(3)}s | mediaTime=${meta.mediaTime.toFixed(3)}s`
         )
       }
@@ -700,7 +700,7 @@ export function useWebRTC() {
     const pending = pendingVideoTracks.splice(0, pendingVideoTracks.length)
     for (const track of pending) {
       if (track.kind === Track.Kind.Video) {
-        console.log(`[AVSync][${ts()}] 🎬 VIDEO track flush: sid=${track.sid}`)
+        console.log(`[AVSync][${ts()}] VIDEO track flush: sid=${track.sid}`)
         _videoMST = track.mediaStreamTrack
         _videoEl = el
         mergeCombinedStream()
@@ -873,7 +873,7 @@ export function useWebRTC() {
             void ensurePlayback('video track')
             attachVideoFrameCallback(videoElement.value)
           } else {
-            console.log(`[AVSync][${ts()}] 🎬 VIDEO track queued (videoElement not ready)`)
+            console.log(`[AVSync][${ts()}] VIDEO track queued (videoElement not ready)`)
             pendingVideoTracks.push(track)
           }
         }

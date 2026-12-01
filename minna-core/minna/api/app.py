@@ -1,0 +1,145 @@
+"""Unified minna-core business API assembling all 6 independent domain routers."""
+from __future__ import annotations
+
+import json
+import os
+from typing import AsyncIterator
+
+import httpx
+from fastapi import Depends, FastAPI, HTTPException
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel
+
+from minna.db.session import is_pg_enabled, ping_database
+from minna.domains.admin_users.router import router as admin_users_router
+from minna.domains.auth_consent.router import router as auth_consent_router
+from minna.domains.catalog.router import router as catalog_router
+from minna.domains.knowledge.router import router as knowledge_router
+from minna.domains.plans_reports.router import router as plans_reports_router
+from minna.domains.safety_admin.router import router as safety_admin_router
+from minna.domains.sessions_ledger.router import router as sessions_ledger_router
+from minna.domains.voice.router import router as voice_router
+from minna.shared.deps import require_consented_parent
+from minna.shared.contracts import ActorContext
+
+DOMAINS = [
+    "auth_consent",
+    "catalog",
+    "knowledge",
+    "sessions_ledger",
+    "plans_reports",
+    "safety_admin",
+]
+
+BRAIN_BASE = os.environ.get("MINNA_BRAIN_API_BASE", "http://127.0.0.1:18100").rstrip("/")
+
+
+class TextChatRequest(BaseModel):
+    message: str
+
+
+class HealthResponse(BaseModel):
+    status: str
+    store_backend: str
+    postgres_ready: bool | None = None
+    domains: list[str]
+    ladder: list[str]
+
+
+def _sse_line(payload: dict) -> bytes:
+    """One SSE data event (bytes) in the same wire format brain speaks."""
+    return ("data: " + json.dumps(payload, ensure_ascii=False) + "\n\n").encode()
+
+
+def create_app() -> FastAPI:
+    app = FastAPI(
+        title="Ask Dr Minna Business API",
+        version="0.2.0-wave1",
+        description="Domain-isolated business API with dual-mode persistence (memory/postgres).",
+    )
+    app.include_router(admin_users_router)
+    app.include_router(auth_consent_router)
+    app.include_router(catalog_router)
+    app.include_router(knowledge_router)
+    app.include_router(sessions_ledger_router)
+    app.include_router(plans_reports_router)
+    app.include_router(safety_admin_router)
+    app.include_router(voice_router)
+
+    @app.get(
+        "/api/v1/health",
+        summary="健康检查：存储后端、PG 就绪与 6 域清单",
+        response_model=HealthResponse,
+    )
+    def health():
+        postgres_ready = ping_database() if is_pg_enabled() else None
+        return {
+            "status": "ok",
+            "store_backend": "postgres" if is_pg_enabled() else "memory",
+            "postgres_ready": postgres_ready,
+            "domains": DOMAINS,
+            "ladder": ["L1_TEXT", "L2_WEB_VOICE", "L3_DIGITAL_HUMAN"],
+        }
+
+    @app.post(
+        "/api/v1/chat/text",
+        summary="L1 纯文本问答：经 consent 门禁代理 brain SSE 流（text/event-stream，非 JSON）",
+        responses={
+            200: {"content": {"text/event-stream": {"schema": {"type": "string"}}}},
+            503: {"description": "BRAIN_NOT_CONFIGURED：内部 token 未配置"},
+        },
+    )
+    async def chat_text(
+        req: TextChatRequest,
+        actor: ActorContext = Depends(require_consented_parent),
+    ):
+        """L1 pure-text Q&A. Hard-gated by the M2 consent wall; proxies brain SSE.
+
+        Redline: all Q&A goes through brain (:18100) — never a direct LLM call here —
+        and neither this proxy nor brain logs the raw parent utterance.
+        """
+        internal_token = os.environ.get("BRAIN_INTERNAL_TOKEN", "")
+        if not internal_token:
+            raise HTTPException(status_code=503, detail={"code": "BRAIN_NOT_CONFIGURED"})
+        if not req.message.strip():
+            raise HTTPException(status_code=400, detail={"code": "EMPTY_MESSAGE"})
+
+        async def relay() -> AsyncIterator[bytes]:
+            # Identity travels as a bare header (no PII beyond the internal user id)
+            # so brain can fetch the M8 return-greeting for this parent.
+            try:
+                async with httpx.AsyncClient(timeout=60, trust_env=False) as client:
+                    async with client.stream(
+                        "POST",
+                        f"{BRAIN_BASE}/v1/chat/completions",
+                        headers={
+                            "Authorization": f"Bearer {internal_token}",
+                            "X-Parent-User-Id": actor.user_id,
+                        },
+                        json={"messages": [{"role": "user", "content": req.message[:2000]}]},
+                    ) as upstream:
+                        async for chunk in upstream.aiter_bytes():
+                            yield chunk
+            except (httpx.HTTPError, httpx.StreamError):
+                # Degraded-mode contract (Wave 5 M5): brain unreachable/slow must
+                # never crash the ASGI stack or hang the voice client. Emit one
+                # explicit SSE error event (speakable retry hint) and close the
+                # stream cleanly — the mid-stream case keeps the partial audio
+                # already relayed, then still lands on this terminator.
+                yield _sse_line(
+                    {
+                        "error": {
+                            "code": "BRAIN_UNAVAILABLE",
+                            "retryable": True,
+                            "message": "语音服务这会儿有点忙，请稍后再试一次。",
+                        }
+                    }
+                )
+                yield b"data: [DONE]\n\n"
+
+        return StreamingResponse(relay(), media_type="text/event-stream")
+
+    return app
+
+
+app = create_app()

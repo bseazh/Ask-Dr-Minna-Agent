@@ -1,0 +1,496 @@
+<script setup lang="ts">
+// On-call safety alert desk (Spec 07 M14) in the Wave 6 full-width workbench
+// shell. Newest alerts first, open incidents highlighted, claim / archive
+// actions, 10s polling. An alert only leaves the open state here — the
+// parent-facing badge stays honest until someone really presses the claim
+// button.
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { getAdminToken } from '../../services/adminKnowledge'
+import {
+  fetchAlerts,
+  updateAlert,
+  type AlertList,
+  type AlertStatusValue,
+  type SafetyAlert,
+  type SafetyApiError,
+} from '../../services/safetyAdmin'
+
+const { t } = useI18n()
+
+const POLL_MS = 10000
+
+// --- desk state ---
+const alerts = ref<SafetyAlert[]>([])
+const loading = ref(false)
+const loadError = ref('')
+const actingId = ref('')
+const noteDrafts = ref<Record<string, string>>({})
+const actionMessage = ref('')
+const actionError = ref('')
+let pollTimer: ReturnType<typeof setInterval> | null = null
+
+const counts = computed(() => {
+  const open = alerts.value.filter(alert => alert.status === 'open').length
+  const acknowledged = alerts.value.filter(alert => alert.status === 'acknowledged').length
+  const resolved = alerts.value.filter(alert => alert.status === 'resolved').length
+  return { open, acknowledged, resolved }
+})
+
+const statusLabel = (status: AlertStatusValue): string =>
+  ({
+    open: t('admin.alerts.statusOpen'),
+    acknowledged: t('admin.alerts.statusAcknowledged'),
+    resolved: t('admin.alerts.statusResolved'),
+  })[status]
+
+const sourceLabel = (source: string): string =>
+  source === 'brain_internal' ? t('admin.alerts.sourceGuardrail') : t('admin.alerts.sourceParent')
+
+const REASON_KEYS: Record<string, string> = {
+  self_harm_or_abuse: 'admin.alerts.reasonSelfHarm',
+  child_at_risk: 'admin.alerts.reasonChildAtRisk',
+  medical_emergency: 'admin.alerts.reasonMedical',
+  weapons_or_violence: 'admin.alerts.reasonWeapons',
+  other: 'admin.alerts.reasonOther',
+}
+
+const reasonLabel = (code: string): string => {
+  const key = REASON_KEYS[code]
+  return key ? t(key) : code
+}
+
+function startPolling(): void {
+  if (pollTimer !== null) return
+  pollTimer = setInterval(() => {
+    void refresh()
+  }, POLL_MS)
+}
+
+function stopPolling(): void {
+  if (pollTimer !== null) {
+    clearInterval(pollTimer)
+    pollTimer = null
+  }
+}
+
+onMounted(async () => {
+  if (getAdminToken()) {
+    await refresh()
+    startPolling()
+  }
+})
+
+onBeforeUnmount(stopPolling)
+
+async function refresh(): Promise<void> {
+  loading.value = true
+  loadError.value = ''
+  try {
+    const list: AlertList = await fetchAlerts()
+    alerts.value = list.alerts
+  } catch (error) {
+    const apiError = error as SafetyApiError
+    loadError.value =
+      apiError.status === 401
+        ? t('u.sessionExpired')
+        : t('admin.alerts.errLoad', { msg: apiError.message })
+  } finally {
+    loading.value = false
+  }
+}
+
+async function act(alert: SafetyAlert, status: Exclude<AlertStatusValue, 'open'>): Promise<void> {
+  if (actingId.value) return
+  actingId.value = alert.id
+  actionError.value = ''
+  actionMessage.value = ''
+  try {
+    const note = (noteDrafts.value[alert.id] ?? '').trim()
+    const result = await updateAlert(alert.id, status, note)
+    const claimed = result.alert.delivery_confirmed
+    actionMessage.value =
+      status === 'acknowledged'
+        ? t('admin.alerts.claimedMsg', { id: result.alert.id, flag: claimed ? t('admin.alerts.yes') : t('admin.alerts.no') })
+        : t('admin.alerts.archivedMsg', { id: result.alert.id })
+    noteDrafts.value = { ...noteDrafts.value, [alert.id]: '' }
+    await refresh()
+  } catch (error) {
+    const apiError = error as SafetyApiError
+    actionError.value = t('admin.alerts.errAction', { msg: apiError.message })
+  } finally {
+    actingId.value = ''
+  }
+}
+
+function timeLabel(alert: SafetyAlert): string {
+  return alert.created_at?.slice(5, 16).replace('T', ' ') ?? '—'
+}
+</script>
+
+<template>
+  <div class="alerts-page">
+    <!-- KPI cards -->
+    <section class="kpi-row">
+      <article class="kpi-card kpi-card--red">
+        <span class="kpi-value">{{ counts.open }}</span>
+        <span class="kpi-label">{{ t('admin.alerts.kpiOpen') }}</span>
+      </article>
+      <article class="kpi-card kpi-card--amber">
+        <span class="kpi-value">{{ counts.acknowledged }}</span>
+        <span class="kpi-label">{{ t('admin.alerts.kpiClaimed') }}</span>
+      </article>
+      <article class="kpi-card kpi-card--green">
+        <span class="kpi-value">{{ counts.resolved }}</span>
+        <span class="kpi-label">{{ t('admin.alerts.kpiResolved') }}</span>
+      </article>
+    </section>
+
+    <section class="panel">
+      <div class="panel-head">
+        <div>
+          <h2 class="panel-title">{{ t('admin.alerts.title') }}</h2>
+          <p class="panel-sub">{{ t('admin.alerts.autoRefreshNote') }}</p>
+        </div>
+        <button type="button" class="ghost-button" :disabled="loading" @click="refresh">
+          {{ t('u.refresh') }}
+        </button>
+      </div>
+
+      <p v-if="loadError" class="warn-line">{{ loadError }}</p>
+      <p v-else-if="loading && alerts.length === 0" class="muted-line">{{ t('u.loading') }}</p>
+      <p v-else-if="alerts.length === 0" class="muted-line">
+        {{ t('admin.alerts.empty') }}
+      </p>
+
+      <div v-else class="table-wrap">
+        <table class="alerts-table">
+          <thead>
+            <tr>
+              <th scope="col">{{ t('admin.alerts.colTime') }}</th>
+              <th scope="col">{{ t('admin.alerts.colSource') }}</th>
+              <th scope="col">{{ t('admin.alerts.colReason') }}</th>
+              <th scope="col">{{ t('admin.alerts.colSchool') }}</th>
+              <th scope="col">{{ t('admin.alerts.colStatus') }}</th>
+              <th scope="col">{{ t('admin.alerts.colHandle') }}</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="alert in alerts" :key="alert.id" :class="{ 'row-open': alert.status === 'open' }">
+              <td class="mono-cell">{{ timeLabel(alert) }}</td>
+              <td>{{ sourceLabel(alert.source) }}</td>
+              <td class="reason-cell">
+                <span class="reason-main">{{ reasonLabel(alert.trigger_category) }}</span>
+                <span class="mono-cell ref-cell">{{ t('admin.alerts.ref') }} {{ alert.id }}</span>
+              </td>
+              <td>{{ alert.school_id }}</td>
+              <td>
+                <span class="status-pill" :class="`status-pill--${alert.status}`">{{ statusLabel(alert.status) }}</span>
+                <span v-if="alert.handled_by" class="handler-line">
+                  {{ t('admin.alerts.claimedBy') }} {{ alert.handled_by.slice(0, 12) }}
+                </span>
+              </td>
+              <td class="handle-cell">
+                <template v-if="alert.status === 'open'">
+                  <input
+                    v-model="noteDrafts[alert.id]"
+                    type="text"
+                    class="note-input"
+                    :placeholder="t('admin.alerts.noteLabel')"
+                    :aria-label="t('admin.alerts.noteLabel')"
+                  />
+                  <button
+                    type="button"
+                    class="primary-button"
+                    :disabled="actingId === alert.id"
+                    @click="act(alert, 'acknowledged')"
+                  >
+                    {{ t('admin.alerts.claim') }}
+                  </button>
+                </template>
+                <button
+                  v-if="alert.status !== 'resolved'"
+                  type="button"
+                  class="ghost-button"
+                  :disabled="actingId === alert.id"
+                  @click="act(alert, 'resolved')"
+                >
+                  {{ t('admin.alerts.archive') }}
+                </button>
+                <span v-if="alert.status === 'resolved' && alert.acknowledged_at" class="mono-cell">
+                  {{ alert.acknowledged_at.slice(5, 16).replace('T', ' ') }}
+                </span>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <p v-if="actionMessage" class="ok-line">{{ actionMessage }}</p>
+      <p v-if="actionError" class="warn-line">{{ actionError }}</p>
+    </section>
+  </div>
+</template>
+
+<style scoped>
+.alerts-page {
+  display: grid;
+  gap: 18px;
+}
+
+.kpi-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.kpi-card {
+  display: grid;
+  gap: 4px;
+  border: 1px solid #dfe5d9;
+  border-radius: 16px;
+  background: #fffdf5;
+  padding: 16px 20px 14px;
+  position: relative;
+  overflow: hidden;
+}
+
+.kpi-card::before {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 4px;
+  background: #2d6a4f;
+}
+
+.kpi-card--red::before {
+  background: #b0532f;
+}
+
+.kpi-card--amber::before {
+  background: #c98a2d;
+}
+
+.kpi-card--green::before {
+  background: #40618e;
+}
+
+.kpi-value {
+  font-size: 26px;
+  font-weight: 600;
+  color: #294d39;
+  line-height: 1.15;
+}
+
+.kpi-label {
+  font-size: 12.5px;
+  color: #6b7a6f;
+}
+
+.panel {
+  border: 1px solid #dfe5d9;
+  border-radius: 16px;
+  background: #fffdf5;
+  padding: 20px 22px;
+}
+
+.panel-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+
+.panel-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: #294d39;
+}
+
+.panel-sub {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: #7d8b80;
+}
+
+.table-wrap {
+  margin-top: 10px;
+  border: 1px solid #e2e8dd;
+  border-radius: 14px;
+  overflow-x: auto;
+}
+
+.alerts-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+  min-width: 860px;
+}
+
+.alerts-table th,
+.alerts-table td {
+  border-bottom: 1px solid #eceee0;
+  padding: 11px 14px;
+  text-align: left;
+  vertical-align: middle;
+}
+
+.alerts-table thead th {
+  font-family: 'Azeret Mono', ui-monospace, monospace;
+  font-size: 10.5px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #6b7a6f;
+  font-weight: 500;
+  background: #f4f6ec;
+  white-space: nowrap;
+}
+
+.alerts-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.alerts-table tbody tr:hover {
+  background: #fafbf3;
+}
+
+.row-open {
+  background: #fbf3e7;
+}
+
+.row-open:hover {
+  background: #f9eeda;
+}
+
+.mono-cell {
+  font-family: 'Azeret Mono', ui-monospace, monospace;
+  font-size: 11.5px;
+  color: #6b7a6f;
+  white-space: nowrap;
+}
+
+.reason-cell {
+  min-width: 200px;
+}
+
+.reason-main {
+  display: block;
+  font-weight: 600;
+  color: #294d39;
+}
+
+.ref-cell {
+  display: block;
+  margin-top: 2px;
+  word-break: break-all;
+  white-space: normal;
+}
+
+.handler-line {
+  display: block;
+  margin-top: 4px;
+  font-size: 11px;
+  color: #7d8b80;
+}
+
+.status-pill {
+  display: inline-block;
+  border-radius: 999px;
+  padding: 3px 10px;
+  font-size: 12px;
+}
+
+.status-pill--open {
+  background: #f5e7e0;
+  color: #a4553f;
+}
+
+.status-pill--acknowledged {
+  background: #e6efe4;
+  color: #3d6b4f;
+}
+
+.status-pill--resolved {
+  background: #f1eee0;
+  color: #7a6f4e;
+}
+
+.handle-cell {
+  min-width: 300px;
+}
+
+.handle-cell .primary-button,
+.handle-cell .ghost-button {
+  margin-right: 8px;
+}
+
+.note-input {
+  width: 200px;
+  border: 1px solid #dfe5d9;
+  border-radius: 10px;
+  background: #fafbf6;
+  padding: 8px 10px;
+  font-family: inherit;
+  font-size: 12.5px;
+  color: #294d39;
+  margin-right: 8px;
+  box-sizing: border-box;
+  outline: none;
+}
+
+.note-input:focus {
+  border-color: #2d6a4f;
+}
+
+.primary-button {
+  border: none;
+  border-radius: 999px;
+  padding: 8px 16px;
+  font-size: 12.5px;
+  font-family: inherit;
+  font-weight: 600;
+  color: #fffdf5;
+  background: #2d6a4f;
+  cursor: pointer;
+}
+
+.primary-button:disabled {
+  opacity: 0.55;
+}
+
+.ghost-button {
+  border: 1px solid #dfe5d9;
+  border-radius: 999px;
+  background: #fffdf5;
+  padding: 8px 14px;
+  font-size: 12px;
+  font-family: inherit;
+  color: #3d5d49;
+  cursor: pointer;
+}
+
+.ghost-button:disabled {
+  opacity: 0.5;
+}
+
+.warn-line {
+  margin: 12px 0 0;
+  font-size: 12.5px;
+  line-height: 1.7;
+  color: #a4553f;
+}
+
+.muted-line {
+  margin: 8px 0 0;
+  font-size: 12.5px;
+  color: #7d8b80;
+}
+
+.ok-line {
+  margin: 12px 0 0;
+  font-size: 12.5px;
+  color: #3d6b4f;
+}
+</style>

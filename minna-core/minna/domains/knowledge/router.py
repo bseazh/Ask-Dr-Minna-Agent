@@ -1,0 +1,539 @@
+"""Domain 3: Knowledge Upload, Review & Publish Whitelist (M11, Spec 03).
+
+Two upload transports share one endpoint:
+- ``multipart/form-data`` -> binary asset saved through the dual-mode storage
+  adapter (checksum + storage key), then queued for transcribe/OV ingest.
+- ``application/json``    -> direct registration of an already-parsed resource
+  (used by tests, scripts and re-ingest flows), keeps the Wave 0 contract.
+
+Red lines enforced here: license source mandatory (C11), reviewer != uploader
+(D-3, even for ops), whitelist exposes published versions only, unpublish
+leaves the whitelist synchronously before the response is written.
+"""
+from __future__ import annotations
+
+import json
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+from fastapi import APIRouter, Depends, HTTPException, Request
+from pydantic import BaseModel, ValidationError
+
+from minna.db.adapters import get_storage
+from minna.domains.knowledge import service
+from minna.domains.knowledge.schemas import (
+    ASSET_TYPE_BY_SUFFIX,
+    KnowledgeUploadDirectRequest,
+    InternalSearchRequest,
+    MAX_PREVIEW_CHARS,
+    MEDIA_ASSET_TYPES,
+)
+from minna.shared.contracts import ActorContext, PublishStatus, UserRole, hash_text
+from minna.shared.deps import require_roles
+from minna.shared.store import utc_now_iso
+from minna.worker import queue as job_queue
+
+router = APIRouter(tags=["domain:knowledge"])
+
+REVIEW_DECISIONS = {
+    "approved": PublishStatus.PUBLISHED.value,
+    "rejected": PublishStatus.REJECTED.value,
+    "unpublished": PublishStatus.UNPUBLISHED.value,
+}
+
+
+class KnowledgeReviewRequest(BaseModel):
+    decision: str  # approved / rejected / unpublished
+    comment: str = ""
+
+
+class KnowledgeUploadResponse(BaseModel):
+    """Both upload transports; ``job_id``/``storage`` only exist for multipart."""
+
+    asset_id: str
+    version_id: str
+    publish_status: str
+    parse_status: str
+    in_brain_whitelist: bool
+    queued: bool
+    job_id: str | None = None
+    storage: dict[str, Any] | None = None
+
+
+class KnowledgeVersionSummary(BaseModel):
+    version_id: str
+    asset_id: str
+    title: str
+    asset_type: str
+    version_no: int | None = None
+    parse_status: str
+    publish_status: str
+    license_source: str
+    ov_resource_uri: str
+    checksum_sha256: str
+    uploader_id: str
+    # PG rows carry raw datetimes; str ISO round-trips through datetime, and the
+    # JSON dump stays an ISO 8601 string either way.
+    created_at: datetime
+
+
+class KnowledgeVersionListResponse(BaseModel):
+    versions: list[KnowledgeVersionSummary]
+    count: int
+    scope: str
+
+
+class KnowledgeReviewEntry(BaseModel):
+    """PG rows omit ``school_id``; memory rows carry it (exclude_unset keeps both)."""
+
+    id: str
+    version_id: str
+    reviewer_id: str
+    decision: str
+    comment: str
+    created_at: datetime
+    school_id: str | None = None
+
+
+class KnowledgePreviewResponse(BaseModel):
+    version_id: str
+    asset_id: str
+    title: str
+    asset_type: str
+    license_source: str
+    parse_status: str
+    publish_status: str
+    ov_resource_uri: str
+    extracted_preview: str
+    uploader_id: str
+    checksum_sha256: str
+    storage_key: str
+    created_at: datetime
+    reviews: list[KnowledgeReviewEntry]
+
+
+class KnowledgeTickResponse(BaseModel):
+    """``job`` is None when the queue is empty, else the queue result envelope."""
+
+    job: dict[str, Any] | None = None
+    pending: int
+
+
+class KnowledgeReviewDecisionResponse(BaseModel):
+    version_id: str
+    publish_status: str
+    review_id: str
+    in_brain_whitelist: bool
+    ov_delete_queued: bool
+    ov_delete_job_id: str
+
+
+class KnowledgeWhitelistResponse(BaseModel):
+    published_uris: list[str]
+    count: int
+
+
+class KnowledgeSearchHit(BaseModel):
+    version_id: str
+    title: str
+    uri: str
+    snippet: str
+    score: int
+
+
+class KnowledgeSearchResponse(BaseModel):
+    hits: list[KnowledgeSearchHit]
+    count: int
+    query_fp: str
+
+
+def _is_multipart(request: Request) -> bool:
+    return request.headers.get("content-type", "").lower().startswith("multipart/form-data")
+
+
+def _guess_asset_type(filename: str, provided: str) -> str:
+    if provided:
+        return provided.lower()
+    return ASSET_TYPE_BY_SUFFIX.get(Path(filename).suffix.lower(), "tool")
+
+
+@router.post(
+    "/api/v1/admin/knowledge/upload",
+    summary="注册上传的知识资产（multipart 文件 / JSON 直录），强制 license 来源并入 ingest 队列",
+    response_model=KnowledgeUploadResponse,
+    response_model_exclude_unset=True,
+)
+async def upload_knowledge_asset(
+    request: Request,
+    actor: ActorContext = Depends(require_roles(UserRole.UPLOADER, UserRole.OPS)),
+):
+    """Register an uploaded asset; the license source is mandatory (C11)."""
+    if _is_multipart(request):
+        form = await request.form()
+        upload = form.get("file")
+        if upload is None or isinstance(upload, str):
+            raise HTTPException(status_code=400, detail={"code": "FILE_REQUIRED"})
+        title = str(form.get("title") or "").strip()
+        if not title:
+            raise HTTPException(status_code=400, detail={"code": "TITLE_REQUIRED"})
+        license_source = str(form.get("license_source") or "").strip()
+        if not license_source:
+            raise HTTPException(status_code=400, detail={"code": "LICENSE_REQUIRED"})
+        filename = upload.filename or "upload.bin"
+        content = await upload.read()
+        if not content:
+            raise HTTPException(status_code=400, detail={"code": "FILE_EMPTY"})
+        asset_type = _guess_asset_type(filename, str(form.get("asset_type") or "").strip())
+        inline_preview = str(form.get("extracted_preview") or "").strip()
+
+        storage = get_storage()
+        storage_key, checksum = storage.save(filename, content, prefix="knowledge")
+        is_media = asset_type in MEDIA_ASSET_TYPES
+        created = service.create_asset_with_version(
+            title=title[:200],
+            asset_type=asset_type,
+            license_source=license_source[:300],
+            uploader_id=actor.user_id,
+            school_id=actor.school_id,
+            storage_key=storage_key,
+            checksum_sha256=checksum,
+            source_filename=filename[:200],
+            parse_status=service.TRANSCRIBING if is_media else service.PARSING,
+            publish_status=PublishStatus.DRAFT.value,
+            extracted_preview=inline_preview[:MAX_PREVIEW_CHARS],
+        )
+        version_id = created["version"]["id"]
+        job_id = job_queue.enqueue(
+            job_queue.JOB_INGEST,
+            {"version_id": version_id, "checksum_sha256": checksum, "asset_type": asset_type},
+            run_key=f"ingest:{version_id}",
+            school_id=actor.school_id,
+        )
+        service.record_audit(
+            action="knowledge_uploaded",
+            actor_id=actor.user_id,
+            target_type="knowledge_version",
+            target_id=hash_text(version_id),
+            detail={
+                "transport": "multipart",
+                "license_fp": hash_text(license_source),
+                "checksum_sha256": checksum,
+                "asset_type": asset_type,
+            },
+            school_id=actor.school_id,
+        )
+        return {
+            "asset_id": created["asset"]["id"],
+            "version_id": version_id,
+            "publish_status": created["version"]["publish_status"],
+            "parse_status": created["version"]["parse_status"],
+            "in_brain_whitelist": False,
+            "queued": True,
+            "job_id": job_id,
+            "storage": {"key": storage_key, "checksum_sha256": checksum, "backend": storage.mode()},
+        }
+
+    payload = await request.body()
+    try:
+        body = json.loads(payload or b"{}")
+    except json.JSONDecodeError as exc:
+        raise HTTPException(status_code=400, detail={"code": "INVALID_JSON_BODY", "reason": str(exc)[:120]})
+    try:
+        req = KnowledgeUploadDirectRequest.model_validate(body)
+    except ValidationError as exc:
+        raise HTTPException(status_code=400, detail={"code": "INVALID_UPLOAD_BODY", "reason": str(exc)[:200]})
+    if not req.license_source.strip():
+        raise HTTPException(status_code=400, detail={"code": "LICENSE_REQUIRED"})
+
+    created = service.create_asset_with_version(
+        title=req.title.strip()[:200],
+        asset_type=req.asset_type.strip().lower() or "pdf",
+        license_source=req.license_source.strip()[:300],
+        uploader_id=actor.user_id,
+        school_id=actor.school_id,
+        parse_status=service.READY,
+        publish_status=PublishStatus.PENDING_REVIEW.value,
+        extracted_preview=req.extracted_preview,
+    )
+    version_id = created["version"]["id"]
+    # Direct mode has no binary: the OV uri comes from the caller or stays local.
+    service.update_version(
+        version_id, ov_resource_uri=req.ov_resource_uri.strip() or f"local://kb/{version_id}"
+    )
+    service.record_audit(
+        action="knowledge_uploaded",
+        actor_id=actor.user_id,
+        target_type="knowledge_version",
+        target_id=hash_text(version_id),
+        detail={"transport": "json", "license_fp": hash_text(req.license_source)},
+        school_id=actor.school_id,
+    )
+    return {
+        "asset_id": created["asset"]["id"],
+        "version_id": version_id,
+        "publish_status": PublishStatus.PENDING_REVIEW.value,
+        "parse_status": service.READY,
+        "in_brain_whitelist": False,
+        "queued": False,
+    }
+
+
+@router.get(
+    "/api/v1/admin/knowledge/versions",
+    summary="后台版本列表：scope=mine 仅本人上传，scope=all 为审核视角",
+    response_model=KnowledgeVersionListResponse,
+)
+def list_knowledge_versions(
+    scope: str = "mine",
+    publish_status: str | None = None,
+    parse_status: str | None = None,
+    limit: int = 100,
+    actor: ActorContext = Depends(require_roles(UserRole.UPLOADER, UserRole.REVIEWER, UserRole.OPS)),
+):
+    """Backoffice listing: ``scope=mine`` for uploaders, ``scope=all`` for reviewers."""
+    uploader_filter = actor.user_id if scope != "all" else None
+    versions = service.list_versions(
+        uploader_id=uploader_filter,
+        publish_status=publish_status or None,
+        parse_status=parse_status or None,
+        limit=max(1, min(limit, 200)),
+    )
+    titles = service.asset_titles([v["asset_id"] for v in versions])
+    items = [
+        {
+            "version_id": v["id"],
+            "asset_id": v["asset_id"],
+            "title": titles.get(v["asset_id"], ""),
+            "asset_type": v["asset_type"],
+            "version_no": v.get("version_no"),
+            "parse_status": v["parse_status"],
+            "publish_status": v["publish_status"],
+            "license_source": v["license_source"],
+            "ov_resource_uri": v.get("ov_resource_uri") or "",
+            "checksum_sha256": v.get("checksum_sha256") or "",
+            "uploader_id": v["uploader_id"],
+            "created_at": v["created_at"],
+        }
+        for v in versions
+    ]
+    return {"versions": items, "count": len(items), "scope": "all" if uploader_filter is None else "mine"}
+
+
+@router.get(
+    "/api/v1/admin/knowledge/versions/{version_id}/preview",
+    summary="审核侧版本预览 + 完整审核历史（老→新）",
+    response_model=KnowledgePreviewResponse,
+    response_model_exclude_unset=True,
+)
+def preview_knowledge_version(
+    version_id: str,
+    actor: ActorContext = Depends(require_roles(UserRole.UPLOADER, UserRole.REVIEWER, UserRole.OPS)),
+):
+    """Review-side preview plus the full decision history for this version."""
+    version = service.get_version(version_id)
+    if version is None:
+        raise HTTPException(status_code=404, detail={"code": "VERSION_NOT_FOUND"})
+    titles = service.asset_titles([version["asset_id"]])
+    return {
+        "version_id": version["id"],
+        "asset_id": version["asset_id"],
+        "title": titles.get(version["asset_id"], ""),
+        "asset_type": version["asset_type"],
+        "license_source": version["license_source"],
+        "parse_status": version["parse_status"],
+        "publish_status": version["publish_status"],
+        "ov_resource_uri": version.get("ov_resource_uri") or "",
+        "extracted_preview": version.get("extracted_preview") or "",
+        "uploader_id": version["uploader_id"],
+        "checksum_sha256": version.get("checksum_sha256") or "",
+        "storage_key": version.get("storage_key") or "",
+        "created_at": version["created_at"],
+        "reviews": service.list_reviews(version_id),
+    }
+
+
+@router.post(
+    "/api/v1/admin/knowledge/jobs/tick",
+    summary="内联执行一条排队中的 ingest/删除任务（手动 tick / 重试），队列空时 job 为 null",
+    response_model=KnowledgeTickResponse,
+    response_model_exclude_unset=True,
+)
+def tick_knowledge_jobs(
+    actor: ActorContext = Depends(require_roles(UserRole.UPLOADER, UserRole.REVIEWER, UserRole.OPS)),
+):
+    """Run exactly one queued ingest/delete job inline.
+
+    The production deployment drives the same queue from a worker process; this
+    endpoint keeps the backoffice loop usable (upload -> parse -> review) without
+    waiting for that scheduler, and doubles as a manual retry button.
+    """
+    result = job_queue.process_pending_once(f"admin:{actor.user_id}")
+    return {"job": result, "pending": job_queue.pending_count()}
+
+
+@router.post(
+    "/api/v1/admin/knowledge/versions/{version_id}/review",
+    summary="审核决定（approved/rejected/unpublished），强制审核人与上传人分离",
+    response_model=KnowledgeReviewDecisionResponse,
+)
+def review_knowledge_version(
+    version_id: str,
+    req: KnowledgeReviewRequest,
+    actor: ActorContext = Depends(require_roles(UserRole.REVIEWER, UserRole.OPS)),
+):
+    """Enforce separation of duties: reviewer_id != uploader_id (D-3)."""
+    version = service.get_version(version_id)
+    if not version:
+        raise HTTPException(status_code=404, detail={"code": "VERSION_NOT_FOUND"})
+    if req.decision not in REVIEW_DECISIONS:
+        raise HTTPException(status_code=400, detail={"code": "INVALID_DECISION"})
+    if version.get("parse_status") != service.READY:
+        # A version that never finished parsing has no knowledge URI, so approval
+        # would silently publish something the brain can never retrieve.
+        raise HTTPException(
+            status_code=400,
+            detail={"code": "VERSION_NOT_READY", "parse_status": version.get("parse_status")},
+        )
+    if version["uploader_id"] == actor.user_id:
+        raise HTTPException(
+            status_code=403,
+            detail={"code": "SELF_APPROVAL_FORBIDDEN"},
+        )
+    next_status = REVIEW_DECISIONS[req.decision]
+    review = service.add_review(
+        version_id=version_id,
+        reviewer_id=actor.user_id,
+        decision=req.decision,
+        comment=req.comment,
+        school_id=actor.school_id,
+        # Status + review land in one transaction: unpublish exits the whitelist
+        # synchronously, satisfying the <= 60s SLA before the response returns.
+        publish_status=next_status,
+    )
+    service.record_audit(
+        action=f"knowledge_{req.decision}",
+        actor_id=actor.user_id,
+        target_type="knowledge_version",
+        target_id=hash_text(version_id),
+        detail={"decision": req.decision, "comment_fp": hash_text(req.comment or "")},
+        school_id=actor.school_id,
+    )
+
+    ov_delete_queued = False
+    ov_job_id = ""
+    if req.decision == "unpublished":
+        # The whitelist is already updated; the remote delete is async best-effort.
+        ov_job_id = job_queue.enqueue(
+            job_queue.JOB_OV_DELETE,
+            {"version_id": version_id, "ov_resource_uri": version.get("ov_resource_uri") or ""},
+            run_key=f"ovdel:{version_id}:{utc_now_iso()}",
+            school_id=actor.school_id,
+        )
+        ov_delete_queued = True
+
+    return {
+        "version_id": version_id,
+        "publish_status": next_status,
+        "review_id": review["id"],
+        "in_brain_whitelist": (version.get("ov_resource_uri") or "") in service.published_uris(),
+        "ov_delete_queued": ov_delete_queued,
+        "ov_delete_job_id": ov_job_id,
+    }
+
+
+@router.get(
+    "/api/v1/internal/knowledge/whitelist",
+    summary="brain 检索器消费的已发布版本 OV URI 白名单",
+    response_model=KnowledgeWhitelistResponse,
+)
+def get_published_whitelist():
+    """Consumed by the brain retriever so draft/unpublished docs are never retrieved."""
+    uris = service.published_uris()
+    return {"published_uris": uris, "count": len(uris)}
+
+
+@router.post(
+    "/api/v1/internal/knowledge/search",
+    summary="brain 本地兜底检索：仅在已发布版本上做关键词打分，查询原文不落日志",
+    response_model=KnowledgeSearchResponse,
+)
+def search_published_knowledge(req: InternalSearchRequest):
+    """Local fallback retrieval for the brain: published versions only.
+
+    The query text is never logged; only its sha256 fingerprint is echoed so the
+    call stays traceable without leaking user content.
+    """
+    hits = service.search_published(req.query, req.limit)
+    return {"hits": hits, "count": len(hits), "query_fp": hash_text(req.query)}
+
+
+@router.post(
+    "/api/v1/admin/knowledge/test-search",
+    summary="管理后台：OpenViking 实时检索测试框（返回命中片段、来源、白名单状态与耗时）",
+)
+def admin_test_search(
+    req: InternalSearchRequest,
+    actor: ActorContext = Depends(require_roles(UserRole.UPLOADER, UserRole.REVIEWER, UserRole.OPS)),
+):
+    """Live knowledge retrieval tester for the Admin Knowledge Workbench."""
+    import os
+    import time
+    import httpx
+
+    t0 = time.time()
+    query = req.query.strip()
+    if not query:
+        raise HTTPException(status_code=400, detail={"code": "EMPTY_QUERY"})
+    whitelist = set(service.published_uris())
+    ov_base = (
+        os.environ.get("OPENVIKING_SELFHOST_API_BASE")
+        or os.environ.get("OPENVIKING_LOCAL_API_BASE")
+        or "http://127.0.0.1:1933"
+    ).rstrip("/")
+    hits: list[dict[str, Any]] = []
+    backend = "local_published"
+    try:
+        r = httpx.post(
+            f"{ov_base}/api/v1/search/search",
+            json={"query": query[:200], "limit": max(1, min(req.limit, 10))},
+            timeout=4.0,
+        )
+        if r.status_code == 200:
+            raw = (r.json().get("result") or {}).get("resources") or []
+            for h in raw:
+                uri = str(h.get("uri") or "")
+                abstract = str(h.get("abstract") or "").strip()
+                if uri.endswith((".abstract.md", ".overview.md")) or len(abstract) < 20:
+                    continue
+                hits.append(
+                    {
+                        "title": uri.rsplit("/", 1)[-1],
+                        "uri": uri,
+                        "snippet": abstract[:300],
+                        "score": h.get("score"),
+                        "in_whitelist": uri in whitelist if whitelist else True,
+                    }
+                )
+            if hits:
+                backend = "openviking_selfhosted"
+    except Exception:
+        pass
+    if not hits:
+        for h in service.search_published(query, req.limit):
+            hits.append(
+                {
+                    "title": h.get("title") or h.get("version_id") or "published",
+                    "uri": h.get("ov_resource_uri") or "",
+                    "snippet": str(h.get("snippet") or h.get("excerpt") or "")[:300],
+                    "score": h.get("score"),
+                    "in_whitelist": True,
+                }
+            )
+    return {
+        "hits": hits[: max(1, min(req.limit, 10))],
+        "count": len(hits),
+        "latency_ms": int((time.time() - t0) * 1000),
+        "backend": backend,
+        "query_fp": hash_text(query),
+    }

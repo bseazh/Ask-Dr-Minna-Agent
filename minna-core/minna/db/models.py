@@ -1,0 +1,286 @@
+"""SQLAlchemy ORM models for the 16 business tables + job_queue (Spec 01).
+
+Conventions (redlines):
+- Every business table carries ``school_id`` for tenant isolation (sz_pilot / mo_pilot).
+- ``minute_ledger`` is append-only: the initial migration installs a trigger that
+  rejects UPDATE/DELETE at the database level.
+- ``job_queue`` replaces Redis: workers claim rows via
+  ``SELECT ... FOR UPDATE SKIP LOCKED``.
+"""
+from __future__ import annotations
+
+from sqlalchemy import (
+    Boolean,
+    DateTime,
+    ForeignKey,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+    func,
+)
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+class School(Base):
+    __tablename__ = "schools"
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    code: Mapped[str] = mapped_column(String(40), unique=True)
+    name: Mapped[str] = mapped_column(String(120))
+    created_at: Mapped[object] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class User(Base):
+    __tablename__ = "users"
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    school_id: Mapped[str] = mapped_column(
+        String(40), ForeignKey("schools.id"), default="sz_pilot"
+    )
+    phone_e164: Mapped[str | None] = mapped_column(String(20), unique=True)
+    role: Mapped[str] = mapped_column(String(20), default="parent")
+    consent_version: Mapped[str | None] = mapped_column(String(40))
+    status: Mapped[str] = mapped_column(String(20), default="active")
+    token_invalid_before: Mapped[object | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[object] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class UserIdentity(Base):
+    __tablename__ = "user_identities"
+    __table_args__ = (UniqueConstraint("provider", "provider_uid", name="uq_identity_provider_uid"),)
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    school_id: Mapped[str] = mapped_column(String(40), ForeignKey("schools.id"), default="sz_pilot")
+    user_id: Mapped[str] = mapped_column(String(40), ForeignKey("users.id"))
+    provider: Mapped[str] = mapped_column(String(20))  # phone / wechat / email
+    provider_uid: Mapped[str] = mapped_column(String(160))
+    created_at: Mapped[object] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class ConsentRecord(Base):
+    __tablename__ = "consent_records"  # append-only by contract
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    school_id: Mapped[str] = mapped_column(String(40), ForeignKey("schools.id"), default="sz_pilot")
+    user_id: Mapped[str] = mapped_column(String(40), ForeignKey("users.id"))
+    policy_version: Mapped[str] = mapped_column(String(40))
+    action: Mapped[str] = mapped_column(String(20))  # accepted / withdrawn
+    created_at: Mapped[object] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class DeletionRequest(Base):
+    __tablename__ = "deletion_requests"
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    school_id: Mapped[str] = mapped_column(String(40), ForeignKey("schools.id"), default="sz_pilot")
+    user_id: Mapped[str] = mapped_column(String(40), ForeignKey("users.id"))
+    trigger: Mapped[str] = mapped_column(String(40))
+    status: Mapped[str] = mapped_column(String(20), default="pending")
+    requested_at: Mapped[object] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    completed_at: Mapped[object | None] = mapped_column(DateTime(timezone=True))
+
+
+class KnowledgeAsset(Base):
+    __tablename__ = "knowledge_assets"
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    school_id: Mapped[str | None] = mapped_column(String(40))  # NULL = global library
+    title: Mapped[str] = mapped_column(String(200))
+    asset_type: Mapped[str] = mapped_column(String(20))  # pdf / docx / audio / video / tool
+    current_version_id: Mapped[str | None] = mapped_column(String(40))
+    created_by: Mapped[str] = mapped_column(String(40))
+    created_at: Mapped[object] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class KnowledgeVersion(Base):
+    __tablename__ = "knowledge_versions"
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    school_id: Mapped[str | None] = mapped_column(String(40))
+    asset_id: Mapped[str] = mapped_column(String(40), ForeignKey("knowledge_assets.id"))
+    version_no: Mapped[int] = mapped_column(Integer, default=1)
+    license_source: Mapped[str] = mapped_column(String(300))  # mandatory (C11)
+    storage_key: Mapped[str | None] = mapped_column(String(300))
+    checksum_sha256: Mapped[str | None] = mapped_column(String(64))
+    source_filename: Mapped[str | None] = mapped_column(String(200))
+    ov_resource_uri: Mapped[str | None] = mapped_column(String(300))
+    parse_status: Mapped[str] = mapped_column(String(20), default="ready")
+    publish_status: Mapped[str] = mapped_column(String(20), default="pending_review")
+    extracted_preview: Mapped[str] = mapped_column(Text, default="")
+    uploader_id: Mapped[str] = mapped_column(String(40))
+    created_at: Mapped[object] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class KnowledgeReview(Base):
+    __tablename__ = "knowledge_reviews"
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    school_id: Mapped[str | None] = mapped_column(String(40))
+    version_id: Mapped[str] = mapped_column(String(40), ForeignKey("knowledge_versions.id"))
+    reviewer_id: Mapped[str] = mapped_column(String(40))  # must differ from uploader (D-3)
+    decision: Mapped[str] = mapped_column(String(20))
+    comment: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[object] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class MediaCatalogItem(Base):
+    __tablename__ = "media_catalog_items"
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    school_id: Mapped[str | None] = mapped_column(String(40))
+    section: Mapped[str] = mapped_column(String(30))  # video_library / audio_calm / toolbox
+    category_code: Mapped[str] = mapped_column(String(40))
+    category_label_zh: Mapped[str] = mapped_column(String(60), default="")
+    title_zh: Mapped[str] = mapped_column(String(200))
+    title_en: Mapped[str] = mapped_column(String(200), default="")
+    duration_sec: Mapped[int] = mapped_column(Integer, default=0)
+    cos_key: Mapped[str | None] = mapped_column(String(300))
+    printable_cos_key: Mapped[str | None] = mapped_column(String(300))
+    is_published: Mapped[bool] = mapped_column(Boolean, default=True)
+    sort_order: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[object] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class ChatSession(Base):
+    __tablename__ = "chat_sessions"
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    school_id: Mapped[str] = mapped_column(String(40), default="sz_pilot")
+    user_id: Mapped[str] = mapped_column(String(40), ForeignKey("users.id"))
+    mode: Mapped[str] = mapped_column(String(20))  # text / audio_only / avatar_video
+    status: Mapped[str] = mapped_column(String(20), default="ready")
+    queued_position: Mapped[int | None] = mapped_column(Integer)
+    engine_room_id: Mapped[str | None] = mapped_column(String(80))
+    created_at: Mapped[object] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    # Billing timer only starts at the first spoken utterance (Spec 05).
+    first_utterance_at: Mapped[object | None] = mapped_column(DateTime(timezone=True))
+    ended_at: Mapped[object | None] = mapped_column(DateTime(timezone=True))
+    billable_seconds: Mapped[int] = mapped_column(Integer, default=0)
+    free_audio_offered: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class ChatMessage(Base):
+    __tablename__ = "chat_messages"
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    school_id: Mapped[str] = mapped_column(String(40), default="sz_pilot")
+    session_id: Mapped[str] = mapped_column(String(40), ForeignKey("chat_sessions.id"))
+    user_id: Mapped[str] = mapped_column(String(40))
+    role: Mapped[str] = mapped_column(String(20))  # parent / minna
+    content: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[object] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class ActionPlan(Base):
+    __tablename__ = "action_plans"
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    school_id: Mapped[str] = mapped_column(String(40), default="sz_pilot")
+    user_id: Mapped[str] = mapped_column(String(40), ForeignKey("users.id"))
+    session_id: Mapped[str | None] = mapped_column(String(40))
+    title: Mapped[str] = mapped_column(String(120))
+    detail: Mapped[str] = mapped_column(Text, default="")
+    opt_in_confirmed: Mapped[bool] = mapped_column(Boolean, default=False)
+    status: Mapped[str] = mapped_column(String(20), default="active")
+    created_at: Mapped[object] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[object] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class SessionReport(Base):
+    __tablename__ = "session_reports"
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    school_id: Mapped[str] = mapped_column(String(40), default="sz_pilot")
+    user_id: Mapped[str] = mapped_column(String(40))
+    session_id: Mapped[str | None] = mapped_column(String(40))
+    report_status: Mapped[str] = mapped_column(String(20), default="generating")
+    content: Mapped[str] = mapped_column(Text, default="")
+    style_check_passed: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[object] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class MinuteLedger(Base):
+    """Append-only billing ledger. UPDATE/DELETE blocked by trigger + app contract."""
+
+    __tablename__ = "minute_ledger"
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    school_id: Mapped[str] = mapped_column(String(40), default="sz_pilot")
+    user_id: Mapped[str] = mapped_column(String(40), ForeignKey("users.id"))
+    delta_seconds: Mapped[int] = mapped_column(Integer)
+    balance_after_seconds: Mapped[int] = mapped_column(Integer)
+    event_type: Mapped[str] = mapped_column(String(40))
+    ref_id: Mapped[str | None] = mapped_column(String(80))
+    idempotency_key: Mapped[str] = mapped_column(String(120), unique=True)
+    created_at: Mapped[object] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class PaymentProof(Base):
+    __tablename__ = "payment_proofs"
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    school_id: Mapped[str] = mapped_column(String(40), default="sz_pilot")
+    user_id: Mapped[str] = mapped_column(String(40))
+    plan_code: Mapped[str | None] = mapped_column(String(40))
+    proof_type: Mapped[str] = mapped_column(String(30), default="screenshot")
+    storage_key: Mapped[str | None] = mapped_column(String(300))
+    declared_seconds: Mapped[int] = mapped_column(Integer, default=0)
+    status: Mapped[str] = mapped_column(String(20), default="pending")  # pending/verified/rejected
+    reviewed_by: Mapped[str | None] = mapped_column(String(40))
+    created_at: Mapped[object] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    reviewed_at: Mapped[object | None] = mapped_column(DateTime(timezone=True))
+
+
+class SafetyAlert(Base):
+    __tablename__ = "safety_alerts"
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    school_id: Mapped[str] = mapped_column(String(40), default="sz_pilot")
+    user_id: Mapped[str] = mapped_column(String(40))
+    session_id: Mapped[str | None] = mapped_column(String(40))
+    alert_type: Mapped[str] = mapped_column(String(40))
+    status: Mapped[str] = mapped_column(String(20), default="open")  # open/acknowledged/resolved
+    delivery_status: Mapped[str] = mapped_column(String(20), default="pending")  # pending/delivered/failed
+    notified_channels: Mapped[dict] = mapped_column(JSONB, default=dict)
+    created_at: Mapped[object] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    acknowledged_at: Mapped[object | None] = mapped_column(DateTime(timezone=True))
+    resolved_at: Mapped[object | None] = mapped_column(DateTime(timezone=True))
+
+
+class AuditLog(Base):
+    __tablename__ = "audit_logs"
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    school_id: Mapped[str | None] = mapped_column(String(40))
+    actor_id: Mapped[str | None] = mapped_column(String(40))
+    action: Mapped[str] = mapped_column(String(60))
+    target_type: Mapped[str | None] = mapped_column(String(40))
+    target_id: Mapped[str | None] = mapped_column(String(40))
+    detail: Mapped[dict] = mapped_column(JSONB, default=dict)
+    created_at: Mapped[object] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class JobQueue(Base):
+    """PG-backed async job queue (replaces Redis). Claimed via FOR UPDATE SKIP LOCKED."""
+
+    __tablename__ = "job_queue"
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    school_id: Mapped[str | None] = mapped_column(String(40))
+    job_type: Mapped[str] = mapped_column(String(60))
+    payload: Mapped[dict] = mapped_column(JSONB, default=dict)
+    status: Mapped[str] = mapped_column(String(20), default="queued")  # queued/running/done/failed
+    run_key: Mapped[str | None] = mapped_column(String(120), unique=True)
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    max_attempts: Mapped[int] = mapped_column(Integer, default=5)
+    locked_by: Mapped[str | None] = mapped_column(String(80))
+    locked_at: Mapped[object | None] = mapped_column(DateTime(timezone=True))
+    last_error: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[object] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    finished_at: Mapped[object | None] = mapped_column(DateTime(timezone=True))
