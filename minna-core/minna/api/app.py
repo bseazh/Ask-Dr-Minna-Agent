@@ -18,6 +18,7 @@ from minna.domains.knowledge.router import router as knowledge_router
 from minna.domains.plans_reports.router import router as plans_reports_router
 from minna.domains.safety_admin.router import router as safety_admin_router
 from minna.domains.sessions_ledger.router import router as sessions_ledger_router
+from minna.domains.voice.router import router as voice_router
 from minna.shared.deps import require_consented_parent
 from minna.shared.contracts import ActorContext
 
@@ -63,6 +64,7 @@ def create_app() -> FastAPI:
     app.include_router(sessions_ledger_router)
     app.include_router(plans_reports_router)
     app.include_router(safety_admin_router)
+    app.include_router(voice_router)
 
     @app.get(
         "/api/v1/health",
