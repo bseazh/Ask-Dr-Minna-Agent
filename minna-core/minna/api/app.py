@@ -11,6 +11,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
 from minna.db.session import is_pg_enabled, ping_database
+from minna.domains.admin_users.router import router as admin_users_router
 from minna.domains.auth_consent.router import router as auth_consent_router
 from minna.domains.catalog.router import router as catalog_router
 from minna.domains.knowledge.router import router as knowledge_router
@@ -55,6 +56,7 @@ def create_app() -> FastAPI:
         version="0.2.0-wave1",
         description="Domain-isolated business API with dual-mode persistence (memory/postgres).",
     )
+    app.include_router(admin_users_router)
     app.include_router(auth_consent_router)
     app.include_router(catalog_router)
     app.include_router(knowledge_router)

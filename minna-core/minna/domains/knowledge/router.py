@@ -466,3 +466,74 @@ def search_published_knowledge(req: InternalSearchRequest):
     """
     hits = service.search_published(req.query, req.limit)
     return {"hits": hits, "count": len(hits), "query_fp": hash_text(req.query)}
+
+
+@router.post(
+    "/api/v1/admin/knowledge/test-search",
+    summary="管理后台：OpenViking 实时检索测试框（返回命中片段、来源、白名单状态与耗时）",
+)
+def admin_test_search(
+    req: InternalSearchRequest,
+    actor: ActorContext = Depends(require_roles(UserRole.UPLOADER, UserRole.REVIEWER, UserRole.OPS)),
+):
+    """Live knowledge retrieval tester for the Admin Knowledge Workbench."""
+    import os
+    import time
+    import httpx
+
+    t0 = time.time()
+    query = req.query.strip()
+    if not query:
+        raise HTTPException(status_code=400, detail={"code": "EMPTY_QUERY"})
+    whitelist = set(service.published_uris())
+    ov_base = (
+        os.environ.get("OPENVIKING_SELFHOST_API_BASE")
+        or os.environ.get("OPENVIKING_LOCAL_API_BASE")
+        or "http://127.0.0.1:1933"
+    ).rstrip("/")
+    hits: list[dict[str, Any]] = []
+    backend = "local_published"
+    try:
+        r = httpx.post(
+            f"{ov_base}/api/v1/search/search",
+            json={"query": query[:200], "limit": max(1, min(req.limit, 10))},
+            timeout=4.0,
+        )
+        if r.status_code == 200:
+            raw = (r.json().get("result") or {}).get("resources") or []
+            for h in raw:
+                uri = str(h.get("uri") or "")
+                abstract = str(h.get("abstract") or "").strip()
+                if uri.endswith((".abstract.md", ".overview.md")) or len(abstract) < 20:
+                    continue
+                hits.append(
+                    {
+                        "title": uri.rsplit("/", 1)[-1],
+                        "uri": uri,
+                        "snippet": abstract[:300],
+                        "score": h.get("score"),
+                        "in_whitelist": uri in whitelist if whitelist else True,
+                    }
+                )
+            if hits:
+                backend = "openviking_selfhosted"
+    except Exception:
+        pass
+    if not hits:
+        for h in service.search_published(query, req.limit):
+            hits.append(
+                {
+                    "title": h.get("title") or h.get("version_id") or "published",
+                    "uri": h.get("ov_resource_uri") or "",
+                    "snippet": str(h.get("snippet") or h.get("excerpt") or "")[:300],
+                    "score": h.get("score"),
+                    "in_whitelist": True,
+                }
+            )
+    return {
+        "hits": hits[: max(1, min(req.limit, 10))],
+        "count": len(hits),
+        "latency_ms": int((time.time() - t0) * 1000),
+        "backend": backend,
+        "query_fp": hash_text(query),
+    }

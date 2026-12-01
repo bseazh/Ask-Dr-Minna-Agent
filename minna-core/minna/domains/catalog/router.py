@@ -17,7 +17,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
@@ -30,10 +30,10 @@ from minna.domains.catalog.signing import (
     storage_backend_mode,
     verify_media_signature,
 )
-from minna.shared.contracts import ActorContext
-from minna.shared.deps import get_store, require_consented_parent
+from minna.shared.contracts import ActorContext, UserRole
+from minna.shared.deps import get_store, require_consented_parent, require_roles
 from minna.shared.ledger import resolve_balance_seconds
-from minna.shared.store import StateStore
+from minna.shared.store import StateStore, new_id
 
 router = APIRouter(tags=["domain:catalog"])
 
@@ -164,3 +164,55 @@ def stream_signed_media(key: str, uid: str, exp: int, sig: str):
     # Inline disposition keeps <video>/<audio> streaming instead of triggering a
     # download dialog; the PDF download button relies on the `download` attribute.
     return FileResponse(path, media_type=media_type, filename=path.name, content_disposition_type="inline")
+
+
+@router.post(
+    "/api/v1/admin/catalog/videos/upload",
+    summary="管理后台：流式上传教学视频 MP4（支持 100MB+ 大文件）并立即发布到指定育儿分类",
+)
+async def upload_catalog_video(
+    file: UploadFile = File(...),
+    category_code: str = Form("emotion_behavior"),
+    title_zh: str = Form("育儿示范视频"),
+    title_en: str = Form("Parenting Video"),
+    duration_sec: int = Form(180),
+    actor: ActorContext = Depends(require_roles(UserRole.UPLOADER, UserRole.OPS)),
+):
+    """Stream-save an uploaded MP4 to local storage and publish into the video catalog."""
+    ext = Path(file.filename or "video.mp4").suffix.lower() or ".mp4"
+    if ext not in {".mp4", ".mov", ".webm", ".m4v"}:
+        raise HTTPException(status_code=400, detail={"code": "UNSUPPORTED_VIDEO_FORMAT"})
+    storage_key = f"catalog/videos/{new_id('mp4')}{ext}"
+    dest = resolve_local_media_path(storage_key)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+
+    total_bytes = 0
+    max_bytes = 200 * 1024 * 1024  # 200 MB cap
+    with dest.open("wb") as out:
+        while True:
+            chunk = await file.read(1024 * 1024)
+            if not chunk:
+                break
+            total_bytes += len(chunk)
+            if total_bytes > max_bytes:
+                dest.unlink(missing_ok=True)
+                raise HTTPException(status_code=413, detail={"code": "VIDEO_TOO_LARGE"})
+            out.write(chunk)
+    if total_bytes == 0:
+        dest.unlink(missing_ok=True)
+        raise HTTPException(status_code=400, detail={"code": "FILE_EMPTY"})
+
+    item = service.create_video_item(
+        category_code=category_code,
+        title_zh=title_zh,
+        title_en=title_en,
+        duration_sec=duration_sec,
+        cos_key=storage_key,
+        school_id=actor.school_id,
+    )
+    return {
+        "uploaded": True,
+        "bytes": total_bytes,
+        "item": service.serialize_item(item),
+        "play_url": _signed_link(storage_key, actor.user_id),
+    }

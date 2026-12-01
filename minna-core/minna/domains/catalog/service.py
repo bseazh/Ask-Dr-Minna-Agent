@@ -371,3 +371,68 @@ def grouped_home_sections(school_id: str | None = None) -> dict[str, list[dict[s
     for item in list_published_items(school_id):
         grouped.setdefault(item.get("section") or "", []).append(serialize_item(item))
     return grouped
+
+
+_CATEGORY_LABELS_ZH = {
+    "emotion_behavior": "情绪与行为",
+    "adhd_attention": "ADHD 注意力问题",
+    "autism_spectrum": "自闭谱系",
+    "learning_difficulty": "学习困难",
+    "screens_games": "电子产品与游戏",
+    "family_relation": "亲子关系",
+    "school_issues": "学校问题",
+    "adolescence": "青春期",
+}
+
+
+def create_video_item(
+    *,
+    category_code: str,
+    title_zh: str,
+    title_en: str,
+    duration_sec: int,
+    cos_key: str,
+    school_id: str | None = None,
+) -> dict[str, Any]:
+    """Persist an admin-uploaded video into media_catalog_items (dual-mode)."""
+    from minna.shared.store import new_id
+
+    code = category_code if category_code in _CATEGORY_LABELS_ZH else "emotion_behavior"
+    label_zh = _CATEGORY_LABELS_ZH[code]
+    item_id = new_id("vid")
+    row_dict = {
+        "id": item_id,
+        "school_id": school_id,
+        "section": SECTION_VIDEO,
+        "category_code": code,
+        "category_label_zh": label_zh,
+        "title_zh": title_zh.strip() or label_zh,
+        "title_en": title_en.strip() or title_zh.strip() or code,
+        "duration_sec": max(1, int(duration_sec)),
+        "cos_key": cos_key,
+        "printable_cos_key": None,
+        "is_published": True,
+        "sort_order": 50,
+    }
+    if is_pg_enabled():
+        with get_session_factory()() as session:
+            session.add(
+                MediaCatalogItem(
+                    id=item_id,
+                    school_id=school_id,
+                    section=SECTION_VIDEO,
+                    category_code=code,
+                    category_label_zh=label_zh,
+                    title_zh=row_dict["title_zh"],
+                    title_en=row_dict["title_en"],
+                    duration_sec=row_dict["duration_sec"],
+                    cos_key=cos_key,
+                    printable_cos_key=None,
+                    is_published=True,
+                    sort_order=50,
+                )
+            )
+            session.commit()
+    else:
+        default_store.catalog_items.append(row_dict)
+    return row_dict

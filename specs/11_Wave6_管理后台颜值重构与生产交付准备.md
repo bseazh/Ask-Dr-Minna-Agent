@@ -13,12 +13,16 @@
 - **布局重构**：1280px+ 全宽响应式布局，**严禁在 `/admin/*` 页面使用 375px 手机窄壳或两侧黑底网格留白**！
 - **左侧固定侧边栏（220px，温润深绿 `#1b4332` 或浅奶油高级灰）**：
   - 品牌头：`Ask Dr Minna · 运营工作台`
-  - 5 个主导航项（高亮当前路由）：
+  - 6 个主导航项（高亮当前路由）：
     1. `知识库管理`（`/admin/knowledge`）
-    2. `审核发布队列`（`/admin/review`）
-    3. `安全值班告警`（`/admin/alerts`）
-    4. `付费凭证核实`（`/admin/billing`）
-    5. `试点学校汇总`（`/admin/schools`）
+    2. `视频内容管理`（`/admin/videos`，支持拖拽上传真实 MP4 调用 `POST /api/v1/admin/catalog/videos/upload` 并预览播放）
+    3. `审核发布队列`（`/admin/review`）
+    4. `用户管理`（`/admin/users`，调用 `GET/PATCH /api/v1/admin/users` + `reset-password` + `adjust-minutes`，支持搜索、分校、改角色、启停、重置密码、手动赠分钟）
+    5. `安全值班告警`（`/admin/alerts`）
+    6. `付费核实与学校汇总`（`/admin/billing` / `/admin/schools`）
+- **登录页双模式升级**：
+  - 家长登录页 `/login` 支持「手机号 + 验证码（开发期 Mock `123456`）」与「手机号 + 密码（`POST /api/v1/auth/password/login`）」双 Tab 切换；
+  - 管理后台登录页 `/admin/login` 支持「管理员账号 + 密码」登录（默认演示账号 `admin` / `MinnaAdmin2026!`）。
 - **知识库管理页（`/admin/knowledge`）视觉大升级**：
   - 顶部 3 张 KPI 统计卡（已入库资产数 / 待审核版本 / 已发布白名单数）；
   - 左侧/上方：**现代化拖拽上传区**（虚线圆角拖放框 + 中文提示「拖拽 PDF / DOCX / MP3 / MP4 到此处，或点击选择文件」，彻底干掉原生英文 `Choose File` 和 `[ 上传并进入解析 ]` 这种方括号按钮，主按钮采用实心温和绿 `#2d6a4f` 白字圆角按钮）；
@@ -26,10 +30,11 @@
   - 右侧/独立卡片：**OpenViking 实时检索测试框**（管理员输入任意育儿问题，调用 `POST /api/v1/admin/knowledge/test-search`，实时展示命中片段、来源文档名、白名单状态与检索耗时 ms）。
 - **安全告警 / 付费核实 / 学校汇总页**：全部纳入 `AdminLayout.vue` 全宽展示，配顶部 KPI 卡片 + 宽卡片/表格视图，视觉统一、无黑边。
 
-#### 1.2 家长端首页 3 处视觉硬伤修复
-- **真实头像**：用已入库的 `/images/dr-minna-chau.jpeg` 替换首页 Dr Minna 的绿色渐变圆圈占位符（圆形裁剪 + 细边框 + 柔和阴影）；
-- **移除测试按钮**：删掉家长首页上的开发测试按钮「试听两分钟提醒」，只保留正式家长功能入口（「我的计划」等）；
-- **八分类防折行**：育儿视频库八分类由 4 列改为 **2 列宽卡片（4 行 x 2 列）**，确保「情绪与行为」「ADHD 注意力问题」「电子产品与游戏」等全部单行舒展展示，375px 零横向溢出。
+#### 1.2 家长端首页 1:1 对标 `Sample Webpage.png` 左一列商业级精修
+- **Hero 区**：使用已入库的 `/images/dr-minna-chau.jpeg` 真人肖像替换绿色渐变圆圈，保留温和绿 `#2d6a4f` 主按钮 + 4 枚精致线性信任微标（专业可靠 / 实用策略 / 温暖陪伴 / 中英双语），**删掉「试听两分钟提醒」开发测试按钮**；
+- **育儿视频库八分类**：改为 **2 列宽卡片（移动端）/ 4 列（桌面端）**，每卡配精致线性 SVG 图标 + 标题 + 时长，点击后进入真实 `<video controls>` 播放页（实测上传 `/Users/haizhao/project/minna/000-Assets/sample-videos/sample_video_1.mp4` 和 `sample_video_2.mp4` 到后台并能在家长端点击真实播放与拖动进度条！）；
+- **「给疲惫的你」音频卡**：直接引入已生成的实景配图 `/images/calm-headphones.jpg` + 绿色大播放键 + 音频时长；
+- **「实用工具箱」3 张卡片**：直接引入已生成的 3 张实景缩略图 `/images/tool-visual-schedule.jpg`、`/images/tool-behavior-chart.jpg`、`/images/tool-praise-cards.jpg`，拼出与 `Sample Webpage.png` 左列同水准的高级质感！
 
 #### 1.3 新版高清截图与 Playwright 回归
 - 新增/更新截图并落盘至 `docs/reports/screenshots/`：
