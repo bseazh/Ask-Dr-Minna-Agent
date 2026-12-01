@@ -450,7 +450,8 @@ onMounted(() => {
 
 .alt-chat-row {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  /* minmax(0,1fr): keep nowrap en labels from stretching the track past 375px. */
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 8px;
   margin-top: 8px;
 }
@@ -465,6 +466,9 @@ onMounted(() => {
   padding: 10px 8px;
   cursor: pointer;
   white-space: nowrap;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .alt-chat:active {
@@ -481,7 +485,8 @@ onMounted(() => {
   margin: 12px 0 0;
   padding: 0;
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  /* minmax(0,1fr): nowrap en badge labels must not stretch past 375px. */
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 6px 10px;
 }
 
@@ -492,6 +497,13 @@ onMounted(() => {
   font-size: 11.5px;
   color: #445c4e;
   white-space: nowrap;
+  min-width: 0;
+}
+
+.trust-badge span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .trust-icon {

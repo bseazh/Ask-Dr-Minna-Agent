@@ -11,10 +11,28 @@ import { DEV_OTP, createConsentedParent, setParentToken } from './helpers'
 //  5. /parent/audio?item=<id> auto-expands and auto-plays that recording
 //  6. ending the free voice session lands on /parent/call-summary with the
 //     plan opt-in still unticked
-// The media-backed tests (4, 5) rely on the seed rows pointing at real files
-// under the E2E storage root (catalog/videos/emotion_01.mp4,
-// catalog/audio/calm_01.mp3) - prepared before the backend starts.
+// The media-backed tests (4, 5) play the seed rows (catalog/videos/
+// emotion_01.mp4, catalog/audio/calm_01.mp3). The seeds are DB rows only, so
+// each test installs the tiny bundled fixture onto the expected storage key
+// before playing - the backend resolves storage keys per request, no restart
+// needed. Paths stay local: E2E runs on the same machine as the backend.
 const OUT_DIR = path.resolve(new URL('.', import.meta.url).pathname, '../../../docs/reports/screenshots')
+const FIXTURE_DIR = path.resolve(new URL('.', import.meta.url).pathname, 'fixtures')
+const STORAGE_ROOT = process.env.MINNA_STORAGE_LOCAL_DIR || '/tmp/minna_storage'
+
+/** Install the tiny fixtures onto the seed storage keys (idempotent). */
+function seedMediaFixtures(): void {
+  fs.mkdirSync(path.join(STORAGE_ROOT, 'catalog', 'videos'), { recursive: true })
+  fs.mkdirSync(path.join(STORAGE_ROOT, 'catalog', 'audio'), { recursive: true })
+  fs.copyFileSync(
+    path.join(FIXTURE_DIR, 'w7_tiny_video.mp4'),
+    path.join(STORAGE_ROOT, 'catalog', 'videos', 'emotion_01.mp4'),
+  )
+  fs.copyFileSync(
+    path.join(FIXTURE_DIR, 'w7_tiny_audio.mp3'),
+    path.join(STORAGE_ROOT, 'catalog', 'audio', 'calm_01.mp3'),
+  )
+}
 
 // Exact prototype copy (frontend-prototype/requirements Confirmed-decisions).
 const LIBRARY_GUIDE_COPY =
@@ -104,6 +122,7 @@ test('eight category icons resolve and the talk button stays on one line', async
 })
 
 test('finishing a video opens the exact Dr Minna guide card', async ({ page, request }) => {
+  seedMediaFixtures()
   const { token } = await createConsentedParent(request)
   await setParentToken(page, token)
   await page.goto('/parent/library?category=emotion_behavior')
@@ -145,6 +164,7 @@ test('audio page auto-expands the ?item= recording and guides after it ends', as
   page,
   request,
 }) => {
+  seedMediaFixtures()
   const { token } = await createConsentedParent(request)
   await setParentToken(page, token)
 
