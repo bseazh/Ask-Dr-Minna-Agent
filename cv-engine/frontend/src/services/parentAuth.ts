@@ -159,6 +159,22 @@ export async function verifySmsCode(phone: string, otp: string): Promise<SmsVeri
   })
 }
 
+/**
+ * Wave 6: phone + password login, sharing the admin `/auth/password/login`
+ * endpoint with the parent's E.164 phone as `account`. Runs on a bare fetch
+ * (not `request`) on purpose: a wrong password must stay on this page with an
+ * inline message instead of tripping the 401 -> /login funnel redirect.
+ */
+export async function parentPasswordLogin(phone: string, password: string): Promise<SmsVerifyResponse> {
+  const res = await fetch(`${BUSINESS_API}/auth/password/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ account: phone, password }),
+  })
+  if (!res.ok) throw await parseError(res)
+  return (await res.json()) as SmsVerifyResponse
+}
+
 export async function loginWithWechatCode(code: string): Promise<WechatLoginResponse> {
   return request('/auth/wechat/callback', {
     method: 'POST',

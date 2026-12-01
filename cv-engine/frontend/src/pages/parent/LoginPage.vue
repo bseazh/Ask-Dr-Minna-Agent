@@ -1,21 +1,31 @@
 <script setup lang="ts">
-// Parent phone login (Spec 02 M1). Dev backend uses the fixed OTP 123456.
+// Parent phone login (Spec 02 M1) with the Wave 6 dual-mode panel:
+// Tab 1 phone + SMS OTP (dev backend uses the fixed code 123456, default tab
+// so existing flows keep working), Tab 2 phone + password sharing the admin
+// `/auth/password/login` endpoint with the E.164 phone as `account`.
 import { onUnmounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import {
+  parentPasswordLogin,
   sendSmsCode,
   setParentToken,
   verifySmsCode,
   type ParentApiError,
+  type SmsVerifyResponse,
 } from '../../services/parentAuth'
 
 const { t } = useI18n()
 const router = useRouter()
 const route = useRoute()
 
+type LoginMode = 'otp' | 'password'
+const mode = ref<LoginMode>('otp')
+
 const phone = ref('')
 const otp = ref('')
+const password = ref('')
+const showPassword = ref(false)
 const sending = ref(false)
 const submitting = ref(false)
 const resendIn = ref(0)
@@ -40,6 +50,13 @@ onUnmounted(() => {
   if (resendTimer) clearInterval(resendTimer)
 })
 
+function switchMode(next: LoginMode) {
+  if (mode.value === next) return
+  mode.value = next
+  errorMessage.value = ''
+  infoMessage.value = ''
+}
+
 function friendlyError(error: unknown): string {
   const apiError = error as ParentApiError
   switch (apiError?.code) {
@@ -49,6 +66,10 @@ function friendlyError(error: unknown): string {
       return t('parent.login.errSmsUnavailable')
     case 'WECHAT_BACKEND_UNAVAILABLE':
       return t('parent.login.errWechatUnavailable')
+    case 'INVALID_CREDENTIALS':
+      return t('parent.login.errBadCredentials')
+    case 'ACCOUNT_SUSPENDED':
+      return t('parent.login.errSuspended')
     default:
       if (apiError?.status === 0) return t('u.netOffline')
       return t('parent.login.errDefault')
@@ -57,6 +78,13 @@ function friendlyError(error: unknown): string {
 
 function isE164(phone: string): boolean {
   return /^\+[1-9]\d{6,14}$/.test(phone.trim())
+}
+
+function enterApp(res: SmsVerifyResponse) {
+  setParentToken(res.access_token)
+  const redirect = typeof route.query.redirect === 'string' ? route.query.redirect : ''
+  const target = res.needs_consent ? '/consent' : redirect || '/parent/chat'
+  void router.push(target)
 }
 
 async function onSendCode() {
@@ -85,17 +113,21 @@ async function onLogin() {
     errorMessage.value = t('parent.login.phoneInvalid')
     return
   }
-  if (otp.value.trim().length < 4) {
-    errorMessage.value = t('parent.login.otpTooShort')
-    return
-  }
   submitting.value = true
   try {
-    const res = await verifySmsCode(phone.value.trim(), otp.value.trim())
-    setParentToken(res.access_token)
-    const redirect = typeof route.query.redirect === 'string' ? route.query.redirect : ''
-    const target = res.needs_consent ? '/consent' : redirect || '/parent/chat'
-    void router.push(target)
+    if (mode.value === 'otp') {
+      if (otp.value.trim().length < 4) {
+        errorMessage.value = t('parent.login.otpTooShort')
+        return
+      }
+      enterApp(await verifySmsCode(phone.value.trim(), otp.value.trim()))
+    } else {
+      if (!password.value) {
+        errorMessage.value = t('parent.login.errPasswordRequired')
+        return
+      }
+      enterApp(await parentPasswordLogin(phone.value.trim(), password.value))
+    }
   } catch (error) {
     errorMessage.value = friendlyError(error)
   } finally {
@@ -111,6 +143,29 @@ async function onLogin() {
       <h1 class="login-title">{{ t('parent.login.title') }}</h1>
       <p class="login-sub">{{ t('parent.login.subtitle') }}</p>
 
+      <div class="mode-tabs" role="tablist" :aria-label="t('parent.login.modeAria')">
+        <button
+          type="button"
+          role="tab"
+          class="mode-tab"
+          :class="{ 'mode-tab--active': mode === 'otp' }"
+          :aria-selected="mode === 'otp'"
+          @click="switchMode('otp')"
+        >
+          {{ t('parent.login.tabOtp') }}
+        </button>
+        <button
+          type="button"
+          role="tab"
+          class="mode-tab"
+          :class="{ 'mode-tab--active': mode === 'password' }"
+          :aria-selected="mode === 'password'"
+          @click="switchMode('password')"
+        >
+          {{ t('parent.login.tabPassword') }}
+        </button>
+      </div>
+
       <form class="login-form" @submit.prevent="onLogin">
         <label class="field">
           <span class="field-label">{{ t('parent.login.phoneLabel') }}</span>
@@ -124,30 +179,53 @@ async function onLogin() {
           >
         </label>
 
-        <label class="field">
-          <span class="field-label">{{ t('u.otpCode') }}</span>
+        <template v-if="mode === 'otp'">
+          <label class="field">
+            <span class="field-label">{{ t('u.otpCode') }}</span>
+            <div class="otp-row">
+              <input
+                v-model="otp"
+                type="text"
+                inputmode="numeric"
+                maxlength="6"
+                placeholder="123456"
+                autocomplete="one-time-code"
+                class="field-input"
+              >
+              <button
+                type="button"
+                :disabled="sending || resendIn > 0"
+                class="send-code"
+                @click="onSendCode"
+              >
+                {{ resendIn > 0 ? `${resendIn}s` : t('parent.login.sendCode') }}
+              </button>
+            </div>
+          </label>
+
+          <p class="dev-hint">{{ t('u.devOtpHint') }}</p>
+        </template>
+
+        <label v-else class="field">
+          <span class="field-label">{{ t('parent.login.passwordLabel') }}</span>
           <div class="otp-row">
             <input
-              v-model="otp"
-              type="text"
-              inputmode="numeric"
-              maxlength="6"
-              placeholder="123456"
-              autocomplete="one-time-code"
+              v-model="password"
+              :type="showPassword ? 'text' : 'password'"
+              placeholder="••••••••"
+              autocomplete="current-password"
               class="field-input"
             >
             <button
               type="button"
-              :disabled="sending || resendIn > 0"
               class="send-code"
-              @click="onSendCode"
+              :aria-label="t('parent.login.toggleVisibility')"
+              @click="showPassword = !showPassword"
             >
-              {{ resendIn > 0 ? `${resendIn}s` : t('parent.login.sendCode') }}
+              {{ showPassword ? t('parent.login.hide') : t('parent.login.show') }}
             </button>
           </div>
         </label>
-
-        <p class="dev-hint">{{ t('u.devOtpHint') }}</p>
 
         <p v-if="infoMessage" class="info-line">{{ infoMessage }}</p>
         <p v-if="errorMessage" class="error-line">{{ errorMessage }}</p>
@@ -201,10 +279,38 @@ async function onLogin() {
 }
 
 .login-sub {
-  margin: 0 0 18px;
+  margin: 0 0 16px;
   font-size: 13px;
   line-height: 1.6;
   color: #6b7a6f;
+}
+
+.mode-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  border: 1px solid #dfe5d9;
+  border-radius: 999px;
+  background: #f4f6ec;
+  padding: 4px;
+  margin-bottom: 16px;
+}
+
+.mode-tab {
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  padding: 8px 10px;
+  font-family: inherit;
+  font-size: 13px;
+  color: #6b7a6f;
+  cursor: pointer;
+}
+
+.mode-tab--active {
+  background: #2d6a4f;
+  color: #fffdf5;
+  font-weight: 600;
 }
 
 .login-form {

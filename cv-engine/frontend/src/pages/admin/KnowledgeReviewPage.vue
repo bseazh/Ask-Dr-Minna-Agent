@@ -1,36 +1,25 @@
 <script setup lang="ts">
-// Knowledge review backoffice (Spec 03 D-3 separation of duties). Reviewers see
-// pending versions, read the extracted preview, then approve / reject / unpublish
-// with the full decision history per version.
-import { onMounted, ref } from 'vue'
+// Knowledge review backoffice (Spec 03 D-3 separation of duties). Rendered
+// inside the Wave 6 AdminLayout shell via the /admin parent route. Reviewers
+// see the pending queue, read the extracted preview, then approve / reject /
+// unpublish with the full decision history per version.
+import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
-  adminLogin,
-  clearAdminToken,
   fetchPreview,
   fetchWhitelist,
   getAdminToken,
   listVersions,
   reviewVersion,
   type AdminApiError,
-  type AdminRole,
   type KnowledgePreview,
   type KnowledgeVersionRow,
 } from '../../services/adminKnowledge'
 
 const { t } = useI18n()
 
-const ROLES: AdminRole[] = ['reviewer', 'ops', 'uploader']
 const DECISIONS = ['approved', 'rejected', 'unpublished'] as const
 type Decision = (typeof DECISIONS)[number]
-
-// --- sign-in state ---
-const signedIn = ref(false)
-const phone = ref('')
-const otp = ref('123456')
-const role = ref<AdminRole>('reviewer')
-const signingIn = ref(false)
-const loginError = ref('')
 
 // --- review workspace state ---
 const pending = ref<KnowledgeVersionRow[]>([])
@@ -42,6 +31,9 @@ const acting = ref(false)
 const actionMessage = ref('')
 const actionError = ref('')
 const whitelist = ref<string[]>([])
+
+const whitelistCount = computed(() => whitelist.value.length)
+const parsedPending = computed(() => pending.value.filter(row => row.parse_status === 'ready' || row.parse_status === 'parsed').length)
 
 const DECISION_KEYS: Record<string, string> = {
   approved: 'admin.review.decisionApproved',
@@ -56,29 +48,9 @@ const decisionLabel = (decision: string): string => {
 
 onMounted(async () => {
   if (getAdminToken()) {
-    signedIn.value = true
     await refreshQueue()
   }
 })
-
-async function onLogin() {
-  if (signingIn.value) return
-  signingIn.value = true
-  loginError.value = ''
-  try {
-    await adminLogin(phone.value.trim(), otp.value.trim(), role.value)
-    signedIn.value = true
-    await refreshQueue()
-  } catch (error) {
-    const apiError = error as AdminApiError
-    loginError.value =
-      apiError.code === 'INVALID_OTP'
-        ? t('admin.alerts.errInvalidOtp')
-        : t('admin.alerts.errLogin', { msg: apiError.message })
-  } finally {
-    signingIn.value = false
-  }
-}
 
 async function refreshQueue() {
   loadingQueue.value = true
@@ -132,231 +104,506 @@ async function decide(decision: Decision) {
     acting.value = false
   }
 }
-
-async function signOut() {
-  clearAdminToken()
-  signedIn.value = false
-  pending.value = []
-  preview.value = null
-  whitelist.value = []
-}
 </script>
 
 <template>
-  <!-- Warm-green/cream theme: local cv-* variable overrides match the parent pages. -->
-  <main class="knowledge-theme min-h-screen px-4 py-10">
-    <section class="mx-auto w-full max-w-5xl space-y-8">
-      <header class="flex items-start justify-between gap-4">
-        <div>
-          <p class="cv-mono text-xs uppercase tracking-widest text-[color:var(--color-cv-text-secondary)]">
-            {{ t('admin.review.kicker') }}
-          </p>
-          <h1 class="cv-display-title mt-1 text-2xl text-[color:var(--color-cv-text)]">
-            {{ t('admin.review.title') }}
-          </h1>
-        </div>
-        <button v-if="signedIn" type="button" class="cv-pi-button cv-pi-button--compact !text-sm" @click="signOut">
-          {{ t('admin.alerts.signOut') }}
-        </button>
-      </header>
-
-      <!-- Sign-in card -->
-      <section v-if="!signedIn" class="border border-[color:var(--color-cv-border)] bg-[color:var(--color-cv-surface)] p-6">
-        <h2 class="text-sm font-semibold text-[color:var(--color-cv-text)]">
-          {{ t('admin.review.signInTitle') }}
-        </h2>
-        <div class="mt-4 grid gap-4 sm:grid-cols-3">
-          <label class="block">
-            <span class="text-[13px] text-[color:var(--color-cv-text-secondary)]">{{ t('u.phone') }}</span>
-            <input
-              v-model="phone"
-              type="tel"
-              placeholder="+8613800000000"
-              class="mt-1.5 h-[42px] w-full border border-[color:var(--color-cv-border)] bg-[color:var(--color-cv-surface)] px-3 text-sm text-[color:var(--color-cv-text)] placeholder:text-[color:var(--color-cv-text-muted)] focus:border-[color:var(--color-cv-accent)] focus:outline-none"
-            />
-          </label>
-          <label class="block">
-            <span class="text-[13px] text-[color:var(--color-cv-text-secondary)]">{{ t('u.otpCode') }}</span>
-            <input
-              v-model="otp"
-              type="text"
-              class="mt-1.5 h-[42px] w-full border border-[color:var(--color-cv-border)] bg-[color:var(--color-cv-surface)] px-3 text-sm text-[color:var(--color-cv-text)] focus:border-[color:var(--color-cv-accent)] focus:outline-none"
-            />
-          </label>
-          <label class="block">
-            <span class="text-[13px] text-[color:var(--color-cv-text-secondary)]">{{ t('u.role') }}</span>
-            <select
-              v-model="role"
-              class="mt-1.5 h-[42px] w-full border border-[color:var(--color-cv-border)] bg-[color:var(--color-cv-surface)] px-3 text-sm text-[color:var(--color-cv-text)] focus:border-[color:var(--color-cv-accent)] focus:outline-none"
-            >
-              <option v-for="item in ROLES" :key="item" :value="item">{{ item }}</option>
-            </select>
-          </label>
-        </div>
-        <p v-if="loginError" class="mt-3 text-xs text-[color:var(--color-cv-danger)]">{{ loginError }}</p>
-        <button type="button" :disabled="signingIn || !phone.trim()" class="cv-pi-button mt-4 !text-sm disabled:opacity-40" @click="onLogin">
-          {{ signingIn ? t('admin.alerts.signingIn') : t('admin.review.enterDesk') }}
-        </button>
+  <div class="review-page">
+      <!-- KPI cards -->
+      <section class="kpi-row">
+        <article class="kpi-card kpi-card--amber">
+          <span class="kpi-value">{{ pending.length }}</span>
+          <span class="kpi-label">{{ t('admin.review.kpiPending') }}</span>
+        </article>
+        <article class="kpi-card kpi-card--green">
+          <span class="kpi-value">{{ parsedPending }}</span>
+          <span class="kpi-label">{{ t('admin.review.kpiParsed') }}</span>
+        </article>
+        <article class="kpi-card kpi-card--blue">
+          <span class="kpi-value">{{ whitelistCount }}</span>
+          <span class="kpi-label">{{ t('admin.review.kpiWhitelist') }}</span>
+        </article>
       </section>
 
-      <template v-else>
-        <div class="grid gap-8 lg:grid-cols-[minmax(260px,340px)_1fr]">
-          <!-- Pending queue -->
-          <section class="border border-[color:var(--color-cv-border)] bg-[color:var(--color-cv-surface)] p-5">
-            <div class="flex items-center justify-between">
-              <h2 class="text-sm font-semibold text-[color:var(--color-cv-text)]">
-                {{ t('admin.review.queueTitle') }}
-              </h2>
-              <button type="button" class="cv-pi-button cv-pi-button--compact !text-xs" :disabled="loadingQueue" @click="refreshQueue">
-                {{ t('u.refresh') }}
+      <div class="review-columns">
+        <!-- Pending queue -->
+        <section class="panel">
+          <div class="panel-head">
+            <h2 class="panel-title">{{ t('admin.review.queueTitle') }}</h2>
+            <button type="button" class="ghost-button" :disabled="loadingQueue" @click="refreshQueue">
+              {{ t('u.refresh') }}
+            </button>
+          </div>
+
+          <p v-if="queueError" class="warn-line">{{ queueError }}</p>
+          <p v-else-if="loadingQueue" class="muted-line">{{ t('u.loading') }}</p>
+          <p v-else-if="!pending.length" class="muted-line">
+            {{ t('admin.review.queueEmpty') }}
+          </p>
+
+          <ul v-else class="pending-list divide-y">
+            <li v-for="row in pending" :key="row.version_id" class="pending-item">
+              <button
+                type="button"
+                class="pending-button"
+                :class="{ 'pending-button--active': preview?.version_id === row.version_id }"
+                @click="openPreview(row)"
+              >
+                <span class="pending-title">{{ row.title || row.version_id }}</span>
+                <span class="pending-meta">
+                  {{ row.asset_type }} · {{ row.parse_status }} · {{ row.uploader_id.slice(0, 10) }}
+                </span>
+              </button>
+            </li>
+          </ul>
+
+          <div class="whitelist-box">
+            <p class="mono-label">{{ t('admin.review.whitelistTitle') }}</p>
+            <p class="whitelist-count">{{ whitelistCount }} {{ t('admin.review.publishedCount') }}</p>
+            <ul class="whitelist-uris">
+              <li v-for="uri in whitelist.slice(0, 6)" :key="uri">{{ uri }}</li>
+            </ul>
+          </div>
+        </section>
+
+        <!-- Preview & decisions -->
+        <section class="panel preview-panel">
+          <template v-if="!preview">
+            <p class="muted-line">{{ t('admin.review.pickHint') }}</p>
+          </template>
+
+          <template v-else>
+            <h2 class="preview-title">{{ preview.title || preview.version_id }}</h2>
+            <dl class="preview-meta">
+              <div class="meta-row">
+                <dt>{{ t('admin.review.publishStatus') }}</dt>
+                <dd><span class="tag" :class="preview.publish_status === 'published' ? 'tag--green' : 'tag--amber'">{{ preview.publish_status }}</span></dd>
+              </div>
+              <div class="meta-row">
+                <dt>{{ t('admin.review.parseStatus') }}</dt>
+                <dd>{{ preview.parse_status }}</dd>
+              </div>
+              <div class="meta-row">
+                <dt>{{ t('admin.review.licenseSource') }}</dt>
+                <dd>{{ preview.license_source }}</dd>
+              </div>
+              <div class="meta-row">
+                <dt>{{ t('admin.review.knowledgeUri') }}</dt>
+                <dd class="mono">{{ preview.ov_resource_uri || '—' }}</dd>
+              </div>
+            </dl>
+
+            <pre class="preview-body">{{ preview.extracted_preview || t('admin.review.noPreviewText') }}</pre>
+
+            <label class="comment-field">
+              <span class="field-label">{{ t('admin.review.commentLabel') }}</span>
+              <textarea v-model="comment" rows="2" class="comment-input" />
+            </label>
+
+            <div class="decision-row">
+              <button
+                type="button"
+                class="primary-button"
+                :disabled="acting"
+                @click="decide('approved')"
+              >
+                {{ t('admin.review.approve') }}
+              </button>
+              <button type="button" class="ghost-button" :disabled="acting" @click="decide('rejected')">
+                {{ t('admin.review.reject') }}
+              </button>
+              <button
+                type="button"
+                class="danger-button"
+                :disabled="acting"
+                @click="decide('unpublished')"
+              >
+                {{ t('admin.review.unpublish') }}
               </button>
             </div>
 
-            <p v-if="queueError" class="mt-3 text-xs text-[color:var(--color-cv-danger)]">{{ queueError }}</p>
-            <p v-else-if="loadingQueue" class="mt-3 text-sm text-[color:var(--color-cv-text-secondary)]">
-              {{ t('u.loading') }}
-            </p>
-            <p v-else-if="!pending.length" class="mt-3 text-sm text-[color:var(--color-cv-text-secondary)]">
-              {{ t('admin.review.queueEmpty') }}
-            </p>
+            <p v-if="actionMessage" class="ok-line">{{ actionMessage }}</p>
+            <p v-if="actionError" class="warn-line">{{ actionError }}</p>
 
-            <ul v-else class="mt-3 divide-y divide-[color:var(--color-cv-border)]">
-              <li v-for="row in pending" :key="row.version_id" class="py-3">
-                <button
-                  type="button"
-                  class="block w-full text-left"
-                  :class="preview?.version_id === row.version_id ? 'text-[color:var(--color-cv-accent)]' : 'text-[color:var(--color-cv-text)]'"
-                  @click="openPreview(row)"
-                >
-                  <span class="text-sm font-medium">{{ row.title || row.version_id }}</span>
-                  <span class="cv-mono mt-1 block text-xs text-[color:var(--color-cv-text-muted)]">
-                    {{ row.asset_type }} · {{ row.parse_status }} · {{ row.uploader_id.slice(0, 10) }}
-                  </span>
-                </button>
-              </li>
-            </ul>
-
-            <div class="mt-5 border-t border-[color:var(--color-cv-border)] pt-4">
-              <p class="cv-mono text-xs uppercase tracking-widest text-[color:var(--color-cv-text-secondary)]">
-                {{ t('admin.review.whitelistTitle') }}
+            <div class="history-box">
+              <p class="mono-label">{{ t('admin.review.historyTitle') }}</p>
+              <p v-if="!preview.reviews.length" class="muted-line">
+                {{ t('admin.review.historyEmpty') }}
               </p>
-              <p class="mt-1 text-sm text-[color:var(--color-cv-text)]">
-                {{ whitelist.length }} {{ t('admin.review.publishedCount') }}
-              </p>
-              <ul class="cv-mono mt-2 space-y-1 text-[11px] text-[color:var(--color-cv-text-muted)]">
-                <li v-for="uri in whitelist.slice(0, 6)" :key="uri" class="truncate">{{ uri }}</li>
+              <ul v-else class="history-list">
+                <li v-for="entry in preview.reviews" :key="entry.id">
+                  <span class="mono">{{ entry.created_at?.slice(0, 19) }}</span>
+                  <span class="history-decision">{{ decisionLabel(entry.decision) }}</span>
+                  <span class="mono">{{ entry.reviewer_id.slice(0, 10) }}</span>
+                  <span v-if="entry.comment" class="history-comment">{{ entry.comment }}</span>
+                </li>
               </ul>
             </div>
-          </section>
-
-          <!-- Preview & decisions -->
-          <section class="border border-[color:var(--color-cv-border)] bg-[color:var(--color-cv-surface)] p-6">
-            <template v-if="!preview">
-              <p class="text-sm text-[color:var(--color-cv-text-secondary)]">
-                {{ t('admin.review.pickHint') }}
-              </p>
-            </template>
-
-            <template v-else>
-              <h2 class="cv-display-title text-lg text-[color:var(--color-cv-text)]">
-                {{ preview.title || preview.version_id }}
-              </h2>
-              <dl class="mt-3 grid gap-x-6 gap-y-1 text-xs sm:grid-cols-2">
-                <div class="flex gap-2">
-                  <dt class="text-[color:var(--color-cv-text-secondary)]">{{ t('admin.review.publishStatus') }}</dt>
-                  <dd class="text-[color:var(--color-cv-text)]">{{ preview.publish_status }}</dd>
-                </div>
-                <div class="flex gap-2">
-                  <dt class="text-[color:var(--color-cv-text-secondary)]">{{ t('admin.review.parseStatus') }}</dt>
-                  <dd class="text-[color:var(--color-cv-text)]">{{ preview.parse_status }}</dd>
-                </div>
-                <div class="flex gap-2">
-                  <dt class="text-[color:var(--color-cv-text-secondary)]">{{ t('admin.review.licenseSource') }}</dt>
-                  <dd class="text-[color:var(--color-cv-text)]">{{ preview.license_source }}</dd>
-                </div>
-                <div class="flex gap-2">
-                  <dt class="text-[color:var(--color-cv-text-secondary)]">{{ t('admin.review.knowledgeUri') }}</dt>
-                  <dd class="cv-mono truncate text-[color:var(--color-cv-text)]">{{ preview.ov_resource_uri || '—' }}</dd>
-                </div>
-              </dl>
-
-              <pre
-                class="mt-4 max-h-72 overflow-auto whitespace-pre-wrap border border-[color:var(--color-cv-border)] p-3 text-[13px] leading-relaxed text-[color:var(--color-cv-text)]"
-              >{{ preview.extracted_preview || t('admin.review.noPreviewText') }}</pre>
-
-              <label class="mt-4 block">
-                <span class="text-[13px] text-[color:var(--color-cv-text-secondary)]">{{ t('admin.review.commentLabel') }}</span>
-                <textarea
-                  v-model="comment"
-                  rows="2"
-                  class="mt-1.5 w-full border border-[color:var(--color-cv-border)] bg-[color:var(--color-cv-surface)] p-3 text-sm text-[color:var(--color-cv-text)] focus:border-[color:var(--color-cv-accent)] focus:outline-none"
-                />
-              </label>
-
-              <div class="mt-3 flex flex-wrap items-center gap-3">
-                <button
-                  type="button"
-                  class="cv-pi-button cv-pi-button--primary !text-sm disabled:opacity-40"
-                  :disabled="acting"
-                  @click="decide('approved')"
-                >
-                  {{ t('admin.review.approve') }}
-                </button>
-                <button type="button" class="cv-pi-button !text-sm disabled:opacity-40" :disabled="acting" @click="decide('rejected')">
-                  {{ t('admin.review.reject') }}
-                </button>
-                <button
-                  type="button"
-                  class="cv-pi-button cv-pi-button--danger !text-sm disabled:opacity-40"
-                  :disabled="acting"
-                  @click="decide('unpublished')"
-                >
-                  {{ t('admin.review.unpublish') }}
-                </button>
-              </div>
-
-              <p v-if="actionMessage" class="mt-3 text-xs text-[color:var(--color-cv-accent)]">{{ actionMessage }}</p>
-              <p v-if="actionError" class="mt-3 text-xs text-[color:var(--color-cv-danger)]">{{ actionError }}</p>
-
-              <div class="mt-6 border-t border-[color:var(--color-cv-border)] pt-4">
-                <p class="cv-mono text-xs uppercase tracking-widest text-[color:var(--color-cv-text-secondary)]">
-                  {{ t('admin.review.historyTitle') }}
-                </p>
-                <p v-if="!preview.reviews.length" class="mt-2 text-sm text-[color:var(--color-cv-text-secondary)]">
-                  {{ t('admin.review.historyEmpty') }}
-                </p>
-                <ul v-else class="mt-2 space-y-2 text-xs text-[color:var(--color-cv-text)]">
-                  <li v-for="entry in preview.reviews" :key="entry.id" class="flex flex-wrap gap-x-3 gap-y-1">
-                    <span class="cv-mono text-[color:var(--color-cv-text-muted)]">{{ entry.created_at?.slice(0, 19) }}</span>
-                    <span class="font-medium">{{ decisionLabel(entry.decision) }}</span>
-                    <span class="cv-mono text-[color:var(--color-cv-text-muted)]">{{ entry.reviewer_id.slice(0, 10) }}</span>
-                    <span v-if="entry.comment" class="text-[color:var(--color-cv-text-secondary)]">{{ entry.comment }}</span>
-                  </li>
-                </ul>
-              </div>
-            </template>
-          </section>
-        </div>
-      </template>
-    </section>
-  </main>
+          </template>
+        </section>
+      </div>
+    </div>
 </template>
 
 <style scoped>
-/* Warm green on cream white so the desk matches the parent-facing screens. */
-.knowledge-theme {
-  --color-cv-surface: #fffdf5;
-  --color-cv-elevated: #fafbf6;
-  --color-cv-text: #294d39;
-  --color-cv-text-secondary: #6b7a6f;
-  --color-cv-text-muted: #7d8b80;
-  --color-cv-border: #dfe5d9;
-  --color-cv-border-subtle: #e4e9dd;
-  --color-cv-accent: #3d5d49;
-  --color-cv-accent-hover: #2f4d3a;
-  --color-cv-accent-muted: #dbead7;
-  background: #f7f6ee;
+.review-page {
+  display: grid;
+  gap: 18px;
+}
+
+.kpi-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.kpi-card {
+  display: grid;
+  gap: 4px;
+  border: 1px solid #dfe5d9;
+  border-radius: 16px;
+  background: #fffdf5;
+  padding: 16px 20px 14px;
+  position: relative;
+  overflow: hidden;
+}
+
+.kpi-card::before {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 4px;
+  background: #2d6a4f;
+}
+
+.kpi-card--amber::before {
+  background: #c98a2d;
+}
+
+.kpi-card--green::before {
+  background: #40618e;
+}
+
+.kpi-value {
+  font-size: 26px;
+  font-weight: 600;
   color: #294d39;
-  font-family: 'Noto Serif SC', 'Songti SC', serif;
+  line-height: 1.15;
+}
+
+.kpi-label {
+  font-size: 12.5px;
+  color: #6b7a6f;
+}
+
+.review-columns {
+  display: grid;
+  grid-template-columns: minmax(280px, 360px) minmax(0, 1fr);
+  gap: 18px;
+  align-items: start;
+}
+
+.panel {
+  border: 1px solid #dfe5d9;
+  border-radius: 16px;
+  background: #fffdf5;
+  padding: 20px 22px;
+}
+
+.panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.panel-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: #294d39;
+}
+
+.pending-list {
+  list-style: none;
+  margin: 12px 0 0;
+  padding: 0;
+}
+
+.pending-item {
+  padding: 0;
+}
+
+.pending-button {
+  display: block;
+  width: 100%;
+  border: none;
+  background: transparent;
+  padding: 12px 6px;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.pending-button--active .pending-title {
+  color: #2d6a4f;
+}
+
+.pending-title {
+  display: block;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: #294d39;
+}
+
+.pending-meta {
+  display: block;
+  margin-top: 3px;
+  font-family: 'Azeret Mono', ui-monospace, monospace;
+  font-size: 11px;
+  color: #7d8b80;
+}
+
+.whitelist-box {
+  margin-top: 18px;
+  border-top: 1px solid #dfe5d9;
+  padding-top: 14px;
+}
+
+.mono-label {
+  margin: 0;
+  font-family: 'Azeret Mono', ui-monospace, monospace;
+  font-size: 11px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: #7d8b80;
+}
+
+.whitelist-count {
+  margin: 6px 0 0;
+  font-size: 13.5px;
+  color: #294d39;
+}
+
+.whitelist-uris {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+}
+
+.whitelist-uris li {
+  font-family: 'Azeret Mono', ui-monospace, monospace;
+  font-size: 10.5px;
+  color: #7d8b80;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.preview-title {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 600;
+  color: #294d39;
+}
+
+.preview-meta {
+  margin: 12px 0 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px 24px;
+}
+
+.meta-row {
+  display: flex;
+  gap: 8px;
+  font-size: 12.5px;
+}
+
+.meta-row dt {
+  color: #6b7a6f;
+  flex: none;
+}
+
+.meta-row dd {
+  margin: 0;
+  color: #294d39;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.meta-row dd.mono {
+  font-family: 'Azeret Mono', ui-monospace, monospace;
+  font-size: 11px;
+}
+
+.tag {
+  display: inline-block;
+  border-radius: 999px;
+  padding: 2px 10px;
+  font-size: 11.5px;
+}
+
+.tag--green {
+  background: #e6efe4;
+  color: #3d6b4f;
+}
+
+.tag--amber {
+  background: #f4ead6;
+  color: #92641c;
+}
+
+.preview-body {
+  margin: 14px 0 0;
+  max-height: 300px;
+  overflow: auto;
+  white-space: pre-wrap;
+  border: 1px solid #dfe5d9;
+  border-radius: 12px;
+  background: #fafbf6;
+  padding: 14px;
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 1.75;
+  color: #294d39;
+}
+
+.comment-field {
+  display: block;
+  margin-top: 14px;
+}
+
+.field-label {
+  display: block;
+  margin-bottom: 4px;
+  font-size: 12.5px;
+  color: #6b7a6f;
+}
+
+.comment-input {
+  width: 100%;
+  border: 1px solid #dfe5d9;
+  border-radius: 10px;
+  background: #fafbf6;
+  padding: 10px 12px;
+  font-family: inherit;
+  font-size: 13px;
+  color: #294d39;
+  resize: vertical;
+  box-sizing: border-box;
+  outline: none;
+}
+
+.comment-input:focus {
+  border-color: #2d6a4f;
+}
+
+.decision-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.primary-button {
+  border: none;
+  border-radius: 999px;
+  padding: 10px 20px;
+  font-size: 13.5px;
+  font-family: inherit;
+  font-weight: 600;
+  color: #fffdf5;
+  background: #2d6a4f;
+  cursor: pointer;
+}
+
+.primary-button:disabled {
+  opacity: 0.5;
+}
+
+.ghost-button {
+  border: 1px solid #dfe5d9;
+  border-radius: 999px;
+  background: #fffdf5;
+  padding: 9px 16px;
+  font-size: 12.5px;
+  font-family: inherit;
+  color: #3d5d49;
+  cursor: pointer;
+}
+
+.danger-button {
+  border: 1px solid #e2c3ac;
+  border-radius: 999px;
+  background: #fbf1e6;
+  padding: 9px 16px;
+  font-size: 12.5px;
+  font-family: inherit;
+  color: #a4553f;
+  cursor: pointer;
+}
+
+.history-box {
+  margin-top: 20px;
+  border-top: 1px solid #dfe5d9;
+  padding-top: 14px;
+}
+
+.history-list {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+
+.history-list li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  font-size: 12px;
+  color: #294d39;
+}
+
+.mono {
+  font-family: 'Azeret Mono', ui-monospace, monospace;
+  font-size: 11px;
+  color: #7d8b80;
+}
+
+.history-decision {
+  font-weight: 600;
+}
+
+.history-comment {
+  color: #6b7a6f;
+}
+
+.warn-line {
+  margin: 12px 0 0;
+  font-size: 12.5px;
+  color: #a4553f;
+}
+
+.muted-line {
+  margin: 10px 0 0;
+  font-size: 12.5px;
+  color: #7d8b80;
+}
+
+.ok-line {
+  margin: 12px 0 0;
+  font-size: 12.5px;
+  color: #3d6b4f;
+}
+
+@media (max-width: 1100px) {
+  .review-columns {
+    grid-template-columns: 1fr;
+  }
 }
 </style>
