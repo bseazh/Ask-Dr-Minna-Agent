@@ -5,6 +5,7 @@
 // session id (a re-admit would bounce off the M9 duplicate check). Leaving the
 // queue is one tap and explicitly cancels the slot (PR #20 increment).
 import { computed, onMounted, onUnmounted, ref } from 'vue'
+import ParentHeader from '../../components/parent/ParentHeader.vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { getParentToken } from '../../services/parentAuth'
@@ -54,11 +55,12 @@ function friendlyError(error: unknown): string {
 async function handOff(sessionId: string) {
   // Same handoff as the prep page: release the prep row at 0 seconds so the
   // engine's own admit clears the M9 check, then mint the engine room.
+  // Wave 10 M-E2: hand off to the cream parent call stage.
   stopPolling()
   starting.value = true
   await finishL3Call(sessionId, 0, 'prep_gate').catch(() => {})
   const call = await startEngineL3Call('/parent')
-  router.push(`/session/${call.engine_session_id}`)
+  router.push(`/parent/avatar-call/${call.engine_session_id}`)
 }
 
 async function pollAdmit() {
@@ -146,6 +148,7 @@ onUnmounted(stopPolling)
 </script>
 
 <template>
+  <ParentHeader />
   <main class="queue-page">
     <div class="queue-shell">
       <header class="queue-header">

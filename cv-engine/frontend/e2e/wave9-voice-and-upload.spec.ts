@@ -66,19 +66,21 @@ test('voice page: free realtime badge, ASR log expanded with toggle, presets, ze
   await expect(page.getByTestId('voice-mic')).toBeEnabled({ timeout: 20_000 })
 
   // ASR 识别文字默认展开；「隐藏文字 / 显示文字」可切换。
+  // Wave 10 M-D2: the toggle is a two-state pill (aria-pressed), expanded
+  // by default, with 收起/展开实时文字 copy instead of a checkbox.
   const asrToggle = page.getByTestId('voice-asr-toggle')
-  await expect(asrToggle).toBeChecked()
-  await expect(page.locator('.switch')).toContainText('隐藏文字')
+  await expect(asrToggle).toHaveAttribute('aria-pressed', 'true')
+  await expect(asrToggle).toContainText('收起实时文字')
   await asrToggle.click()
-  await expect(asrToggle).not.toBeChecked()
+  await expect(asrToggle).toHaveAttribute('aria-pressed', 'false')
   await expect(page.locator('.voice-log--dimmed')).toBeVisible()
   await asrToggle.click()
-  await expect(asrToggle).toBeChecked()
+  await expect(asrToggle).toHaveAttribute('aria-pressed', 'true')
 
   // Headless Chromium 没有麦克风：点「开始实时语音通话」走 getUserMedia 拒绝
   // 路径，授权提示卡必须出现（真实浏览器里这里是 WebRTC 全双工通道）。
   await page.getByTestId('voice-mic').click()
-  await expect(page.locator('.voice-deny')).toBeVisible({ timeout: 15_000 })
+  await expect(page.locator('.mic-note')).toBeVisible({ timeout: 15_000 })
 
   // 8 个常见困扰快捷气泡仍可一键发送。
   await expect(page.locator('.rail-chip')).toHaveCount(8)
@@ -227,7 +229,9 @@ test('text chat: cream + deep-green skin, no dark grid, no internal L1 header', 
   // 奶油白底 #f6f4ec（不再是深黑网格）。
   expect(await shell.evaluate(el => getComputedStyle(el).backgroundColor)).toBe('rgb(246, 244, 236)')
   // 内部技术标头已移除。
-  await expect(page.getByText('ASK DR MINNA')).toHaveCount(0)
+  // Wave 10 M-A2 adds the cream ParentHeader brand; only the old uppercase
+  // tech kicker must stay gone (exact case-sensitive match).
+  await expect(page.getByText('ASK DR MINNA', { exact: true })).toHaveCount(0)
   await expect(shell).not.toContainText('L1')
   // 圆角深绿发送按钮（#3f7a5e，替代终端风 [ 发送 ]）。
   const send = page.locator('.chat-send')

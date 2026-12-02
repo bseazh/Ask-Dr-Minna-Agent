@@ -35,8 +35,9 @@ async function onLogin(): Promise<void> {
   signingIn.value = true
   try {
     await adminPasswordLogin(account.value.trim(), password.value)
+    // Spec 16 M-B2: the upload center is the default landing workbench.
     const redirect = typeof route.query.redirect === 'string' ? route.query.redirect : ''
-    void router.push(redirect.startsWith('/admin') ? redirect : '/admin/knowledge')
+    void router.push(redirect.startsWith('/admin') ? redirect : '/admin/upload')
   } catch (error) {
     errorMessage.value = friendlyError(error)
   } finally {
@@ -78,7 +79,7 @@ async function quickFill(chipAccount: string, chipPassword: string): Promise<voi
 
         <template v-if="getAdminToken()">
           <p class="ok-line">{{ t('admin.login.alreadySignedIn') }}</p>
-          <button type="button" class="submit-button" @click="router.push('/admin/knowledge')">
+          <button type="button" class="submit-button" @click="router.push('/admin/upload')">
             {{ t('admin.login.enterWorkbench') }}
           </button>
         </template>

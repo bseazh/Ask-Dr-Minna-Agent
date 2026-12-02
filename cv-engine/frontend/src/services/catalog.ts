@@ -27,6 +27,14 @@ export interface CatalogItem {
   duration_sec: number
   sort_order: number
   has_printable: boolean
+  /**
+   * Spec 16 M-C1/M-C2: rich-media fields added by the backend in parallel.
+   * Optional here so the page degrades gracefully (gradient poster + generic
+   * summary) while the seed pipeline catches up.
+   */
+  cover_url?: string | null
+  summary_zh?: string | null
+  summary_en?: string | null
 }
 
 export interface HomeCatalog {

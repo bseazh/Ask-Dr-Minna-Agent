@@ -15,6 +15,7 @@ import {
   type HomeCatalog,
 } from '../../services/catalog'
 import type { ParentApiError } from '../../services/parentAuth'
+import ParentHeader from '../../components/parent/ParentHeader.vue'
 
 type LoadState = 'loading' | 'ready' | 'error'
 
@@ -115,6 +116,17 @@ function openTalk(): void {
   void router.push(remaining.value > 0 ? '/parent/call-prep' : '/parent/voice')
 }
 
+// Spec 16 M-A2: the quick-ask box under the eight categories carries the
+// question straight into the text chat as a started conversation.
+const quickAsk = ref('')
+
+function askNow(): void {
+  const question = quickAsk.value.trim()
+  if (!question) return
+  quickAsk.value = ''
+  void router.push({ path: '/parent/chat', query: { q: question } })
+}
+
 function openVoice(): void {
   void router.push('/parent/voice')
 }
@@ -159,6 +171,7 @@ onMounted(() => {
 </script>
 
 <template>
+  <ParentHeader />
   <main class="parent-page">
     <p class="page-mark">Ask Dr Minna</p>
 
@@ -248,6 +261,24 @@ onMounted(() => {
             <span class="topic-duration">{{ formatDuration(item.duration_sec) }}</span>
           </button>
         </nav>
+      </section>
+
+      <!-- Spec 16 M-A2: quick ask straight into the Dr Minna chat. -->
+      <section class="quick-ask">
+        <form class="quick-ask-form" @submit.prevent="askNow">
+          <input
+            v-model="quickAsk"
+            class="quick-ask-input"
+            type="text"
+            data-testid="quick-ask-input"
+            :placeholder="t('parent.home.quickAskPlaceholder')"
+            :aria-label="t('parent.home.quickAskPlaceholder')"
+          >
+          <button type="submit" class="quick-ask-button" data-testid="quick-ask-send">
+            {{ t('parent.home.quickAskButton') }}
+          </button>
+        </form>
+        <p class="quick-ask-hint">{{ t('parent.home.quickAskHint') }}</p>
       </section>
 
       <!-- Block 2: calm audio; real photo, big green play button, lengths beside titles -->
@@ -612,6 +643,57 @@ onMounted(() => {
   padding: 0;
   display: grid;
   gap: 8px;
+}
+
+/* Quick ask (Spec 16 M-A2): warm input card under the eight categories. */
+.quick-ask {
+  margin-top: 18px;
+}
+
+.quick-ask-form {
+  display: flex;
+  gap: 8px;
+}
+
+.quick-ask-input {
+  flex: 1;
+  min-width: 0;
+  border: 1px solid #dfe5d9;
+  border-radius: 999px;
+  background: #fffdf5;
+  padding: 12px 16px;
+  font-family: inherit;
+  font-size: 13.5px;
+  color: #294d39;
+  outline: none;
+}
+
+.quick-ask-input:focus {
+  border-color: #2d6a4f;
+}
+
+.quick-ask-button {
+  flex: none;
+  border: none;
+  border-radius: 999px;
+  background: #2d6a4f;
+  color: #fffdf5;
+  font-family: inherit;
+  font-size: 13.5px;
+  font-weight: 600;
+  padding: 12px 20px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.quick-ask-button:active {
+  background: #1b4332;
+}
+
+.quick-ask-hint {
+  margin: 8px 0 0;
+  font-size: 11.5px;
+  color: #7d8b80;
 }
 
 .topic-duration {

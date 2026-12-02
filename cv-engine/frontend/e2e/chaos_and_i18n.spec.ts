@@ -104,10 +104,11 @@ test('chaos B: refused microphone permission degrades the L2 voice page', async 
   await mic.click()
 
   // Dedicated guidance block instead of a dead button.
-  const deny = page.locator('.voice-deny')
+  // Wave 10 M-D2: a soft amber folded note under the mic button instead of
+  // the old red deny block.
+  const deny = page.locator('.mic-note')
   await expect(deny).toBeVisible()
-  await expect(deny.locator('.deny-title')).toHaveText('麦克风权限被拒绝')
-  await expect(deny.locator('.deny-copy')).toContainText('所以现在只能打字')
+  await expect(deny.locator('.mic-note-copy')).toContainText('所以现在只能打字')
 
   // Graceful degradation: the typing input stays usable.
   const typing = page.locator('textarea')

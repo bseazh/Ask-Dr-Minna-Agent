@@ -65,11 +65,11 @@ test('admin uploads real sample_video_1.mp4 and parent plays it with a seekable 
   const { token } = await createConsentedParent(request)
   await setParentToken(page, token)
   await page.goto('/parent/library?category=emotion_behavior')
-  const row = page.locator('.video-row', { hasText: UPLOAD_TITLE_ZH }).first()
+  const row = page.locator('.course-card', { hasText: UPLOAD_TITLE_ZH }).first()
   await expect(row).toBeVisible({ timeout: 15_000 })
   await row.click()
 
-  const video = page.locator('video.player').first()
+  const video = page.locator('video.theater-player').first()
   await expect(video).toBeVisible({ timeout: 15_000 })
   // metadata parsed -> duration known -> the seek bar is real, not a stub
   await page.waitForFunction(

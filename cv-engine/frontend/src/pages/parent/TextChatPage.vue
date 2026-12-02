@@ -8,8 +8,10 @@
 // topic" chip rail above the input. Input guards: whitespace-only submit gets
 // a gentle note, a live 0/500 counter warns past the cap, and the thinking
 // state breathes instead of blinking while duplicate submits stay locked.
-import { computed, nextTick, ref } from 'vue'
+import { computed, nextTick, onMounted, ref } from 'vue'
+import ParentHeader from '../../components/parent/ParentHeader.vue'
 import { useI18n } from 'vue-i18n'
+import { useRoute, useRouter } from 'vue-router'
 import { streamChatText, type ParentApiError } from '../../services/parentAuth'
 import {
   PARENT_PROMPT_PRESETS,
@@ -18,6 +20,8 @@ import {
 } from '../../constants/parentPromptPresets'
 
 const { t, locale } = useI18n()
+const route = useRoute()
+const router = useRouter()
 
 interface ChatBubble {
   id: number
@@ -122,9 +126,19 @@ function onSend() {
   }
   void send(text)
 }
+
+// Spec 16 M-A2: arriving from the home quick-ask box with ?q=... starts the
+// conversation immediately, then cleans the URL so a refresh stays blank.
+onMounted(() => {
+  const seeded = typeof route.query.q === 'string' ? route.query.q.trim() : ''
+  if (!seeded) return
+  void router.replace({ path: '/parent/chat' })
+  void send(seeded)
+})
 </script>
 
 <template>
+  <ParentHeader />
   <main class="chat-page">
     <div class="chat-shell mx-auto flex h-screen w-full max-w-3xl flex-col px-4 py-6">
     <header class="chat-header">
@@ -158,7 +172,11 @@ function onSend() {
               :aria-label="t('parent.prompts.directSend')"
               @click.stop="send(presetQuestion(preset, locale))"
               @keydown.enter.stop.prevent="send(presetQuestion(preset, locale))"
-            >➤</span>
+            >
+              <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <path d="M8.5 5.5 18 12l-9.5 6.5Z" />
+              </svg>
+            </span>
           </div>
         </div>
       </div>
@@ -388,8 +406,13 @@ function onSend() {
   border: 1px solid #d6ddcd;
   background: #eef4e6;
   color: #3f7a5e;
-  font-size: 10px;
   cursor: pointer;
+}
+
+.preset-send svg {
+  width: 11px;
+  height: 11px;
+  display: block;
 }
 
 .preset-send:hover {

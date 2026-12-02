@@ -15,6 +15,7 @@
 // one-active-call check cannot reject the engine's own hook admit; the real
 // deduction lives on the engine session id only.
 import { computed, onMounted, ref } from 'vue'
+import ParentHeader from '../../components/parent/ParentHeader.vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { getParentToken } from '../../services/parentAuth'
@@ -92,10 +93,12 @@ async function startCall() {
       return
     }
     // ready: close the prep row at 0s so the engine hook admit is never
-    // rejected as a duplicate, then mint the engine room.
+    // rejected as a duplicate, then mint the engine room. Wave 10 M-E2:
+    // land on the cream parent call stage (the dark /session/:id page
+    // stays reserved for the /minna/baidu vendor smoke).
     await finishL3Call(admitted.session_id, 0, 'prep_gate').catch(() => {})
     const call = await startEngineL3Call('/parent')
-    router.push(`/session/${call.engine_session_id}`)
+    router.push(`/parent/avatar-call/${call.engine_session_id}`)
   } catch (error) {
     errorMessage.value = friendlyError(error)
   } finally {
@@ -120,6 +123,7 @@ onMounted(async () => {
 </script>
 
 <template>
+  <ParentHeader />
   <main class="prep-page">
     <div class="prep-shell">
       <header class="prep-header">

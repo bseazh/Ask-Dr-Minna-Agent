@@ -3,6 +3,7 @@
 // PDF download. While a parent watches or downloads, the talk timer stays
 // untouched - browsing is free.
 import { computed, onMounted, ref } from 'vue'
+import ParentHeader from '../../components/parent/ParentHeader.vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import {
@@ -98,6 +99,7 @@ onMounted(() => {
 </script>
 
 <template>
+  <ParentHeader />
   <main class="parent-page">
     <header class="page-head">
       <button type="button" class="back-link" @click="goBack">

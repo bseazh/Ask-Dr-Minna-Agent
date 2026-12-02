@@ -20,6 +20,7 @@
 // Browsers with neither degrade to the typing input; a refused microphone
 // permission always surfaces the dedicated guidance block.
 import { computed, onMounted, onUnmounted, ref } from 'vue'
+import ParentHeader from '../../components/parent/ParentHeader.vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useRealtimeVoice } from '../../composables/useRealtimeVoice'
@@ -90,6 +91,10 @@ const asrTextOn = ref(true)
 const speaking = ref(false)
 const voiceSupported = ref(true)
 const micDenied = ref(false)
+// Spec 16 M-D2: the amber mic note may only appear after the parent actually
+// taps the mic button; never on page load, and dismissible.
+const micAttempted = ref(false)
+const micNoteDismissed = ref(false)
 const errorMessage = ref('')
 const persistWarning = ref('')
 // Wave 8-B input guards: gentle notes for empty submits / over-long drafts
@@ -122,9 +127,11 @@ const rt = useRealtimeVoice({
 const realtimeActive = computed(() => rt.phase.value !== 'idle')
 const asrDraft = computed(() => rt.draft.value)
 const micLevel = computed(() => rt.micLevel.value)
-// One deny block covers every engine: the legacy Web Speech path and the
-// realtime engine's getUserMedia both land here.
-const micDeniedVisible = computed(() => micDenied.value || rt.micDenied.value)
+// One gate covers every engine: the legacy Web Speech path and the realtime
+// engine's getUserMedia both land here, but only after a deliberate tap.
+const micNoteVisible = computed(
+  () => micAttempted.value && !micNoteDismissed.value && (micDenied.value || rt.micDenied.value),
+)
 
 /** Text bubbles: typed/SSE turns plus the realtime engine's transcript. */
 const logTurns = computed(() => {
@@ -155,7 +162,7 @@ const canSend = computed(
 
 const statusLine = computed(() => {
   if (!sessionReady.value) return errorMessage.value || t('parent.voice.preparing')
-  if (micDeniedVisible.value) return t('parent.voice.denyTitle')
+  if (micNoteVisible.value) return t('parent.voice.denyTitle')
   if (rt.phase.value === 'connecting') return t('parent.voice.rtConnecting')
   if (rt.phase.value === 'thinking') return t('parent.voice.rtThinking')
   if (rt.phase.value === 'speaking') return t('parent.voice.rtSpeaking')
@@ -224,6 +231,9 @@ const interim = ref('')
 
 function toggleListening() {
   if (ended.value || !sessionReady.value) return
+  // Spec 16 M-D2: only a deliberate tap may arm the amber mic note.
+  micAttempted.value = true
+  micNoteDismissed.value = false
   if (realtimeActive.value) {
     rt.stop()
     rt.rearm()
@@ -381,10 +391,15 @@ onUnmounted(() => {
 </script>
 
 <template>
+  <ParentHeader />
   <main class="voice-page">
     <div class="voice-shell">
       <header class="voice-header">
-        <p class="voice-kicker">Dr Minna</p>
+        <div class="voice-avatar-wrap">
+          <span class="voice-halo" :class="{ 'voice-halo--live': realtimeActive || listening }" aria-hidden="true">
+            <img class="voice-avatar" src="/images/dr-minna-chau.jpeg" alt="" role="img" :aria-label="t('parent.home.avatarAlt')">
+          </span>
+        </div>
         <h1 class="voice-title">{{ t('parent.voice.title') }}</h1>
         <p class="voice-sub">{{ t('parent.voice.freeSub') }}</p>
         <p class="voice-free-badge" data-testid="voice-free-badge">
@@ -412,15 +427,6 @@ onUnmounted(() => {
         </p>
         <p v-if="asrTextOn && asrDraft" class="voice-interim voice-interim--draft">{{ asrDraft }}</p>
 
-        <div v-if="micDeniedVisible" class="voice-deny" role="alert">
-          <p class="deny-title">{{ t('parent.voice.denyTitle') }}</p>
-          <p class="deny-copy">{{ t('parent.voice.denyCopy') }}</p>
-          <p class="deny-hint">{{ t('parent.voice.denyHint') }}</p>
-        </div>
-        <p v-else-if="rt.degradedNotice && realtimeActive" class="voice-hint">
-          {{ t('parent.voice.rtDegraded') }}
-        </p>
-
         <button
           type="button"
           class="mic"
@@ -435,6 +441,20 @@ onUnmounted(() => {
               : t('parent.voice.startRealtime')
           }}
         </button>
+
+        <!-- Spec 16 M-D2: soft amber collapsible note UNDER the mic button,
+             only after a deliberate tap, typing/presets stay usable. -->
+        <div v-if="micNoteVisible" class="mic-note" role="note" data-testid="voice-mic-note">
+          <p class="mic-note-copy">{{ t('parent.voice.denyCopy') }}</p>
+          <p class="mic-note-hint">{{ t('parent.voice.denyHint') }}</p>
+          <button type="button" class="mic-note-dismiss" @click="micNoteDismissed = true">
+            {{ t('parent.voice.denyDismiss') }}
+          </button>
+        </div>
+        <p v-else-if="rt.degradedNotice && realtimeActive" class="voice-hint">
+          {{ t('parent.voice.rtDegraded') }}
+        </p>
+
         <div class="mic-row">
           <button
             type="button"
@@ -444,10 +464,16 @@ onUnmounted(() => {
           >
             {{ t('parent.voice.stopSpeaking') }}
           </button>
-          <label class="switch">
-            <input v-model="asrTextOn" type="checkbox" data-testid="voice-asr-toggle" />
-            <span>{{ asrTextOn ? t('parent.voice.asrHide') : t('parent.voice.asrShow') }}</span>
-          </label>
+          <!-- Spec 16 M-D2: dual-state pill replaces the confusing checkbox. -->
+          <button
+            type="button"
+            class="asr-pill"
+            data-testid="voice-asr-toggle"
+            :aria-pressed="asrTextOn"
+            @click="asrTextOn = !asrTextOn"
+          >
+            {{ asrTextOn ? t('parent.voice.asrHide') : t('parent.voice.asrShow') }}
+          </button>
         </div>
         <p v-if="!asrTextOn" class="voice-hint">
           {{ t('parent.voice.asrHiddenHint') }}
@@ -456,7 +482,7 @@ onUnmounted(() => {
 
       <section class="preset-rail" :aria-label="t('parent.prompts.voiceBarTitle')">
         <p class="rail-title">{{ t('parent.prompts.voiceBarTitle') }}</p>
-        <div class="rail-scroll">
+        <div class="rail-wrap">
           <button
             v-for="preset in PARENT_PROMPT_PRESETS"
             :key="preset.id"
@@ -476,9 +502,24 @@ onUnmounted(() => {
         </p>
         <p v-if="asrTextOn && asrDraft" class="bubble bubble-parent bubble-draft">{{ asrDraft }}</p>
         <template v-for="turn in logTurns" :key="turn.key">
-          <p v-if="turn.role === 'parent'" class="bubble bubble-parent">{{ turn.content }}</p>
-          <p v-else-if="asrTextOn" class="bubble bubble-doctor">{{ turn.content }}</p>
-          <p v-else class="bubble bubble-doctor bubble-hidden">{{ t('parent.voice.answeredHidden') }}</p>
+          <p
+            v-if="turn.role === 'parent' && turn.content && turn.content.trim()"
+            class="bubble bubble-parent"
+          >{{ turn.content }}</p>
+          <template v-else-if="turn.role === 'doctor'">
+            <!-- Spec 16 M-D2: no empty oval placeholders; a clear thinking
+                 bubble while the answer streams in. -->
+            <p
+              v-if="asrTextOn && turn.content && turn.content.trim()"
+              class="bubble bubble-doctor"
+            >{{ turn.content }}</p>
+            <p v-else-if="asrTextOn && busy && !turn.content.trim()" class="bubble bubble-doctor bubble-thinking">
+              {{ t('parent.voice.thinkingBubble') }}
+            </p>
+            <p v-else-if="!asrTextOn && (turn.content && turn.content.trim())" class="bubble bubble-doctor bubble-hidden">
+              {{ t('parent.voice.answeredHidden') }}
+            </p>
+          </template>
         </template>
       </section>
 
@@ -542,6 +583,70 @@ onUnmounted(() => {
 .voice-header {
   border-bottom: 1px solid #e2dbc9;
   padding-bottom: 12px;
+  text-align: center;
+}
+
+/* Spec 16 M-D2 stage: Dr Minna's real portrait in a breathing halo ring. */
+.voice-avatar-wrap {
+  display: flex;
+  justify-content: center;
+  margin-bottom: 10px;
+}
+
+.voice-halo {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 96px;
+  height: 96px;
+  border-radius: 50%;
+  background: radial-gradient(circle, #e7f2e4 0%, #f6f1e7 72%);
+}
+
+.voice-halo::before,
+.voice-halo::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  border: 1.5px solid rgba(63, 122, 94, 0.35);
+  animation: halo-breathe 2.8s ease-in-out infinite;
+  pointer-events: none;
+}
+
+.voice-halo::after {
+  animation-delay: 1.4s;
+}
+
+.voice-halo--live::before,
+.voice-halo--live::after {
+  border-color: rgba(47, 106, 79, 0.55);
+  animation-duration: 1.6s;
+}
+
+.voice-halo--live::after {
+  animation-delay: 0.8s;
+}
+
+@keyframes halo-breathe {
+  0%,
+  100% {
+    transform: scale(1);
+    opacity: 0.7;
+  }
+  50% {
+    transform: scale(1.18);
+    opacity: 0.15;
+  }
+}
+
+.voice-avatar {
+  width: 78px;
+  height: 78px;
+  border-radius: 50%;
+  object-fit: cover;
+  box-shadow: 0 6px 18px rgba(27, 67, 50, 0.22);
+  display: block;
 }
 
 .voice-kicker {
@@ -578,6 +683,63 @@ onUnmounted(() => {
   font-size: 11.5px;
   font-weight: 600;
   padding: 5px 12px;
+}
+
+/* Spec 16 M-D2: soft amber collapsible mic note (no red alert block). */
+.mic-note {
+  margin: 12px 0 0;
+  border: 1px solid #e6cf9d;
+  border-radius: 12px;
+  background: #f9f1dd;
+  padding: 10px 12px;
+  text-align: left;
+}
+
+.mic-note-copy {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: #7a5c22;
+}
+
+.mic-note-hint {
+  margin: 6px 0 0;
+  font-size: 11.5px;
+  line-height: 1.6;
+  color: #96793f;
+}
+
+.mic-note-dismiss {
+  margin-top: 8px;
+  border: none;
+  background: transparent;
+  padding: 0;
+  font-family: inherit;
+  font-size: 11.5px;
+  color: #8a6d3b;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+/* Spec 16 M-D2: dual-state caption pill. */
+.asr-pill {
+  border: 1px solid #bfd8c6;
+  border-radius: 999px;
+  background: #e7f2e4;
+  color: #2f6b4c;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 8px 14px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.asr-pill[aria-pressed='false'] {
+  background: #fffdf7;
+  border-color: #d6ddcd;
+  color: #4d5b52;
 }
 
 .voice-balance {
@@ -675,12 +837,12 @@ onUnmounted(() => {
   color: #6b7a70;
 }
 
-.rail-scroll {
+/* Spec 16 M-D2: presets wrap onto multiple rows; nothing gets clipped. */
+.rail-wrap {
   display: flex;
+  flex-wrap: wrap;
   gap: 6px;
-  overflow-x: auto;
   padding-bottom: 4px;
-  scrollbar-width: thin;
 }
 
 .rail-chip {
@@ -747,36 +909,6 @@ onUnmounted(() => {
   margin: 8px 0 0;
   font-size: 11px;
   color: #93a096;
-}
-
-.voice-deny {
-  margin: 12px 0 0;
-  border: 1px solid #e0cbb8;
-  border-radius: 12px;
-  background: #f9efe4;
-  padding: 10px 12px;
-  text-align: left;
-}
-
-.deny-title {
-  margin: 0;
-  font-size: 13px;
-  font-weight: 600;
-  color: #a4543f;
-}
-
-.deny-copy {
-  margin: 6px 0 0;
-  font-size: 12px;
-  line-height: 1.6;
-  color: #6d5a4b;
-}
-
-.deny-hint {
-  margin: 6px 0 0;
-  font-size: 11px;
-  line-height: 1.6;
-  color: #93816f;
 }
 
 .mic {
@@ -881,6 +1013,32 @@ onUnmounted(() => {
 
 .bubble-hidden {
   color: #7d8a80;
+}
+
+.bubble-thinking {
+  color: #56695d;
+  border-style: dashed;
+}
+
+.bubble-thinking::after {
+  content: '';
+  display: inline-block;
+  width: 4px;
+  height: 4px;
+  margin-left: 6px;
+  border-radius: 50%;
+  background: #7d8a80;
+  animation: thinking-dot 1.2s ease-in-out infinite;
+}
+
+@keyframes thinking-dot {
+  0%,
+  100% {
+    opacity: 0.25;
+  }
+  50% {
+    opacity: 1;
+  }
 }
 
 .voice-error {

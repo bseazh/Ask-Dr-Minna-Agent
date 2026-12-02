@@ -161,6 +161,14 @@ const router = createRouter({
       name: 'parent-billing',
       component: () => import('../pages/parent/MyBillingPage.vue'),
     },
+    // ---- Wave 10 M-E2: parent avatar call stage. Cream face-to-face
+    // surface replacing the dark /session/:id page for the parent flow;
+    // that route remains for the /minna/baidu vendor smoke only. ----
+    {
+      path: '/parent/avatar-call/:id',
+      name: 'parent-avatar-call',
+      component: () => import('../pages/parent/ParentAvatarCallPage.vue'),
+    },
     // ---- Wave 3/6: admin operations console. Every workbench page renders
     // inside AdminLayout (full-width desktop shell, 220px sidebar, 6-section
     // nav). Auth is gated by AdminLayout's mounted check -> /admin/login;
@@ -251,7 +259,9 @@ const PARENT_CATALOG_ROUTES = new Set([
 ])
 
 router.beforeEach(to => {
-  if (!PARENT_CATALOG_ROUTES.has(to.path)) return true
+  // Dynamic call route: guard by prefix since the session id is part of the path.
+  const onParentRoute = PARENT_CATALOG_ROUTES.has(to.path) || to.path.startsWith('/parent/avatar-call/')
+  if (!onParentRoute) return true
   if (getParentToken()) return true
   return {
     path: '/login',

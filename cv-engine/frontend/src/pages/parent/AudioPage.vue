@@ -2,6 +2,7 @@
 // Calm audio page (Spec 04): the recording list under "给疲惫的你", each title
 // with its duration. Tapping 听一听 expands the player for that recording.
 import { computed, nextTick, onMounted, ref } from 'vue'
+import ParentHeader from '../../components/parent/ParentHeader.vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import {
@@ -114,6 +115,7 @@ onMounted(() => {
 </script>
 
 <template>
+  <ParentHeader />
   <main class="parent-page">
     <header class="page-head">
       <button type="button" class="back-link" @click="goBack">{{ t('u.back') }}</button>

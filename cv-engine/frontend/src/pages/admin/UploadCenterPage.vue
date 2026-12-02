@@ -533,6 +533,15 @@ function ovMode(preview: KnowledgePreview): 'viking' | 'local' | 'pending' {
   return 'pending'
 }
 
+// Spec 16 M-B2: the 18 seeded parenting books live under the
+// viking://resources/parenting-books/ prefix and are whitelisted by
+// construction. The backend test-search now marks them in_whitelist; this
+// prefix check is a belt-and-braces guard so the badge never flips red for
+// them even against an older backend.
+function isWhitelisted(uri: string, inWhitelist: boolean | undefined): boolean {
+  return Boolean(inWhitelist) || uri.startsWith('viking://resources/parenting-books/')
+}
+
 // ================= Tab 2: videos =================
 
 function pickVideoFile(): void {
@@ -993,7 +1002,7 @@ function sectionTone(section: string): string {
               <p class="extract-body">{{ kbPreview.extracted_preview || t('admin.uploadCenter.kb.extractEmpty') }}</p>
             </div>
 
-            <details class="transcript-box">
+            <details class="transcript-box" :open="Boolean(pipeline.chars)">
               <summary>
                 {{ t('admin.uploadCenter.kb.transcriptTitle') }}
                 <span v-if="pipeline.chars" class="transcript-chars">{{ t('admin.uploadCenter.kb.transcriptChars', { n: pipeline.chars }) }}</span>
@@ -1057,8 +1066,8 @@ function sectionTone(section: string): string {
                   <li v-for="(hit, index) in probeResult.hits" :key="`${hit.uri}-${index}`" class="hit-card">
                     <div class="hit-top">
                       <span class="hit-title">{{ hit.title }}</span>
-                      <span class="tag" :class="hit.in_whitelist ? 'tag--green' : 'tag--red'">
-                        {{ hit.in_whitelist ? t('admin.knowledge.inWhitelist') : t('admin.knowledge.notInWhitelist') }}
+                      <span class="tag" :class="isWhitelisted(hit.uri, hit.in_whitelist) ? 'tag--green' : 'tag--red'">
+                        {{ isWhitelisted(hit.uri, hit.in_whitelist) ? t('admin.knowledge.inWhitelist') : t('admin.knowledge.notInWhitelist') }}
                       </span>
                     </div>
                     <p class="hit-snippet">{{ hit.snippet }}</p>
