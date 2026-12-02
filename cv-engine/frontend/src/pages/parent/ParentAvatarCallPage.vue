@@ -1,0 +1,1365 @@
+<script setup lang="ts">
+// Parent face-to-face avatar call page (Spec 16 M-E2). Replaces the old
+// CyberVerse dark /session/:id surface for the parent flow: a warm cream
+// stage with the Baidu Xiling real-time avatar in a large rounded card, a
+// cream conversation panel beside it, and a full commercial timer loop —
+// welcome greeting never billed, markFirstUtterance starts the clock, the
+// in-call toolbox drawer pauses/resumes it, a golden banner at two minutes
+// left, a gentle hand-off card to the free voice stage at zero, and the
+// hangup that releases the Baidu room and lands on the call summary.
+// The old /session/:id route stays for the /minna/baidu vendor smoke only.
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import ParentHeader from '../../components/parent/ParentHeader.vue'
+import { useRoute, useRouter } from 'vue-router'
+import { useI18n } from 'vue-i18n'
+import BaiduXilingPlayer from '../../components/BaiduXilingPlayer.vue'
+import { useChat, type BaiduXilingAudioEvent } from '../../composables/useChat'
+import { useDirectWebRTC } from '../../composables/useDirectWebRTC'
+import { deleteSession } from '../../services/api'
+import { getParentToken } from '../../services/parentAuth'
+import {
+  finishL3Call,
+  getMyLedger,
+  markFirstUtterance,
+  pauseL3Timer,
+  resumeL3Timer,
+  tickL3Session,
+} from '../../services/sessionHooks'
+import {
+  clearSessionLaunchState,
+  loadSessionLaunchState,
+  type BaiduXilingSessionConfig,
+  type SessionLaunchState,
+} from '../../utils/sessionLaunchState'
+import { fetchHomeCatalog, fetchPlayUrl, toMediaUrl } from '../../services/catalog'
+
+const router = useRouter()
+const route = useRoute()
+const { t } = useI18n()
+
+const sessionId = computed(() => route.params.id as string)
+const launchState = ref<SessionLaunchState | null>(null)
+const launchMissing = ref(false)
+
+const baiduPlayerRef = ref<InstanceType<typeof BaiduXilingPlayer> | null>(null)
+const pendingBaiduAudioEvents: BaiduXilingAudioEvent[] = []
+
+const baiduConfig = computed<BaiduXilingSessionConfig | null>(() => launchState.value?.baidu_xiling ?? null)
+const characterId = computed(() => launchState.value?.character_id || '')
+
+// --- engine wiring ----------------------------------------------------------
+const dp = useDirectWebRTC()
+const isMuted = dp.isMuted
+
+const {
+  messages,
+  currentTranscript,
+  currentLLMResponse,
+  avatarStatus,
+  sendText,
+  connect: chatConnect,
+  disconnect: chatDisconnect,
+  loadHistory,
+  registerSignalingHandler,
+  registerBaiduXilingAudioHandler,
+  sendSignaling,
+  interrupt: interruptDoctor,
+} = useChat(() => sessionId.value, undefined, onParentSpeech)
+
+// The parent mic is captured through the direct WebRTC peer; on a Baidu
+// session the engine ASR listens to that track.
+const micReady = ref(false)
+
+type BaiduXilingConnectionState = { rtcReady: boolean; wsReady: boolean; wsReadyState?: number }
+const baiduConnectionState = ref<BaiduXilingConnectionState>({ rtcReady: false, wsReady: false })
+const baiduAvatarError = ref('')
+const baiduOutputMuted = ref(false)
+
+// Xiling H5 cold start can take well over 15s; 45s avoids spurious errors.
+const BAIDU_AVATAR_READY_TIMEOUT_MS = 45000
+let baiduAvatarReadyTimer: ReturnType<typeof window.setTimeout> | null = null
+const BAIDU_FALLBACK_AUDIO_SAMPLE_RATE = 16000
+const baiduVoiceFallbackEvents: BaiduXilingAudioEvent[] = []
+let baiduVoiceAudioContext: AudioContext | null = null
+let baiduVoiceGainNode: GainNode | null = null
+let baiduVoiceNextPlayAt = 0
+let baiduVoiceSources: AudioBufferSourceNode[] = []
+
+const baiduAvatarReady = computed(() =>
+  !!baiduConfig.value
+  && baiduConnectionState.value.rtcReady
+  && baiduConnectionState.value.wsReady
+  && !baiduAvatarError.value,
+)
+const baiduVoiceFallbackActive = computed(() => !!baiduConfig.value && !!baiduAvatarError.value)
+
+// --- minute-ledger mirror (Spec 05 step 3, same contract as SessionPage) ----
+const ledgerEnabled = computed(() => !!getParentToken())
+const ledgerFirstUtteranceAtMs = ref(0)
+const ledgerPausedAccumMs = ref(0)
+const ledgerPausedAtMs = ref(0)
+const ledgerPaused = ref(false)
+const ledgerReminder = ref('')
+const ledgerDegrade = ref(false)
+const ledgerRemainingSeconds = ref<number | null>(null)
+let ledgerTickTimer: ReturnType<typeof setInterval> | null = null
+let ledgerReminderTimer: ReturnType<typeof setTimeout> | null = null
+
+const clockStarted = computed(() => ledgerFirstUtteranceAtMs.value > 0)
+const REMINDER_FALLBACK_ZH = '这个月我们还能面对面聊两分钟。你可以慢慢说，之后我们还可以用语音接着聊。'
+
+function onParentSpeech() {
+  if (!ledgerEnabled.value || ledgerFirstUtteranceAtMs.value > 0) return
+  ledgerFirstUtteranceAtMs.value = Date.now()
+  void markFirstUtterance(sessionId.value).catch(() => {})
+  ledgerTickTimer = setInterval(() => {
+    void tickLedgerClock()
+  }, 10000)
+}
+
+function ledgerElapsedSeconds(): number {
+  if (!ledgerFirstUtteranceAtMs.value) return 0
+  const now = Date.now()
+  const pausedMs = ledgerPausedAccumMs.value + (ledgerPausedAtMs.value ? now - ledgerPausedAtMs.value : 0)
+  return Math.max(0, Math.floor((now - ledgerFirstUtteranceAtMs.value - pausedMs) / 1000))
+}
+
+async function tickLedgerClock() {
+  if (!ledgerEnabled.value || ledgerDegrade.value || ledgerFirstUtteranceAtMs.value === 0) return
+  try {
+    const result = await tickL3Session(sessionId.value, ledgerElapsedSeconds())
+    if (typeof result.projected_remaining_seconds === 'number') {
+      ledgerRemainingSeconds.value = result.projected_remaining_seconds
+    }
+    if (result.two_minute_reminder) {
+      ledgerReminder.value = result.two_minute_reminder || REMINDER_FALLBACK_ZH
+      if (ledgerReminderTimer) clearTimeout(ledgerReminderTimer)
+      ledgerReminderTimer = setTimeout(() => {
+        ledgerReminder.value = ''
+      }, 14000)
+    }
+    if (result.degrade_to_audio) {
+      ledgerDegrade.value = true
+      ledgerReminder.value = ''
+    }
+  } catch {
+    // Reminder/degrade evaluation is advisory only.
+  }
+}
+
+function stopLedgerWatchers() {
+  if (ledgerTickTimer) {
+    clearInterval(ledgerTickTimer)
+    ledgerTickTimer = null
+  }
+  if (ledgerReminderTimer) {
+    clearTimeout(ledgerReminderTimer)
+    ledgerReminderTimer = null
+  }
+}
+
+// --- status capsule ---------------------------------------------------------
+const statusPill = computed<'connecting' | 'welcome' | 'listening' | 'replying' | 'toolbox' | 'error'>(() => {
+  if (baiduAvatarError.value) return 'error'
+  if (toolboxOpen.value) return 'toolbox'
+  if (!baiduAvatarReady.value) return 'connecting'
+  if (!clockStarted.value) return 'welcome'
+  if (avatarStatus.value === 'speaking' || avatarStatus.value === 'processing') return 'replying'
+  return 'listening'
+})
+
+const STATUS_KEY: Record<string, string> = {
+  connecting: 'parent.avatarCall.statusConnecting',
+  welcome: 'parent.avatarCall.statusWelcome',
+  listening: 'parent.avatarCall.statusListening',
+  replying: 'parent.avatarCall.statusReplying',
+  toolbox: 'parent.avatarCall.statusToolbox',
+  error: 'parent.avatarCall.statusError',
+}
+
+function formatClock(seconds: number | null): string {
+  if (seconds === null || seconds < 0) return '--:--'
+  const total = Math.max(0, Math.floor(seconds))
+  const minutes = Math.floor(total / 60)
+  const rest = total % 60
+  return `${minutes}:${String(rest).padStart(2, '0')}`
+}
+
+const remainingBadge = computed(() => formatClock(ledgerRemainingSeconds.value))
+
+// --- Baidu voice fallback (WebAudio PCM path, same as SessionPage) ----------
+function decodeBase64PCM16(base64: string): Int16Array {
+  const binary = window.atob(base64)
+  const bytes = new Uint8Array(binary.length)
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i)
+  }
+  const length = Math.floor(bytes.byteLength / 2)
+  const pcm = new Int16Array(length)
+  const view = new DataView(bytes.buffer)
+  for (let i = 0; i < length; i++) {
+    pcm[i] = view.getInt16(i * 2, true)
+  }
+  return pcm
+}
+
+function clearBaiduVoiceFallbackBuffer() {
+  baiduVoiceFallbackEvents.splice(0)
+}
+
+function bufferBaiduVoiceFallbackEvent(event: BaiduXilingAudioEvent) {
+  if (event.first) clearBaiduVoiceFallbackBuffer()
+  if (event.audio) baiduVoiceFallbackEvents.push(event)
+}
+
+function resetBaiduVoiceFallbackPlayback(closeContext = false) {
+  for (const source of baiduVoiceSources) {
+    try {
+      source.stop()
+    } catch {}
+  }
+  baiduVoiceSources = []
+  baiduVoiceNextPlayAt = 0
+  if (closeContext && baiduVoiceAudioContext) {
+    void baiduVoiceAudioContext.close()
+    baiduVoiceAudioContext = null
+    baiduVoiceGainNode = null
+  }
+}
+
+function applyBaiduVoiceOutputMuted() {
+  if (baiduVoiceGainNode) baiduVoiceGainNode.gain.value = baiduOutputMuted.value ? 0 : 1
+}
+
+function ensureBaiduVoiceAudioContext(): AudioContext | null {
+  if (baiduVoiceAudioContext && baiduVoiceAudioContext.state !== 'closed') {
+    applyBaiduVoiceOutputMuted()
+    return baiduVoiceAudioContext
+  }
+  const AudioContextCtor = window.AudioContext
+    || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
+  if (!AudioContextCtor) return null
+  const ctx = new AudioContextCtor()
+  baiduVoiceAudioContext = ctx
+  baiduVoiceGainNode = ctx.createGain()
+  baiduVoiceGainNode.connect(ctx.destination)
+  applyBaiduVoiceOutputMuted()
+  return ctx
+}
+
+async function playBaiduVoiceFallbackEvent(event: BaiduXilingAudioEvent) {
+  if (event.first) resetBaiduVoiceFallbackPlayback(false)
+  if (!event.audio) return
+  const ctx = ensureBaiduVoiceAudioContext()
+  const output = baiduVoiceGainNode
+  if (!ctx || !output) return
+  if (ctx.state === 'suspended') await ctx.resume().catch(() => {})
+  const pcm = decodeBase64PCM16(event.audio)
+  if (!pcm.length) return
+  const sampleRate = baiduConfig.value?.audio_sample_rate || BAIDU_FALLBACK_AUDIO_SAMPLE_RATE
+  const buffer = ctx.createBuffer(1, pcm.length, sampleRate)
+  const channel = buffer.getChannelData(0)
+  for (let i = 0; i < pcm.length; i++) {
+    channel[i] = Math.max(-1, Math.min(1, pcm[i] / 32768))
+  }
+  const source = ctx.createBufferSource()
+  source.buffer = buffer
+  source.connect(output)
+  const startAt = Math.max(ctx.currentTime + 0.02, baiduVoiceNextPlayAt || 0)
+  source.start(startAt)
+  baiduVoiceNextPlayAt = startAt + buffer.duration
+  baiduVoiceSources.push(source)
+  source.onended = () => {
+    baiduVoiceSources = baiduVoiceSources.filter(item => item !== source)
+  }
+}
+
+async function flushBaiduVoiceFallbackAudio() {
+  if (!baiduVoiceFallbackEvents.length) return
+  const events = baiduVoiceFallbackEvents.splice(0)
+  for (const event of events) {
+    await playBaiduVoiceFallbackEvent(event)
+  }
+}
+
+registerBaiduXilingAudioHandler((event) => {
+  if (baiduVoiceFallbackActive.value) {
+    void playBaiduVoiceFallbackEvent(event)
+    return
+  }
+  bufferBaiduVoiceFallbackEvent(event)
+  const player = baiduPlayerRef.value
+  if (!player) {
+    pendingBaiduAudioEvents.push(event)
+    return
+  }
+  player.sendAudioEvent(event)
+})
+
+watch(baiduPlayerRef, (player) => {
+  if (!player || baiduAvatarError.value || pendingBaiduAudioEvents.length === 0) return
+  const events = pendingBaiduAudioEvents.splice(0)
+  for (const event of events) {
+    player.sendAudioEvent(event)
+  }
+})
+
+function clearBaiduAvatarReadyTimer() {
+  if (!baiduAvatarReadyTimer) return
+  window.clearTimeout(baiduAvatarReadyTimer)
+  baiduAvatarReadyTimer = null
+}
+
+function markBaiduAvatarError() {
+  baiduAvatarError.value = t('parent.avatarCall.avatarError')
+  pendingBaiduAudioEvents.splice(0)
+  clearBaiduAvatarReadyTimer()
+  void flushBaiduVoiceFallbackAudio()
+}
+
+function handleBaiduStateChanged(state: BaiduXilingConnectionState) {
+  baiduConnectionState.value = state
+  if (state.rtcReady && state.wsReady) {
+    baiduAvatarError.value = ''
+    clearBaiduVoiceFallbackBuffer()
+    resetBaiduVoiceFallbackPlayback(true)
+    clearBaiduAvatarReadyTimer()
+    return
+  }
+  if (state.wsReadyState === WebSocket.CLOSED) {
+    markBaiduAvatarError()
+  }
+}
+
+function handleBaiduRenderError() {
+  markBaiduAvatarError()
+}
+
+watch(baiduAvatarReady, (ready) => {
+  if (ready) clearBaiduAvatarReadyTimer()
+})
+
+// --- conversation panel -----------------------------------------------------
+const chatDraft = ref('')
+const chatExpanded = ref(false)
+
+const logTurns = computed(() => {
+  const list: { key: string; role: 'parent' | 'doctor'; content: string }[] = []
+  for (const message of messages.value) {
+    const role = message.role === 'user' ? 'parent' : 'doctor'
+    const content = typeof message.content === 'string' ? message.content : ''
+    if (content.trim()) list.push({ key: `m-${list.length}`, role, content })
+  }
+  const transcript = currentTranscript.value.trim()
+  if (transcript) list.push({ key: 'asr', role: 'parent', content: transcript })
+  const reply = currentLLMResponse.value.trim()
+  if (reply) list.push({ key: 'reply', role: 'doctor', content: reply })
+  return list
+})
+
+const doctorThinking = computed(() => avatarStatus.value === 'processing' && !currentLLMResponse.value.trim())
+
+function sendChatText() {
+  const text = chatDraft.value.trim()
+  if (!text) return
+  chatDraft.value = ''
+  sendText(text)
+}
+
+// --- controls ---------------------------------------------------------------
+async function toggleMic() {
+  await dp.toggleMute()
+}
+
+function interruptSpeaking() {
+  interruptDoctor()
+  baiduPlayerRef.value?.interrupt()
+}
+
+async function toggleOutputMute() {
+  baiduOutputMuted.value = !baiduOutputMuted.value
+  applyBaiduVoiceOutputMuted()
+  if (!baiduOutputMuted.value && baiduVoiceAudioContext?.state === 'suspended') {
+    await baiduVoiceAudioContext.resume().catch(() => {})
+  }
+  baiduPlayerRef.value?.muteAudio(baiduOutputMuted.value)
+}
+
+// --- in-call toolbox drawer --------------------------------------------------
+const toolboxOpen = ref(false)
+const toolboxItems = ref<{ id: string; title: string }[]>([])
+const toolboxBusyId = ref('')
+const toolboxNote = ref('')
+
+async function loadToolbox() {
+  try {
+    const home = await fetchHomeCatalog()
+    toolboxItems.value = home.toolbox.map(item => ({
+      id: item.id,
+      title: item.title_zh || item.title_en || item.id,
+    }))
+  } catch {
+    toolboxItems.value = []
+  }
+}
+
+function openToolbox() {
+  toolboxOpen.value = true
+  toolboxNote.value = t('parent.avatarCall.toolboxPausedNote')
+  // Pause the paid clock while the parent reads/downloads; a not-yet-started
+  // clock stays untouched (welcome stage is free anyway).
+  if (clockStarted.value && !ledgerDegrade.value && !ledgerPaused.value) {
+    ledgerPaused.value = true
+    ledgerPausedAtMs.value = Date.now()
+    void pauseL3Timer(sessionId.value).catch(() => {})
+  }
+}
+
+function closeToolbox() {
+  toolboxOpen.value = false
+  toolboxNote.value = ''
+  // Resume WITHOUT touching the mic: the call stage stays exactly as it was.
+  if (ledgerPaused.value) {
+    ledgerPaused.value = false
+    if (ledgerPausedAtMs.value) {
+      ledgerPausedAccumMs.value += Date.now() - ledgerPausedAtMs.value
+      ledgerPausedAtMs.value = 0
+    }
+    void resumeL3Timer(sessionId.value).catch(() => {})
+  }
+}
+
+async function openToolDemo(itemId: string) {
+  toolboxBusyId.value = itemId
+  try {
+    const link = await fetchPlayUrl(itemId)
+    const url = toMediaUrl(link.play_url)
+    if (url) window.open(url, '_blank', 'noopener')
+  } catch {
+    toolboxNote.value = t('parent.avatarCall.toolboxActionFail')
+  } finally {
+    toolboxBusyId.value = ''
+  }
+}
+
+async function downloadToolPdf(itemId: string) {
+  toolboxBusyId.value = itemId
+  try {
+    const link = await fetchPlayUrl(itemId)
+    const url = toMediaUrl(link.printable_url)
+    if (url) window.open(url, '_blank', 'noopener')
+  } catch {
+    toolboxNote.value = t('parent.avatarCall.toolboxActionFail')
+  } finally {
+    toolboxBusyId.value = ''
+  }
+}
+
+// --- hangup ------------------------------------------------------------------
+let ended = false
+
+async function endCall() {
+  if (ended) return
+  ended = true
+  dp.disconnect()
+  chatDisconnect()
+  stopLedgerWatchers()
+  const durationSeconds = ledgerElapsedSeconds()
+  if (sessionId.value) {
+    await deleteSession(sessionId.value, false).catch(() => {})
+    // Zero-second backstop: the engine hook owns the real deduction.
+    if (ledgerEnabled.value) {
+      await finishL3Call(sessionId.value, 0, 'user_hangup').catch(() => {})
+    }
+    clearSessionLaunchState(sessionId.value)
+  }
+  void router.push({
+    path: '/parent/call-summary',
+    query: {
+      session_id: sessionId.value,
+      duration_seconds: String(durationSeconds),
+    },
+  })
+}
+
+function goFreeVoice() {
+  // Degrade choice: release this paid room first, then move to the free stage.
+  void endCall()
+  void router.push('/parent/voice')
+}
+
+function backHome() {
+  void router.push('/parent')
+}
+
+// --- lifecycle ---------------------------------------------------------------
+onMounted(async () => {
+  if (!getParentToken()) {
+    void router.replace({ path: '/login', query: { redirect: route.fullPath } })
+    return
+  }
+  const state = loadSessionLaunchState(sessionId.value)
+  if (!state) {
+    launchMissing.value = true
+    return
+  }
+  launchState.value = state
+  void loadToolbox()
+  try {
+    const ledger = await getMyLedger()
+    ledgerRemainingSeconds.value = ledger.remaining_seconds
+  } catch {
+    ledgerRemainingSeconds.value = null
+  }
+  if (baiduConfig.value) {
+    clearBaiduAvatarReadyTimer()
+    baiduAvatarReadyTimer = window.setTimeout(() => {
+      if (!baiduAvatarReady.value) markBaiduAvatarError()
+    }, BAIDU_AVATAR_READY_TIMEOUT_MS)
+  }
+  // A rejected WS handshake (engine briefly down) must not break the
+  // mounted sequence: the stage still shows the connecting veil + controls.
+  await chatConnect().catch(() => {})
+  if (characterId.value) loadHistory(characterId.value)
+  registerSignalingHandler((data: unknown) => dp.handleSignaling(data))
+  try {
+    await dp.connect((msg: unknown) => sendSignaling(msg), {
+      dedicatedAudioOutput: launchState.value?.avatar_enabled === false,
+    })
+    micReady.value = true
+  } catch {
+    micReady.value = false
+  }
+})
+
+onUnmounted(() => {
+  ended = true
+  clearBaiduAvatarReadyTimer()
+  resetBaiduVoiceFallbackPlayback(true)
+  stopLedgerWatchers()
+  dp.disconnect()
+  chatDisconnect()
+})
+</script>
+
+<template>
+  <div class="call-shell">
+    <ParentHeader />
+
+    <!-- Missing / already-ended session: gentle cream card, no dark state. -->
+    <main v-if="launchMissing" class="call-missing">
+      <div class="missing-card">
+        <p class="missing-title">{{ t('parent.avatarCall.missingTitle') }}</p>
+        <p class="missing-copy">{{ t('parent.avatarCall.missingCopy') }}</p>
+        <button type="button" class="btn btn--primary" @click="backHome">
+          {{ t('parent.avatarCall.backHome') }}
+        </button>
+      </div>
+    </main>
+
+    <main v-else class="call-page" data-testid="avatar-call-page">
+      <!-- Top status bar: minutes badge + live status pill. -->
+      <div class="call-topbar">
+        <span class="status-pill" :class="`status-pill--${statusPill}`" data-testid="avatar-call-status">
+          <span class="status-dot" aria-hidden="true"></span>
+          {{ t(STATUS_KEY[statusPill]) }}
+        </span>
+        <span v-if="statusPill === 'welcome'" class="welcome-note">{{ t('parent.avatarCall.welcomeNote') }}</span>
+        <span class="minutes-badge" data-testid="avatar-call-minutes">
+          {{ t('parent.avatarCall.minutesLeft') }}
+          <strong>{{ remainingBadge }}</strong>
+        </span>
+      </div>
+
+      <!-- Two-minute golden banner (verbatim Dr Minna wording). -->
+      <div v-if="ledgerReminder" class="reminder-banner" role="status" data-testid="avatar-call-reminder">
+        {{ ledgerReminder }}
+      </div>
+
+      <div class="call-layout">
+        <!-- Stage column -->
+        <section class="stage-col">
+          <div class="stage-card">
+            <div class="stage-screen">
+              <BaiduXilingPlayer
+                v-if="baiduConfig"
+                ref="baiduPlayerRef"
+                :config="baiduConfig"
+                class="stage-player"
+                @state-changed="handleBaiduStateChanged"
+                @render-error="handleBaiduRenderError"
+              />
+              <div v-if="!baiduAvatarReady" class="stage-veil">
+                <template v-if="!baiduAvatarError">
+                  <span class="veil-ring" aria-hidden="true"></span>
+                  <p class="veil-copy">{{ t('parent.avatarCall.statusConnecting') }}</p>
+                </template>
+                <template v-else>
+                  <p class="veil-copy veil-copy--warn">{{ baiduAvatarError }}</p>
+                  <button type="button" class="btn btn--ghost" @click="goFreeVoice">
+                    {{ t('parent.avatarCall.degradeVoice') }}
+                  </button>
+                </template>
+              </div>
+            </div>
+
+            <!-- Master control bar -->
+            <div class="control-bar" data-testid="avatar-call-controls">
+              <button type="button" class="ctl" :class="{ 'ctl--active': !isMuted }" @click="toggleMic">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M12 4a3 3 0 0 1 3 3v5a3 3 0 0 1-6 0V7a3 3 0 0 1 3-3Z" />
+                  <path d="M6.5 11.5a5.5 5.5 0 0 0 11 0M12 17v3.5" />
+                </svg>
+                <span>{{ isMuted ? t('parent.avatarCall.micOff') : t('parent.avatarCall.micOn') }}</span>
+              </button>
+              <button type="button" class="ctl" @click="interruptSpeaking">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
+                  <path d="M9 6.5v11M14.5 6.5v11" />
+                </svg>
+                <span>{{ t('parent.avatarCall.interrupt') }}</span>
+              </button>
+              <button type="button" class="ctl" @click="openToolbox">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M4 8.5h16v10a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 18.5v-10Z" />
+                  <path d="M9 8.5V6a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2.5" />
+                </svg>
+                <span>{{ t('parent.avatarCall.toolbox') }}</span>
+              </button>
+              <button type="button" class="ctl" :class="{ 'ctl--active': baiduOutputMuted }" @click="toggleOutputMute">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M5 10v4h3l4 3.5v-11L8 10H5Z" />
+                  <path v-if="!baiduOutputMuted" d="M15.5 9.5a3.5 3.5 0 0 1 0 5" />
+                  <path v-else d="m15.5 9.5 4 5m0-5-4 5" />
+                </svg>
+                <span>{{ baiduOutputMuted ? t('parent.avatarCall.unmute') : t('parent.avatarCall.mute') }}</span>
+              </button>
+              <button type="button" class="ctl ctl--end" data-testid="avatar-call-end" @click="endCall">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true">
+                  <path d="M4 14.5c4.8-4.6 11.2-4.6 16 0l-2.2 2.6c-1-.8-2.3-1.4-3.6-1.7l-.4-2.6a10 10 0 0 0-3.6 0l-.4 2.6c-1.3.3-2.6.9-3.6 1.7L4 14.5Z" />
+                </svg>
+                <span>{{ t('parent.avatarCall.endCall') }}</span>
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <!-- Conversation column -->
+        <section class="chat-col" :class="{ 'chat-col--open': chatExpanded }">
+          <div class="chat-card">
+            <button
+              type="button"
+              class="chat-toggle"
+              data-testid="avatar-call-chat-toggle"
+              :aria-expanded="chatExpanded"
+              @click="chatExpanded = !chatExpanded"
+            >
+              {{ chatExpanded ? t('parent.avatarCall.collapseChat') : t('parent.avatarCall.expandChat') }}
+              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" :class="{ flip: chatExpanded }" aria-hidden="true">
+                <path d="m4 6 4 4 4-4" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+            </button>
+            <div class="chat-log" data-testid="avatar-call-chat">
+              <p v-if="logTurns.length === 0 && !doctorThinking" class="chat-empty">
+                {{ t('parent.avatarCall.chatEmpty') }}
+              </p>
+              <template v-for="turn in logTurns" :key="turn.key">
+                <p v-if="turn.role === 'parent'" class="bubble bubble--parent">{{ turn.content }}</p>
+                <p v-else class="bubble bubble--doctor">{{ turn.content }}</p>
+              </template>
+              <p v-if="doctorThinking" class="bubble bubble--doctor bubble--thinking">
+                {{ t('parent.avatarCall.thinking') }}
+              </p>
+            </div>
+            <form class="chat-form" @submit.prevent="sendChatText">
+              <input
+                v-model="chatDraft"
+                type="text"
+                class="chat-input"
+                :placeholder="t('parent.avatarCall.chatPlaceholder')"
+                :aria-label="t('parent.avatarCall.chatPlaceholder')"
+              >
+              <button type="submit" class="btn btn--primary chat-send" :disabled="!chatDraft.trim()">
+                {{ t('u.send') }}
+              </button>
+            </form>
+          </div>
+        </section>
+      </div>
+
+      <!-- Zero-balance hand-off card -->
+      <div v-if="ledgerDegrade" class="degrade-card" role="dialog" aria-modal="false" data-testid="avatar-call-degrade">
+        <p class="degrade-title">{{ t('parent.avatarCall.zeroTitle') }}</p>
+        <p class="degrade-copy">{{ t('parent.avatarCall.zeroCopy') }}</p>
+        <button type="button" class="btn btn--primary" @click="goFreeVoice">
+          {{ t('parent.avatarCall.zeroAction') }}
+        </button>
+      </div>
+
+      <!-- In-call toolbox drawer -->
+      <Transition name="drawer">
+        <aside v-if="toolboxOpen" class="toolbox-drawer" data-testid="avatar-call-toolbox">
+          <header class="toolbox-head">
+            <p class="toolbox-title">{{ t('parent.avatarCall.toolboxTitle') }}</p>
+            <button type="button" class="toolbox-close" @click="closeToolbox">
+              {{ t('parent.avatarCall.toolboxClose') }}
+            </button>
+          </header>
+          <p v-if="toolboxNote" class="toolbox-note">{{ toolboxNote }}</p>
+          <p class="toolbox-hint">{{ t('parent.avatarCall.toolboxHint') }}</p>
+          <p v-if="toolboxItems.length === 0" class="toolbox-empty">{{ t('parent.avatarCall.toolboxEmpty') }}</p>
+          <ul v-else class="toolbox-list">
+            <li v-for="item in toolboxItems" :key="item.id" class="toolbox-item">
+              <span class="toolbox-item-title">{{ item.title }}</span>
+              <span class="toolbox-item-actions">
+                <button type="button" class="btn btn--ghost" :disabled="toolboxBusyId === item.id" @click="openToolDemo(item.id)">
+                  {{ t('parent.avatarCall.watchDemo') }}
+                </button>
+                <button type="button" class="btn btn--ghost" :disabled="toolboxBusyId === item.id" @click="downloadToolPdf(item.id)">
+                  {{ t('parent.avatarCall.downloadPdf') }}
+                </button>
+              </span>
+            </li>
+          </ul>
+        </aside>
+      </Transition>
+    </main>
+  </div>
+</template>
+
+<style scoped>
+.call-shell {
+  min-height: 100vh;
+  background: #f6f4ec;
+  color: #294d39;
+  font-family: 'Noto Serif SC', 'Songti SC', serif;
+}
+
+.call-missing {
+  display: grid;
+  place-items: center;
+  min-height: 72vh;
+  padding: 24px;
+}
+
+.missing-card {
+  max-width: 380px;
+  width: 100%;
+  border: 1px solid #e3ddc9;
+  border-radius: 20px;
+  background: #fffdf7;
+  padding: 26px 22px;
+  text-align: center;
+  box-shadow: 0 14px 34px rgba(27, 67, 50, 0.1);
+}
+
+.missing-title {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 700;
+  color: #1b4332;
+}
+
+.missing-copy {
+  margin: 10px 0 16px;
+  font-size: 13px;
+  line-height: 1.7;
+  color: #56695d;
+}
+
+.call-page {
+  position: relative;
+  max-width: 1180px;
+  margin: 0 auto;
+  padding: 14px 16px 26px;
+  box-sizing: border-box;
+}
+
+.call-topbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+
+.status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  border-radius: 999px;
+  border: 1px solid #cfe0cf;
+  background: #fffdf7;
+  color: #1b4332;
+  font-size: 12.5px;
+  padding: 6px 14px;
+}
+
+.status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #93a096;
+}
+
+.status-pill--welcome {
+  background: #e7f2e4;
+  border-color: #bfd8c6;
+}
+
+.status-pill--welcome .status-dot {
+  background: #3f7a5e;
+}
+
+.status-pill--listening .status-dot {
+  background: #2d6a4f;
+  animation: dot-breathe 1.6s ease-in-out infinite;
+}
+
+.status-pill--replying {
+  background: #e7f2e4;
+}
+
+.status-pill--replying .status-dot {
+  background: #1b4332;
+  animation: dot-breathe 1.1s ease-in-out infinite;
+}
+
+.status-pill--toolbox {
+  background: #f9f1dd;
+  border-color: #e6cf9d;
+  color: #7a5c22;
+}
+
+.status-pill--toolbox .status-dot {
+  background: #c89a3c;
+}
+
+.status-pill--error {
+  background: #f7e8de;
+  border-color: #e0c5ac;
+  color: #8a5a3b;
+}
+
+.status-pill--error .status-dot {
+  background: #a4543f;
+}
+
+@keyframes dot-breathe {
+  0%,
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+  50% {
+    transform: scale(1.35);
+    opacity: 0.55;
+  }
+}
+
+.welcome-note {
+  font-size: 11.5px;
+  color: #6b7a6f;
+}
+
+.minutes-badge {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  border: 1px solid #cfe0cf;
+  border-radius: 999px;
+  background: #fffdf7;
+  color: #1b4332;
+  font-size: 12px;
+  padding: 6px 14px;
+  white-space: nowrap;
+}
+
+.minutes-badge strong {
+  font-family: 'Azeret Mono', ui-monospace, monospace;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.reminder-banner {
+  border: 1px solid #e6cf9d;
+  border-radius: 14px;
+  background: linear-gradient(115deg, #f9f1dd, #f4e7c3);
+  color: #6d5320;
+  font-size: 13px;
+  line-height: 1.7;
+  padding: 10px 16px;
+  margin-bottom: 12px;
+  box-shadow: 0 8px 20px rgba(200, 154, 60, 0.16);
+}
+
+.call-layout {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 14px;
+}
+
+.stage-card {
+  border: 1px solid #e3ddc9;
+  border-radius: 24px;
+  background: #fffdf7;
+  overflow: hidden;
+  box-shadow: 0 18px 44px rgba(27, 67, 50, 0.12);
+}
+
+.stage-screen {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  background: #14241b;
+  overflow: hidden;
+}
+
+.stage-player {
+  position: absolute;
+  inset: 0;
+}
+
+.stage-player :deep(iframe) {
+  width: 100%;
+  height: 100%;
+  border: none;
+  display: block;
+}
+
+.stage-veil {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  align-content: center;
+  gap: 14px;
+  background: linear-gradient(150deg, rgba(27, 67, 50, 0.92), rgba(41, 77, 57, 0.88));
+  text-align: center;
+  padding: 20px;
+}
+
+.veil-ring {
+  width: 54px;
+  height: 54px;
+  border-radius: 50%;
+  border: 3px solid rgba(246, 244, 236, 0.25);
+  border-top-color: #dcebdd;
+  animation: veil-spin 1.1s linear infinite;
+}
+
+@keyframes veil-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.veil-copy {
+  margin: 0;
+  color: #f6f4ec;
+  font-size: 14px;
+}
+
+.veil-copy--warn {
+  line-height: 1.7;
+  max-width: 420px;
+}
+
+/* Master control bar */
+.control-bar {
+  display: flex;
+  align-items: stretch;
+  justify-content: center;
+  gap: 8px;
+  padding: 12px;
+  background: #f6f4ec;
+  border-top: 1px solid #e9e2cf;
+  flex-wrap: wrap;
+}
+
+.ctl {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  border: 1px solid #d8d2bd;
+  border-radius: 999px;
+  background: #fffdf7;
+  color: #294d39;
+  font-family: inherit;
+  font-size: 12.5px;
+  padding: 10px 16px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.ctl svg {
+  width: 17px;
+  height: 17px;
+  flex: none;
+}
+
+.ctl:active {
+  background: #eef3e4;
+}
+
+.ctl--active {
+  background: #dcebdd;
+  border-color: #bfd8c6;
+  color: #1b4332;
+}
+
+.ctl--end {
+  background: #a4543f;
+  border-color: #a4543f;
+  color: #fffdf7;
+  font-weight: 700;
+  padding: 10px 22px;
+}
+
+.ctl--end:active {
+  background: #8a4030;
+}
+
+/* Conversation card */
+.chat-card {
+  border: 1px solid #e3ddc9;
+  border-radius: 24px;
+  background: #fffdf7;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  min-height: 220px;
+}
+
+.chat-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  border: none;
+  background: #f6f4ec;
+  color: #294d39;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  padding: 12px 18px;
+  cursor: pointer;
+}
+
+.chat-toggle svg {
+  width: 14px;
+  height: 14px;
+  transition: transform 140ms ease;
+}
+
+.chat-toggle svg.flip {
+  transform: rotate(180deg);
+}
+
+.chat-log {
+  display: none;
+  flex: 1;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px 16px;
+  overflow-y: auto;
+  max-height: 300px;
+}
+
+.chat-col--open .chat-log {
+  display: flex;
+}
+
+.chat-empty {
+  margin: 6px 0;
+  text-align: center;
+  font-size: 12px;
+  color: #93a096;
+}
+
+.bubble {
+  margin: 0;
+  max-width: 86%;
+  padding: 8px 13px;
+  border-radius: 14px;
+  font-size: 13px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.bubble--parent {
+  align-self: flex-end;
+  background: #dcebdd;
+  color: #1b4332;
+}
+
+.bubble--doctor {
+  align-self: flex-start;
+  background: #f4f2e8;
+  border: 1px solid #e6e0cd;
+  color: #33413a;
+}
+
+.bubble--thinking {
+  border-style: dashed;
+  color: #56695d;
+}
+
+.chat-form {
+  display: none;
+  gap: 8px;
+  padding: 10px 12px 14px;
+}
+
+.chat-col--open .chat-form {
+  display: flex;
+}
+
+.chat-input {
+  flex: 1;
+  min-width: 0;
+  border: 1px solid #d8d2bd;
+  border-radius: 999px;
+  background: #fff;
+  padding: 10px 16px;
+  font-family: inherit;
+  font-size: 13px;
+  color: #294d39;
+  outline: none;
+}
+
+.chat-input:focus {
+  border-color: #3f7a5e;
+}
+
+.btn {
+  border-radius: 999px;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  padding: 10px 18px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.btn--primary {
+  border: none;
+  background: #294d39;
+  color: #f6f4ec;
+}
+
+.btn--primary:disabled {
+  background: #9db8a6;
+  cursor: not-allowed;
+}
+
+.btn--ghost {
+  border: 1px solid #bfd8c6;
+  background: transparent;
+  color: #2f6b4c;
+}
+
+.chat-send {
+  padding: 10px 16px;
+}
+
+/* Zero-balance hand-off card */
+.degrade-card {
+  position: fixed;
+  left: 50%;
+  bottom: 26px;
+  transform: translateX(-50%);
+  z-index: 80;
+  width: min(420px, calc(100vw - 32px));
+  border: 1px solid #e3ddc9;
+  border-radius: 20px;
+  background: #fffdf7;
+  box-shadow: 0 24px 60px rgba(27, 67, 50, 0.28);
+  padding: 20px 20px 18px;
+  text-align: center;
+}
+
+.degrade-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  color: #1b4332;
+}
+
+.degrade-copy {
+  margin: 8px 0 14px;
+  font-size: 13px;
+  line-height: 1.7;
+  color: #56695d;
+}
+
+.degrade-card .btn--primary {
+  width: 100%;
+}
+
+/* Toolbox drawer */
+.toolbox-drawer {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 85;
+  width: min(400px, 92vw);
+  background: #fffdf7;
+  border-left: 1px solid #e3ddc9;
+  box-shadow: -18px 0 48px rgba(27, 67, 50, 0.2);
+  padding: 18px 18px 24px;
+  overflow-y: auto;
+  box-sizing: border-box;
+}
+
+.drawer-enter-active,
+.drawer-leave-active {
+  transition: transform 200ms ease;
+}
+
+.drawer-enter-from,
+.drawer-leave-to {
+  transform: translateX(100%);
+}
+
+.toolbox-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.toolbox-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  color: #1b4332;
+}
+
+.toolbox-close {
+  border: 1px solid #d8d2bd;
+  border-radius: 999px;
+  background: transparent;
+  color: #44584b;
+  font-family: inherit;
+  font-size: 12.5px;
+  padding: 7px 14px;
+  cursor: pointer;
+}
+
+.toolbox-note {
+  margin: 12px 0 0;
+  border: 1px solid #e6cf9d;
+  border-radius: 12px;
+  background: #f9f1dd;
+  color: #7a5c22;
+  font-size: 12.5px;
+  line-height: 1.6;
+  padding: 9px 12px;
+}
+
+.toolbox-hint {
+  margin: 10px 0 0;
+  font-size: 12px;
+  color: #6b7a6f;
+}
+
+.toolbox-empty {
+  margin: 18px 0;
+  text-align: center;
+  font-size: 12.5px;
+  color: #93a096;
+}
+
+.toolbox-list {
+  list-style: none;
+  margin: 12px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 10px;
+}
+
+.toolbox-item {
+  border: 1px solid #e6e0cd;
+  border-radius: 16px;
+  background: #f6f4ec;
+  padding: 12px 14px;
+}
+
+.toolbox-item-title {
+  display: block;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: #294d39;
+  line-height: 1.5;
+}
+
+.toolbox-item-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+/* Desktop: stage left, conversation right. */
+@media (min-width: 900px) {
+  .call-layout {
+    grid-template-columns: minmax(0, 1.7fr) minmax(300px, 1fr);
+    align-items: start;
+  }
+
+  .stage-screen {
+    aspect-ratio: 16 / 10;
+  }
+
+  .chat-col--open .chat-log,
+  .chat-log {
+    display: flex;
+    max-height: none;
+    min-height: 320px;
+  }
+
+  .chat-form {
+    display: flex;
+  }
+
+  .chat-toggle {
+    cursor: default;
+    pointer-events: none;
+  }
+}
+
+/* Phones: big stage on top, chat opens over it. */
+@media (max-width: 899px) {
+  .stage-screen {
+    aspect-ratio: auto;
+    height: 46vh;
+    min-height: 300px;
+  }
+
+  .ctl {
+    flex: 1 1 30%;
+    justify-content: center;
+    padding: 12px 8px;
+    font-size: 12px;
+  }
+
+  .ctl--end {
+    flex-basis: 100%;
+    order: 9;
+    min-height: 50px;
+  }
+
+  .chat-col--open .chat-log {
+    max-height: 38vh;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .veil-ring,
+  .status-dot {
+    animation: none;
+  }
+}
+</style>

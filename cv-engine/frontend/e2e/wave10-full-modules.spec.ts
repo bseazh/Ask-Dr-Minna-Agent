@@ -1,0 +1,179 @@
+import { expect, test, type Page } from '@playwright/test'
+import fs from 'node:fs'
+import path from 'node:path'
+import { adminLoginApi, createConsentedParent, randomPhone, setAdminToken, setParentToken } from './helpers'
+
+// Wave 10 acceptance (Spec 16 track 2): the six-module frontend reshape.
+//  1. /parent home renders the cream ParentHeader (brand, nav, minutes badge,
+//     language pills, account capsule) plus the quick-ask Dr Minna box
+//  2. /parent/library renders the commercial course library (category rail,
+//     16:9 theater player, course card grid)
+//  3. /parent/voice renders the polished realtime stage (centered avatar
+//     halo, free-realtime badge, two-state transcript pill, wrapped presets)
+//  4. /parent/avatar-call/:id renders the cream face-to-face call stage with
+//     a synthesized launch state (layout proof: status pill, minutes badge,
+//     master controls, conversation card — the Baidu H5 iframe stays on its
+//     connecting veil, exactly like a real cold start)
+//  5. /admin/upload drives the real 4-stage pipeline on a tiny AV fixture and
+//     screenshots the true transcript chars + reader + inline replay
+//  6. the 375px mobile viewport shows the parent home top-to-bottom
+// Screenshots land in docs/reports/screenshots/ as w10_*.png.
+const OUT_DIR = path.resolve(new URL('.', import.meta.url).pathname, '../../../docs/reports/screenshots')
+const FIXTURE_DIR = path.resolve(new URL('.', import.meta.url).pathname, 'fixtures')
+
+test.use({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 })
+
+test('parent home: cream header with minutes badge, nav and quick ask', async ({ page }) => {
+  const { token } = await createConsentedParent(page.request)
+  await setParentToken(page, token)
+  await page.goto('/parent')
+
+  // Header: brand returns home, nav covers the four parent destinations, the
+  // minutes badge resolves from /auth/me, the account capsule shows a name.
+  await expect(page.locator('.ph-root')).toBeVisible()
+  await expect(page.getByTestId('ph-minutes')).toContainText(/\d{1,2}:\d{2}/)
+  await expect(page.getByTestId('ph-account')).toBeVisible()
+  const navLinks = page.locator('.ph-nav-link')
+  await expect(navLinks).toHaveCount(4)
+
+  // Quick ask Dr Minna: typing and pressing Enter routes to /parent/chat?q=.
+  const quickInput = page.getByTestId('quick-ask-input')
+  await expect(quickInput).toBeVisible()
+  await quickInput.fill('孩子不愿意分享怎么办')
+  await quickInput.press('Enter')
+  // TextChatPage seeds the question from ?q= then strips it from the URL,
+  // so only the landing path is asserted here.
+  await expect(page).toHaveURL(/\/parent\/chat/)
+
+  await page.goto('/parent')
+  await expect(page.getByTestId('ph-minutes')).toBeVisible()
+  fs.mkdirSync(OUT_DIR, { recursive: true })
+  await page.screenshot({ path: `${OUT_DIR}/w10_home_and_header.png` })
+})
+
+test('parent library: category rail, theater player and course card grid', async ({ page }) => {
+  const { token } = await createConsentedParent(page.request)
+  await setParentToken(page, token)
+  await page.goto('/parent/library')
+
+  await expect(page.getByTestId('library-theater')).toBeVisible()
+  await expect(page.locator('.cat-rail .cat-pill').first()).toBeVisible()
+  await expect(page.locator('.course-card').first()).toBeVisible()
+  await expect(page.locator('.theater-meta')).toBeVisible()
+  await expect(page.locator('.ask-button')).toBeVisible()
+
+  fs.mkdirSync(OUT_DIR, { recursive: true })
+  await page.screenshot({ path: `${OUT_DIR}/w10_video_course_library.png`, fullPage: true })
+})
+
+test('parent voice: centered halo avatar, free badge and two-state pill', async ({ page }) => {
+  const { token } = await createConsentedParent(page.request)
+  await setParentToken(page, token)
+  await page.goto('/parent/voice')
+
+  // No red permission box before the parent ever taps the mic.
+  await expect(page.locator('.mic-note')).toHaveCount(0)
+  await expect(page.getByTestId('voice-free-badge')).toBeVisible()
+  await expect(page.getByTestId('voice-asr-toggle')).toBeVisible()
+  await expect(page.getByTestId('voice-asr-toggle')).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.locator('.voice-halo')).toBeVisible()
+
+  fs.mkdirSync(OUT_DIR, { recursive: true })
+  await page.screenshot({ path: `${OUT_DIR}/w10_voice_realtime_polished.png` })
+})
+
+test('avatar call: cream stage with status pill, controls and conversation card', async ({ page }) => {
+  const { token } = await createConsentedParent(page.request)
+  await setParentToken(page, token)
+
+  // Synthesize the launch state CallPrepPage would have stored: a Baidu
+  // Xiling room whose iframe stays on the connecting veil, matching a real
+  // cold start. Layout is the assertion, not the vendor render.
+  const sessionId = `w10-layout-${Date.now()}`
+  const launchState = {
+    session_id: sessionId,
+    character_id: 'char_w10_e2e',
+    mode: 'standard',
+    streaming_mode: 'direct',
+    return_path: '/parent',
+    avatar_enabled: true,
+    idle_strategy: 'cached_video',
+    baidu_xiling: {
+      iframe_url: 'about:blank',
+      origin: 'https://h5.xiling.baidu.com',
+      figure_id: 'fig_e2e_layout',
+      width: 1280,
+      height: 720,
+      audio_sample_rate: 16000,
+      audio_max_pcm_bytes: 262144,
+    },
+  }
+  await page.addInitScript(
+    ([key, value]) => window.sessionStorage.setItem(key, value),
+    [`cyberverse.session.launch.${sessionId}`, JSON.stringify(launchState)],
+  )
+
+  await page.goto(`/parent/avatar-call/${sessionId}`)
+  await expect(page.getByTestId('avatar-call-page')).toBeVisible()
+  await expect(page.getByTestId('avatar-call-status')).toContainText(/正在连接|欢迎词/)
+  await expect(page.getByTestId('avatar-call-minutes')).toContainText(/\d{1,2}:\d{2}/)
+  await expect(page.getByTestId('avatar-call-controls').locator('.ctl')).toHaveCount(5)
+  await expect(page.getByTestId('avatar-call-chat-toggle')).toBeVisible()
+  await expect(page.getByTestId('avatar-call-chat-toggle')).toContainText('展开对话记录')
+
+  // Desktop keeps the conversation panel permanently open (the toggle is
+  // pointer-inert there), so the log and composer are asserted directly.
+  await expect(page.getByTestId('avatar-call-chat')).toBeVisible()
+  await expect(page.locator('.chat-form .chat-input')).toBeVisible()
+
+  fs.mkdirSync(OUT_DIR, { recursive: true })
+  await page.screenshot({ path: `${OUT_DIR}/w10_avatar_call_cream.png` })
+})
+
+test('admin upload: real AV intake drives the true transcript reader', async ({ page }) => {
+  test.setTimeout(180_000)
+  const token = await adminLoginApi(page.request, randomPhone(), 'ops')
+  await setAdminToken(page, token)
+  await page.goto('/admin/upload')
+
+  await expect(page.getByTestId('kb-panel')).toBeVisible()
+  await page
+    .getByTestId('kb-panel')
+    .locator('.dropzone input[type="file"]')
+    .setInputFiles(path.join(FIXTURE_DIR, 'w8_tiny_video.mp4'))
+  await page.getByTestId('kb-panel').getByLabel('标题').fill(`W10 真实转写验收 ${Date.now() % 100000}`)
+  await page.getByTestId('kb-panel').getByPlaceholder('例如：Dr Minna 官方教学包 2026').fill('E2E 内部测试授权 2026')
+  await page.getByTestId('kb-panel').getByRole('button', { name: /上传并进入解析/ }).click()
+
+  // True byte progress, then the transcript reader with the real ASR output
+  // and the inline replay of the original video.
+  await expect(page.locator('.transcript-box')).toBeVisible({ timeout: 120_000 })
+  await expect(page.getByTestId('kb-panel').locator('video.preview-player')).toBeVisible({ timeout: 30_000 })
+
+  // The retrieval probe hits the knowledge base and shows the whitelist badge.
+  await page.getByRole('button', { name: /用这段内容立即试检索/ }).click()
+  await page.getByTestId('upload-center-probe-input').fill('孩子半夜哭闹怎么办')
+  await page.getByTestId('upload-center-probe-run').click()
+  await expect(page.locator('.probe-box .search-meta')).toBeVisible({ timeout: 30_000 })
+
+  fs.mkdirSync(OUT_DIR, { recursive: true })
+  await page.screenshot({ path: `${OUT_DIR}/w10_admin_upload_real_asr.png`, fullPage: true })
+})
+
+test.describe('mobile 375', () => {
+  test.use({ viewport: { width: 375, height: 812 }, deviceScaleFactor: 2 })
+
+  test('mobile home: the full cream flow top to bottom', async ({ page }) => {
+    const { token } = await createConsentedParent(page.request)
+    await setParentToken(page, token)
+    await page.goto('/parent')
+
+    await expect(page.getByTestId('ph-minutes')).toBeVisible()
+    await expect(page.getByTestId('quick-ask-input')).toBeVisible()
+    // Under 860px the mid nav collapses; the capsule keeps its controls.
+    await expect(page.locator('.ph-nav')).toBeHidden()
+
+    fs.mkdirSync(OUT_DIR, { recursive: true })
+    await page.screenshot({ path: `${OUT_DIR}/w10_mobile_375_full.png`, fullPage: true })
+  })
+})

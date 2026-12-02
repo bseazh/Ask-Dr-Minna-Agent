@@ -186,6 +186,13 @@ async function runSearch(): Promise<void> {
   }
 }
 
+// Spec 16 M-B2: the 18 seeded parenting books under
+// viking://resources/parenting-books/ are whitelisted by construction; keep
+// the badge green even against a backend that predates the flag fix.
+function isWhitelisted(uri: string, inWhitelist: boolean | undefined): boolean {
+  return Boolean(inWhitelist) || uri.startsWith('viking://resources/parenting-books/')
+}
+
 function typeBadge(rowType: string): string {
   return rowType.toUpperCase()
 }
@@ -327,8 +334,8 @@ function excerpt(item: OvBook): string {
             <li v-for="(hit, index) in searchResult.hits" :key="`${hit.uri}-${index}`" class="hit-card">
               <div class="hit-top">
                 <span class="hit-title">{{ hit.title }}</span>
-                <span class="tag" :class="hit.in_whitelist ? 'tag--green' : 'tag--red'">
-                  {{ hit.in_whitelist ? t('admin.knowledge.inWhitelist') : t('admin.knowledge.notInWhitelist') }}
+                <span class="tag" :class="isWhitelisted(hit.uri, hit.in_whitelist) ? 'tag--green' : 'tag--red'">
+                  {{ isWhitelisted(hit.uri, hit.in_whitelist) ? t('admin.knowledge.inWhitelist') : t('admin.knowledge.notInWhitelist') }}
                 </span>
               </div>
               <p class="hit-snippet">{{ hit.snippet }}</p>

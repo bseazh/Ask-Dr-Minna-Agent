@@ -129,11 +129,11 @@ test('finishing a video opens the exact Dr Minna guide card', async ({ page, req
   await setParentToken(page, token)
   await page.goto('/parent/library?category=emotion_behavior')
 
-  const row = page.locator('.video-row').first()
+  const row = page.locator('.course-card').first()
   await expect(row).toBeVisible({ timeout: 20_000 })
   await row.click()
 
-  const video = page.locator('video.player').first()
+  const video = page.locator('video.theater-player').first()
   await expect(video).toBeVisible({ timeout: 15_000 })
   await page.waitForFunction(
     () => {

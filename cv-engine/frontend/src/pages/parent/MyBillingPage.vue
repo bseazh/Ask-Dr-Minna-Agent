@@ -3,6 +3,7 @@
 // claimed minutes, then watch each proof move through pending/approved/rejected.
 // The money amount is never computed here — only ops approval credits minutes.
 import { onMounted, ref } from 'vue'
+import ParentHeader from '../../components/parent/ParentHeader.vue'
 import { useI18n } from 'vue-i18n'
 import {
   fetchMyBilling,
@@ -99,6 +100,7 @@ function proofRows(proofs: PaymentProof[] | undefined): PaymentProof[] {
 </script>
 
 <template>
+  <ParentHeader />
   <main class="parent-page">
     <p class="page-mark">Dr Minna · {{ t('parent.billing.kicker') }}</p>
     <h1 class="page-title">{{ t('parent.billing.title') }}</h1>

@@ -158,12 +158,12 @@ test('video uploads with real byte progress and shows up in the admin registry a
   const { token } = await createConsentedParent(page.request)
   await setParentToken(page, token)
   await page.goto('/parent/library')
-  const row = page.locator('.video-row', { hasText: VIDEO_TITLE }).first()
+  const row = page.locator('.course-card', { hasText: VIDEO_TITLE }).first()
   await expect(row).toBeVisible({ timeout: 20_000 })
   await row.click()
   await page.waitForFunction(
     () => {
-      const v = document.querySelector('video.player')
+      const v = document.querySelector('video.theater-player')
       return !!v && v.readyState >= 1 && Number.isFinite(v.duration) && v.duration > 0
     },
     null,

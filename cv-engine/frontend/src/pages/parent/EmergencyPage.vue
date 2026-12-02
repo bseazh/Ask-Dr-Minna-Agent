@@ -4,6 +4,7 @@
 // Redline: nothing on this page can claim that staff have been notified — the
 // honest state line below stays until a real operator picks the alert up.
 import { computed, onMounted, ref } from 'vue'
+import ParentHeader from '../../components/parent/ParentHeader.vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import {
@@ -81,6 +82,7 @@ async function submitReport(): Promise<void> {
 </script>
 
 <template>
+  <ParentHeader />
   <main class="parent-page">
     <p class="page-mark">Dr Minna · {{ t('parent.emergency.kicker') }}</p>
     <h1 class="page-title">{{ t('parent.emergency.title') }}</h1>

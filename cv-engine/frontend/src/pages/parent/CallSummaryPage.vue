@@ -10,6 +10,7 @@ import { useI18n } from 'vue-i18n'
 import { getParentToken } from '../../services/parentAuth'
 import type { ParentApiError } from '../../services/parentAuth'
 import { fetchMyLedger, savePlan, triggerReport } from '../../services/plans'
+import ParentHeader from '../../components/parent/ParentHeader.vue'
 
 type SaveState = 'idle' | 'saving' | 'saved' | 'declined' | 'error'
 type LoadState = 'loading' | 'ready' | 'error'
@@ -126,6 +127,7 @@ onMounted(() => {
 </script>
 
 <template>
+  <ParentHeader />
   <main class="parent-page">
     <header class="page-head">
       <button type="button" class="back-link" @click="goHome">{{ t('parent.summary.homeLink') }}</button>

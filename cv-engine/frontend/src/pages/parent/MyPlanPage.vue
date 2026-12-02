@@ -3,6 +3,7 @@
 // and deletable at any time, plus the sanitized post-session report history
 // (core concern / empathy affirmation / next step to try + style badge).
 import { computed, onMounted, ref } from 'vue'
+import ParentHeader from '../../components/parent/ParentHeader.vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import type { ParentApiError } from '../../services/parentAuth'
@@ -160,6 +161,7 @@ onMounted(() => {
 </script>
 
 <template>
+  <ParentHeader />
   <main class="parent-page">
     <header class="page-head">
       <button type="button" class="back-link" @click="goHome">{{ t('parent.summary.homeLink') }}</button>
