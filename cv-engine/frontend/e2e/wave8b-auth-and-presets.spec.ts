@@ -126,7 +126,8 @@ test('register tab signs a brand-new +86 parent up and back in', async ({ page }
   await logout(page)
   await page.goto('/login')
   await page.getByLabel('账号').fill(digits)
-  await page.getByLabel('密码').fill('Minna2026!')
+  // Role-scoped: the password toggle button shares the label but is not a textbox.
+  await page.getByRole('textbox', { name: /密码/ }).fill('Minna2026!')
   await page.locator('form button[type="submit"]').click()
   await page.waitForURL(/\/parent$/, { timeout: 20_000 })
 })
