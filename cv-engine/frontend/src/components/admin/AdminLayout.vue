@@ -15,10 +15,11 @@ const router = useRouter()
 interface NavItem {
   path: string
   labelKey: string
-  icon: 'knowledge' | 'videos' | 'review' | 'users' | 'alerts' | 'billing'
+  icon: 'upload' | 'knowledge' | 'videos' | 'review' | 'users' | 'alerts' | 'billing'
 }
 
 const NAV_ITEMS: NavItem[] = [
+  { path: '/admin/upload', labelKey: 'admin.workbench.navUpload', icon: 'upload' },
   { path: '/admin/knowledge', labelKey: 'admin.workbench.navKnowledge', icon: 'knowledge' },
   { path: '/admin/videos', labelKey: 'admin.workbench.navVideos', icon: 'videos' },
   { path: '/admin/review', labelKey: 'admin.workbench.navReview', icon: 'review' },
@@ -73,7 +74,11 @@ function signOut(): void {
           class="nav-item"
           :class="{ 'nav-item--active': isActive(item) }"
         >
-          <svg v-if="item.icon === 'knowledge'" class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6">
+          <svg v-if="item.icon === 'upload'" class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6">
+            <path d="M12 16V5m0 0-4.5 4.5M12 5l4.5 4.5" stroke-linecap="round" stroke-linejoin="round" />
+            <path d="M4 15v3.5A1.5 1.5 0 0 0 5.5 20h13a1.5 1.5 0 0 0 1.5-1.5V15" stroke-linecap="round" />
+          </svg>
+          <svg v-else-if="item.icon === 'knowledge'" class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6">
             <path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v15.5H6.5A2.5 2.5 0 0 0 4 21V5.5Z" />
             <path d="M8 8h8M8 12h5" stroke-linecap="round" />
           </svg>
