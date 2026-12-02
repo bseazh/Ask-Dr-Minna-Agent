@@ -1,7 +1,8 @@
 import { expect, test } from '@playwright/test'
 import { cleanupParent, randomPhone } from './helpers'
 
-// Scenario 1: parent sign-in with the +86 dev OTP funnel.
+// Scenario 1: parent sign-in with the +86 dev OTP funnel (Wave 8-B moved the
+// OTP form to the third tab; the country-code combo auto-peels pasted +86).
 test('login with +86 dev OTP lands fresh accounts on the consent gate', async ({ page, request }) => {
   const phone = randomPhone()
   const otpSent = page.waitForResponse(res =>
@@ -10,7 +11,8 @@ test('login with +86 dev OTP lands fresh accounts on the consent gate', async ({
 
   await page.goto('/login')
   await expect(page.getByText('家长登录')).toBeVisible()
-  await expect(page.getByText('开发环境验证码固定为 123456')).toBeVisible()
+  await page.getByRole('tab', { name: '验证码登录' }).click()
+  await expect(page.getByText('试点体验验证码：123456')).toBeVisible()
 
   await page.locator('input[type="tel"]').fill(phone)
   await page.getByRole('button', { name: /获取验证码/ }).click()

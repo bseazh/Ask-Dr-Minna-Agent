@@ -25,6 +25,7 @@ import {
   saveSessionLaunchState,
   sessionLaunchStateFromQuery,
 } from '../utils/sessionLaunchState'
+import { loadPrepTopic, savePrepTopic } from '../constants/parentPromptPresets'
 
 const router = useRouter()
 const route = useRoute()
@@ -60,6 +61,16 @@ const CHAT_SIDEBAR_DESKTOP_RATIO = 0.4
 const CHAT_SIDEBAR_MOBILE_MAX_WIDTH = 420
 const CHAT_SIDEBAR_MOBILE_RATIO = 0.82
 const CHAT_SIDEBAR_COLLAPSE_RESISTANCE = 96
+
+// Wave 8-B: topic picked on /parent/call-prep (sessionStorage) - greet the
+// parent with a gentle one-line reminder they can dismiss.
+const prepTopic = ref('')
+const showPrepTopic = ref(false)
+
+function dismissPrepTopic() {
+  showPrepTopic.value = false
+  savePrepTopic(null)
+}
 
 const queryLaunchState = sessionLaunchStateFromQuery(sessionId.value, route.query as Record<string, unknown>)
 if (queryLaunchState) {
@@ -915,6 +926,8 @@ onMounted(async () => {
     router.replace({ path: '/login', query: { redirect: route.fullPath } })
     return
   }
+  prepTopic.value = loadPrepTopic()
+  showPrepTopic.value = prepTopic.value.length > 0
   if (queryLaunchState && Object.keys(route.query).length > 0) {
     void router.replace({ path: route.path })
   }
@@ -1135,6 +1148,12 @@ function micDockBarHeight(level: number): string {
               class="absolute top-5 left-5 px-3 py-2 bg-black/70 backdrop-blur-sm rounded-cv-md text-sm text-cv-text hover:bg-black/90 transition-colors cursor-pointer z-10">
         {{ t('session.back') }}
       </button>
+
+      <!-- Wave 8-B: gentle reminder of the topic picked on /parent/call-prep -->
+      <div v-if="showPrepTopic && prepTopic" role="status" class="prep-topic-notice">
+        <span class="prep-topic-text">{{ t('parent.prompts.sessionTopicNotice', { topic: prepTopic }) }}</span>
+        <button type="button" class="prep-topic-close" :aria-label="t('common.cancel')" @click="dismissPrepTopic">×</button>
+      </div>
 
       <!-- FPS indicator (top-right, glass) — click to toggle diagnostics -->
       <button v-if="launchState?.avatar_enabled && !isExternalAvatarSession && connectionState === 'connected'"
@@ -1476,6 +1495,41 @@ function micDockBarHeight(level: number): string {
 </template>
 
 <style scoped>
+.prep-topic-notice {
+  position: absolute;
+  top: 4.5rem;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: min(86%, 480px);
+  background: rgba(240, 248, 238, 0.92);
+  border: 1px solid rgba(61, 93, 73, 0.35);
+  border-radius: 999px;
+  padding: 7px 14px;
+  box-shadow: 0 6px 18px rgba(27, 67, 50, 0.18);
+  backdrop-filter: blur(4px);
+}
+
+.prep-topic-text {
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: #2f5243;
+}
+
+.prep-topic-close {
+  flex: none;
+  border: none;
+  background: transparent;
+  color: #4d5b52;
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 2px;
+}
+
 .session-page {
   position: relative;
   display: flex;

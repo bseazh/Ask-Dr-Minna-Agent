@@ -25,6 +25,11 @@ import {
   startEngineL3Call,
   type ParentApiError,
 } from '../../services/sessionHooks'
+import {
+  PARENT_PROMPT_PRESETS,
+  presetTitle,
+  savePrepTopic,
+} from '../../constants/parentPromptPresets'
 
 const router = useRouter()
 const { locale, t } = useI18n()
@@ -36,6 +41,14 @@ const duplicateCall = ref(false)
 const degraded = ref(false)
 const degradedCopy = ref('')
 const errorMessage = ref('')
+// Optional "what do you want to talk about today?" tag (Wave 8-B): written to
+// sessionStorage so SessionPage can greet the parent with the chosen topic.
+const selectedTopic = ref('')
+
+function toggleTopic(topic: string) {
+  selectedTopic.value = selectedTopic.value === topic ? '' : topic
+  savePrepTopic(selectedTopic.value || null)
+}
 
 const remainingText = computed(() => {
   if (remainingSeconds.value === null) return ''
@@ -128,6 +141,27 @@ onMounted(async () => {
         <div class="rule">
           <span class="rule-index">3</span>
           <p class="rule-text">{{ t('parent.prep.rule3') }}</p>
+        </div>
+      </section>
+
+      <!-- Optional topic picker (Wave 8-B): skippable, remembered for SessionPage -->
+      <section class="prep-topics" :aria-label="t('parent.prompts.prepTopicTitle')">
+        <p class="topics-title">
+          {{ t('parent.prompts.prepTopicTitle') }}
+          <span class="topics-optional">{{ t('parent.prompts.prepTopicOptional') }}</span>
+        </p>
+        <div class="topics-chips">
+          <button
+            v-for="preset in PARENT_PROMPT_PRESETS"
+            :key="preset.id"
+            type="button"
+            class="topic-chip"
+            :class="{ 'topic-chip--active': selectedTopic === presetTitle(preset, locale) }"
+            :aria-pressed="selectedTopic === presetTitle(preset, locale)"
+            @click="toggleTopic(presetTitle(preset, locale))"
+          >
+            {{ presetTitle(preset, locale) }}
+          </button>
         </div>
       </section>
 
@@ -248,6 +282,45 @@ onMounted(async () => {
   font-size: 13px;
   line-height: 1.6;
   color: #4d5b52;
+}
+
+.prep-topics {
+  margin-top: 16px;
+}
+
+.topics-title {
+  margin: 0 0 8px;
+  font-size: 13px;
+  color: #4d5b52;
+}
+
+.topics-optional {
+  margin-left: 6px;
+  font-size: 11px;
+  color: #93a096;
+}
+
+.topics-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.topic-chip {
+  border: 1px solid #d6ddcd;
+  border-radius: 999px;
+  background: #fffdf7;
+  color: #4d5b52;
+  font-size: 12px;
+  padding: 7px 13px;
+  cursor: pointer;
+}
+
+.topic-chip--active {
+  border-color: #3f7a5e;
+  background: #dcebdd;
+  color: #2f5243;
+  font-weight: 600;
 }
 
 .primary {

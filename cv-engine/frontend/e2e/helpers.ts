@@ -5,11 +5,12 @@ import { expect, type APIRequestContext, type Page } from '@playwright/test'
 export const BUSINESS = '/business-api/api/v1'
 export const DEV_OTP = '123456'
 
-/** Random +8617 test phone; the prefix marks rows for after-run cleanup. */
+/** Random +8617xxxxxxxxx test phone (11 local digits, 17x prefix marks rows
+ * for after-run cleanup); Wave 8-B validates the local length on the UI. */
 export function randomPhone(): string {
-  const digits = Math.floor(Math.random() * 100_000_000)
+  const digits = Math.floor(Math.random() * 1_000_000_000)
     .toString()
-    .padStart(8, '0')
+    .padStart(9, '0')
   return `+8617${digits}`
 }
 

@@ -132,7 +132,7 @@ test('chaos C: empty plan and report states show the four-state copy', async ({ 
   await cleanupParent(request, token)
 })
 
-test('chaos D: oversized input (>3000 chars) is accepted without crashing', async ({ page, request }) => {
+test('chaos D: oversized input (>3000 chars) is gently capped without crashing', async ({ page, request }) => {
   test.setTimeout(150_000)
   const pageErrors = collectPageErrors(page)
   const { token } = await createConsentedParent(request)
@@ -141,27 +141,27 @@ test('chaos D: oversized input (>3000 chars) is accepted without crashing', asyn
   await page.goto('/parent/chat')
   await expect(page.getByText('文字问答免费，不扣减面对面分钟。')).toBeVisible()
 
+  // Wave 8-B input guard (Spec 14 T2.2): a 3200-char paste stays in the box,
+  // the live counter flags it in red, and a submit gets a gentle note instead
+  // of firing a doomed request — the page never crashes on the size.
   const long = '蛋'.repeat(3200)
   const send = page.locator('button[type="submit"]')
   await page.locator('textarea').fill(long)
+  await expect(page.getByText('3200 / 500')).toBeVisible()
+  await expect(page.getByText('已经超过 500 字啦，可以拆成两条慢慢说。')).toBeVisible()
   await send.click()
+  await expect(page.locator('.justify-end > div')).toHaveCount(0)
 
-  // The round-trip settles when the button caption drops the "replying" state
-  // (the disabled flag tracks the empty draft, not the stream).
-  await expect(send).toHaveText('发送', { timeout: 75_000 })
-
-  const bubble = page.locator('.justify-end > div').last()
-  await expect(bubble).toContainText(long.slice(0, 200))
-  expect((await bubble.innerText()).replace(/\s/g, '').length).toBeGreaterThanOrEqual(3000)
-
-  // Either a streamed reply lands or a friendly error appears; poll both so a
-  // transient render cannot flake the assertion.
+  // A normal-length message still flows through: a streamed reply or a
+  // friendly error settles the round trip; either way the page stays alive.
+  await page.locator('textarea').fill('孩子早上不肯起床怎么办？')
+  await send.click()
+  await expect(page.locator('.justify-end > div').last()).toContainText('孩子早上不肯起床')
   let ok = false
   for (let i = 0; i < 20 && !ok; i += 1) {
     const state = await page.evaluate(() => ({
       text: document.body.innerText,
       replyCount: document.querySelectorAll('.justify-start > div').length,
-      parentCount: document.querySelectorAll('.justify-end > div').length,
     }))
     const reply =
       state.replyCount > 0

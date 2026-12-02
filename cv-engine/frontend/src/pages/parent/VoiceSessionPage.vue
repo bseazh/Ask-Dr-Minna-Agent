@@ -27,8 +27,13 @@ import {
   type SessionMessageRole,
 } from '../../services/sessions'
 import { voiceSessionTurn } from '../../services/voiceTurn'
+import {
+  PARENT_PROMPT_PRESETS,
+  presetQuestion,
+  presetTitle,
+} from '../../constants/parentPromptPresets'
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const router = useRouter()
 
 interface Turn {
@@ -83,12 +88,21 @@ const voiceSupported = ref(true)
 const micDenied = ref(false)
 const errorMessage = ref('')
 const persistWarning = ref('')
+// Wave 8-B input guards: gentle notes for empty submits / over-long drafts
+// and for the accidental tap-and-release recording under 0.8 s.
+const emptyNote = ref('')
+const shortRecording = ref('')
+
+const MAX_INPUT_CHARS = 500
+const MIN_RECORD_MS = 800
 
 let recognition: SpeechRecognitionLike | null = null
 let finalTranscript = ''
 let turnId = 0
 // Wall-clock start of the voice stage, for the summary duration label.
 let voiceStartedAt = 0
+// Wall-clock start of the current MediaRecorder capture, for the too-short guard.
+let recorderStartedAt = 0
 
 // --- Real-voice (MediaRecorder) engine state --------------------------------
 type VoiceEngine = 'recorder' | 'webspeech'
@@ -100,7 +114,14 @@ let replyAudioEl: HTMLAudioElement | null = null
 const lastReplyAudioUrl = ref('')
 
 const busy = computed(() => thinking.value || streaming.value)
-const canSend = computed(() => draft.value.trim().length > 0 && !busy.value && sessionReady.value)
+const overLimit = computed(() => draft.value.length > MAX_INPUT_CHARS)
+const canSend = computed(
+  () =>
+    draft.value.trim().length > 0
+    && draft.value.length <= MAX_INPUT_CHARS
+    && !busy.value
+    && sessionReady.value,
+)
 const showAnswer = computed(() => subtitlesOn.value)
 
 const statusLine = computed(() => {
@@ -205,6 +226,7 @@ function stopRecorderTracks(): void {
 async function startRecording(): Promise<void> {
   errorMessage.value = ''
   micDenied.value = false
+  shortRecording.value = ''
   if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
     downgradeToWebSpeech(null)
     return
@@ -226,6 +248,13 @@ async function startRecording(): Promise<void> {
       stopRecorderTracks()
       const blob = new Blob(recorderChunks, { type: recorder.mimeType || mimeType || 'audio/webm' })
       recorderChunks = []
+      // Accidental tap-and-release: keep the blob but nudge instead of
+      // spending a round-trip on a sub-second clip.
+      const elapsed = recorderStartedAt ? Date.now() - recorderStartedAt : 0
+      if (elapsed < MIN_RECORD_MS) {
+        shortRecording.value = t('parent.voice.recordingTooShort')
+        return
+      }
       if (blob.size > 0) void submitVoiceTurn(blob)
     }
     recorder.onerror = () => {
@@ -233,6 +262,7 @@ async function startRecording(): Promise<void> {
     }
     mediaRecorder = recorder
     recorder.start()
+    recorderStartedAt = Date.now()
     listening.value = true
   } catch {
     // Permission refused or no microphone -> typing fallback with guidance.
@@ -414,7 +444,24 @@ async function submitUtterance(text: string) {
 }
 
 function onSend() {
-  void submitUtterance(draft.value)
+  const text = draft.value.trim()
+  if (!text) {
+    // Whitespace-only (or empty) submit: gentle nudge instead of a dead click.
+    emptyNote.value = t('parent.inputGuard.empty')
+    return
+  }
+  if (text.length > MAX_INPUT_CHARS) {
+    emptyNote.value = t('parent.inputGuard.tooLong')
+    return
+  }
+  void submitUtterance(text)
+}
+
+/** Preset chip: send the scenario question straight to the doctor. */
+function onPreset(question: string) {
+  shortRecording.value = ''
+  emptyNote.value = ''
+  void submitUtterance(question)
 }
 
 async function endSession() {
@@ -493,7 +540,7 @@ onUnmounted(() => {
         <div class="wave" :class="{ 'wave-live': listening }">
           <span v-for="bar in 5" :key="bar" class="wave-bar" />
         </div>
-        <p class="voice-status">{{ statusLine }}</p>
+        <p class="voice-status" :class="{ 'voice-status--breathing': thinking }">{{ statusLine }}</p>
         <p v-if="interim" class="voice-interim">{{ interim }}</p>
 
         <div v-if="micDenied" class="voice-deny" role="alert">
@@ -533,6 +580,22 @@ onUnmounted(() => {
         </p>
       </section>
 
+      <section class="preset-rail" :aria-label="t('parent.prompts.voiceBarTitle')">
+        <p class="rail-title">{{ t('parent.prompts.voiceBarTitle') }}</p>
+        <div class="rail-scroll">
+          <button
+            v-for="preset in PARENT_PROMPT_PRESETS"
+            :key="preset.id"
+            type="button"
+            class="rail-chip"
+            :disabled="!sessionReady || ended || busy"
+            @click="onPreset(presetQuestion(preset, locale))"
+          >
+            {{ presetTitle(preset, locale) }}
+          </button>
+        </div>
+      </section>
+
       <section class="voice-log">
         <p v-if="turns.length === 0" class="voice-empty">
           {{ t('parent.voice.emptyHint') }}
@@ -546,17 +609,34 @@ onUnmounted(() => {
         </template>
       </section>
 
+      <p v-if="shortRecording" class="voice-note">{{ shortRecording }}</p>
       <p v-if="errorMessage" class="voice-error">{{ errorMessage }}</p>
       <p v-if="persistWarning" class="voice-hint">{{ persistWarning }}</p>
 
       <form class="voice-form" @submit.prevent="onSend">
-        <textarea
-          v-model="draft"
-          rows="2"
-          :placeholder="t('parent.voice.placeholder')"
-          @keydown.enter.exact.prevent="onSend"
-        />
-        <button type="submit" :disabled="!canSend">{{ t('u.send') }}</button>
+        <div class="voice-input-col">
+          <textarea
+            v-model="draft"
+            rows="2"
+            :placeholder="t('parent.voice.placeholder')"
+            @keydown.enter.exact.prevent="onSend"
+          />
+          <div class="voice-input-meta">
+            <p v-if="emptyNote" class="voice-note">{{ emptyNote }}</p>
+            <span v-else></span>
+            <span class="voice-count" :class="{ 'voice-count--over': overLimit }">
+              {{ draft.length }} / {{ MAX_INPUT_CHARS }}
+            </span>
+          </div>
+          <p v-if="overLimit" class="voice-note">{{ t('parent.inputGuard.tooLong') }}</p>
+        </div>
+        <button
+          type="submit"
+          :disabled="busy || !sessionReady || ended"
+          :class="{ 'opacity-40': !canSend }"
+        >
+          {{ t('u.send') }}
+        </button>
       </form>
 
       <footer class="voice-footer">
@@ -675,6 +755,88 @@ onUnmounted(() => {
   margin: 12px 0 0;
   font-size: 13px;
   color: #4d5b52;
+}
+
+.voice-status--breathing {
+  animation: voice-breathing 1.8s ease-in-out infinite;
+}
+
+@keyframes voice-breathing {
+  0%,
+  100% {
+    opacity: 0.45;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+.preset-rail {
+  margin-top: 14px;
+}
+
+.rail-title {
+  margin: 0 0 8px;
+  font-size: 12px;
+  color: #6b7a70;
+}
+
+.rail-scroll {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  padding-bottom: 4px;
+  scrollbar-width: thin;
+}
+
+.rail-chip {
+  flex: none;
+  border: 1px solid #d6ddcd;
+  border-radius: 999px;
+  background: #fffdf7;
+  color: #3f7a5e;
+  font-size: 12px;
+  padding: 7px 13px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.rail-chip:hover:not(:disabled) {
+  background: #eef4e6;
+}
+
+.rail-chip:disabled {
+  color: #b0bab2;
+  border-color: #e2dbc9;
+  cursor: not-allowed;
+}
+
+.voice-note {
+  margin: 6px 0 0;
+  font-size: 11.5px;
+  color: #8a6d3b;
+}
+
+.voice-input-col {
+  flex: 1;
+  min-width: 0;
+}
+
+.voice-input-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.voice-count {
+  font-size: 10px;
+  font-family: 'Azeret Mono', ui-monospace, monospace;
+  color: #93a096;
+}
+
+.voice-count--over {
+  color: #a4543f;
 }
 
 .voice-interim {
@@ -829,7 +991,8 @@ onUnmounted(() => {
 }
 
 .voice-form textarea {
-  flex: 1;
+  width: 100%;
+  box-sizing: border-box;
   resize: none;
   border: 1px solid #e2dbc9;
   border-radius: 12px;
