@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
+from contextlib import asynccontextmanager
 from typing import AsyncIterator
 
 import httpx
@@ -51,11 +53,34 @@ def _sse_line(payload: dict) -> bytes:
     return ("data: " + json.dumps(payload, ensure_ascii=False) + "\n\n").encode()
 
 
+logger = logging.getLogger("minna.api.app")
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """Seed the four pilot accounts once per process (Spec 14 T1.1).
+
+    Seeding is idempotent: accounts that already exist with a working password
+    are left untouched, so restarts never reset an admin-changed password. A
+    failure here must not kill the API — ``authenticate_password`` retries the
+    same idempotent seeding lazily on the first login attempt.
+    """
+    try:
+        from minna.domains.admin_users import service as admin_users_service
+        from minna.shared.store import default_store
+
+        admin_users_service.ensure_default_accounts(default_store)
+    except Exception as exc:  # pragma: no cover - PG unreachable at boot
+        logger.warning("default account seeding deferred: %s", exc)
+    yield
+
+
 def create_app() -> FastAPI:
     app = FastAPI(
         title="Ask Dr Minna Business API",
         version="0.2.0-wave1",
         description="Domain-isolated business API with dual-mode persistence (memory/postgres).",
+        lifespan=lifespan,
     )
     app.include_router(admin_users_router)
     app.include_router(auth_consent_router)

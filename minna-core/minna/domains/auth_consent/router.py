@@ -11,6 +11,7 @@ from typing import Any, Callable
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
+from minna.domains.admin_users import service as admin_users_service
 from minna.domains.auth_consent import service
 from minna.shared.contracts import CURRENT_CONSENT_VERSION, ActorContext, UserRole
 from minna.shared.deps import get_current_actor, get_store
@@ -29,6 +30,26 @@ class PhoneLoginRequest(BaseModel):
     otp_code: str = "000000"
     school_id: str = "sz_pilot"
     role: UserRole = UserRole.PARENT
+
+
+class RegisterRequest(BaseModel):
+    """Spec 14 T1.2 mobile registration (pilot dev OTP defaults to 123456)."""
+
+    phone: str
+    country_code: str = "+86"
+    password: str
+    otp_code: str = "123456"
+    school_id: str = "sz_pilot"
+    display_name: str = ""
+
+
+class RegisterResponse(BaseModel):
+    access_token: str
+    user_id: str
+    role: str
+    school_id: str
+    needs_consent: bool
+    balance_seconds: int
 
 
 class WeChatLoginRequest(BaseModel):
@@ -120,7 +141,7 @@ def _api(handler: Callable[..., Any]) -> Callable[..., Any]:
 @_api
 def send_sms_code(req: SmsSendRequest):
     """Send an OTP; the dev backend never echoes the real code in the response."""
-    return service.send_sms_otp(req.phone_e164)
+    return service.send_sms_otp(service.normalize_phone_or_account(req.phone_e164))
 
 
 @router.post(
@@ -134,7 +155,8 @@ def login_with_phone(req: PhoneLoginRequest, store: StateStore = Depends(get_sto
     if len(req.otp_code) < 4:
         raise HTTPException(status_code=400, detail={"code": "INVALID_OTP"})
     service.verify_otp_code(req.otp_code)
-    user = service.login_with_phone(store, req.phone_e164, req.school_id, req.role)
+    phone_e164 = service.normalize_phone_or_account(req.phone_e164)
+    user = service.login_with_phone(store, phone_e164, req.school_id, req.role)
     token = service.issue_access_token(store, user)
     return {
         "access_token": token,
@@ -144,6 +166,37 @@ def login_with_phone(req: PhoneLoginRequest, store: StateStore = Depends(get_sto
         "needs_consent": user["role"] == UserRole.PARENT.value
         and user.get("consent_version") != CURRENT_CONSENT_VERSION,
         "balance_seconds": service.get_balance_seconds(user["id"]),
+    }
+
+
+@router.post(
+    "/api/v1/auth/register",
+    summary="手机号注册家长账号：设登录密码并领取 20 分钟面对面额度（试点 dev 验证码 123456）",
+    response_model=RegisterResponse,
+)
+@_api
+def register_phone_account(req: RegisterRequest, store: StateStore = Depends(get_store)):
+    """Mobile registration per Spec 14 T1.2: create the parent, set the PBKDF2
+    password, grant the idempotent 1200s welcome balance and return a JWT."""
+    result = admin_users_service.register_phone_account(
+        store,
+        phone=req.phone,
+        country_code=req.country_code,
+        password=req.password,
+        otp_code=req.otp_code,
+        school_id=req.school_id,
+        display_name=req.display_name,
+    )
+    user = result["user"]
+    token = service.issue_access_token(store, user)
+    return {
+        "access_token": token,
+        "user_id": user["id"],
+        "role": user["role"],
+        "school_id": user["school_id"],
+        "needs_consent": user["role"] == UserRole.PARENT.value
+        and user.get("consent_version") != CURRENT_CONSENT_VERSION,
+        "balance_seconds": result["balance_seconds"],
     }
 
 
@@ -188,7 +241,10 @@ def merge_phone_identity(
     if service.is_pg_enabled():
         service.verify_otp_code(req.otp_code)
     return service.merge_phone_identity(
-        store, actor.user_id, actor.school_id, req.phone_e164
+        store,
+        actor.user_id,
+        actor.school_id,
+        service.normalize_phone_or_account(req.phone_e164),
     )
 
 
