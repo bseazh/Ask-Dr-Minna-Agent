@@ -78,6 +78,9 @@ export function useRealtimeVoice(options: RealtimeVoiceOptions = {}) {
   const active = computed(() => phase.value !== 'idle')
   const connectError = ref('')
   const degradedNotice = ref('')
+  /** Non-empty for a few seconds after a reply fell back to on-device TTS. */
+  const ttsNotice = ref('')
+  let ttsNoticeTimer: ReturnType<typeof setTimeout> | null = null
   /** Live (draft) ASR text straight from the realtime transcript stream. */
   const draft = ref('')
   /** Mic RMS 0-1 for the animated voice orb. */
@@ -119,6 +122,52 @@ export function useRealtimeVoice(options: RealtimeVoiceOptions = {}) {
     turnId += 1
     turns.value.push({ id: turnId, role, text, final })
     return turnId
+  }
+
+  // --- on-device speech fallback (client_tts_fallback / failed playback) ------
+
+  /** Read a reply aloud with the browser synthesiser; false when unusable. */
+  function speakViaSpeechSynthesis(text: string): Promise<boolean> {
+    return new Promise(resolve => {
+      if (!text || typeof window === 'undefined' || !('speechSynthesis' in window)) {
+        resolve(false)
+        return
+      }
+      try {
+        window.speechSynthesis.cancel()
+        const utterance = new SpeechSynthesisUtterance(text)
+        utterance.lang = 'zh-CN'
+        utterance.rate = 1
+        utterance.onend = () => resolve(true)
+        utterance.onerror = () => resolve(false)
+        window.speechSynthesis.speak(utterance)
+      } catch {
+        resolve(false)
+      }
+    })
+  }
+
+  function stopSpeechSynthesis(): void {
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      window.speechSynthesis.cancel()
+    }
+  }
+
+  /** Soft one-line "read by your device" notice, auto-cleared. */
+  function showTtsNotice(): void {
+    ttsNotice.value = 'tts_fallback'
+    if (ttsNoticeTimer) clearTimeout(ttsNoticeTimer)
+    ttsNoticeTimer = setTimeout(() => {
+      ttsNotice.value = ''
+    }, 6000)
+  }
+
+  function clearTtsNotice(): void {
+    if (ttsNoticeTimer) {
+      clearTimeout(ttsNoticeTimer)
+      ttsNoticeTimer = null
+    }
+    ttsNotice.value = ''
   }
 
   // --- mic metering -----------------------------------------------------------
@@ -313,7 +362,10 @@ export function useRealtimeVoice(options: RealtimeVoiceOptions = {}) {
         remoteAudio.autoplay = true
       }
       remoteAudio.srcObject = new MediaStream([event.track])
-      void remoteAudio.play().catch(() => {})
+      // Autoplay policy or decode failure: surface it instead of swallowing.
+      remoteAudio.play().catch(() => {
+        if (!disposed) degradedNotice.value = 'playback_blocked'
+      })
     }
 
     nextPc.onconnectionstatechange = () => {
@@ -545,11 +597,25 @@ export function useRealtimeVoice(options: RealtimeVoiceOptions = {}) {
 
       setStatus('speaking')
       const replyTurnId = pushTurn('doctor', result.replyText, true)
+      // Play the server audio when the contract carries one (inline base64,
+      // a blob stream, or the legacy URL). Every no-audio shape — most notably
+      // tts_backend='client_tts_fallback' — and every failed playback falls
+      // back to on-device speech. A turn is never silent without a notice.
+      const hadServerAudio = !!(result.replyAudioBlob || result.replyAudioB64 || result.replyAudioUrl)
+      let played = false
       if (result.replyAudioBlob) {
-        await playReplyBlob(result.replyAudioBlob)
+        played = await playReplyBlob(result.replyAudioBlob)
+      } else if (result.replyAudioB64) {
+        played = await playReplyB64(result.replyAudioB64)
       } else if (result.replyAudioUrl) {
-        await playReplyUrl(result.replyAudioUrl)
+        played = await playReplyUrl(result.replyAudioUrl)
       }
+      if (!played && result.replyText) {
+        played = await speakViaSpeechSynthesis(result.replyText)
+      }
+      // Notice whenever the voice came from the device — or when nothing
+      // played at all, so even a failed fallback is never swallowed.
+      if (!hadServerAudio || !played) showTtsNotice()
       if (replyTurnId >= 0) opts.onDoctorReply?.(result.replyText)
       setStatus('listening')
     } catch {
@@ -561,33 +627,42 @@ export function useRealtimeVoice(options: RealtimeVoiceOptions = {}) {
     }
   }
 
-  function playReplyBlob(blob: Blob): Promise<void> {
+  function playReplyBlob(blob: Blob): Promise<boolean> {
     const url = URL.createObjectURL(blob)
     return playReplyUrl(url, true)
   }
 
-  function playReplyUrl(url: string, revoke = false): Promise<void> {
+  /** New-contract inline MP3: data URL straight into the audio element path. */
+  function playReplyB64(b64: string): Promise<boolean> {
+    const trimmed = b64.trim()
+    if (!trimmed) return Promise.resolve(false)
+    const src = trimmed.startsWith('data:') ? trimmed : `data:audio/mpeg;base64,${trimmed}`
+    return playReplyUrl(src)
+  }
+
+  function playReplyUrl(url: string, revoke = false): Promise<boolean> {
     return new Promise(resolve => {
       stopReplyAudio()
       const audio = new Audio(url)
       audio.dataset.minnaReply = '1'
       audio.onended = () => {
         if (revoke) URL.revokeObjectURL(url)
-        resolve()
+        resolve(true)
       }
       audio.onerror = () => {
         if (revoke) URL.revokeObjectURL(url)
-        resolve()
+        resolve(false)
       }
       audio.play().catch(() => {
         if (revoke) URL.revokeObjectURL(url)
-        resolve()
+        resolve(false)
       })
     })
   }
 
   function stopReplyAudio(): void {
     stopRemotePlayback()
+    stopSpeechSynthesis()
     // VAD replies go through detached <audio> elements; stop them all.
     document.querySelectorAll('audio[data-minna-reply]').forEach(el => el.remove())
   }
@@ -634,6 +709,7 @@ export function useRealtimeVoice(options: RealtimeVoiceOptions = {}) {
     stopReplyAudio()
     stopMeter()
     cleanupRealtimeHandles()
+    clearTtsNotice()
     if (localStream) {
       localStream.getTracks().forEach(track => track.stop())
       localStream = null
@@ -665,6 +741,7 @@ export function useRealtimeVoice(options: RealtimeVoiceOptions = {}) {
     turns,
     connectError,
     degradedNotice,
+    ttsNotice,
     start,
     startVad,
     stop,

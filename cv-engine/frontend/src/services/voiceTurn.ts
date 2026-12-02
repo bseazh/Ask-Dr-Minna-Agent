@@ -1,11 +1,14 @@
 /**
  * L2 real-voice turn client (Spec 12 / Wave 7 track 2).
  *
- * One parent audio turn: POST /voice/session/turn with the MediaRecorder blob,
- * receives the doctor reply text plus a playable reply audio (URL in JSON, or
- * a raw audio/mpeg stream). The worker-be implementation is developed in
- * parallel, so the parser accepts both shapes and exposes enough state for
- * the page to fall back to the Web Speech flow when the endpoint is absent.
+ * One parent audio turn: POST /voice/session/turn with the MediaRecorder blob.
+ * The current contract returns {audio_b64, tts_backend, reply_text, ...}:
+ * audio_b64 is the inline base64 MP3 to play, and tts_backend
+ * 'client_tts_fallback' means the server could not synthesise (no audio) and
+ * the client must read reply_text aloud itself. Legacy shapes (a JSON
+ * reply_audio_url, or a raw audio/mpeg stream) stay tolerated while the
+ * backend rolls the contract out, and the composable degrades every
+ * no-audio/failed-play outcome to on-device speech instead of silence.
  */
 
 import { getParentToken } from './parentAuth'
@@ -20,6 +23,10 @@ export interface VoiceTurnResult {
   replyAudioUrl: string
   /** Raw audio blob when the backend streamed audio/mpeg directly. */
   replyAudioBlob: Blob | null
+  /** Base64 MP3 from the current {audio_b64} contract; '' when degraded. */
+  replyAudioB64: string
+  /** Backend TTS tag, e.g. 'minimax' or 'client_tts_fallback' (no audio). */
+  ttsBackend: string
   sessionId: string
   remainingSeconds: number | null
   /** Parent transcript echoed back by ASR when available. */
@@ -71,14 +78,19 @@ export async function voiceSessionTurn(audio: Blob, sessionId?: string): Promise
       replyText: '',
       replyAudioUrl: '',
       replyAudioBlob: await res.blob(),
+      replyAudioB64: '',
+      ttsBackend: 'stream',
       sessionId: '',
       remainingSeconds: null,
       parentText: '',
     }
   }
 
-  // Shape 1: JSON contract {reply_text, reply_audio_url?, session_id?, ...}.
-  // Extra fields (parent_text) are tolerated for forward compatibility.
+  // Shape 3 (current): JSON contract {audio_b64, tts_backend, reply_text, ...}.
+  // The reply audio arrives inline as base64 MP3; tts_backend names the
+  // synthesiser and 'client_tts_fallback' means audio_b64 is empty and the
+  // client must read the reply aloud itself. Legacy reply_audio_url stays
+  // tolerated while the backend rolls the contract out.
   const body = (await res.json()) as Record<string, unknown>
   const num = (value: unknown): number | null =>
     typeof value === 'number' && Number.isFinite(value) ? value : null
@@ -88,6 +100,8 @@ export async function voiceSessionTurn(audio: Blob, sessionId?: string): Promise
     replyText: str(body.reply_text),
     replyAudioUrl: str(body.reply_audio_url),
     replyAudioBlob: null,
+    replyAudioB64: str(body.audio_b64),
+    ttsBackend: str(body.tts_backend),
     sessionId: str(body.session_id),
     remainingSeconds: num(body.remaining_seconds),
     parentText: str(body.parent_text),
