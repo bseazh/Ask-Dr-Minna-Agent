@@ -451,8 +451,18 @@ onUnmounted(() => {
             {{ t('parent.voice.denyDismiss') }}
           </button>
         </div>
-        <p v-else-if="rt.degradedNotice && realtimeActive" class="voice-hint">
-          {{ t('parent.voice.rtDegraded') }}
+        <!-- TTS fallback notice: the reply is read by the device (soft amber,
+             auto-clears). Never silent: failed playback surfaces here too. -->
+        <p
+          v-else-if="rt.ttsNotice.value"
+          class="voice-hint voice-hint--tts"
+          role="status"
+          data-testid="voice-tts-notice"
+        >
+          {{ t('parent.voice.ttsFallbackNote') }}
+        </p>
+        <p v-else-if="rt.degradedNotice.value && realtimeActive" class="voice-hint">
+          {{ rt.degradedNotice.value === 'playback_blocked' ? t('parent.voice.rtPlaybackBlocked') : t('parent.voice.rtDegraded') }}
         </p>
 
         <div class="mic-row">
@@ -909,6 +919,15 @@ onUnmounted(() => {
   margin: 8px 0 0;
   font-size: 11px;
   color: #93a096;
+}
+
+.voice-hint--tts {
+  border: 1px solid #e6cf9d;
+  border-radius: 999px;
+  background: #f9f1dd;
+  color: #7a5c22;
+  padding: 6px 12px;
+  align-self: flex-start;
 }
 
 .mic {
