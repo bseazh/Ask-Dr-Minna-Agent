@@ -705,8 +705,10 @@ def review_knowledge_version(
 
     ov_delete_queued = False
     ov_job_id = ""
-    if req.decision == "unpublished":
+    if req.decision in ("rejected", "unpublished"):
         # The whitelist is already updated; the remote delete is async best-effort.
+        # rejected also dequeues the remote copy (Spec 15 fix): a denied version is
+        # never going live, so leaving its vector resource behind is an orphan.
         ov_job_id = job_queue.enqueue(
             job_queue.JOB_OV_DELETE,
             {"version_id": version_id, "ov_resource_uri": version.get("ov_resource_uri") or ""},

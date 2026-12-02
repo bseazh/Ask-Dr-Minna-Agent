@@ -122,7 +122,12 @@ def test_segment_count_matches_180s_rule():
 
 
 def test_dashscope_asr_payload_shape(monkeypatch):
-    """qwen3-asr-flash contract: data-URL audio part + text instruction (no input_audio)."""
+    """线上实测契约（2026-12-02 矩阵）：audio 纯字符串 data-URL 且 content 仅音频一个 part。
+
+    dict ``{"url": ...}`` → 500 pydantic 校验错；带任意 text part → 400
+    "dedicated task 'asr' does not support this input"。与 voice/service.py
+    asr_transcribe（线上 200 逐字命中）完全同形。
+    """
     monkeypatch.setenv("DASHSCOPE_API_KEY", "sk-test")
     captured = _capture_chat(monkeypatch)
     text = transcriber._asr_segment(b"seg-bytes")
@@ -130,11 +135,13 @@ def test_dashscope_asr_payload_shape(monkeypatch):
     payload = captured[0]
     assert payload["model"] == transcriber.DEFAULT_ASR_MODEL
     content = payload["messages"][0]["content"]
+    assert len(content) == 1  # ASR 专用任务：单 part，无处放 prompt
     assert content[0]["type"] == "audio"
-    assert content[0]["audio"]["url"].startswith("data:audio/mp3;base64,")
-    assert base64.b64decode(content[0]["audio"]["url"].split(",", 1)[1]) == b"seg-bytes"
-    assert content[1]["type"] == "text"
+    assert isinstance(content[0]["audio"], str)  # 纯字符串，不是 {"url": ...} dict
+    assert content[0]["audio"].startswith("data:audio/mp3;base64,")
+    assert base64.b64decode(content[0]["audio"].split(",", 1)[1]) == b"seg-bytes"
     assert "input_audio" not in str(payload)
+    assert '"url"' not in str(payload)
 
 
 def test_dashscope_pipeline_structures_via_qwen_flash(monkeypatch):
@@ -466,6 +473,71 @@ def test_media_upload_pipeline_starts_transcribing_then_ingested(client, monkeyp
     assert pipeline["ov_resource_uri"].startswith("local://kb/")
     assert pipeline["ov_mode"] == "local"
     assert "## 完整语音转写全文" in pipeline["preview_markdown"]
+
+
+# ---------------------------------------------------------------------------
+# Bug 2 修复验收：审批 rejected/unpublished 后 OpenViking 无孤儿资源（WebDAV 直删）
+# ---------------------------------------------------------------------------
+
+def _tick_until_delete(client, headers) -> dict:
+    """Tick past any queued ingest placeholder until the ov_delete job runs."""
+    for _ in range(5):
+        res = client.post("/api/v1/admin/knowledge/jobs/tick", headers=headers)
+        assert res.status_code == 200
+        job = res.json()["job"]
+        if job is None:
+            break
+        if job["job_type"] == "knowledge_ov_delete":
+            return job
+    raise AssertionError("ov_delete job never ran")
+
+
+def test_review_reject_and_unpublish_leave_no_orphan_on_openviking(client, monkeypatch, tmp_path, fake_ov_seen):
+    """rejected / unpublished 的远程删除走 WebDAV 204，fake :1933 上不留孤儿。"""
+    _isolate_storage(monkeypatch, tmp_path)
+    _strip_media_credentials(monkeypatch)
+    _, uploader_h = login_and_consent(client, phone="+8613800000954", role="uploader")
+    _, reviewer_h = login_and_consent(client, phone="+8613800000955", role="reviewer")
+
+    def _upload_and_approve(title: str) -> dict:
+        up = _upload_media(client, uploader_h, title=title)
+        assert up.status_code == 200, up.text
+        body = up.json()
+        rev = client.post(
+            f"/api/v1/admin/knowledge/versions/{body['version_id']}/review",
+            json={"decision": "approved"},
+            headers=reviewer_h,
+        )
+        assert rev.status_code == 200
+        return body
+
+    # rejected：审核否决后远程资源必须被删除，不留孤儿向量。
+    rejected = _upload_and_approve("将被否决的音频")
+    rev_reject = client.post(
+        f"/api/v1/admin/knowledge/versions/{rejected['version_id']}/review",
+        json={"decision": "rejected"},
+        headers=reviewer_h,
+    )
+    assert rev_reject.status_code == 200
+    assert rev_reject.json()["ov_delete_queued"] is True
+    delete_job = _tick_until_delete(client, reviewer_h)
+    assert delete_job["status"] == "done"
+    assert delete_job["result"]["deleted"] is True
+    expected_path = rejected["ov_resource_uri"].replace("viking://resources/", "/webdav/resources/")
+    assert expected_path in fake_ov_seen["webdav"]
+
+    # unpublished：已发布版本下架同样走 WebDAV 删除。
+    unpublished = _upload_and_approve("将被下架的音频")
+    rev_unpub = client.post(
+        f"/api/v1/admin/knowledge/versions/{unpublished['version_id']}/review",
+        json={"decision": "unpublished"},
+        headers=reviewer_h,
+    )
+    assert rev_unpub.status_code == 200
+    delete_job2 = _tick_until_delete(client, reviewer_h)
+    assert delete_job2["result"]["deleted"] is True
+    expected_path2 = unpublished["ov_resource_uri"].replace("viking://resources/", "/webdav/resources/")
+    assert expected_path2 in fake_ov_seen["webdav"]
 
 
 # ---------------------------------------------------------------------------
