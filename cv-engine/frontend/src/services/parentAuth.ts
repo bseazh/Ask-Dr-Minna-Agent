@@ -175,6 +175,33 @@ export async function parentPasswordLogin(phone: string, password: string): Prom
   return (await res.json()) as SmsVerifyResponse
 }
 
+export interface RegisterParentPayload {
+  /** Local subscriber number without the country code (11-digit mainland / 8-digit HK-MO). */
+  phone: string
+  country_code: string
+  password: string
+  otp_code: string
+  school_id: string
+  display_name?: string
+}
+
+/**
+ * Wave 8-B: phone registration with password (Spec 14 track 1 contract).
+ * Bare fetch like `parentPasswordLogin` on purpose: a failed registration
+ * (400 INVALID_PHONE_FORMAT / PASSWORD_TOO_SHORT / INVALID_OTP, 409
+ * PHONE_ALREADY_REGISTERED) must stay on this page with an inline message
+ * instead of tripping the 401 -> /login funnel redirect.
+ */
+export async function registerParentAccount(payload: RegisterParentPayload): Promise<SmsVerifyResponse> {
+  const res = await fetch(`${BUSINESS_API}/auth/register`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ display_name: '', ...payload }),
+  })
+  if (!res.ok) throw await parseError(res)
+  return (await res.json()) as SmsVerifyResponse
+}
+
 export async function loginWithWechatCode(code: string): Promise<WechatLoginResponse> {
   return request('/auth/wechat/callback', {
     method: 'POST',

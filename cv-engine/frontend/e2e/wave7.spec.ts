@@ -67,6 +67,8 @@ test('signing in lands an existing parent on /parent', async ({ page, request })
   )
 
   await page.goto('/login')
+  // Wave 8-B: the OTP form lives on the third tab now.
+  await page.getByRole('tab', { name: '验证码登录' }).click()
   await page.locator('input[type="tel"]').fill(phone)
   await page.getByRole('button', { name: /获取验证码/ }).click()
   await otpSent

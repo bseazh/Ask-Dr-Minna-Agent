@@ -47,6 +47,15 @@ async function onLogin(): Promise<void> {
 function goParentLogin(): void {
   void router.push('/login')
 }
+
+// Wave 8-B demo chips: seed the form and sign in with one tap. Bypasses the
+// inline validation since the chips always carry complete credentials.
+async function quickFill(chipAccount: string, chipPassword: string): Promise<void> {
+  if (signingIn.value) return
+  account.value = chipAccount
+  password.value = chipPassword
+  await onLogin()
+}
 </script>
 
 <template>
@@ -109,6 +118,19 @@ function goParentLogin(): void {
           </button>
 
           <p class="dev-hint">{{ t('admin.login.devHint') }}</p>
+
+          <div class="quick-fill">
+            <p class="quick-mark">{{ t('admin.login.quickFillMark') }}</p>
+            <div class="quick-chips">
+              <button type="button" class="chip" @click="quickFill('admin', 'MinnaAdmin2026!')">
+                {{ t('admin.login.quickAdmin') }}
+              </button>
+              <button type="button" class="chip" @click="quickFill('reviewer', 'MinnaReview2026!')">
+                {{ t('admin.login.quickReviewer') }}
+              </button>
+            </div>
+          </div>
+
           <button type="button" class="link-button" @click="goParentLogin">
             {{ t('admin.login.parentEntry') }}
           </button>
@@ -307,6 +329,42 @@ function goParentLogin(): void {
   font-family: 'Azeret Mono', ui-monospace, monospace;
   font-size: 11px;
   color: #7d8b80;
+}
+
+.quick-fill {
+  border-top: 1px solid #e6ebe0;
+  padding-top: 10px;
+}
+
+.quick-mark {
+  margin: 0 0 8px;
+  font-size: 11px;
+  color: #7d8b80;
+}
+
+.quick-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.chip {
+  border: 1px solid #c9d6cb;
+  border-radius: 999px;
+  background: #f4f8ef;
+  color: #3d5d49;
+  font-family: inherit;
+  font-size: 12px;
+  padding: 7px 12px;
+  cursor: pointer;
+}
+
+.chip:hover {
+  background: #eaf1e3;
+}
+
+.chip:active {
+  background: #dfe9d6;
 }
 
 .link-button {
