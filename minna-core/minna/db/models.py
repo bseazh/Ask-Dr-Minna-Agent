@@ -142,6 +142,10 @@ class MediaCatalogItem(Base):
     duration_sec: Mapped[int] = mapped_column(Integer, default=0)
     cos_key: Mapped[str | None] = mapped_column(String(300))
     printable_cos_key: Mapped[str | None] = mapped_column(String(300))
+    # Spec 16 M-C1: rich micro-lesson extras (cover image key + 30-char blurbs).
+    cover_key: Mapped[str | None] = mapped_column(String(300))
+    summary_zh: Mapped[str] = mapped_column(String(300), default="")
+    summary_en: Mapped[str] = mapped_column(String(300), default="")
     is_published: Mapped[bool] = mapped_column(Boolean, default=True)
     sort_order: Mapped[int] = mapped_column(Integer, default=0)
     created_at: Mapped[object] = mapped_column(DateTime(timezone=True), server_default=func.now())

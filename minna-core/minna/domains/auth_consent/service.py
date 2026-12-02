@@ -244,6 +244,28 @@ def _user_dict(row: User) -> dict[str, Any]:
     }
 
 
+def get_user_by_id(store: StateStore, user_id: str) -> dict[str, Any] | None:
+    """Fetch one user record regardless of backend; ``None`` when missing."""
+    if not is_pg_enabled():
+        return store.users.get(user_id)
+    with get_session_factory()() as session:
+        row = session.get(User, user_id)
+        return _user_dict(row) if row is not None else None
+
+
+def mask_phone_e164(phone_e164: str | None) -> str | None:
+    """``+8613800138000`` -> ``+86****8000``；短号/缺失按长度整体打星。
+
+    ``/auth/me`` 的脱敏出口：顶栏只展示掩码号码，完整 E.164 永不出 API。
+    """
+    if not phone_e164:
+        return None
+    clean = str(phone_e164).strip()
+    if len(clean) < 8:
+        return "*" * len(clean)
+    return f"{clean[:3]}****{clean[-4:]}"
+
+
 def _pg_user_by_phone(session, phone_e164: str) -> User | None:
     return session.execute(
         select(User).where(User.phone_e164 == phone_e164)

@@ -97,6 +97,69 @@ def test_withdraw_leaves_pending_request_for_purge_worker(client):
 
 
 # ---------------------------------------------------------------------------
+# Spec 16 M-A1: GET /auth/me（家长端全局顶栏账号中心）
+# ---------------------------------------------------------------------------
+
+def test_auth_me_returns_masked_profile_for_phone_parent(client):
+    from minna.shared.contracts import CURRENT_CONSENT_VERSION
+
+    user_id, headers = login_and_consent(client, phone="+8613800154321")
+    res = client.get("/api/v1/auth/me", headers=headers)
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert body["user_id"] == user_id
+    assert body["display_account"] == "+86****4321"  # 无 username 别名时回退掩码号码
+    assert body["phone_masked"] == "+86****4321"
+    assert body["role"] == "parent"
+    assert body["school_id"] == "sz_pilot"
+    assert body["balance_seconds"] == 1200  # idempotent welcome grant
+    assert body["consent_version"] == CURRENT_CONSENT_VERSION
+    # 完整 E.164 永不离开 API：响应任何位置都不得出现未掩码号码。
+    assert "+8613800154321" not in res.text
+
+
+def test_auth_me_pilot_account_resolves_username_alias(client):
+    login = client.post(
+        "/api/v1/auth/password/login", json={"account": "parent", "password": "Minna2026!"}
+    )
+    assert login.status_code == 200, login.text
+    headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+    body = client.get("/api/v1/auth/me", headers=headers).json()
+    assert body["display_account"] == "parent"
+    assert body["role"] == "parent"
+    assert body["balance_seconds"] >= 0
+    assert body["consent_version"] is not None
+
+
+def test_parent_center_flow_me_then_password_set_then_withdraw(client):
+    """顶栏账号中心全链路：/auth/me -> 改密（新密码可重登）-> 撤回同意吊销 token。"""
+    phone = "+8613800166666"
+    _, headers = login_and_consent(client, phone=phone)
+
+    me = client.get("/api/v1/auth/me", headers=headers)
+    assert me.status_code == 200
+    assert me.json()["phone_masked"] == "+86****6666"
+
+    # 改密：家长端直接调用，返回 200 且新密码立即生效。
+    changed = client.post(
+        "/api/v1/auth/password/set", json={"new_password": "NewPass2026!"}, headers=headers
+    )
+    assert changed.status_code == 200, changed.text
+    relogin = client.post(
+        "/api/v1/auth/password/login", json={"account": phone, "password": "NewPass2026!"}
+    )
+    assert relogin.status_code == 200
+    me2 = client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {relogin.json()['access_token']}"})
+    assert me2.status_code == 200
+
+    # 撤回同意：可平滑调用，随后旧 token 全部吊销（401）。
+    withdrawn = client.post("/api/v1/consent/withdraw", headers=headers)
+    assert withdrawn.status_code == 200
+    assert withdrawn.json()["withdrawn"] is True
+    assert client.get("/api/v1/auth/me", headers=headers).status_code == 401
+
+
+# ---------------------------------------------------------------------------
 # Wave 1 additions: JWT issuing + dual-mode OTP endpoints (memory backend).
 # ---------------------------------------------------------------------------
 

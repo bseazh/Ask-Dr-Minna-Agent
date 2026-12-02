@@ -760,3 +760,27 @@ def _user_has_password(store: StateStore, user_id: str) -> bool:
             return row is not None
     user = store.users.get(user_id)
     return bool(user and user.get("_password_hash"))
+
+
+def get_display_account(store: StateStore, user_id: str, fallback_label: str = "") -> str:
+    """Best-effort friendly label for ``GET /auth/me`` (Spec 16 M-A1).
+
+    Pilot accounts (``parent`` / ``vip`` / ``admin`` / ``reviewer``) resolve to
+    their username alias; everyone else shows the caller-provided fallback
+    (the caller passes an already-masked phone, never the raw E.164).
+    """
+    if is_pg_enabled():
+        with get_session_factory()() as db:
+            username = db.scalar(
+                select(UserIdentity.provider_uid).where(
+                    UserIdentity.user_id == user_id,
+                    UserIdentity.provider == "username",
+                )
+            )
+        if username:
+            return str(username)
+    else:
+        for (provider, provider_uid), uid in store.identity_index.items():
+            if provider == "username" and uid == user_id:
+                return provider_uid
+    return fallback_label or user_id
