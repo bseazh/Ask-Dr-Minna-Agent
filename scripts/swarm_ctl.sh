@@ -96,8 +96,10 @@ send_prompt() {
   local win="$1"
   local msg="$2"
   printf '%s' "$msg" | tmux load-buffer -
-  tmux paste-buffer -t "${SESSION}:${win}"
-  sleep 0.3
+  # -p = bracketed paste: long/CJK prompts arrive intact in claude's Ink TUI;
+  # plain paste truncated mid-string on the cloud host.
+  tmux paste-buffer -p -t "${SESSION}:${win}"
+  sleep 1
   tmux send-keys -t "${SESSION}:${win}" C-m
   echo "[dispatched] ${SESSION}:${win} <- ${msg:0:80}..."
 }
