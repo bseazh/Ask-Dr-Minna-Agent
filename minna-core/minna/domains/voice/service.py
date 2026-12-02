@@ -224,13 +224,34 @@ def tts_credentials_present() -> bool:
     return bool(os.environ.get("MINIMAX_API_KEY", "").strip())
 
 
+def _warn_upstream(event: str, *, status: int | None, body: str, chars: int, ms: int) -> None:
+    """TTS 上游故障的结构化 warning 出口 (ops 排障用, Spec 16 复核)。
+
+    ``body`` 是 MiniMax 的 JSON 回执片段 (base_resp 错误信息 / audio hex 前缀),
+    不属于红线 2 禁止的三类原文 (ASR 转写 / brain 回复 / 用户音频); 仍截断
+    200 字符并保持与 :func:`_safe_log` 相同的单行 ``key=value`` 风格。
+    """
+    logger.warning(
+        "%s status=%s body=%r chars=%d ms=%d voice=%s",
+        event,
+        status,
+        body[:200],
+        chars,
+        ms,
+        CLONE_VOICE_ID,
+    )
+
+
 async def synthesize_reply(reply_text: str) -> bytes | None:
     """Synthesize the doctor reply; ``None`` = 本地兜底 (前端 Web Speech), 不抛异常。
 
     voice_id/speed 走模块常量 (红线: 克隆音色 + 语速 1.0 锁定)。
+    失败/空返回路径全部经 :func:`_warn_upstream` 落结构化 warning, 不再无声吞掉。
     """
     if not tts_credentials_present():
-        _safe_log("tts.skip_no_credentials", chars=len(reply_text))
+        logger.warning(
+            "tts.skip_no_credentials chars=%d voice=%s", len(reply_text), CLONE_VOICE_ID
+        )
         return None
     base_url = os.environ.get("MINIMAX_TTS_BASE_URL", DEFAULT_TTS_BASE_URL).rstrip("/")
     group_id = os.environ.get("MINIMAX_GROUP_ID", "").strip()
@@ -247,6 +268,8 @@ async def synthesize_reply(reply_text: str) -> bytes | None:
         "audio_setting": {"sample_rate": 32000, "bitrate": 128000, "format": "mp3"},
     }
     t0 = time.time()
+    status: int | None = None
+    body: Any = None
     try:
         async with httpx.AsyncClient(timeout=30.0, trust_env=False) as client:
             response = await client.post(
@@ -254,13 +277,53 @@ async def synthesize_reply(reply_text: str) -> bytes | None:
                 headers={"Authorization": "Bearer " + os.environ["MINIMAX_API_KEY"]},
                 json=payload,
             )
+            status = response.status_code
             response.raise_for_status()
-            audio_hex = str(response.json()["data"]["audio"])
-    except (httpx.HTTPError, KeyError, TypeError, ValueError):
-        _safe_log("tts.upstream_failed", chars=len(reply_text), ms=int((time.time() - t0) * 1000))
+            body = response.json()
+    except httpx.HTTPStatusError as exc:
+        _warn_upstream(
+            "tts.upstream_http_error",
+            status=status,
+            body=exc.response.text,
+            chars=len(reply_text),
+            ms=int((time.time() - t0) * 1000),
+        )
+        return None
+    except (httpx.HTTPError, TypeError, ValueError):
+        _warn_upstream(
+            "tts.upstream_unreachable",
+            status=status,
+            body="",
+            chars=len(reply_text),
+            ms=int((time.time() - t0) * 1000),
+        )
+        return None
+    # MiniMax 业务错误返回 HTTP 200 + base_resp.status_code != 0 (无 data 字段),
+    # 旧实现在此处被 KeyError 静默吞掉; 日志补 base_resp 详情, 返回值不变。
+    audio_hex = ""
+    if isinstance(body, dict):
+        audio_hex = str((body.get("data") or {}).get("audio") or "")
+    if not audio_hex:
+        biz = body.get("base_resp") if isinstance(body, dict) else None
+        _warn_upstream(
+            "tts.upstream_empty_audio",
+            status=status,
+            body=json.dumps(biz) if biz else "" if body is None else str(body),
+            chars=len(reply_text),
+            ms=int((time.time() - t0) * 1000),
+        )
         return None
     audio_bytes = bytes.fromhex(re.sub(r"\s", "", audio_hex))
+    if not audio_bytes:
+        _warn_upstream(
+            "tts.upstream_empty_audio",
+            status=status,
+            body=audio_hex,
+            chars=len(reply_text),
+            ms=int((time.time() - t0) * 1000),
+        )
+        return None
     _safe_log(
         "tts.ok", chars=len(reply_text), bytes=len(audio_bytes), ms=int((time.time() - t0) * 1000)
     )
-    return audio_bytes or None
+    return audio_bytes

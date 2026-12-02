@@ -366,3 +366,105 @@ def test_asr_upstream_failure_returns_502(client, parent, voice_env, monkeypatch
     res = _post_turn(client, parent, audio_bytes=b"RIFFfake-wav-bytes")
     assert res.status_code == 502
     assert res.json()["detail"]["code"] == "ASR_TRANSCRIBE_FAILED"
+
+
+# ---------------------------------------------------------------------------
+# Spec 16 复核: TTS 可观测性 — 上游故障/降级必须落结构化 warning (零原文)
+# ---------------------------------------------------------------------------
+class _FakeTTSResponse:
+    def __init__(self, status_code, payload, text=""):
+        self.status_code = status_code
+        self._payload = payload
+        self.text = text
+
+    def json(self):
+        return self._payload
+
+    def raise_for_status(self):
+        if self.status_code >= 400:
+            import httpx
+
+            raise httpx.HTTPStatusError(
+                f"server error {self.status_code}", request=None, response=self
+            )
+
+
+class _FakeTTSClient:
+    response = None
+
+    def __init__(self, *args, **kwargs):
+        pass
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *args):
+        return False
+
+    async def post(self, url, headers=None, json=None):
+        return type(self).response
+
+
+def _patch_tts_upstream(monkeypatch, response: _FakeTTSResponse) -> None:
+    monkeypatch.setenv("MINIMAX_API_KEY", "k")
+    monkeypatch.setenv("MINIMAX_GROUP_ID", "g")
+    _FakeTTSClient.response = response
+    monkeypatch.setattr(service.httpx, "AsyncClient", _FakeTTSClient)
+
+
+def test_tts_biz_error_logs_warning_without_original_text(
+    client, parent, voice_env, monkeypatch, caplog
+):
+    """MiniMax HTTP 200 + base_resp 业务错误: 返回 None (行为不变) 且落 warning,
+    body 只含上游回执, 绝不出现 brain 回复原文 (红线 2)。"""
+    import asyncio
+
+    _patch_tts_upstream(
+        monkeypatch,
+        _FakeTTSResponse(200, {"base_resp": {"status_code": 2049, "status_msg": "invalid group"}}),
+    )
+    with caplog.at_level(logging.WARNING, logger="minna.voice"):
+        result = asyncio.run(service.synthesize_reply(BRAIN_SAMPLE))
+    assert result is None
+    assert any(
+        "tts.upstream_empty_audio" in r.message and "status=200" in r.message
+        and "invalid group" in r.message
+        for r in caplog.records
+    )
+    assert all(BRAIN_SAMPLE not in r.getMessage() for r in caplog.records)
+
+
+def test_tts_http_error_logs_status_and_body(voice_env, monkeypatch, caplog):
+    import asyncio
+
+    _patch_tts_upstream(monkeypatch, _FakeTTSResponse(503, {}, text="upstream exploded"))
+    with caplog.at_level(logging.WARNING, logger="minna.voice"):
+        result = asyncio.run(service.synthesize_reply("回复文本"))
+    assert result is None
+    assert any(
+        "tts.upstream_http_error" in r.message and "status=503" in r.message
+        for r in caplog.records
+    )
+
+
+def test_router_tts_fallback_logs_reason(client, parent, voice_env, monkeypatch, caplog):
+    """凭据缺失与合成空两种降级都要带 reason 落 warning, 响应字段不变。"""
+    _mock_brain(monkeypatch)
+
+    async def empty_tts(text):
+        return None
+
+    monkeypatch.setattr(service, "synthesize_reply", empty_tts)
+    with caplog.at_level(logging.WARNING, logger="minna.voice"):
+        res = _post_turn(client, parent, text=ASR_SAMPLE)
+    assert res.status_code == 200
+    assert res.json()["tts_backend"] == "client_tts_fallback"
+    assert any("tts.fallback reason=credentials_missing" in r.message for r in caplog.records)
+
+    monkeypatch.setenv("MINIMAX_API_KEY", "k")  # 有凭据但合成空 → synthesis_empty
+    with caplog.at_level(logging.WARNING, logger="minna.voice"):
+        res2 = _post_turn(client, parent, text=ASR_SAMPLE)
+    assert res2.status_code == 200
+    assert res2.json()["tts_backend"] == "client_tts_fallback"
+    assert any("tts.fallback reason=synthesis_empty" in r.message for r in caplog.records)
+    assert all(BRAIN_SAMPLE not in r.getMessage() for r in caplog.records)
