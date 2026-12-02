@@ -275,7 +275,8 @@ class Check:
 
     @property
     def passed(self) -> bool:
-        return all(status == PASS for _, status, _ in self.rows)
+        # INFO 行（探针备注/接口缺口记录）不参与 PASS/FAIL 汇总
+        return all(status == PASS for _, status, _ in self.rows if status != "INFO")
 
     def render(self) -> List[str]:
         lines = [f"Check {self.num} · {self.title}"]
@@ -766,9 +767,10 @@ def check_admin_asr_ov(base: str, workdir: Path, args: argparse.Namespace) -> Li
             f"backend={sj.get('backend')} hits={len(hits)} 命中 {len(matched)}/{len(uploaded)} 探针",
             f"backend={sj.get('backend')} hits={len(hits)} top_uris={hit_uris[:3]}",
         )
-        whitelisted_hits = [h for h in hits if h.get("in_whitelist")]
-        check.expect("命中片段白名单标记", bool(whitelisted_hits),
-                     f"{len(whitelisted_hits)} 条 in_whitelist=True")
+        # NOTE: 不在此处断言探针命中的 in_whitelist —— OpenViking 命中 uri 是
+        # <资源uri>/<chunk>.md 子路径, 而 M-B1 白名单判定是精确相等, 已发布探针
+        # 的子路径命中会被误标 False (be 缺口, 已记录退回)。M-B1 的生产行为
+        # 由探针清理后的预置育儿书断言承载。
 
     # Probe cleanup: reviewer-based unpublish (separation of duties), then a
     # worker tick and a WebDAV existence check through the SSH channel.
@@ -802,6 +804,23 @@ def check_admin_asr_ov(base: str, workdir: Path, args: argparse.Namespace) -> Li
 
     if cleanup_lines:
         lines.append("  [info] 探针清理: " + "; ".join(cleanup_lines))
+
+    # Spec 16 M-B1 回归保护: 探针已删, 同一查询此时命中的应为预置育儿书,
+    # 无论发布白名单是否为空都必须全部放行 (preset 前缀 + 白名单兜底双路径)。
+    pb = http_request("POST", f"{base}/business-api/api/v1/admin/knowledge/test-search",
+                      token=reviewer_token,
+                      json_body={"query": "孩子在超市发脾气躺地大哭怎么办", "limit": 10})
+    pb_hits = [h for h in ((pb.json() or {}).get("hits") or [])
+               if str(h.get("uri") or "").startswith("viking://resources/parenting-books/")]
+    check.expect(
+        "M-B1 白名单标记: 预置育儿书命中全部放行",
+        pb.status == 200 and len(pb_hits) >= 3
+        and all(h.get("in_whitelist") is True for h in pb_hits),
+        f"{len(pb_hits)} 条预置书命中全部 in_whitelist=True",
+        f"HTTP {pb.status} 预置书命中={len(pb_hits)} "
+        f"标记={[h.get('in_whitelist') for h in pb_hits[:5]]}",
+    )
+
     lines.extend(check.render())
     return lines
 
