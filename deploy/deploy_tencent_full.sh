@@ -206,12 +206,12 @@ done
 # systemd restart returns before uvicorn finishes binding; wait for the API
 # port so the watchdog does not race a half-started server (w8).
 for i in \$(seq 1 30); do
-  if ss -ltn 2>/dev/null | grep -q \"\${API_PORT} \"; then
-    echo \"[remote] minna-api \${API_PORT} listening (waited \${i}s)\"
+  if ss -ltn 2>/dev/null | grep -q \"${API_PORT} \"; then
+    echo \"[remote] minna-api ${API_PORT} listening (waited \${i}s)\"
     break
   fi
   sleep 1
-  [ \"\$i\" = 30 ] && { echo \"[remote][FAIL] minna-api \${API_PORT} never came up\" >&2; exit 1; }
+  [ \"\$i\" = 30 ] && { echo \"[remote][FAIL] minna-api ${API_PORT} never came up\" >&2; exit 1; }
 done
 if systemctl list-unit-files openviking.service >/dev/null 2>&1; then
   if ! systemctl is-active --quiet openviking; then
