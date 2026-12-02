@@ -13,6 +13,8 @@ leaves the whitelist synchronously before the response is written.
 from __future__ import annotations
 
 import json
+import os
+import threading
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -32,6 +34,7 @@ from minna.domains.knowledge.schemas import (
 from minna.shared.contracts import ActorContext, PublishStatus, UserRole, hash_text
 from minna.shared.deps import require_roles
 from minna.shared.store import utc_now_iso
+from minna.worker import ov_ingest
 from minna.worker import queue as job_queue
 
 router = APIRouter(tags=["domain:knowledge"])
@@ -41,6 +44,9 @@ REVIEW_DECISIONS = {
     "rejected": PublishStatus.REJECTED.value,
     "unpublished": PublishStatus.UNPUBLISHED.value,
 }
+
+# Spec 13 T1.1 #4: inline ingest budget for ``assets/upload`` (env-overridable).
+INLINE_INGEST_TIMEOUT_SECONDS = 45.0
 
 
 class KnowledgeReviewRequest(BaseModel):
@@ -59,6 +65,15 @@ class KnowledgeUploadResponse(BaseModel):
     queued: bool
     job_id: str | None = None
     storage: dict[str, Any] | None = None
+
+
+class KnowledgeAssetUploadResponse(KnowledgeUploadResponse):
+    """``assets/upload`` adds the inline-ingest outcome (Spec 13 T1.1 #4)."""
+
+    ov_resource_uri: str | None = None
+    ov_mode: str | None = None
+    ov_degraded: bool | None = None
+    inline_ingest: str | None = None  # done / timeout / failed / deferred
 
 
 class KnowledgeVersionSummary(BaseModel):
@@ -158,82 +173,75 @@ def _guess_asset_type(filename: str, provided: str) -> str:
     return ASSET_TYPE_BY_SUFFIX.get(Path(filename).suffix.lower(), "tool")
 
 
-@router.post(
-    "/api/v1/admin/knowledge/upload",
-    summary="注册上传的知识资产（multipart 文件 / JSON 直录），强制 license 来源并入 ingest 队列",
-    response_model=KnowledgeUploadResponse,
-    response_model_exclude_unset=True,
-)
-async def upload_knowledge_asset(
-    request: Request,
-    actor: ActorContext = Depends(require_roles(UserRole.UPLOADER, UserRole.OPS)),
-):
-    """Register an uploaded asset; the license source is mandatory (C11)."""
-    if _is_multipart(request):
-        form = await request.form()
-        upload = form.get("file")
-        if upload is None or isinstance(upload, str):
-            raise HTTPException(status_code=400, detail={"code": "FILE_REQUIRED"})
-        title = str(form.get("title") or "").strip()
-        if not title:
-            raise HTTPException(status_code=400, detail={"code": "TITLE_REQUIRED"})
-        license_source = str(form.get("license_source") or "").strip()
-        if not license_source:
-            raise HTTPException(status_code=400, detail={"code": "LICENSE_REQUIRED"})
-        filename = upload.filename or "upload.bin"
-        content = await upload.read()
-        if not content:
-            raise HTTPException(status_code=400, detail={"code": "FILE_EMPTY"})
-        asset_type = _guess_asset_type(filename, str(form.get("asset_type") or "").strip())
-        inline_preview = str(form.get("extracted_preview") or "").strip()
+async def _register_multipart_asset(request: Request, actor: ActorContext) -> dict[str, Any]:
+    """Multipart transport: validate, save the binary, create the draft, enqueue."""
+    form = await request.form()
+    upload = form.get("file")
+    if upload is None or isinstance(upload, str):
+        raise HTTPException(status_code=400, detail={"code": "FILE_REQUIRED"})
+    title = str(form.get("title") or "").strip()
+    if not title:
+        raise HTTPException(status_code=400, detail={"code": "TITLE_REQUIRED"})
+    license_source = str(form.get("license_source") or "").strip()
+    if not license_source:
+        raise HTTPException(status_code=400, detail={"code": "LICENSE_REQUIRED"})
+    filename = upload.filename or "upload.bin"
+    content = await upload.read()
+    if not content:
+        raise HTTPException(status_code=400, detail={"code": "FILE_EMPTY"})
+    asset_type = _guess_asset_type(filename, str(form.get("asset_type") or "").strip())
+    inline_preview = str(form.get("extracted_preview") or "").strip()
 
-        storage = get_storage()
-        storage_key, checksum = storage.save(filename, content, prefix="knowledge")
-        is_media = asset_type in MEDIA_ASSET_TYPES
-        created = service.create_asset_with_version(
-            title=title[:200],
-            asset_type=asset_type,
-            license_source=license_source[:300],
-            uploader_id=actor.user_id,
-            school_id=actor.school_id,
-            storage_key=storage_key,
-            checksum_sha256=checksum,
-            source_filename=filename[:200],
-            parse_status=service.TRANSCRIBING if is_media else service.PARSING,
-            publish_status=PublishStatus.DRAFT.value,
-            extracted_preview=inline_preview[:MAX_PREVIEW_CHARS],
-        )
-        version_id = created["version"]["id"]
-        job_id = job_queue.enqueue(
-            job_queue.JOB_INGEST,
-            {"version_id": version_id, "checksum_sha256": checksum, "asset_type": asset_type},
-            run_key=f"ingest:{version_id}",
-            school_id=actor.school_id,
-        )
-        service.record_audit(
-            action="knowledge_uploaded",
-            actor_id=actor.user_id,
-            target_type="knowledge_version",
-            target_id=hash_text(version_id),
-            detail={
-                "transport": "multipart",
-                "license_fp": hash_text(license_source),
-                "checksum_sha256": checksum,
-                "asset_type": asset_type,
-            },
-            school_id=actor.school_id,
-        )
-        return {
-            "asset_id": created["asset"]["id"],
-            "version_id": version_id,
-            "publish_status": created["version"]["publish_status"],
-            "parse_status": created["version"]["parse_status"],
-            "in_brain_whitelist": False,
-            "queued": True,
-            "job_id": job_id,
-            "storage": {"key": storage_key, "checksum_sha256": checksum, "backend": storage.mode()},
-        }
+    storage = get_storage()
+    storage_key, checksum = storage.save(filename, content, prefix="knowledge")
+    is_media = asset_type in MEDIA_ASSET_TYPES
+    created = service.create_asset_with_version(
+        title=title[:200],
+        asset_type=asset_type,
+        license_source=license_source[:300],
+        uploader_id=actor.user_id,
+        school_id=actor.school_id,
+        storage_key=storage_key,
+        checksum_sha256=checksum,
+        source_filename=filename[:200],
+        parse_status=service.TRANSCRIBING if is_media else service.PARSING,
+        publish_status=PublishStatus.DRAFT.value,
+        extracted_preview=inline_preview[:MAX_PREVIEW_CHARS],
+    )
+    version_id = created["version"]["id"]
+    job_id = job_queue.enqueue(
+        job_queue.JOB_INGEST,
+        {"version_id": version_id, "checksum_sha256": checksum, "asset_type": asset_type},
+        run_key=f"ingest:{version_id}",
+        school_id=actor.school_id,
+    )
+    service.record_audit(
+        action="knowledge_uploaded",
+        actor_id=actor.user_id,
+        target_type="knowledge_version",
+        target_id=hash_text(version_id),
+        detail={
+            "transport": "multipart",
+            "license_fp": hash_text(license_source),
+            "checksum_sha256": checksum,
+            "asset_type": asset_type,
+        },
+        school_id=actor.school_id,
+    )
+    return {
+        "asset_id": created["asset"]["id"],
+        "version_id": version_id,
+        "publish_status": created["version"]["publish_status"],
+        "parse_status": created["version"]["parse_status"],
+        "in_brain_whitelist": False,
+        "queued": True,
+        "job_id": job_id,
+        "storage": {"key": storage_key, "checksum_sha256": checksum, "backend": storage.mode()},
+    }
 
+
+async def _register_direct_asset(request: Request, actor: ActorContext) -> dict[str, Any]:
+    """JSON transport: register an already-parsed resource (Wave 0 contract)."""
     payload = await request.body()
     try:
         body = json.loads(payload or b"{}")
@@ -277,6 +285,90 @@ async def upload_knowledge_asset(
         "in_brain_whitelist": False,
         "queued": False,
     }
+
+
+def _inline_ingest_with_timeout(version_id: str) -> dict[str, Any]:
+    """Run one ingest leg inside the request, bounded by a join timeout.
+
+    Spec 13 T1.1 #4: the upload response must already carry
+    ``parse_status="ready"`` and the real ``viking://`` URI, so the pipeline is
+    executed synchronously — but a hung provider can never wedge the caller.
+    A timed-out thread keeps running in the background; the queue leg stays
+    idempotent and will simply skip once it finishes.
+    """
+    try:
+        timeout = float(
+            os.environ.get("KNOWLEDGE_INLINE_INGEST_TIMEOUT") or INLINE_INGEST_TIMEOUT_SECONDS
+        )
+    except ValueError:
+        timeout = INLINE_INGEST_TIMEOUT_SECONDS
+    outcome: dict[str, Any] = {}
+
+    def _run() -> None:
+        try:
+            outcome["result"] = ov_ingest.ingest_version(version_id, worker_id="inline-upload")
+        except Exception as exc:  # noqa: BLE001 - strict-mode failure surfaces as a field
+            outcome["error"] = str(exc)[:200]
+
+    worker = threading.Thread(target=_run, name=f"ov-inline-{version_id}", daemon=True)
+    worker.start()
+    worker.join(timeout)
+    if worker.is_alive():
+        return {"state": "timeout"}
+    if "result" in outcome:
+        return {"state": "done", **outcome["result"]}
+    return {"state": "failed", "error": outcome.get("error", "")}
+
+
+@router.post(
+    "/api/v1/admin/knowledge/upload",
+    summary="注册上传的知识资产（multipart 文件 / JSON 直录），强制 license 来源并入 ingest 队列",
+    response_model=KnowledgeUploadResponse,
+    response_model_exclude_unset=True,
+)
+async def upload_knowledge_asset(
+    request: Request,
+    actor: ActorContext = Depends(require_roles(UserRole.UPLOADER, UserRole.OPS)),
+):
+    """Register an uploaded asset; the license source is mandatory (C11)."""
+    if _is_multipart(request):
+        return await _register_multipart_asset(request, actor)
+    return await _register_direct_asset(request, actor)
+
+
+@router.post(
+    "/api/v1/admin/knowledge/assets/upload",
+    summary="上传知识资产并即时入库 OpenViking（响应直接携带 parse_status=ready 与真实 viking:// URI）",
+    response_model=KnowledgeAssetUploadResponse,
+    response_model_exclude_unset=True,
+)
+async def upload_knowledge_asset_inline(
+    request: Request,
+    actor: ActorContext = Depends(require_roles(UserRole.UPLOADER, UserRole.OPS)),
+):
+    """Upload + inline ingest: no manual tick needed before the review queue.
+
+    The multipart transport runs one ``ov_ingest.ingest_version`` leg in a
+    bounded thread before responding; the JSON transport registers an
+    already-parsed resource and reports ``inline_ingest="deferred"``. The
+    ingest queue entry stays in place (idempotent run_key), so a timed-out or
+    failed inline attempt is still retried by the worker.
+    """
+    if _is_multipart(request):
+        body = await _register_multipart_asset(request, actor)
+        ingest = _inline_ingest_with_timeout(str(body["version_id"]))
+        version = service.get_version(str(body["version_id"]))
+        if version:
+            body["parse_status"] = version["parse_status"]
+            body["publish_status"] = version["publish_status"]
+            body["ov_resource_uri"] = ingest.get("ov_resource_uri") or version.get("ov_resource_uri") or ""
+        body["ov_mode"] = ingest.get("ov_mode")
+        body["ov_degraded"] = ingest.get("ov_degraded")
+        body["inline_ingest"] = ingest["state"]
+        return body
+    body = await _register_direct_asset(request, actor)
+    body["inline_ingest"] = "deferred"
+    return body
 
 
 @router.get(

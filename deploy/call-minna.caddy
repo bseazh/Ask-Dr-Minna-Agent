@@ -3,17 +3,37 @@ call-minna.hehaizhao.site {
     route {
     @foreign expression `{http.request.header.Origin} != "" && {http.request.header.Origin} != "https://call-minna.hehaizhao.site"`
     respond @foreign 403
-    # Wave 5 strict dual-route (docs/17 §Caddy): business API on minna-core,
-    # realtime media/sessions on the cv-engine. No overlap, unknown /api/*
-    # and /ws/* paths fall through to @blocked 404 below.
-    handle /api/v1/* {
-        reverse_proxy 127.0.0.1:18110
+    # Wave 8 dual-route (Spec 13 T1.3, aligned with the live /etc/caddy/Caddyfile):
+    # realtime engine paths go to cv-engine :18080, the business API stays on
+    # minna-core :18110 under /business-api/*, self-host OpenViking :1933 under
+    # /openviking-api/*, everything else is the static SPA on /srv/minna-test.
+    handle /api/v1/sessions {
+        reverse_proxy 127.0.0.1:18080
+    }
+    handle /api/v1/sessions/* {
+        reverse_proxy 127.0.0.1:18080
+    }
+    handle /api/v1/characters {
+        reverse_proxy 127.0.0.1:18080
+    }
+    handle /api/v1/characters/* {
+        reverse_proxy 127.0.0.1:18080
+    }
+    handle /api/v1/health {
+        reverse_proxy 127.0.0.1:18080
     }
     handle /rt/* {
         reverse_proxy 127.0.0.1:18080
     }
     handle /ws/chat/* {
         reverse_proxy 127.0.0.1:18080
+    }
+    handle_path /business-api/* {
+        request_body max_size 250MB
+        reverse_proxy 127.0.0.1:18110
+    }
+    handle_path /openviking-api/* {
+        reverse_proxy 127.0.0.1:1933
     }
     @blocked path /api/* /ws/*
     respond @blocked 404

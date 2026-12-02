@@ -572,3 +572,159 @@ def test_admin_tick_endpoint_moves_pipeline(client, monkeypatch, tmp_path):
     )
     assert rev.status_code == 200
     assert rev.json()["in_brain_whitelist"] is True
+
+
+# ---------------------------------------------------------------------------
+# Spec 13 T1.1: inline ingest on /assets/upload + real preview extraction
+# ---------------------------------------------------------------------------
+
+
+def _make_docx(paragraphs: list[str]) -> bytes:
+    """Build a minimal .docx (word/document.xml only) in memory."""
+    import io
+    import zipfile
+
+    body = "".join(
+        f"<w:p><w:r><w:t xml:space=\"preserve\">{p}</w:t></w:r></w:p>" for p in paragraphs
+    )
+    document = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+        f"<w:body>{body}</w:body></w:document>"
+    )
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        archive.writestr("word/document.xml", document)
+    return buffer.getvalue()
+
+
+def test_build_preview_docx_extracts_real_text():
+    """Spec 13 T1.1 #3: .docx previews carry real paragraph text, zero deps."""
+    from minna.worker import ov_ingest
+
+    version = {"asset_type": "docx", "source_filename": "guide.docx", "title": "Docx Guide", "id": "ver_docx"}
+    preview = ov_ingest._build_preview(
+        version, _make_docx(["先连心，再教路。", "描述性表扬比评价性表扬更有效。"])
+    )
+    assert preview["backend"] == "docx"
+    assert preview["degraded"] is False
+    assert "描述性表扬比评价性表扬更有效" in preview["markdown"]
+    assert "provider-side parse pending" not in preview["markdown"]
+
+
+def test_build_preview_pdf_without_text_layer_notes_openviking():
+    """PDFs with no extractable text layer say so explicitly (OpenViking owns it)."""
+    from minna.worker import ov_ingest
+
+    version = {"asset_type": "pdf", "source_filename": "scan.pdf", "title": "Scanned PDF", "id": "ver_pdf"}
+    preview = ov_ingest._build_preview(version, b"%PDF-1.4 not-a-real-pdf-body")
+    assert preview["backend"] == "pdf_deferred"
+    assert "OpenViking" in preview["markdown"]
+    assert "provider-side parse pending" not in preview["markdown"]
+
+
+def test_assets_upload_inline_ingest_real_viking_uri(client, monkeypatch, tmp_path, fake_selfhost_ov):
+    """Spec 13 T1.1 #4: the upload response already carries ready + the real viking:// URI."""
+    _isolate_storage(monkeypatch, tmp_path)
+    _, uploader_h = login_and_consent(client, phone="+8613800000071", role="uploader")
+    _, reviewer_h = login_and_consent(client, phone="+8613800000072", role="reviewer")
+
+    up = client.post(
+        "/api/v1/admin/knowledge/assets/upload",
+        files={"file": ("wave8_guide.txt", GUIDE_TEXT.encode("utf-8"), "text/plain")},
+        data={"title": "Wave8 Inline Doc", "license_source": "Dr Minna Official Teaching Pack 2026"},
+        headers=uploader_h,
+    )
+    assert up.status_code == 200, up.text
+    body = up.json()
+    assert body["inline_ingest"] == "done"
+    assert body["parse_status"] == "ready"
+    assert body["publish_status"] == "pending_review"
+    assert body["ov_mode"] == "selfhosted"
+    assert body["ov_degraded"] is False
+    assert body["ov_resource_uri"].startswith("viking://")
+    assert body["ov_resource_uri"] != f"local://kb/{body['version_id']}"
+
+    # Red line 4 unchanged: an ops who uploads can never approve their own upload.
+    _, ops_h = login_and_consent(client, phone="+8613800000075", role="ops")
+    ops_up = client.post(
+        "/api/v1/admin/knowledge/assets/upload",
+        files={"file": ("ops_self.txt", GUIDE_TEXT.encode("utf-8"), "text/plain")},
+        data={"title": "Ops Self Check", "license_source": "Dr Minna Official Teaching Pack 2026"},
+        headers=ops_h,
+    )
+    assert ops_up.status_code == 200
+    self_rev = client.post(
+        f"/api/v1/admin/knowledge/versions/{ops_up.json()['version_id']}/review",
+        json={"decision": "approved"},
+        headers=ops_h,
+    )
+    assert self_rev.status_code == 403
+    assert self_rev.json()["detail"]["code"] == "SELF_APPROVAL_FORBIDDEN"
+
+    # Independent approval -> whitelist + published search pick the doc up at once.
+    rev = client.post(
+        f"/api/v1/admin/knowledge/versions/{body['version_id']}/review",
+        json={"decision": "approved"},
+        headers=reviewer_h,
+    )
+    assert rev.status_code == 200
+    assert rev.json()["in_brain_whitelist"] is True
+    assert body["ov_resource_uri"] in client.get(
+        "/api/v1/internal/knowledge/whitelist"
+    ).json()["published_uris"]
+    search = client.post(
+        "/api/v1/internal/knowledge/search", json={"query": "visual schedule", "limit": 3}
+    ).json()
+    assert search["count"] == 1
+    assert search["hits"][0]["uri"] == body["ov_resource_uri"]
+
+
+def test_assets_upload_degraded_keeps_explicit_local_marker(client, monkeypatch, tmp_path):
+    """Self-host unreachable -> local:// stays, but degraded is loudly flagged."""
+    _isolate_storage(monkeypatch, tmp_path)
+    for key in (
+        "OPENVIKING_CLOUD_API_BASE",
+        "OPENVIKING_CLOUD_SPACE_API_KEY",
+        "OPENVIKING_SELFHOST_BASE",
+        "OPENVIKING_SELFHOST_KEY",
+    ):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv("KB_FALLBACK_MODE", "selfhosted")
+    monkeypatch.setenv("OPENVIKING_SELFHOST_API_BASE", "http://127.0.0.1:1")  # closed port
+    _, uploader_h = login_and_consent(client, phone="+8613800000073", role="uploader")
+
+    up = client.post(
+        "/api/v1/admin/knowledge/assets/upload",
+        files={"file": ("degraded.txt", GUIDE_TEXT.encode("utf-8"), "text/plain")},
+        data={"title": "Degraded Doc", "license_source": "Dr Minna Official Teaching Pack 2026"},
+        headers=uploader_h,
+    )
+    assert up.status_code == 200, up.text
+    body = up.json()
+    assert body["inline_ingest"] == "done"
+    assert body["ov_mode"] == "local"
+    assert body["ov_degraded"] is True
+    assert body["ov_resource_uri"].startswith("local://kb/")
+    assert body["parse_status"] == "ready"  # pipeline stays green, never fakes viking://
+
+
+def test_assets_upload_docx_inline_ingest_real_preview(client, monkeypatch, tmp_path, fake_selfhost_ov):
+    """A .docx uploaded through assets/upload ends ready with a real docx preview."""
+    _isolate_storage(monkeypatch, tmp_path)
+    _, uploader_h = login_and_consent(client, phone="+8613800000074", role="uploader")
+
+    up = client.post(
+        "/api/v1/admin/knowledge/assets/upload",
+        files={"file": ("guide.docx", _make_docx(["视觉时间表能减少早晨的对抗。"]), "application/vnd.openxmlformats-officedocument.wordprocessingml.document")},
+        data={"title": "Wave8 Docx Guide", "license_source": "Dr Minna Official Teaching Pack 2026"},
+        headers=uploader_h,
+    )
+    assert up.status_code == 200, up.text
+    body = up.json()
+    assert body["inline_ingest"] == "done"
+    assert body["ov_resource_uri"].startswith("viking://")
+    preview = client.get(
+        f"/api/v1/admin/knowledge/versions/{body['version_id']}/preview", headers=uploader_h
+    ).json()
+    assert "视觉时间表能减少早晨的对抗" in preview["extracted_preview"]
