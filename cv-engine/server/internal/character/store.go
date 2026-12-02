@@ -221,7 +221,10 @@ func defaultVoiceTypeForComponents(components Components) string {
 	case strings.HasPrefix(model, "cosyvoice-v3-"):
 		return "longanyang"
 	default:
-		return "Momo"
+		// Maia ("四月"): official Qwen3-TTS realtime voice, matches
+		// deploy/tencent-voice.yaml. Momo is also valid but too playful
+		// for the Dr Minna persona.
+		return "Maia"
 	}
 }
 

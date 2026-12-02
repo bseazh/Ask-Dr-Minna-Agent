@@ -43,3 +43,20 @@ def test_xunfei_logs_are_allowlisted():
     assert row['source_bytes']==3200
     assert 'secret' not in str(row) and 'user text' not in str(row)
     assert normalize('engine','xunfei_diagnostic event=reset ok=true secret=hidden')['ok'] is True
+
+
+def test_tts_failure_carries_provider_and_numeric_status_only():
+    qwen=module.normalize('inference','Qwen TTS session error: {\'type\': \'error\', \'code\': \'invalid_parameter\', \'error\': 4000, \'session_id\': \'22f0b196-9f56-442e-823f-c0dd7c0d9211\'}')
+    assert qwen['event']=='tts_failed' and qwen['provider']=='qwen'
+    assert qwen['provider_status_code']==4000 and qwen['session_id']=='22f0b196-9f56-442e-823f-c0dd7c0d9211'
+    assert qwen['level']=='error'
+    minimax=module.normalize('inference','RuntimeError: MiniMax TTS error 2049: invalid group or params')
+    assert minimax['provider']=='minimax' and minimax['provider_status_code']==2049
+    bidi=module.normalize('inference','MiniMax bidi error 2205: rate limit exceeded')
+    assert bidi['provider']=='minimax' and bidi['provider_status_code']==2205
+    cosy=module.normalize('inference','CosyVoice task failed: api key invalid')
+    assert cosy['provider']=='cosyvoice' and cosy['event']=='tts_failed'
+    for record in (qwen,minimax,bidi,cosy):
+        encoded=json.dumps(record)
+        assert 'invalid group' not in encoded and 'invalid_parameter' not in encoded and 'private' not in encoded
+    assert module.normalize('inference','tts synth ok') is None

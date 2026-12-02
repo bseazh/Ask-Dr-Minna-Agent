@@ -31,6 +31,11 @@ RULES = [
  ('ASR_FINAL', 'asr_final_received'),
  ('ASR_STARTED', 'asr_started'),
  ('TTS stream error', 'tts_failed'),
+ ('MiniMax TTS error', 'tts_failed'),
+ ('MiniMax bidi error', 'tts_failed'),
+ ('Qwen TTS session error', 'tts_failed'),
+ ('Qwen TTS response error', 'tts_failed'),
+ ('CosyVoice task failed', 'tts_failed'),
  ('LLM stream error', 'llm_failed'),
  ('HTTP Request: POST http://127.0.0.1:18100/', 'brain_response'),
  ('connection state: connected', 'media_connected'),
@@ -55,7 +60,7 @@ def normalize(service, line):
             return None
     result = {'timestamp':datetime.now(timezone.utc).isoformat(), 'service':service,
               'level':'error' if any(x in event for x in ('failed','error','reset','limited')) else 'info', 'event':event}
-    match = re.search(r'(?:session[= ]|session_id=)([0-9a-f]{8}-[0-9a-f-]{27,28})\b', line)
+    match = re.search(r'(?:session[= ]|session_id=|session_id[\'\"]: [\'\"]?)([0-9a-f]{8}-[0-9a-f-]{27,28})\b', line)
     if match: result['session_id'] = match.group(1)
     for code in ('401','403','429','500','502','503'):
         if re.search(r'\b'+code+r'\b',line): result['status_code']=int(code);break
@@ -73,6 +78,13 @@ def normalize(service, line):
         if provider_code: result['provider_code'] = int(provider_code.group(1))
         elapsed = re.search(r'\belapsed_seconds=(\d{1,6})\b',line)
         if elapsed: result['elapsed_seconds'] = int(elapsed.group(1))
+    if event == 'tts_failed':
+        # Structured fields only: provider enum + upstream numeric status.
+        # Never log status_msg text (raw vendor strings stay out of jsonl).
+        for name in ('minimax','qwen','cosyvoice','dashscope'):
+            if name in line.lower(): result['provider']=name;break
+        provider_status=re.search(r'\berror[\'\"]?[:= ] ?(\d{1,8})\b',line)
+        if provider_status: result['provider_status_code']=int(provider_status.group(1))
     if event == 'voice_timing':
         stage = re.search(r'\bstage=([a-z_]+)\b',line)
         if not stage or stage.group(1) not in {'asr_final','brain_first','tts_first','avatar_first_sent','avatar_turn_sent'}:

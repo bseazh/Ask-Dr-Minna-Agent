@@ -1922,7 +1922,7 @@ func (o *Orchestrator) standardCharacterConfig(session *Session) (character.Comp
 	}
 
 	if voice == "" && components.TTS == "qwen" {
-		voice = "Momo"
+		voice = "Maia" // keep in sync with deploy/tencent-voice.yaml
 	}
 	if language == "" {
 		language = strings.TrimSpace(session.Language)
