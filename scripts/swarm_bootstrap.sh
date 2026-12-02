@@ -52,6 +52,14 @@ if [ "$MODE" = "cloud-lite" ]; then
   CC_CMD="NODE_OPTIONS=--max-old-space-size=384 claude"
 fi
 
+# Linux cloud hosts have no Keychain: claude authenticates via env vars held in
+# ~/.claude/minna-claude.env (chmod 600, ANTHROPIC_* only). Source it before
+# launch when present so the resident cc-d gets credentials non-interactively.
+ENV_PREFIX=""
+if [ -f "$HOME/.claude/minna-claude.env" ]; then
+  ENV_PREFIX="set -a; . $HOME/.claude/minna-claude.env; set +a; "
+fi
+
 if ! command -v tmux >/dev/null; then echo "tmux not found" >&2; exit 1; fi
 if ! command -v claude >/dev/null; then echo "claude CLI not found (npm i -g @anthropic-ai/claude-code)" >&2; exit 1; fi
 
@@ -70,7 +78,7 @@ else
     echo "[bootstrap] full swarm up: 0:main(cc-d) 1:worker-be(cc-d) 2:worker-fe(cc-d) 3:ops"
   else
     tmux new-window -t "$SESSION" -n ops -c "$REPO_DIR"
-    tmux send-keys -t "$SESSION:0" "$CC_CMD $CC_ARGS" C-m
+    tmux send-keys -t "$SESSION:0" "${ENV_PREFIX}${CC_CMD} $CC_ARGS" C-m
     tmux select-window -t "$SESSION:0"
     echo "[bootstrap] cloud-lite swarm up: 0:main(cc-d, NODE_OPTIONS=384) 1:ops"
   fi
