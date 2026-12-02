@@ -31,6 +31,7 @@ RULES = [
  ('ASR_FINAL', 'asr_final_received'),
  ('ASR_STARTED', 'asr_started'),
  ('TTS stream error', 'tts_failed'),
+ ('assistant speech TTS error', 'tts_failed'),
  ('MiniMax TTS error', 'tts_failed'),
  ('MiniMax bidi error', 'tts_failed'),
  ('Qwen TTS session error', 'tts_failed'),

@@ -272,6 +272,17 @@ func migrateLegacyQwenTTS(c *Character) {
 	}
 }
 
+// migrateLegacyClone01Voice remaps the cloned voice created on the MiniMax
+// account that was rotated out on 2026-11-18 to the re-created voice on the
+// current account (ops finding: clone01 cards get base_resp 2042 — no
+// permission — on every synthesis, so sessions fall back to the robotic
+// client voice). Same clone persona, idempotent in-memory migration.
+func migrateLegacyClone01Voice(c *Character) {
+	if strings.TrimSpace(c.VoiceType) == "minna_cn_clone01" {
+		c.VoiceType = "minna_cn_clone02"
+	}
+}
+
 func normalizeAnamConfig(cfg *Anam) *Anam {
 	if cfg == nil {
 		return nil
@@ -921,6 +932,7 @@ func (s *Store) load() error {
 		// Legacy character.json files had no mode field; default to omni (prior voice_llm behavior).
 		c.Mode = normalizeMode(c.Mode, "omni")
 		migrateLegacyQwenTTS(&c)
+		migrateLegacyClone01Voice(&c)
 		c.Components = NormalizeComponents(c.Components, s.defaults)
 		if c.VoiceProvider == "" {
 			c.VoiceProvider = c.Components.TTS

@@ -71,3 +71,21 @@ def test_tts_decode_failure_is_structured_and_aborts():
     cosy=module.normalize('inference','CosyVoice decode failed bytes=3200 type=ValueError')
     assert cosy['event']=='tts_failed' and cosy['provider']=='cosyvoice'
     assert 'binascii.Error' not in json.dumps(qwen) and 'ValueError' not in json.dumps(cosy)
+
+
+def test_minimax_no_permission_stream_error_is_one_shot_readable():
+    """MiniMax 2042 (account-rotated clone) must come out fully structured:
+    tts_failed + provider + numeric status + session id, vendor text dropped.
+    Previously the assistant-speech variant fell through to unclassified_error
+    with no detail at all."""
+    line='assistant speech TTS error for session 22f0b196-9f56-442e-823f-c0dd7c0d9211: rpc error: code = Unknown desc = MiniMax TTS error 2042: voice not found on current account'
+    row=module.normalize('engine',line)
+    assert row['event']=='tts_failed' and row['provider']=='minimax'
+    assert row['provider_status_code']==2042
+    assert row['session_id']=='22f0b196-9f56-442e-823f-c0dd7c0d9211'
+    assert row['level']=='error'
+    encoded=json.dumps(row)
+    assert 'voice not found' not in encoded and 'rpc error' not in encoded
+    # stream variant keeps extracting the numeric status too
+    stream=module.normalize('engine','TTS stream error for session 22f0b196-9f56-442e-823f-c0dd7c0d9212: MiniMax TTS error 2042: no permission')
+    assert stream['event']=='tts_failed' and stream['provider_status_code']==2042 and stream['provider']=='minimax'
