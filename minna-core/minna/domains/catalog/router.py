@@ -90,7 +90,11 @@ async def _stream_save(
 
 
 class CatalogItemPublic(BaseModel):
-    """Public catalog item shape (storage keys and publish state never leak)."""
+    """Public catalog item shape (storage keys and publish state never leak).
+
+    Spec 16 M-C1: ``cover_url`` is a signed 15-min link (None when the row has
+    no cover), ``summary_zh`` / ``summary_en`` are the 30-char course blurbs.
+    """
 
     id: str
     section: str
@@ -101,6 +105,9 @@ class CatalogItemPublic(BaseModel):
     duration_sec: int
     sort_order: int
     has_printable: bool
+    cover_url: str | None = None
+    summary_zh: str = ""
+    summary_en: str = ""
 
 
 class HomeCatalogResponse(BaseModel):
@@ -136,7 +143,7 @@ def get_home_catalog(
 ):
     """Return home screen sections: 8 video categories, audio list, toolbox, and balance."""
     service.ensure_catalog_seed(actor.school_id)
-    sections = service.grouped_home_sections(actor.school_id)
+    sections = service.grouped_home_sections(actor.school_id, media_user_id=actor.user_id)
     return {
         "user_id": actor.user_id,
         "school_id": actor.school_id,
@@ -356,7 +363,7 @@ def list_admin_catalog_items(
     items = items[: max(1, min(limit, 500))]
     entries = []
     for item in items:
-        entry = service.serialize_item(item)
+        entry = service.serialize_item(item, media_user_id=actor.user_id)
         entry["demo_play_url"] = _signed_link(item.get("cos_key"), actor.user_id) if item.get("cos_key") else None
         entry["printable_url"] = (
             _signed_link(item.get("printable_cos_key"), actor.user_id) if item.get("printable_cos_key") else None

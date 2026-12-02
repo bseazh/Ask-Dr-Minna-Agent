@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import select, text as sa_text
 
 from minna.db.models import MediaCatalogItem
 from minna.db.session import get_session_factory, is_pg_enabled
@@ -236,10 +236,32 @@ def seed_items(school_id: str = DEFAULT_SCHOOL_ID) -> list[dict[str, Any]]:
 # Idempotent seeding (startup / first touch, both backends)
 # ---------------------------------------------------------------------------
 
+def ensure_catalog_schema() -> None:
+    """Postgres-only additive migration (Spec 16 M-C1 micro-lesson extras).
+
+    ``ADD COLUMN IF NOT EXISTS`` so reruns are no-ops once applied; memory mode
+    stores the same keys directly on its row dicts and needs no DDL.
+    """
+    if not is_pg_enabled():
+        return
+    with get_session_factory()() as session:
+        session.execute(
+            sa_text("ALTER TABLE media_catalog_items ADD COLUMN IF NOT EXISTS cover_key VARCHAR(300)")
+        )
+        session.execute(
+            sa_text("ALTER TABLE media_catalog_items ADD COLUMN IF NOT EXISTS summary_zh VARCHAR(300) DEFAULT ''")
+        )
+        session.execute(
+            sa_text("ALTER TABLE media_catalog_items ADD COLUMN IF NOT EXISTS summary_en VARCHAR(300) DEFAULT ''")
+        )
+        session.commit()
+
+
 def ensure_catalog_seed(school_id: str = DEFAULT_SCHOOL_ID) -> None:
     """Insert missing sample rows only; never overwrite or republish live rows."""
     wanted = seed_items(school_id)
     if is_pg_enabled():
+        ensure_catalog_schema()
         ids = [row["id"] for row in wanted]
         with get_session_factory()() as session:
             existing = set(
@@ -292,6 +314,9 @@ def _row_dict(row: Any) -> dict[str, Any]:
         "duration_sec": int(row.duration_sec or 0),
         "cos_key": row.cos_key,
         "printable_cos_key": row.printable_cos_key,
+        "cover_key": getattr(row, "cover_key", None),
+        "summary_zh": getattr(row, "summary_zh", "") or "",
+        "summary_en": getattr(row, "summary_en", "") or "",
         "is_published": bool(row.is_published),
         "sort_order": int(row.sort_order or 0),
     }
@@ -350,8 +375,29 @@ def get_published_item(item_id: str, school_id: str | None = None) -> dict[str, 
     return None
 
 
-def serialize_item(item: dict[str, Any]) -> dict[str, Any]:
-    """Public catalog shape: no storage keys ever leave the signed-URL endpoint."""
+def serialize_item(item: dict[str, Any], media_user_id: str | None = None) -> dict[str, Any]:
+    """Public catalog shape: no storage keys ever leave the signed-URL endpoint.
+
+    Spec 16 M-C1 backward-compatible additions: ``summary_zh`` / ``summary_en``
+    are plain strings ("" when the row predates micro-lessons) and
+    ``cover_url`` is a 15-minute signed link issued only when a ``cover_key``
+    exists *and* a ``media_user_id`` is supplied by the caller — storage keys
+    themselves still never leave the server.
+    """
+    from minna.domains.catalog.signing import (
+        PLAY_URL_TTL_SECONDS,
+        cos_presigned_get_url,
+        local_media_url,
+        storage_backend_mode,
+    )
+
+    cover_key = item.get("cover_key")
+    cover_url = None
+    if cover_key and media_user_id:
+        if storage_backend_mode() == "cos":
+            cover_url = cos_presigned_get_url(cover_key, PLAY_URL_TTL_SECONDS)
+        else:
+            cover_url = local_media_url(cover_key, media_user_id, PLAY_URL_TTL_SECONDS)
     return {
         "id": item["id"],
         "section": item.get("section") or "",
@@ -362,14 +408,21 @@ def serialize_item(item: dict[str, Any]) -> dict[str, Any]:
         "duration_sec": int(item.get("duration_sec") or 0),
         "sort_order": int(item.get("sort_order") or 0),
         "has_printable": bool(item.get("printable_cos_key")),
+        "cover_url": cover_url,
+        "summary_zh": item.get("summary_zh") or "",
+        "summary_en": item.get("summary_en") or "",
     }
 
 
-def grouped_home_sections(school_id: str | None = None) -> dict[str, list[dict[str, Any]]]:
+def grouped_home_sections(
+    school_id: str | None = None, media_user_id: str | None = None
+) -> dict[str, list[dict[str, Any]]]:
     """Split the published list into the three home-screen blocks."""
     grouped: dict[str, list[dict[str, Any]]] = {section: [] for section in SECTION_ORDER}
     for item in list_published_items(school_id):
-        grouped.setdefault(item.get("section") or "", []).append(serialize_item(item))
+        grouped.setdefault(item.get("section") or "", []).append(
+            serialize_item(item, media_user_id=media_user_id)
+        )
     return grouped
 
 
@@ -393,6 +446,9 @@ def create_video_item(
     duration_sec: int,
     cos_key: str,
     school_id: str | None = None,
+    cover_key: str | None = None,
+    summary_zh: str = "",
+    summary_en: str = "",
 ) -> dict[str, Any]:
     """Persist an admin-uploaded video into media_catalog_items (dual-mode)."""
     code = category_code if category_code in _CATEGORY_LABELS_ZH else "emotion_behavior"
@@ -406,6 +462,9 @@ def create_video_item(
         cos_key=cos_key,
         printable_cos_key=None,
         school_id=school_id,
+        cover_key=cover_key,
+        summary_zh=summary_zh,
+        summary_en=summary_en,
     )
 
 
@@ -439,6 +498,9 @@ def create_toolbox_item(
     cos_key: str,
     printable_cos_key: str,
     school_id: str | None = None,
+    cover_key: str | None = None,
+    summary_zh: str = "",
+    summary_en: str = "",
 ) -> dict[str, Any]:
     """Persist a toolbox entry (printable PDF mandatory, demo video optional).
 
@@ -455,6 +517,9 @@ def create_toolbox_item(
         cos_key=cos_key,
         printable_cos_key=printable_cos_key,
         school_id=school_id,
+        cover_key=cover_key,
+        summary_zh=summary_zh,
+        summary_en=summary_en,
     )
 
 
@@ -470,6 +535,9 @@ def create_catalog_item(
     printable_cos_key: str | None = None,
     school_id: str | None = None,
     sort_order: int = 50,
+    cover_key: str | None = None,
+    summary_zh: str = "",
+    summary_en: str = "",
 ) -> dict[str, Any]:
     """Persist one admin-uploaded catalog row into media_catalog_items (dual-mode)."""
     from minna.shared.store import new_id
@@ -486,10 +554,14 @@ def create_catalog_item(
         "duration_sec": max(1, int(duration_sec)),
         "cos_key": cos_key,
         "printable_cos_key": printable_cos_key,
+        "cover_key": cover_key,
+        "summary_zh": (summary_zh or "").strip(),
+        "summary_en": (summary_en or "").strip(),
         "is_published": True,
         "sort_order": sort_order,
     }
     if is_pg_enabled():
+        ensure_catalog_schema()
         with get_session_factory()() as session:
             session.add(
                 MediaCatalogItem(
@@ -503,6 +575,9 @@ def create_catalog_item(
                     duration_sec=row_dict["duration_sec"],
                     cos_key=cos_key,
                     printable_cos_key=printable_cos_key,
+                    cover_key=cover_key,
+                    summary_zh=row_dict["summary_zh"],
+                    summary_en=row_dict["summary_en"],
                     is_published=True,
                     sort_order=sort_order,
                 )

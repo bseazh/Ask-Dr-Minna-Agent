@@ -120,6 +120,18 @@ class ConsentWithdrawResponse(BaseModel):
     deletion_request_id: str
 
 
+class MeResponse(BaseModel):
+    """Spec 16 M-A1: masked profile for the parent-side global header."""
+
+    user_id: str
+    display_account: str
+    phone_masked: str | None = None
+    role: str
+    school_id: str
+    balance_seconds: int
+    consent_version: str | None = None
+
+
 def _api(handler: Callable[..., Any]) -> Callable[..., Any]:
     """Translate a domain ServiceError into an HTTPException for the client."""
 
@@ -131,6 +143,41 @@ def _api(handler: Callable[..., Any]) -> Callable[..., Any]:
             raise HTTPException(status_code=exc.status_code, detail=exc.payload) from exc
 
     return wrapper
+
+
+@router.get(
+    "/api/v1/auth/me",
+    summary="当前登录用户的脱敏信息：全局顶栏账号中心（Spec 16 M-A1）",
+    response_model=MeResponse,
+)
+@_api
+def get_me(
+    actor: ActorContext = Depends(get_current_actor),
+    store: StateStore = Depends(get_store),
+):
+    """Masked profile of the signed-in user for ``ParentHeader.vue``.
+
+    Pairs with the parent-side actions that already exist: password changes via
+    ``POST /api/v1/auth/password/set`` and consent withdrawal via
+    ``POST /api/v1/consent/withdraw``. The raw E.164 never leaves the API —
+    only the masked form does.
+    """
+    user = service.get_user_by_id(store, actor.user_id)
+    if not user:
+        raise HTTPException(status_code=401, detail={"code": "INVALID_TOKEN"})
+    phone_e164 = user.get("phone_e164")
+    phone_masked = service.mask_phone_e164(phone_e164)
+    return {
+        "user_id": actor.user_id,
+        "display_account": admin_users_service.get_display_account(
+            store, actor.user_id, fallback_label=phone_masked or actor.user_id
+        ),
+        "phone_masked": phone_masked,
+        "role": user.get("role") or actor.role.value,
+        "school_id": user.get("school_id") or actor.school_id,
+        "balance_seconds": service.get_balance_seconds(actor.user_id),
+        "consent_version": user.get("consent_version"),
+    }
 
 
 @router.post(

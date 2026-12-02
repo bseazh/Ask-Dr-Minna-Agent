@@ -771,6 +771,11 @@ def admin_test_search(
     if not query:
         raise HTTPException(status_code=400, detail={"code": "EMPTY_QUERY"})
     whitelist = set(service.published_uris())
+    # Spec 16 M-B1: the 18 preset core parenting books live in the self-host
+    # OpenViking without passing through the publish whitelist, so a bare
+    # ``uri in whitelist`` check wrongly flags every one of them red. Anything
+    # under the preset ``parenting-books`` namespace is whitelisted by design.
+    preset_prefix = "viking://resources/parenting-books/"
     ov_base = (
         os.environ.get("OPENVIKING_SELFHOST_API_BASE")
         or os.environ.get("OPENVIKING_LOCAL_API_BASE")
@@ -797,7 +802,8 @@ def admin_test_search(
                         "uri": uri,
                         "snippet": abstract[:300],
                         "score": h.get("score"),
-                        "in_whitelist": uri in whitelist if whitelist else True,
+                        "in_whitelist": uri.startswith(preset_prefix)
+                        or (uri in whitelist if whitelist else True),
                     }
                 )
             if hits:

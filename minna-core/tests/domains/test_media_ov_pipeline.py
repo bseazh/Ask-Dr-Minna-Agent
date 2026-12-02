@@ -476,6 +476,72 @@ def test_media_upload_pipeline_starts_transcribing_then_ingested(client, monkeyp
 
 
 # ---------------------------------------------------------------------------
+# Spec 16 M-B1 #3：test-search 白名单标记 —— 18 本预置育儿书不再误标红
+# ---------------------------------------------------------------------------
+
+def test_admin_test_search_marks_preset_parenting_books_whitelisted(client, monkeypatch):
+    """预置核心育儿书（viking://resources/parenting-books/）+ 白名单内 URI 均标 True。
+
+    18 本核心书直接入库自建 :1933，不经 publish 白名单；旧的
+    ``uri in whitelist`` 判定把它们整批误标「不在白名单」。白名单外的
+    普通上传资源仍须如实标 False。
+    """
+    _, ops_h = login_and_consent(client, phone="+8613800000950", role="ops")
+    # 固定一条已发布白名单 URI：whitelist 非空时未发布资源必须如实标 False。
+    monkeypatch.setattr(
+        knowledge_service,
+        "published_uris",
+        lambda: ["viking://resources/uploads/published-doc.md"],
+    )
+    fake_hits = {
+        "result": {
+            "resources": [
+                {
+                    "uri": "viking://resources/parenting-books/正面管教/chapter-03.md",
+                    "abstract": "孩子发脾气时，先接住情绪再讲道理，比当场压制更有效。",
+                    "score": 0.92,
+                },
+                {
+                    "uri": "viking://resources/uploads/published-doc.md",
+                    "abstract": "这份文档已通过审核并进入发布白名单，可被检索。",
+                    "score": 0.61,
+                },
+                {
+                    "uri": "viking://resources/uploads/not-published-doc.md",
+                    "abstract": "这是一份尚未进入发布白名单的草稿文档片段。",
+                    "score": 0.41,
+                },
+            ]
+        }
+    }
+
+    def fake_ov_search(url, **kwargs):
+        class _Resp:
+            status_code = 200
+
+            def json(self):
+                return fake_hits
+
+        assert url.endswith("/api/v1/search/search")
+        return _Resp()
+
+    import httpx  # router 内为局部导入，直接 patch 模块属性
+
+    monkeypatch.setattr(httpx, "post", fake_ov_search)
+
+    res = client.post(
+        "/api/v1/admin/knowledge/test-search", json={"query": "孩子发脾气", "limit": 5}, headers=ops_h
+    )
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert body["backend"] == "openviking_selfhosted"
+    flags = {h["uri"]: h["in_whitelist"] for h in body["hits"]}
+    assert flags["viking://resources/parenting-books/正面管教/chapter-03.md"] is True
+    assert flags["viking://resources/uploads/published-doc.md"] is True
+    assert flags["viking://resources/uploads/not-published-doc.md"] is False
+
+
+# ---------------------------------------------------------------------------
 # Bug 2 修复验收：审批 rejected/unpublished 后 OpenViking 无孤儿资源（WebDAV 直删）
 # ---------------------------------------------------------------------------
 
