@@ -18,9 +18,12 @@
 
 外部 API 形状 (单测全 mock, 不依赖真实凭据):
 - ASR: DashScope OpenAI 兼容模式 (base url 复用 brain 同款 ``DASHSCOPE_BASE_URL``),
-  ``model`` 取 ``DASHSCOPE_ASR_MODEL`` (默认 ``qwen2-audio-asr``, 以服务器 env 实际
-  开通模型为准)。选 chat/completions + input_audio(base64) 而非 paraformer 文件转写:
-  后者要求公网 file_url, 不适合「录音直传」; paraformer 实时识别是 WebSocket 协议。
+  ``model`` 取 ``DASHSCOPE_ASR_MODEL`` (默认 ``qwen3-asr-flash``, 以服务器 env 实际
+  开通模型为准)。选 chat/completions + ``type:"audio"`` data-URL 而非 paraformer
+  文件转写: 后者要求公网 file_url, 不适合「录音直传」; paraformer 实时识别是
+  WebSocket 协议。qwen3-asr-flash 实测只收 ``audio`` 字段 (data:audio/<fmt>;base64
+  形式), 不收 ``input_audio`` 裸 base64 (400 InvalidParameter), 也不存在
+  ``qwen2-audio-asr`` 模型 (404 model_not_found) - 2026-12-02 腾讯云端实测。
 - TTS: MiniMax ``t2a_v2`` (``MINIMAX_API_KEY`` / ``MINIMAX_GROUP_ID`` / 可选
   ``MINIMAX_TTS_BASE_URL``、``MINIMAX_TTS_MODEL``, 键名以服务器 /etc/minna/env 为准),
   ``voice_id`` 固定周博士克隆音色常量 ``minna_cn_clone02``, ``speed`` 锁定 1.0 常量。
@@ -109,17 +112,17 @@ async def asr_transcribe(audio_bytes: bytes, filename: str, content_type: str) -
     asr_base = os.environ.get("DASHSCOPE_ASR_BASE_URL", base_url).rstrip("/")
     url = f"{asr_base}/chat/completions"
     payload = {
-        "model": os.environ.get("DASHSCOPE_ASR_MODEL", "qwen2-audio-asr"),
+        "model": os.environ.get("DASHSCOPE_ASR_MODEL", "qwen3-asr-flash"),
         "messages": [
             {
                 "role": "user",
                 "content": [
                     {
-                        "type": "input_audio",
-                        "input_audio": {
-                            "data": base64.b64encode(audio_bytes).decode("ascii"),
-                            "format": _audio_format(filename, content_type),
-                        },
+                        "type": "audio",
+                        "audio": "data:audio/{};base64,{}".format(
+                            _audio_format(filename, content_type),
+                            base64.b64encode(audio_bytes).decode("ascii"),
+                        ),
                     }
                 ],
             }
