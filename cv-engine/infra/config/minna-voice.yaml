@@ -23,12 +23,14 @@ inference:
       api_key: ${DASHSCOPE_API_KEY}
       vad_silence_duration_ms: 2500
   tts:
-    default: qwen
+    # Keep parity with deploy/tencent-voice.yaml: minimax clone02 is the
+    # production voice; qwen realtime stays registered as the fallback.
+    default: minimax
     qwen:
       plugin_class: inference.plugins.tts.qwen_tts_plugin.QwenTTSPlugin
       api_key: ${DASHSCOPE_API_KEY}
       model: qwen3-tts-flash-realtime
-      voice: Cherry
+      voice: Maia
       target_sample_rate: 16000
       rechunk_samples: 3200
     minimax:

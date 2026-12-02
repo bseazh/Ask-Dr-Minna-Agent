@@ -131,7 +131,7 @@ func (r *Router) configuredTTSVoice(provider string) string {
 func defaultTTSVoice(provider string) string {
 	switch strings.ToLower(strings.TrimSpace(provider)) {
 	case "qwen":
-		return "Momo"
+		return "Maia"
 	case "doubao":
 		return "zh_female_xiaohe_uranus_bigtts"
 	case "openai":

@@ -24,13 +24,17 @@ inference:
       api_key: ${DASHSCOPE_API_KEY}
       vad_silence_duration_ms: 2500
   tts:
-    default: qwen
+    # 2026-12-02 duplex 主链路回切 minimax: 产品定版音色 minna_cn_clone02
+    # (Spec 12 红线) + REST t2a_v2 线上实测全通。qwen realtime 修复后
+    # (speech_rate 非法字段/session.updated 确认) 保留注册, 作降级备选。
+    default: minimax
     qwen:
       plugin_class: inference.plugins.tts.qwen_tts_plugin.QwenTTSPlugin
       api_key: ${DASHSCOPE_API_KEY}
       model: qwen3-tts-flash-realtime
       voice: Maia
-      speech_rate: 1.15
+      # speech_rate 已删除: Qwen-TTS Realtime session 无该参数, 旧值 1.15
+      # 作为未知字段曾被服务端拒绝并导致每次合成报错 (会话 2a1bf6fb)。
       target_sample_rate: 16000
       rechunk_samples: 3200
     minimax:

@@ -29,7 +29,7 @@ class QwenTTSPlugin(TTSPlugin):
         self.model = "qwen3-tts-flash-realtime"
         self.ws_url = ""
         self.cosyvoice_ws_url = ""
-        self.voice = "Momo"
+        self.voice = "Maia"  # official Qwen3-TTS voice list ("四月", calm female)
         self.speech_rate = 1.0
         self.sample_rate = 24000
         self.target_sample_rate = 16000
@@ -111,8 +111,32 @@ class QwenTTSPlugin(TTSPlugin):
             final_chunk = rechunker.flush()
             if final_chunk:
                 yield final_chunk
+            await self._finish_session(ws)
         finally:
             await ws.close()
+
+    async def _finish_session(self, ws: Any, timeout: float = 5.0) -> None:
+        """Close the turn politely: send session.finish, await session.finished.
+
+        The old code just dropped the WebSocket mid-session, so every utterance
+        ended in an abnormal server-side disconnect. Bounded wait: a missing
+        session.finished must never hang the audio pipeline.
+        """
+
+        async def _await_finished() -> None:
+            await self._send_json(ws, {"type": "session.finish"})
+            while True:
+                event = json.loads(await ws.recv())
+                event_type = event.get("type", "")
+                if event_type == "session.finished":
+                    return
+                if event_type == "error":
+                    return  # nothing more we can do; close cleanly below
+
+        try:
+            await asyncio.wait_for(_await_finished(), timeout=timeout)
+        except (asyncio.TimeoutError, asyncio.CancelledError, OSError):
+            pass
 
     async def _synthesize_cosyvoice_stream(
         self,
@@ -184,6 +208,11 @@ class QwenTTSPlugin(TTSPlugin):
             )
 
     async def _configure_session(self, ws: Any, voice: str) -> None:
+        # DashScope Qwen-TTS Realtime session params (help.aliyun.com
+        # "Qwen-TTS Realtime"): voice / response_format / sample_rate / mode /
+        # language_type / instructions. There is NO speech_rate field — an
+        # unknown key makes the server reject session.update with an error
+        # event, which failed every synthesis (session 2a1bf6fb, 77 errors).
         await self._send_json(
             ws,
             {
@@ -191,21 +220,24 @@ class QwenTTSPlugin(TTSPlugin):
                 "event_id": self._event_id("", "session"),
                 "session": {
                     "mode": "server_commit",
-                    "voice": voice or "Momo",
-                    "speech_rate": self.speech_rate,
+                    "voice": voice or self.voice,
                     "response_format": "pcm",
                     "sample_rate": self.sample_rate,
-                    "channels": 1,
-                    "bit_depth": 16,
                 },
             },
         )
 
+        # The server greets with session.created on connect; only
+        # session.updated confirms our update. Treating the greeting as the
+        # ack (the old behaviour) left rejections unread and synthesis
+        # started against an unconfirmed session.
         while True:
             event = json.loads(await ws.recv())
             event_type = event.get("type", "")
-            if event_type in {"session.created", "session.updated"}:
+            if event_type == "session.updated":
                 return
+            if event_type == "session.created":
+                continue
             if event_type == "error":
                 raise RuntimeError(f"Qwen TTS session error: {event}")
 
@@ -324,7 +356,7 @@ class QwenTTSPlugin(TTSPlugin):
                     logger.exception("Failed to decode Qwen TTS audio delta")
                 continue
 
-            if event_type in {"response.done", "response.audio.done", "output.done"}:
+            if event_type in {"response.done", "response.audio.done"}:
                 return
 
             if event_type == "error":

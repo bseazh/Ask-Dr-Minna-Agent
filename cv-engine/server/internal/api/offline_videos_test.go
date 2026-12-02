@@ -97,8 +97,8 @@ func TestLocalOfflineVideoTextFallsBackToDefaultTTS(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Provider != "qwen" || cfg.Voice != "Momo" {
-		t.Fatalf("expected default qwen/Momo, got %+v", cfg)
+	if cfg.Provider != "qwen" || cfg.Voice != "Maia" {
+		t.Fatalf("expected default qwen/Maia, got %+v", cfg)
 	}
 }
 

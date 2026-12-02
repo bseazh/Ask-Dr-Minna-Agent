@@ -1,4 +1,5 @@
 import asyncio
+import base64
 import json
 import sys
 from types import SimpleNamespace
@@ -117,13 +118,128 @@ async def test_minna_speech_rate_rejects_invalid_configuration(rate):
         await plugin.initialize(PluginConfig(plugin_name='tts.qwen', params={'speech_rate': rate}))
 
 
+class FakeQwenRealtimeWebSocket:
+    """Scripted DashScope Qwen-TTS Realtime server for protocol regression."""
+
+    def __init__(self, events: list[dict]) -> None:
+        self.sent: list[dict] = []
+        self.inbox: asyncio.Queue[str] = asyncio.Queue()
+        for event in events:
+            self.inbox.put_nowait(json.dumps(event))
+        self.closed = False
+
+    async def send(self, payload: str) -> None:
+        event = json.loads(payload)
+        self.sent.append(event)
+        if event.get("type") == "session.finish":
+            self.inbox.put_nowait(json.dumps({"type": "session.finished"}))
+
+    async def recv(self) -> str:
+        return await self.inbox.get()
+
+    async def close(self) -> None:
+        self.closed = True
+
+
 @pytest.mark.asyncio
-async def test_minna_qwen_session_transmits_configured_voice_and_rate():
-    """TC-V: Keep the configured speaking rate on the Qwen wire protocol."""
+async def test_minna_qwen_session_update_carries_official_params_only():
+    """Realtime protocol: no speech_rate in session.update (server rejects unknown
+    fields — root cause of session 2a1bf6fb), greeting session.created must be
+    skipped and only session.updated confirms the session."""
     plugin = QwenTTSPlugin()
-    await plugin.initialize(PluginConfig(plugin_name='tts.qwen', params={'voice': 'Maia', 'speech_rate': 1.15}))
-    ws = FakeCosyVoiceWebSocket()
-    await ws.messages.put(json.dumps({'type': 'session.updated'}))
+    await plugin.initialize(
+        PluginConfig(plugin_name="tts.qwen", params={"voice": "Maia", "speech_rate": 1.15})
+    )
+    ws = FakeQwenRealtimeWebSocket(
+        [
+            {"type": "session.created"},
+            {"type": "session.updated"},
+        ]
+    )
     await plugin._configure_session(ws, plugin.voice)
-    assert ws.sent[0]['session']['voice'] == 'Maia'
-    assert ws.sent[0]['session']['speech_rate'] == 1.15
+    session = ws.sent[0]["session"]
+    assert session["voice"] == "Maia"
+    assert "speech_rate" not in session
+    assert session["response_format"] == "pcm"
+    assert session["mode"] == "server_commit"
+    assert session["sample_rate"] == plugin.sample_rate
+
+
+@pytest.mark.asyncio
+async def test_minna_qwen_session_rejection_raises_with_details():
+    """A server error event in response to session.update must surface instead
+    of synthesis starting against an unconfirmed/rejected session."""
+    plugin = QwenTTSPlugin()
+    await plugin.initialize(PluginConfig(plugin_name="tts.qwen", params={}))
+    ws = FakeQwenRealtimeWebSocket(
+        [
+            {"type": "session.created"},
+            {"type": "error", "code": "invalid_parameter", "message": "unknown field"},
+        ]
+    )
+    with pytest.raises(RuntimeError, match="Qwen TTS session error"):
+        await plugin._configure_session(ws, plugin.voice)
+
+
+@pytest.mark.asyncio
+async def test_minna_qwen_stream_decodes_deltas_and_finishes_session():
+    """Full realtime turn: audio deltas decode to PCM chunks, the turn ends with
+    an explicit session.finish (no abrupt disconnect) and a clean close."""
+    plugin = QwenTTSPlugin()
+    await plugin.initialize(
+        PluginConfig(
+            plugin_name="tts.qwen",
+            params={
+                "api_key": "dashscope-key",
+                "voice": "Maia",
+                "sample_rate": 16000,
+                "target_sample_rate": 16000,
+                "rechunk_samples": 2,
+                "model": "qwen3-tts-flash-realtime",
+            },
+        )
+    )
+    pcm = np.array([100, -100, 300, -300], dtype=np.int16).tobytes()
+    ws = FakeQwenRealtimeWebSocket([])
+
+    async def fake_connect(url: str, **kwargs):
+        return ws
+
+    async def scripted_send(payload: str) -> None:
+        event = json.loads(payload)
+        ws.sent.append(event)
+        if event["type"] == "session.update":
+            ws.inbox.put_nowait(json.dumps({"type": "session.created"}))
+            ws.inbox.put_nowait(json.dumps({"type": "session.updated"}))
+        elif event["type"] == "input_text_buffer.commit":
+            ws.inbox.put_nowait(
+                json.dumps({"type": "response.audio.delta", "delta": base64.b64encode(pcm).decode()})
+            )
+            ws.inbox.put_nowait(json.dumps({"type": "response.audio.done"}))
+            ws.inbox.put_nowait(json.dumps({"type": "response.done"}))
+        elif event["type"] == "session.finish":
+            ws.inbox.put_nowait(json.dumps({"type": "session.finished"}))
+
+    ws.send = scripted_send  # type: ignore[method-assign]
+
+    async def text_stream():
+        yield "  你好  "
+
+    with patch.dict(
+        sys.modules,
+        {"websockets": SimpleNamespace(connect=fake_connect)},
+    ):
+        chunks = [chunk async for chunk in plugin.synthesize_stream(text_stream())]
+
+    assert [c.sample_rate for c in chunks] == [16000, 16000]
+    np.testing.assert_allclose(
+        np.frombuffer(chunks[0].data, dtype=np.float32), [100 / 32768, -100 / 32768], atol=1e-6
+    )
+    np.testing.assert_allclose(
+        np.frombuffer(chunks[1].data, dtype=np.float32), [300 / 32768, -300 / 32768], atol=1e-6
+    )
+    sent_types = [event["type"] for event in ws.sent]
+    assert sent_types[0] == "session.update"
+    assert "input_text_buffer.append" in sent_types
+    assert sent_types[-1] == "session.finish"
+    assert ws.closed is True
