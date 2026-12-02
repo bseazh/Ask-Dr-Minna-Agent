@@ -17,8 +17,10 @@ RestartSec=5
 KillMode=control-group
 TimeoutStopSec=20
 UMask=0077
-StandardOutput=null
-StandardError=null
+# 日志落 journald (此前 null 导致 engine/brain/inference 的 TTS 故障无法事后取证);
+# PYTHONUNBUFFERED=1 已保证 python 子进程不缓冲, journalctl -u minna-tencent@engine 可检索。
+StandardOutput=journal
+StandardError=journal
 
 [Install]
 WantedBy=multi-user.target
