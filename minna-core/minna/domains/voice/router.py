@@ -26,6 +26,7 @@ remaining_seconds, asr_backend, tts_backend, degraded, session_created}``
 from __future__ import annotations
 
 import base64
+import logging
 import time
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
@@ -37,6 +38,9 @@ from minna.shared.contracts import ActorContext, InteractionStage, SessionStatus
 from minna.shared.deps import get_store, require_consented_parent
 from minna.shared.ledger import resolve_balance_seconds
 from minna.shared.store import StateStore, new_id, utc_now_iso
+
+# TTS 降级观测 (Spec 16 复核): warning 只打事件码与字符数, 不打回复原文 (红线 2)。
+logger = logging.getLogger("minna.voice")
 
 router = APIRouter(tags=["domain:voice"])
 
@@ -195,8 +199,15 @@ async def voice_session_turn(
             audio_b64 = base64.b64encode(reply_audio_bytes).decode("ascii")
         else:
             tts_backend = "client_tts_fallback"
+            reason = (
+                "credentials_missing"
+                if not service.tts_credentials_present()
+                else "synthesis_empty"
+            )
+            logger.warning("tts.fallback reason=%s chars=%d", reason, len(reply_text))
     else:
         tts_backend = "client_tts_fallback"
+        logger.warning("tts.fallback reason=brain_degraded chars=%d", len(reply_text))
 
     # --- 会话内消息持久化 (degraded 轮只留家长侧, 医生侧无真实回复不入库) ---
     try:
