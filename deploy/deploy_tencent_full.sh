@@ -292,12 +292,14 @@ do_frontend() {
   run_local "传输" "${SCP_BASE[@]}" "$FRONTEND_DIST_LOCAL" "$SERVER_USER@$SERVER_IP:$FRONTEND_DIST_REMOTE"
   run_remote_script "远端原子同步静态产物 → $STATIC_ROOT (先解 staging, 再换名, 失败不破坏旧版)" <<EOF
 set -eu
-as_root() { if [ -w /srv ] || [ -w $STATIC_ROOT ]; then "\$@"; else sudo -n "\$@"; fi }
+# staging/prev live one level ABOVE $STATIC_ROOT (inside /srv, root-owned),
+# so writability of $STATIC_ROOT itself proves nothing — only /srv counts.
+as_root() { if [ -w /srv ]; then "\$@"; else sudo -n "\$@"; fi }
 staging=$STATIC_ROOT.staging
 prev=$STATIC_ROOT.prev
 as_root mkdir -p $STATIC_ROOT "\$staging"
 as_root rm -rf "\$staging"/* "\$staging"/.[!.]* 2>/dev/null || true
-tar -xzf $FRONTEND_DIST_REMOTE -C "\$staging"
+as_root tar -xzf $FRONTEND_DIST_REMOTE -C "\$staging"
 test -f "\$staging/index.html" || { echo '[remote][FAIL] dist 缺 index.html, 放弃同步, 旧版本未动' >&2; exit 1; }
 if [ -d $STATIC_ROOT ]; then as_root mv $STATIC_ROOT "\$prev"; fi
 as_root mv "\$staging" $STATIC_ROOT
