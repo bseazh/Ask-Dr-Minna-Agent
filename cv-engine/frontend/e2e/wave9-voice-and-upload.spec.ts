@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test'
+import { chromium, expect, test, type Page } from '@playwright/test'
 import fs from 'node:fs'
 import path from 'node:path'
 import {
@@ -29,6 +29,7 @@ import {
 // Screenshots land in docs/reports/screenshots/ as w9_*.png.
 const OUT_DIR = path.resolve(new URL('.', import.meta.url).pathname, '../../../docs/reports/screenshots')
 const FIXTURE_DIR = path.resolve(new URL('.', import.meta.url).pathname, 'fixtures')
+const TTS_PROBE_WAV = path.resolve(FIXTURE_DIR, 'w10_tts_probe.wav')
 
 test.use({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 })
 
@@ -244,4 +245,78 @@ test('text chat: cream + deep-green skin, no dark grid, no internal L1 header', 
   fs.mkdirSync(OUT_DIR, { recursive: true })
   await page.screenshot({ path: `${OUT_DIR}/w9_text_chat_cream.png` })
   await cleanupParent(request, token)
+})
+
+// ---------------------------------------------------------------------------
+// TTS fallback regression (client_tts_fallback contract): a degraded voice
+// turn must never come back silent — the reply text is read aloud by the
+// device and a soft notice says so. speechSynthesis has no engine under
+// headless Chromium (onend never fires), so the assertion is the notice UI,
+// not the actual audio.
+//
+// The fake mic needs chromium launch flags (--use-file-for-fake-audio-capture
+// looping w10_tts_probe.wav: 0.8s of tone, then silence past vadSilenceMs —
+// exactly what a real parent does when speaking). WebAudio-synthesised
+// streams are not an option: headless MediaRecorder silently fails to record
+// them. Because launchOptions cannot be scoped to one test, this case boots
+// its own browser so the rest of the file keeps its denied-mic behaviour.
+// ---------------------------------------------------------------------------
+
+test.describe('voice turn tts fallback', () => {
+  test('client_tts_fallback reply surfaces the on-device TTS notice', async ({ request }) => {
+    const { token } = await createConsentedParent(request)
+
+    const browser = await chromium.launch({
+      args: [
+        '--use-fake-ui-for-media-stream',
+        '--use-fake-device-for-media-stream',
+        `--use-file-for-fake-audio-capture=${TTS_PROBE_WAV}`,
+      ],
+    })
+    try {
+      const page = await browser.newPage({ locale: 'zh-CN' })
+      await setParentToken(page, token)
+
+      // The E2E box has no realtime engine to dial: kill RTCPeerConnection so
+      // the composable picks the VAD engine and the turn loop actually runs.
+      await page.addInitScript(() => {
+        ;(window as unknown as Record<string, unknown>).RTCPeerConnection = undefined
+      })
+
+      // Mock the current voice-turn contract: degraded synthesis, text only.
+      await page.route('**/api/v1/voice/session/turn', route =>
+        route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            audio_b64: '',
+            tts_backend: 'client_tts_fallback',
+            reply_text: '测试兜底朗读',
+            parent_text: '你好',
+            session_id: 'e2e_tts_fallback',
+            remaining_seconds: 900,
+          }),
+        }),
+      )
+
+      // Same origin as baseURL in playwright.config.ts (manual launch bypasses
+      // the baseURL fixture).
+      await page.goto('http://127.0.0.1:5199/parent/voice')
+      await expect(page.getByTestId('voice-mic')).toBeEnabled({ timeout: 20_000 })
+      await page.getByTestId('voice-mic').click()
+
+      // VAD timeline: 0.8s loud tone starts capture, 1.3s into the silence the
+      // auto-stop submits the turn; the mocked response lands right after.
+      const notice = page.getByTestId('voice-tts-notice')
+      await expect(notice).toBeVisible({ timeout: 20_000 })
+      await expect(notice).toContainText('设备朗读')
+
+      // The reply text still reaches the transcript while the audio is absent.
+      await expect(page.getByText('测试兜底朗读').first()).toBeVisible({ timeout: 10_000 })
+    } finally {
+      await browser.close()
+    }
+
+    await cleanupParent(request, token)
+  })
 })
