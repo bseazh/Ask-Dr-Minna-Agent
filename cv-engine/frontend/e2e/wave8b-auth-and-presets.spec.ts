@@ -222,9 +222,9 @@ test('home catalog is rich and every signed link answers 200/206', async ({ page
   })
   expect(home.ok()).toBeTruthy()
   const catalog = (await home.json()) as {
-    video_library: { item_id: string }[]
-    audio_calm: { item_id: string }[]
-    toolbox: { item_id: string }[]
+    video_library: { id: string }[]
+    audio_calm: { id: string }[]
+    toolbox: { id: string }[]
   }
   const videos = catalog.video_library ?? []
   const audios = catalog.audio_calm ?? []
@@ -235,29 +235,34 @@ test('home catalog is rich and every signed link answers 200/206', async ({ page
   )
 
   // Every video/audio item mints a signed play link answering 200/206, and
-  // every toolbox set exposes a printable PDF link that answers too.
+  // every toolbox set exposes a printable PDF link that answers too. Signed
+  // media URLs come back as bare `/api/v1/...`; the app's toMediaUrl prefixes
+  // them with the business-api proxy, and the raw request fixture must do the
+  // same or vite routes `/api` to the realtime engine and 404s.
+  const toFetchable = (url: string): string =>
+    url.startsWith('/business-api/') || url.startsWith('/api/') ? `/business-api${url}` : url
   const headers = { Authorization: `Bearer ${token}` }
   for (const item of [...videos, ...audios]) {
     const link = await request.get(
-      `${BUSINESS}/catalog/items/${encodeURIComponent(item.item_id)}/play-url`,
+      `${BUSINESS}/catalog/items/${encodeURIComponent(item.id)}/play-url`,
       { headers },
     )
-    expect(link.ok(), `play-url ${item.item_id}`).toBeTruthy()
+    expect(link.ok(), `play-url ${item.id}`).toBeTruthy()
     const url = ((await link.json()) as { play_url: string | null }).play_url
-    expect(url, `play_url for ${item.item_id}`).toBeTruthy()
-    const media = await request.get(url as string, { headers: {} })
+    expect(url, `play_url for ${item.id}`).toBeTruthy()
+    const media = await request.get(toFetchable(url as string), { headers: {} })
     expect([200, 206]).toContain(media.status())
   }
   for (const item of tools) {
     const link = await request.get(
-      `${BUSINESS}/catalog/items/${encodeURIComponent(item.item_id)}/play-url`,
+      `${BUSINESS}/catalog/items/${encodeURIComponent(item.id)}/play-url`,
       { headers },
     )
-    expect(link.ok(), `play-url ${item.item_id}`).toBeTruthy()
+    expect(link.ok(), `play-url ${item.id}`).toBeTruthy()
     const body = (await link.json()) as { play_url: string | null; printable_url: string | null }
     const url = body.printable_url ?? body.play_url
-    expect(url, `printable/play url for ${item.item_id}`).toBeTruthy()
-    const file = await request.get(url as string, { headers: {} })
+    expect(url, `printable/play url for ${item.id}`).toBeTruthy()
+    const file = await request.get(toFetchable(url as string), { headers: {} })
     expect([200, 206]).toContain(file.status())
   }
 
