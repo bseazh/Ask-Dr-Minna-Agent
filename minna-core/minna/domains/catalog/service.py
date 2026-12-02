@@ -513,6 +513,26 @@ def create_catalog_item(
     return row_dict
 
 
+def find_item_by_cos_key(cos_key: str) -> dict[str, Any] | None:
+    """Resolve the catalog row created for a knowledge storage_key (Spec 15 一鱼两吃).
+
+    The upload center writes one media file into both the knowledge base and
+    ``media_catalog_items``; the pipeline status endpoint uses this to surface
+    the ``catalog_item_id`` for the newly published parent-side entry.
+    """
+    if not cos_key:
+        return None
+    if is_pg_enabled():
+        stmt = select(MediaCatalogItem).where(MediaCatalogItem.cos_key == cos_key).limit(1)
+        with get_session_factory()() as session:
+            row = session.execute(stmt).scalars().first()
+            return _row_dict(row) if row else None
+    for item in default_store.catalog_items:
+        if item.get("cos_key") == cos_key:
+            return dict(item)
+    return None
+
+
 def get_item(item_id: str) -> dict[str, Any] | None:
     """Fetch a catalog row regardless of publish state (admin takedown path)."""
     if is_pg_enabled():

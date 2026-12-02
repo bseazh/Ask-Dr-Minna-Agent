@@ -24,6 +24,12 @@ import (
 type CreateSessionRequest struct {
 	Mode        string `json:"mode"`         // "omni" or "standard" ("voice_llm" accepted as a legacy alias)
 	CharacterID string `json:"character_id"` // which character this session is for
+	// AvatarEnabled explicitly requests the pure-voice pipeline (Spec 15 T1.2).
+	// nil = unset (server default); false = audio-only realtime voice chat:
+	// never provisions an external avatar room (Baidu Xiling / Anam), skips
+	// idle-video work and the avatar-model capability check, and reports
+	// avatar_enabled=false back so the parent funnel stays free of avatar costs.
+	AvatarEnabled *bool `json:"avatar_enabled,omitempty"`
 	// Language pins TTS synthesis language for the whole session ("yue"/"en"/"zh").
 	// Empty lets the TTS plugin auto-detect per reply.
 	Language string `json:"language,omitempty"`
@@ -319,7 +325,12 @@ func (r *Router) handleCreateSession(w http.ResponseWriter, req *http.Request) {
 	isAnamCharacter := sessionCharacter != nil && sessionCharacter.AvatarBackend == character.AvatarBackendAnam
 	isExternalAvatarCharacter := isBaiduXilingCharacter || isAnamCharacter
 
-	if r.orch != nil && body.CharacterID != "" && r.orch.AvatarEnabled() && !isExternalAvatarCharacter {
+	// Spec 15 T1.2: the pure-voice funnel (avatar_enabled=false + local_image)
+	// must always be admissible — it never touches avatar runtimes, so the
+	// avatar-model capability check does not apply.
+	audioOnly := body.AvatarEnabled != nil && !*body.AvatarEnabled
+
+	if r.orch != nil && body.CharacterID != "" && r.orch.AvatarEnabled() && !isExternalAvatarCharacter && !audioOnly {
 		activeModel, err := r.activeAvatarModel(req.Context())
 		if err != nil {
 			writeJSON(w, http.StatusServiceUnavailable, ErrorResponse{Error: err.Error()})
@@ -395,14 +406,21 @@ func (r *Router) handleCreateSession(w http.ResponseWriter, req *http.Request) {
 	resp.VisualInput = r.visualInputResponseForSession(session)
 	resp.AudioInput = r.audioInputResponseForSession(session)
 
-	useCachedIdleVideo := resp.IdleStrategy != config.AvatarIdleStrategySilentInference
-	if isAnamCharacter {
+	useCachedIdleVideo := resp.IdleStrategy != config.AvatarIdleStrategySilentInference && !audioOnly
+	if audioOnly && isExternalAvatarCharacter {
+		// Spec 15 T1.2: the caller asked for voice-only; a character
+		// misconfigured to an external avatar backend must not silently
+		// provision a paid avatar room. Suppress it and say so.
+		resp.Warnings = append(resp.Warnings, "avatar_enabled=false: external avatar room suppressed (pure voice mode)")
+		log.Printf("audio-only session %s suppresses external avatar room for character %s", sessionID, body.CharacterID)
+	}
+	if isAnamCharacter && !audioOnly {
 		resp.Anam = &anamSessionConfig{
 			AvatarID:    strings.TrimSpace(sessionCharacter.Anam.AvatarID),
 			AvatarModel: strings.TrimSpace(sessionCharacter.Anam.AvatarModel),
 		}
 		resp.IdleImageURL = characterStandbyImageURL(sessionCharacter)
-	} else if isBaiduXilingCharacter {
+	} else if isBaiduXilingCharacter && !audioOnly {
 		baiduConfig, err := buildBaiduXilingSessionConfig(sessionCharacter)
 		if err != nil {
 			writeJSON(w, http.StatusServiceUnavailable, ErrorResponse{Error: err.Error()})
@@ -416,7 +434,7 @@ func (r *Router) handleCreateSession(w http.ResponseWriter, req *http.Request) {
 				resp.IdleVideoURL = resp.IdleVideoURLs[0]
 			}
 		}
-	} else if r.orch != nil && body.CharacterID != "" && useCachedIdleVideo && (sessionCharacter == nil || sessionCharacter.AvatarBackend == character.AvatarBackendLocalImage) {
+	} else if !audioOnly && r.orch != nil && body.CharacterID != "" && useCachedIdleVideo && (sessionCharacter == nil || sessionCharacter.AvatarBackend == character.AvatarBackendLocalImage) {
 		target := r.currentIdleVideoTarget(req.Context())
 		// Return any already-cached idle video URLs immediately; generation happens in background.
 		if char, err := r.charStore.Get(body.CharacterID); err == nil {
@@ -468,7 +486,8 @@ func (r *Router) handleCreateSession(w http.ResponseWriter, req *http.Request) {
 	if r.orch != nil {
 		streamingMode := r.orch.StreamingMode()
 		resp.StreamingMode = streamingMode
-		resp.AvatarEnabled = r.orch.AvatarEnabled()
+		// Pure-voice sessions report the truth: no avatar runtime is attached.
+		resp.AvatarEnabled = !audioOnly && r.orch.AvatarEnabled()
 		setupMediaPeer := resp.AudioInput != nil && resp.AudioInput.Enabled
 		if setupMediaPeer {
 			// Generate LiveKit token only in livekit mode.

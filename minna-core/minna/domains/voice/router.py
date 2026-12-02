@@ -9,8 +9,11 @@ minna-core 内部路径即本路由):
   - ``session_id``: 可选, 既有 L2 会话 (``/api/v1/sessions/admit`` mode=audio_only);
                   缺省时服务端按 L2 自动建会话并在响应标 ``session_created=true``
 
-200 响应: ``{session_id, reply_text, reply_audio: {available, mime, data_base64, fallback},
+200 响应: ``{session_id, transcript, reply_text, audio_base64,
+reply_audio: {available, mime, data_base64, fallback},
 remaining_seconds, asr_backend, tts_backend, degraded, session_created}``
+  - ``transcript`` = ASR 识别文字 (text 直传时即原文本, Wave 9 T1.2);
+  - ``audio_base64`` = MiniMax ``minna_cn_clone02`` (speed=1.0) 合成 mp3, 顶层平铺;
   - ``reply_audio.available=false, fallback="client_tts"`` → 前端降级 Web Speech;
   - ``degraded=true`` → brain 不可达, ``reply_text`` 为固定服务提示 (非模型输出)。
 
@@ -185,10 +188,11 @@ async def voice_session_turn(
     # --- TTS: MiniMax 克隆音色; 缺凭据/失败 → 前端 Web Speech 兜底标记 ---
     tts_backend = "minimax_clone"
     audio_b64 = ""
+    reply_audio_bytes = b""
     if not degraded:
-        audio_bytes = await service.synthesize_reply(reply_text)
-        if audio_bytes:
-            audio_b64 = base64.b64encode(audio_bytes).decode("ascii")
+        reply_audio_bytes = await service.synthesize_reply(reply_text) or b""
+        if reply_audio_bytes:
+            audio_b64 = base64.b64encode(reply_audio_bytes).decode("ascii")
         else:
             tts_backend = "client_tts_fallback"
     else:
@@ -204,7 +208,11 @@ async def voice_session_turn(
     _log("turn.done", session_chars=len(sid), ms=int((time.time() - t0) * 1000))
     return {
         "session_id": sid,
+        # Spec 15 T1.2: realtime page needs the plain fields at the top level —
+        # transcript (ASR text), reply_text and the TTS audio in one payload.
+        "transcript": user_text,
         "reply_text": reply_text,
+        "audio_base64": audio_b64,
         "reply_audio": {
             "available": bool(audio_b64),
             "mime": "audio/mpeg",

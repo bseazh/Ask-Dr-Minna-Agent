@@ -23,6 +23,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ValidationError
 
 from minna.db.adapters import get_storage
+from minna.domains.catalog import service as catalog_service
 from minna.domains.knowledge import service
 from minna.domains.knowledge.schemas import (
     ASSET_TYPE_BY_SUFFIX,
@@ -36,6 +37,7 @@ from minna.shared.deps import require_roles
 from minna.shared.store import utc_now_iso
 from minna.worker import ov_ingest
 from minna.worker import queue as job_queue
+from minna.worker import transcribe as transcriber
 
 router = APIRouter(tags=["domain:knowledge"])
 
@@ -47,6 +49,10 @@ REVIEW_DECISIONS = {
 
 # Spec 13 T1.1 #4: inline ingest budget for ``assets/upload`` (env-overridable).
 INLINE_INGEST_TIMEOUT_SECONDS = 45.0
+
+# Spec 15 T1.1: parent-side catalog sections a media upload may "also publish" to.
+CATALOG_SECTIONS = ("video_library", "audio_calm")
+DEFAULT_CATALOG_CATEGORY = "emotion_behavior"
 
 
 class KnowledgeReviewRequest(BaseModel):
@@ -74,6 +80,9 @@ class KnowledgeAssetUploadResponse(KnowledgeUploadResponse):
     ov_mode: str | None = None
     ov_degraded: bool | None = None
     inline_ingest: str | None = None  # done / timeout / failed / deferred
+    # Spec 15 T1.1: one-click publish + the "one catch, two dishes" catalog leg.
+    auto_published: bool | None = None  # True only when ops asked and it landed
+    catalog_item_id: str | None = None  # parent-side media entry, if created
 
 
 class KnowledgeVersionSummary(BaseModel):
@@ -167,6 +176,15 @@ def _is_multipart(request: Request) -> bool:
     return request.headers.get("content-type", "").lower().startswith("multipart/form-data")
 
 
+def _form_flag(form: Any, key: str) -> bool:
+    """Parse a boolean form field (``true/1/yes/on``, case-insensitive)."""
+    raw = form.get(key)
+    if raw is None:
+        return False
+    value = raw if isinstance(raw, str) else str(raw)
+    return value.strip().lower() in ("true", "1", "yes", "on")
+
+
 def _guess_asset_type(filename: str, provided: str) -> str:
     if provided:
         return provided.lower()
@@ -191,10 +209,29 @@ async def _register_multipart_asset(request: Request, actor: ActorContext) -> di
         raise HTTPException(status_code=400, detail={"code": "FILE_EMPTY"})
     asset_type = _guess_asset_type(filename, str(form.get("asset_type") or "").strip())
     inline_preview = str(form.get("extracted_preview") or "").strip()
+    # Spec 15 T1.1 upload-center switches (all optional, default off/absent).
+    auto_publish = _form_flag(form, "auto_publish")
+    also_publish_catalog = _form_flag(form, "also_publish_catalog")
+    catalog_section = str(form.get("catalog_section") or "").strip().lower()
+    category_code = str(form.get("category_code") or DEFAULT_CATALOG_CATEGORY).strip()
+    if also_publish_catalog:
+        if asset_type not in MEDIA_ASSET_TYPES:
+            raise HTTPException(
+                status_code=400,
+                detail={"code": "CATALOG_PUBLISH_REQUIRES_MEDIA", "asset_type": asset_type},
+            )
+        if catalog_section not in CATALOG_SECTIONS:
+            raise HTTPException(
+                status_code=400,
+                detail={"code": "INVALID_CATALOG_SECTION", "allowed": list(CATALOG_SECTIONS)},
+            )
 
     storage = get_storage()
     storage_key, checksum = storage.save(filename, content, prefix="knowledge")
     is_media = asset_type in MEDIA_ASSET_TYPES
+    media_duration_sec = (
+        transcriber.probe_duration_seconds(content, filename) if is_media else 0
+    )
     created = service.create_asset_with_version(
         title=title[:200],
         asset_type=asset_type,
@@ -225,6 +262,8 @@ async def _register_multipart_asset(request: Request, actor: ActorContext) -> di
             "license_fp": hash_text(license_source),
             "checksum_sha256": checksum,
             "asset_type": asset_type,
+            "auto_publish_requested": auto_publish,
+            "also_publish_catalog": also_publish_catalog,
         },
         school_id=actor.school_id,
     )
@@ -237,6 +276,12 @@ async def _register_multipart_asset(request: Request, actor: ActorContext) -> di
         "queued": True,
         "job_id": job_id,
         "storage": {"key": storage_key, "checksum_sha256": checksum, "backend": storage.mode()},
+        "title": title[:200],
+        "auto_publish_requested": auto_publish,
+        "also_publish_catalog": also_publish_catalog,
+        "catalog_section": catalog_section,
+        "category_code": category_code,
+        "media_duration_sec": max(1, int(media_duration_sec or 0)) if is_media else 0,
     }
 
 
@@ -336,9 +381,61 @@ async def upload_knowledge_asset(
     return await _register_direct_asset(request, actor)
 
 
+def _auto_publish_version(version_id: str, actor: ActorContext) -> bool:
+    """Ops one-click publish: approve + whitelist inside the upload request.
+
+    Spec 15 T1.1: only ``ops`` (the super admin) may bypass the manual review
+    queue. Plain uploaders asking for ``auto_publish`` are silently ignored —
+    redline #4 (no self review) keeps standing for them.
+    """
+    review = service.add_review(
+        version_id=version_id,
+        reviewer_id=actor.user_id,
+        decision="approved",
+        comment="auto_publish by ops super admin",
+        school_id=actor.school_id,
+        publish_status=PublishStatus.PUBLISHED.value,
+    )
+    service.record_audit(
+        action="knowledge_auto_published",
+        actor_id=actor.user_id,
+        target_type="knowledge_version",
+        target_id=hash_text(version_id),
+        detail={"review_id": review["id"], "via": "assets_upload_auto_publish"},
+        school_id=actor.school_id,
+    )
+    return True
+
+
+def _also_publish_to_catalog(body: dict[str, Any]) -> str | None:
+    """Mirror the stored media file into ``media_catalog_items`` (one file, two consumers)."""
+    storage = body.get("storage") or {}
+    cos_key = str(storage.get("key") or "")
+    if not cos_key:
+        return None
+    title = str(body.get("title") or "未命名素材")
+    duration = int(body.get("media_duration_sec") or 0)
+    if body.get("catalog_section") == catalog_service.SECTION_AUDIO:
+        item = catalog_service.create_audio_item(
+            title_zh=title,
+            title_en=title,
+            duration_sec=max(1, duration),
+            cos_key=cos_key,
+        )
+    else:
+        item = catalog_service.create_video_item(
+            category_code=str(body.get("category_code") or DEFAULT_CATALOG_CATEGORY),
+            title_zh=title,
+            title_en=title,
+            duration_sec=max(1, duration),
+            cos_key=cos_key,
+        )
+    return str(item["id"])
+
+
 @router.post(
     "/api/v1/admin/knowledge/assets/upload",
-    summary="上传知识资产并即时入库 OpenViking（响应直接携带 parse_status=ready 与真实 viking:// URI）",
+    summary="上传知识资产并即时入库 OpenViking（ops 可 auto_publish 直发白名单；媒体可一鱼两吃同步进家长端内容库）",
     response_model=KnowledgeAssetUploadResponse,
     response_model_exclude_unset=True,
 )
@@ -353,6 +450,13 @@ async def upload_knowledge_asset_inline(
     already-parsed resource and reports ``inline_ingest="deferred"``. The
     ingest queue entry stays in place (idempotent run_key), so a timed-out or
     failed inline attempt is still retried by the worker.
+
+    Spec 15 T1.1 switches (multipart only):
+    - ``auto_publish``  ops super admin lands the version straight into the
+      publish whitelist (``publish_status=published``); uploaders are ignored.
+    - ``also_publish_catalog`` + ``catalog_section`` + ``category_code`` mirror
+      the same stored file into ``media_catalog_items`` so parents can watch or
+      listen immediately while the AI learns from it.
     """
     if _is_multipart(request):
         body = await _register_multipart_asset(request, actor)
@@ -365,10 +469,97 @@ async def upload_knowledge_asset_inline(
         body["ov_mode"] = ingest.get("ov_mode")
         body["ov_degraded"] = ingest.get("ov_degraded")
         body["inline_ingest"] = ingest["state"]
+
+        auto_publish_ok = False
+        if body.get("auto_publish_requested") and actor.role == UserRole.OPS:
+            version_after = service.get_version(str(body["version_id"]))
+            if version_after and version_after.get("parse_status") == service.READY:
+                auto_publish_ok = _auto_publish_version(str(body["version_id"]), actor)
+        body["auto_published"] = auto_publish_ok
+        if auto_publish_ok:
+            body["publish_status"] = PublishStatus.PUBLISHED.value
+
+        catalog_item_id = None
+        if body.get("also_publish_catalog"):
+            catalog_item_id = _also_publish_to_catalog(body)
+        body["catalog_item_id"] = catalog_item_id
         return body
     body = await _register_direct_asset(request, actor)
     body["inline_ingest"] = "deferred"
     return body
+
+
+class KnowledgePipelineResponse(BaseModel):
+    """4-stage upload pipeline state machine for the new upload center page."""
+
+    version_id: str
+    stage: str  # uploaded / transcribing / structuring / ingested_ov / published / failed
+    transcript_chars: int
+    ov_resource_uri: str
+    ov_mode: str
+    publish_status: str
+    preview_markdown: str
+    catalog_item_id: str | None = None
+
+
+def _pipeline_stage(version: dict[str, Any]) -> str:
+    """Map parse/publish statuses onto the upload-center 4-stage machine."""
+    if version.get("parse_status") == service.FAILED:
+        return "failed"
+    if version.get("publish_status") == PublishStatus.PUBLISHED.value:
+        return "published"
+    if version.get("parse_status") == service.READY and version.get("ov_resource_uri"):
+        return "ingested_ov"
+    if version.get("parse_status") == service.TRANSCRIBING:
+        return "transcribing"
+    if version.get("parse_status") == service.PARSING:
+        return "structuring"
+    return "uploaded"
+
+
+def _ov_mode_for_version(version: dict[str, Any]) -> str:
+    """Real ``ov_mode`` from the ingest audit; fall back to the URI shape."""
+    detail = service.latest_ingest_detail(str(version["id"]))
+    mode = str(detail.get("ov_mode") or "")
+    if mode:
+        return mode
+    uri = version.get("ov_resource_uri") or ""
+    if uri.startswith("local://"):
+        return "local"
+    if uri.startswith("viking://"):
+        return "selfhosted"
+    return "cloud" if uri else ""
+
+
+@router.get(
+    "/api/v1/admin/knowledge/versions/{version_id}/pipeline",
+    summary="新版上传中心 4 阶段流水线状态机：uploaded/transcribing/structuring/ingested_ov/published/failed",
+    response_model=KnowledgePipelineResponse,
+    response_model_exclude_unset=True,
+)
+def knowledge_version_pipeline(
+    version_id: str,
+    actor: ActorContext = Depends(require_roles(UserRole.UPLOADER, UserRole.REVIEWER, UserRole.OPS)),
+):
+    """Poll target for the upload page: stage, transcript size, OV URI, catalog id."""
+    version = service.get_version(version_id)
+    if version is None:
+        raise HTTPException(status_code=404, detail={"code": "VERSION_NOT_FOUND"})
+    catalog_item_id = None
+    if version.get("asset_type") in MEDIA_ASSET_TYPES:
+        item = catalog_service.find_item_by_cos_key(version.get("storage_key") or "")
+        catalog_item_id = str(item["id"]) if item else None
+    preview = version.get("extracted_preview") or ""
+    return {
+        "version_id": version["id"],
+        "stage": _pipeline_stage(version),
+        "transcript_chars": len(preview),
+        "ov_resource_uri": version.get("ov_resource_uri") or "",
+        "ov_mode": _ov_mode_for_version(version),
+        "publish_status": version["publish_status"],
+        "preview_markdown": preview[:MAX_PREVIEW_CHARS],
+        "catalog_item_id": catalog_item_id,
+    }
 
 
 @router.get(
