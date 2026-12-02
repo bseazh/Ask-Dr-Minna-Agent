@@ -1,0 +1,1731 @@
+<script setup lang="ts">
+// Wave 8 unified admin upload center (Spec 13 track 2): one full-width workbench
+// for the four content lanes - OpenViking knowledge docs, parenting videos,
+// calm audio and the printable toolbox. Every upload reports the real
+// XMLHttpRequest byte progress (no fake setInterval), and the live shelf below
+// reads the unified admin catalog endpoint as soon as worker-be lands it.
+import { computed, onMounted, reactive, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
+import {
+  fetchAdminCatalogItems,
+  fetchCatalogPlayUrl,
+  toCatalogMediaUrl,
+  unpublishCatalogItem,
+  uploadAudio,
+  uploadKnowledgeAsset,
+  uploadToolbox,
+  uploadVideo,
+  type AdminCatalogItem,
+  type AdminProgress,
+  type CatalogSectionFilter,
+} from '../../services/adminCatalog'
+import {
+  fetchPreview,
+  getAdminToken,
+  listVersions,
+  testSearch,
+  type AdminApiError,
+  type KnowledgePreview,
+  type KnowledgeVersionRow,
+  type TestSearchResult,
+} from '../../services/adminKnowledge'
+import {
+  CATEGORY_LABELS_ZH,
+  VIDEO_CATEGORIES,
+} from '../../services/adminVideos'
+
+const { t } = useI18n()
+
+type TabKey = 'knowledge' | 'video' | 'audio' | 'toolbox'
+
+const TABS: { key: TabKey; section: CatalogSectionFilter }[] = [
+  { key: 'knowledge', section: 'all' },
+  { key: 'video', section: 'video_library' },
+  { key: 'audio', section: 'audio_calm' },
+  { key: 'toolbox', section: 'toolbox' },
+]
+
+const activeTab = ref<TabKey>('knowledge')
+
+// --- live "published" badges per tab ---
+const counts = reactive<Record<TabKey, number>>({
+  knowledge: 0,
+  video: 0,
+  audio: 0,
+  toolbox: 0,
+})
+const badgesLoading = ref(false)
+
+// --- unified shelf (bottom table) ---
+type ShelfRow = {
+  kind: 'knowledge' | 'catalog'
+  id: string
+  section: string
+  title: string
+  subtitle: string
+  knowledge?: KnowledgeVersionRow
+  catalog?: AdminCatalogItem
+}
+const catalogItems = ref<AdminCatalogItem[]>([])
+const knowledgeRows = ref<KnowledgeVersionRow[]>([])
+const shelfDegraded = ref(false)
+const shelfLoading = ref(false)
+const shelfError = ref('')
+const shelfFilter = ref<'all' | 'knowledge' | 'video_library' | 'audio_calm' | 'toolbox'>('all')
+
+const shelfRows = computed<ShelfRow[]>(() => {
+  const knowledge = knowledgeRows.value.map(row => ({
+    kind: 'knowledge' as const,
+    id: row.version_id,
+    section: 'knowledge',
+    title: row.title || row.version_id,
+    subtitle: `${row.asset_type} · ${row.publish_status} · v${row.version_no ?? 1}`,
+    knowledge: row,
+  }))
+  const catalog = catalogItems.value.map(item => ({
+    kind: 'catalog' as const,
+    id: item.id,
+    section: item.section,
+    title: item.title_zh || item.title_en,
+    subtitle: `${item.category_label_zh || item.category_code} · ${formatDuration(item.duration_sec)}${item.has_printable ? ' · PDF' : ''}`,
+    catalog: item,
+  }))
+  const merged = [...knowledge, ...catalog]
+  if (shelfFilter.value === 'all') return merged
+  if (shelfFilter.value === 'knowledge') return knowledge
+  return catalog.filter(item => item.section === shelfFilter.value)
+})
+
+// --- knowledge tab state ---
+const kbFile = ref<File | null>(null)
+const kbTitle = ref('')
+const kbLicense = ref('')
+const kbDragging = ref(false)
+const kbProgress = ref<AdminProgress | null>(null)
+const kbUploading = ref(false)
+const kbError = ref('')
+const kbPreview = ref<KnowledgePreview | null>(null)
+const kbFileInput = ref<HTMLInputElement | null>(null)
+
+// --- inline OpenViking probe (after a knowledge upload) ---
+const probeOpen = ref(false)
+const probeQuery = ref('')
+const probeSearching = ref(false)
+const probeResult = ref<TestSearchResult | null>(null)
+const probeError = ref('')
+
+// --- video tab state ---
+const videoCategories = VIDEO_CATEGORIES.map(code => ({
+  code,
+  label: CATEGORY_LABELS_ZH[code] ?? code,
+}))
+const videoFile = ref<File | null>(null)
+const videoCategory = ref<string>('emotion_behavior')
+const videoTitle = ref('')
+const videoDragging = ref(false)
+const videoProgress = ref<AdminProgress | null>(null)
+const videoUploading = ref(false)
+const videoError = ref('')
+const videoDone = ref<{ id: string; playUrl: string; bytes: number } | null>(null)
+const videoFileInput = ref<HTMLInputElement | null>(null)
+
+// --- audio tab state ---
+const audioFile = ref<File | null>(null)
+const audioTitle = ref('')
+const audioDragging = ref(false)
+const audioProgress = ref<AdminProgress | null>(null)
+const audioUploading = ref(false)
+const audioError = ref('')
+const audioDone = ref<{ id: string; playUrl: string; bytes: number } | null>(null)
+const audioFileInput = ref<HTMLInputElement | null>(null)
+
+// --- toolbox tab state ---
+const toolPrintable = ref<File | null>(null)
+const toolDemo = ref<File | null>(null)
+const toolTitle = ref('')
+const toolDragging = ref<'printable' | 'demo' | ''>('')
+const toolProgress = ref<AdminProgress | null>(null)
+const toolUploading = ref(false)
+const toolError = ref('')
+const toolDone = ref<{ id: string; demoUrl: string; printableUrl: string } | null>(null)
+const toolPrintableInput = ref<HTMLInputElement | null>(null)
+const toolDemoInput = ref<HTMLInputElement | null>(null)
+
+// --- shared row preview (bottom shelf) ---
+const previewingId = ref('')
+const previewKind = ref<'video' | 'audio'>('video')
+const previewUrl = ref('')
+const previewPrintableUrl = ref('')
+const previewError = ref('')
+const unpublishingId = ref('')
+
+const kbCanSubmit = computed(() =>
+  Boolean(kbFile.value && kbTitle.value.trim() && kbLicense.value.trim()),
+)
+
+onMounted(() => {
+  if (getAdminToken()) void refreshAll()
+})
+
+async function refreshAll(): Promise<void> {
+  badgesLoading.value = true
+  shelfLoading.value = true
+  shelfError.value = ''
+  try {
+    const [shelf, versions] = await Promise.all([
+      fetchAdminCatalogItems('all').catch(() => ({ items: [], degraded: true })),
+      listVersions('all').catch(() => ({ versions: [] as KnowledgeVersionRow[], count: 0, scope: 'all' })),
+    ])
+    catalogItems.value = shelf.items
+    shelfDegraded.value = shelf.degraded
+    knowledgeRows.value = versions.versions
+    counts.knowledge = versions.versions.filter(row => row.publish_status === 'published').length
+    counts.video = shelf.items.filter(item => item.section === 'video_library').length
+    counts.audio = shelf.items.filter(item => item.section === 'audio_calm').length
+    counts.toolbox = shelf.items.filter(item => item.section === 'toolbox').length
+  } catch (error) {
+    shelfError.value = t('admin.uploadCenter.errShelf', { msg: (error as AdminApiError).message })
+  } finally {
+    badgesLoading.value = false
+    shelfLoading.value = false
+  }
+}
+
+function formatDuration(seconds: number): string {
+  const total = Math.max(0, Math.round(seconds))
+  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`
+}
+
+function mb(bytes: number): string {
+  return (bytes / 1024 / 1024).toFixed(1)
+}
+
+function progressLabel(progress: AdminProgress | null): string {
+  if (!progress) return ''
+  if (!progress.total) return `${progress.percent}%`
+  return `${progress.percent}% · ${mb(progress.loaded)} / ${mb(progress.total)} MB`
+}
+
+function suffixOf(file: File): string {
+  return file.name.split('.').pop()?.toLowerCase() ?? ''
+}
+
+// ================= Tab 1: knowledge (OpenViking ingest) =================
+
+function pickKbFile(): void {
+  kbFileInput.value?.click()
+}
+
+function onKbFileChange(event: Event): void {
+  const files = (event.target as HTMLInputElement).files
+  if (files?.length) acceptKbFile(files[0])
+}
+
+function onKbDrop(event: DragEvent): void {
+  kbDragging.value = false
+  event.preventDefault()
+  const file = event.dataTransfer?.files?.[0]
+  if (file) acceptKbFile(file)
+}
+
+function acceptKbFile(file: File): void {
+  const suffix = suffixOf(file)
+  const allowed = ['pdf', 'doc', 'docx', 'txt', 'md', 'mp3', 'wav', 'm4a', 'aac', 'mp4', 'mov', 'webm']
+  if (!allowed.includes(suffix)) {
+    kbError.value = t('admin.uploadCenter.kb.errFormat')
+    return
+  }
+  kbError.value = ''
+  kbPreview.value = null
+  kbFile.value = file
+  if (!kbTitle.value.trim()) kbTitle.value = file.name.replace(/\.[^.]+$/, '')
+}
+
+function clearKbFile(): void {
+  kbFile.value = null
+  if (kbFileInput.value) kbFileInput.value.value = ''
+}
+
+function guessKbAssetType(file: File): string {
+  const suffix = suffixOf(file)
+  if (['mp3', 'wav', 'm4a', 'aac'].includes(suffix)) return 'audio'
+  if (['mp4', 'mov', 'webm'].includes(suffix)) return 'video'
+  if (suffix === 'pdf') return 'pdf'
+  if (['doc', 'docx'].includes(suffix)) return 'docx'
+  return 'text'
+}
+
+async function onKbUpload(): Promise<void> {
+  if (!kbCanSubmit.value || kbUploading.value) return
+  kbUploading.value = true
+  kbError.value = ''
+  kbPreview.value = null
+  probeOpen.value = false
+  probeResult.value = null
+  kbProgress.value = { loaded: 0, total: kbFile.value?.size ?? 0, percent: 0 }
+  try {
+    const result = await uploadKnowledgeAsset({
+      file: kbFile.value as File,
+      title: kbTitle.value.trim(),
+      assetType: guessKbAssetType(kbFile.value as File),
+      licenseSource: kbLicense.value.trim(),
+      onProgress: progress => {
+        kbProgress.value = progress
+      },
+    })
+    kbProgress.value = { loaded: 1, total: 1, percent: 100 }
+    // The upload response carries ids only; the preview holds the OpenViking
+    // URI and the extracted text shown right after the progress bar hits 100%.
+    kbPreview.value = await fetchPreview(result.version_id)
+    clearKbFile()
+    kbTitle.value = ''
+    kbLicense.value = ''
+    void refreshAll()
+  } catch (error) {
+    const apiError = error as AdminApiError
+    kbError.value =
+      apiError.code === 'LICENSE_REQUIRED'
+        ? t('admin.uploadCenter.kb.errLicense')
+        : t('admin.uploadCenter.kb.errUpload', { msg: apiError.message })
+  } finally {
+    kbUploading.value = false
+  }
+}
+
+function openProbe(): void {
+  probeOpen.value = true
+  if (!probeQuery.value.trim()) {
+    probeQuery.value = kbPreview.value?.title ? t('admin.uploadCenter.kb.probePreset', { title: kbPreview.value.title }) : ''
+  }
+}
+
+async function runProbe(): Promise<void> {
+  const query = probeQuery.value.trim()
+  if (!query || probeSearching.value) return
+  probeSearching.value = true
+  probeError.value = ''
+  probeResult.value = null
+  try {
+    probeResult.value = await testSearch(query, 5)
+  } catch (error) {
+    probeError.value = t('admin.uploadCenter.kb.errProbe', { msg: (error as AdminApiError).message })
+  } finally {
+    probeSearching.value = false
+  }
+}
+
+function ovMode(preview: KnowledgePreview): 'viking' | 'local' | 'pending' {
+  if (preview.ov_resource_uri?.startsWith('viking://')) return 'viking'
+  if (preview.ov_resource_uri?.startsWith('local://')) return 'local'
+  return 'pending'
+}
+
+// ================= Tab 2: videos =================
+
+function pickVideoFile(): void {
+  videoFileInput.value?.click()
+}
+
+function onVideoFileChange(event: Event): void {
+  const files = (event.target as HTMLInputElement).files
+  if (files?.length) acceptVideoFile(files[0])
+}
+
+function onVideoDrop(event: DragEvent): void {
+  videoDragging.value = false
+  event.preventDefault()
+  const file = event.dataTransfer?.files?.[0]
+  if (file) acceptVideoFile(file)
+}
+
+function acceptVideoFile(file: File): void {
+  if (!['mp4', 'mov', 'webm', 'm4v'].includes(suffixOf(file))) {
+    videoError.value = t('admin.videos.errFormat')
+    return
+  }
+  videoError.value = ''
+  videoDone.value = null
+  videoFile.value = file
+  if (!videoTitle.value.trim()) videoTitle.value = file.name.replace(/\.[^.]+$/, '')
+}
+
+function clearVideoFile(): void {
+  videoFile.value = null
+  if (videoFileInput.value) videoFileInput.value.value = ''
+}
+
+async function onVideoUpload(): Promise<void> {
+  if (!videoFile.value || videoUploading.value) return
+  videoUploading.value = true
+  videoError.value = ''
+  videoDone.value = null
+  videoProgress.value = { loaded: 0, total: videoFile.value.size, percent: 0 }
+  try {
+    const result = await uploadVideo({
+      file: videoFile.value,
+      categoryCode: videoCategory.value,
+      titleZh: videoTitle.value.trim() || t('admin.videos.defaultTitle'),
+      onProgress: progress => {
+        videoProgress.value = progress
+      },
+    })
+    videoProgress.value = { loaded: 1, total: 1, percent: 100 }
+    videoDone.value = {
+      id: result.item.id,
+      playUrl: toCatalogMediaUrl(result.play_url),
+      bytes: result.bytes,
+    }
+    clearVideoFile()
+    videoTitle.value = ''
+    void refreshAll()
+  } catch (error) {
+    const apiError = error as AdminApiError
+    if (apiError.code === 'UNSUPPORTED_VIDEO_FORMAT') videoError.value = t('admin.videos.errFormat')
+    else if (apiError.code === 'VIDEO_TOO_LARGE') videoError.value = t('admin.videos.errTooLarge')
+    else videoError.value = t('admin.videos.errUpload', { msg: apiError.message })
+  } finally {
+    videoUploading.value = false
+  }
+}
+
+// ================= Tab 3: calm audio =================
+
+function pickAudioFile(): void {
+  audioFileInput.value?.click()
+}
+
+function onAudioFileChange(event: Event): void {
+  const files = (event.target as HTMLInputElement).files
+  if (files?.length) acceptAudioFile(files[0])
+}
+
+function onAudioDrop(event: DragEvent): void {
+  audioDragging.value = false
+  event.preventDefault()
+  const file = event.dataTransfer?.files?.[0]
+  if (file) acceptAudioFile(file)
+}
+
+function acceptAudioFile(file: File): void {
+  if (!['mp3', 'wav', 'm4a', 'aac', 'ogg'].includes(suffixOf(file))) {
+    audioError.value = t('admin.uploadCenter.audio.errFormat')
+    return
+  }
+  audioError.value = ''
+  audioDone.value = null
+  audioFile.value = file
+  if (!audioTitle.value.trim()) audioTitle.value = file.name.replace(/\.[^.]+$/, '')
+}
+
+function clearAudioFile(): void {
+  audioFile.value = null
+  if (audioFileInput.value) audioFileInput.value.value = ''
+}
+
+async function onAudioUpload(): Promise<void> {
+  if (!audioFile.value || audioUploading.value) return
+  audioUploading.value = true
+  audioError.value = ''
+  audioDone.value = null
+  audioProgress.value = { loaded: 0, total: audioFile.value.size, percent: 0 }
+  try {
+    const result = await uploadAudio({
+      file: audioFile.value,
+      titleZh: audioTitle.value.trim() || t('admin.uploadCenter.audio.defaultTitle'),
+      onProgress: progress => {
+        audioProgress.value = progress
+      },
+    })
+    audioProgress.value = { loaded: 1, total: 1, percent: 100 }
+    audioDone.value = {
+      id: result.item.id,
+      playUrl: toCatalogMediaUrl(result.play_url),
+      bytes: result.bytes,
+    }
+    clearAudioFile()
+    audioTitle.value = ''
+    void refreshAll()
+  } catch (error) {
+    audioError.value = t('admin.uploadCenter.audio.errUpload', { msg: (error as AdminApiError).message })
+  } finally {
+    audioUploading.value = false
+  }
+}
+
+// ================= Tab 4: toolbox (printable PDF + demo video) =================
+
+function pickToolPrintable(): void {
+  toolPrintableInput.value?.click()
+}
+
+function pickToolDemo(): void {
+  toolDemoInput.value?.click()
+}
+
+function onToolPrintableChange(event: Event): void {
+  const files = (event.target as HTMLInputElement).files
+  if (files?.length) acceptToolPrintable(files[0])
+}
+
+function onToolDemoChange(event: Event): void {
+  const files = (event.target as HTMLInputElement).files
+  if (files?.length) acceptToolDemo(files[0])
+}
+
+function onToolPrintableDrop(event: DragEvent): void {
+  toolDragging.value = ''
+  event.preventDefault()
+  const file = event.dataTransfer?.files?.[0]
+  if (file) acceptToolPrintable(file)
+}
+
+function onToolDemoDrop(event: DragEvent): void {
+  toolDragging.value = ''
+  event.preventDefault()
+  const file = event.dataTransfer?.files?.[0]
+  if (file) acceptToolDemo(file)
+}
+
+function acceptToolPrintable(file: File): void {
+  if (!['pdf', 'png', 'jpg', 'jpeg'].includes(suffixOf(file))) {
+    toolError.value = t('admin.uploadCenter.toolbox.errPrintableFormat')
+    return
+  }
+  toolError.value = ''
+  toolDone.value = null
+  toolPrintable.value = file
+}
+
+function acceptToolDemo(file: File): void {
+  if (!['mp4', 'mov', 'webm'].includes(suffixOf(file))) {
+    toolError.value = t('admin.uploadCenter.toolbox.errDemoFormat')
+    return
+  }
+  toolError.value = ''
+  toolDone.value = null
+  toolDemo.value = file
+}
+
+function clearToolPrintable(): void {
+  toolPrintable.value = null
+  if (toolPrintableInput.value) toolPrintableInput.value.value = ''
+}
+
+function clearToolDemo(): void {
+  toolDemo.value = null
+  if (toolDemoInput.value) toolDemoInput.value.value = ''
+}
+
+async function onToolUpload(): Promise<void> {
+  if (!toolPrintable.value || toolUploading.value) return
+  toolUploading.value = true
+  toolError.value = ''
+  toolDone.value = null
+  const total = (toolPrintable.value?.size ?? 0) + (toolDemo.value?.size ?? 0)
+  toolProgress.value = { loaded: 0, total, percent: 0 }
+  try {
+    const result = await uploadToolbox({
+      printableFile: toolPrintable.value as File,
+      demoFile: toolDemo.value,
+      titleZh: toolTitle.value.trim() || t('admin.uploadCenter.toolbox.defaultTitle'),
+      onProgress: progress => {
+        toolProgress.value = progress
+      },
+    })
+    toolProgress.value = { loaded: 1, total: 1, percent: 100 }
+    toolDone.value = {
+      id: result.item.id,
+      demoUrl: toCatalogMediaUrl(result.demo_play_url),
+      printableUrl: toCatalogMediaUrl(result.printable_url),
+    }
+    clearToolPrintable()
+    clearToolDemo()
+    toolTitle.value = ''
+    void refreshAll()
+  } catch (error) {
+    toolError.value = t('admin.uploadCenter.toolbox.errUpload', { msg: (error as AdminApiError).message })
+  } finally {
+    toolUploading.value = false
+  }
+}
+
+// ================= Bottom shelf actions =================
+
+async function previewRow(row: ShelfRow): Promise<void> {
+  if (!row.catalog || previewingId.value === row.id) return
+  previewingId.value = row.id
+  previewUrl.value = ''
+  previewPrintableUrl.value = ''
+  previewError.value = ''
+  previewKind.value = row.catalog.section === 'audio_calm' ? 'audio' : 'video'
+  try {
+    const link = await fetchCatalogPlayUrl(row.id)
+    previewUrl.value = toCatalogMediaUrl(link.play_url)
+    previewPrintableUrl.value = toCatalogMediaUrl(link.printable_url)
+    if (!previewUrl.value && !previewPrintableUrl.value) {
+      previewError.value = t('parent.library.notReady')
+    }
+  } catch {
+    previewError.value = t('parent.library.linkFailed')
+  }
+}
+
+async function probeRow(row: ShelfRow): Promise<void> {
+  if (row.kind !== 'knowledge') return
+  activeTab.value = 'knowledge'
+  probeOpen.value = true
+  probeResult.value = null
+  probeError.value = ''
+  probeQuery.value = t('admin.uploadCenter.kb.probePreset', { title: row.title })
+  await runProbe()
+}
+
+async function unpublishRow(row: ShelfRow): Promise<void> {
+  if (!row.catalog || unpublishingId.value === row.id) return
+  unpublishingId.value = row.id
+  try {
+    await unpublishCatalogItem(row.id)
+    if (previewingId.value === row.id) {
+      previewingId.value = ''
+      previewUrl.value = ''
+      previewPrintableUrl.value = ''
+    }
+    await refreshAll()
+  } catch (error) {
+    shelfError.value = t('admin.uploadCenter.errUnpublish', { msg: (error as AdminApiError).message })
+  } finally {
+    unpublishingId.value = ''
+  }
+}
+
+function parseTone(status: string): string {
+  return status === 'ready' || status === 'parsed' ? 'green' : status === 'failed' ? 'red' : 'amber'
+}
+
+function publishTone(status: string): string {
+  return status === 'published' ? 'green' : status === 'pending_review' ? 'amber' : 'red'
+}
+
+function sectionTone(section: string): string {
+  if (section === 'video_library') return 'blue'
+  if (section === 'audio_calm') return 'amber'
+  if (section === 'toolbox') return 'violet'
+  return 'green'
+}
+</script>
+
+<template>
+  <div class="upload-center">
+    <p v-if="shelfError" class="warn-line">{{ shelfError }}</p>
+
+    <!-- Top category switch cards with live published badges -->
+    <section class="tab-row" role="tablist" :aria-label="t('admin.uploadCenter.tabAria')">
+      <button
+        v-for="tab in TABS"
+        :key="tab.key"
+        type="button"
+        role="tab"
+        class="tab-card"
+        :class="[`tab-card--${tab.key}`, { 'tab-card--active': activeTab === tab.key }]"
+        :aria-selected="activeTab === tab.key"
+        @click="activeTab = tab.key"
+      >
+        <span class="tab-name">{{ t(`admin.uploadCenter.tab_${tab.key}`) }}</span>
+        <span class="tab-badge">
+          {{ badgesLoading ? '…' : t('admin.uploadCenter.tabLiveCount', { n: counts[tab.key] }) }}
+        </span>
+        <span class="tab-sub">{{ t(`admin.uploadCenter.tab_${tab.key}_sub`) }}</span>
+      </button>
+    </section>
+
+    <!-- Tab 1: knowledge documents (OpenViking ingest) -->
+    <section v-show="activeTab === 'knowledge'" class="panel" data-testid="kb-panel">
+      <h2 class="panel-title">{{ t('admin.uploadCenter.kb.title') }}</h2>
+      <p class="panel-sub">{{ t('admin.uploadCenter.kb.sub') }}</p>
+
+      <div class="work-columns">
+        <div>
+          <div
+            class="dropzone"
+            :class="{ 'dropzone--over': kbDragging }"
+            role="button"
+            tabindex="0"
+            :aria-label="t('admin.uploadCenter.kb.dropzoneAria')"
+            @click="pickKbFile"
+            @keydown.enter="pickKbFile"
+            @dragover="event => { kbDragging = true; event.preventDefault() }"
+            @dragleave="kbDragging = false"
+            @drop="onKbDrop"
+          >
+            <svg class="dropzone-icon" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <path d="M24 30V14m0 0-7 7m7-7 7 7" stroke-linecap="round" stroke-linejoin="round" />
+              <path d="M10 30v6a4 4 0 0 0 4 4h20a4 4 0 0 0 4-4v-6" stroke-linecap="round" />
+            </svg>
+            <p class="dropzone-hint">{{ t('admin.uploadCenter.kb.dropzoneHint') }}</p>
+            <p class="dropzone-sub">{{ t('admin.uploadCenter.kb.dropzoneFormats') }}</p>
+            <input ref="kbFileInput" type="file" class="visually-hidden-input" tabindex="-1" @change="onKbFileChange" />
+          </div>
+
+          <p v-if="kbFile" class="picked-file">
+            <span class="picked-name">{{ kbFile.name }}</span>
+            <span class="picked-size">{{ mb(kbFile.size) }} MB</span>
+            <button type="button" class="chip-button" @click.stop="clearKbFile">{{ t('admin.knowledge.removeFile') }}</button>
+          </p>
+
+          <div class="upload-fields">
+            <label class="field">
+              <span class="field-label">{{ t('u.titleLabel') }}</span>
+              <input v-model="kbTitle" type="text" class="field-input" />
+            </label>
+            <label class="field">
+              <span class="field-label">{{ t('admin.upload.licenseSource') }}</span>
+              <input
+                v-model="kbLicense"
+                type="text"
+                :placeholder="t('admin.upload.licensePlaceholder')"
+                class="field-input"
+              />
+            </label>
+          </div>
+
+          <div class="action-row kb-action">
+            <button type="button" class="primary-button" :disabled="!kbCanSubmit || kbUploading" @click="onKbUpload">
+              {{ kbUploading ? t('admin.upload.uploading') : t('admin.upload.uploadAndParse') }}
+            </button>
+            <span v-if="!kbLicense.trim()" class="muted-line">{{ t('admin.uploadCenter.kb.licenseHint') }}</span>
+          </div>
+        </div>
+
+        <div class="result-column">
+          <!-- Stays visible at 100% after completion so the admin sees the final state. -->
+          <div v-if="kbUploading || kbProgress?.percent === 100" class="progress-block">
+            <div class="progress-track" aria-hidden="true">
+              <div class="progress-fill" :style="{ width: `${kbProgress?.percent ?? 0}%` }"></div>
+            </div>
+            <p class="progress-label cv-mono">{{ progressLabel(kbProgress) }}</p>
+          </div>
+
+          <p v-if="kbError" class="warn-line">{{ kbError }}</p>
+
+          <template v-if="kbPreview">
+            <div class="ov-line">
+              <span class="tag" :class="`tag--${ovMode(kbPreview) === 'viking' ? 'green' : ovMode(kbPreview) === 'local' ? 'amber' : 'grey'}`">
+                {{ t(`admin.uploadCenter.kb.ov_${ovMode(kbPreview)}`) }}
+              </span>
+              <span class="ov-uri cv-mono">{{ kbPreview.ov_resource_uri || '—' }}</span>
+            </div>
+            <p class="ok-line">
+              {{ t('admin.uploadCenter.kb.doneLine', { id: kbPreview.version_id, parse: kbPreview.parse_status, publish: kbPreview.publish_status }) }}
+            </p>
+
+            <div class="extract-box">
+              <p class="extract-title">{{ t('admin.uploadCenter.kb.extractTitle') }}</p>
+              <p class="extract-body">{{ kbPreview.extracted_preview || t('admin.uploadCenter.kb.extractEmpty') }}</p>
+            </div>
+
+            <div class="action-row">
+              <button type="button" class="primary-button" @click="openProbe">
+                {{ t('admin.uploadCenter.kb.probeAction') }}
+              </button>
+              <router-link class="ghost-button" to="/admin/review">
+                {{ t('admin.uploadCenter.kb.gotoReview') }}
+              </router-link>
+            </div>
+
+            <div v-if="probeOpen" class="probe-box">
+              <p class="probe-title">{{ t('admin.uploadCenter.kb.probeTitle') }}</p>
+              <div class="search-row">
+                <input
+                  v-model="probeQuery"
+                  type="text"
+                  class="field-input"
+                  :placeholder="t('admin.knowledge.searchPlaceholder')"
+                  :data-testid="'upload-center-probe-input'"
+                  @keydown.enter="runProbe"
+                />
+                <button
+                  type="button"
+                  class="primary-button search-button"
+                  :disabled="probeSearching || !probeQuery.trim()"
+                  :data-testid="'upload-center-probe-run'"
+                  @click="runProbe"
+                >
+                  {{ probeSearching ? t('admin.knowledge.searching') : t('admin.knowledge.searchAction') }}
+                </button>
+              </div>
+              <p v-if="probeError" class="warn-line">{{ probeError }}</p>
+              <template v-if="probeResult">
+                <p class="search-meta">
+                  {{ t('admin.knowledge.searchBackend') }} <strong>{{ probeResult.backend }}</strong>
+                  · {{ t('admin.knowledge.searchLatency') }} <strong>{{ probeResult.latency_ms }} ms</strong>
+                  · {{ t('admin.knowledge.searchHits') }} <strong>{{ probeResult.count }}</strong>
+                </p>
+                <p v-if="probeResult.hits.length === 0" class="muted-line">{{ t('admin.knowledge.searchEmpty') }}</p>
+                <ul v-else class="hit-list">
+                  <li v-for="(hit, index) in probeResult.hits" :key="`${hit.uri}-${index}`" class="hit-card">
+                    <div class="hit-top">
+                      <span class="hit-title">{{ hit.title }}</span>
+                      <span class="tag" :class="hit.in_whitelist ? 'tag--green' : 'tag--red'">
+                        {{ hit.in_whitelist ? t('admin.knowledge.inWhitelist') : t('admin.knowledge.notInWhitelist') }}
+                      </span>
+                    </div>
+                    <p class="hit-snippet">{{ hit.snippet }}</p>
+                    <p class="hit-uri">{{ hit.uri }}</p>
+                  </li>
+                </ul>
+              </template>
+            </div>
+          </template>
+        </div>
+      </div>
+    </section>
+
+    <!-- Tab 2: parenting videos -->
+    <section v-show="activeTab === 'video'" class="panel" data-testid="video-panel">
+      <h2 class="panel-title">{{ t('admin.uploadCenter.video.title') }}</h2>
+      <p class="panel-sub">{{ t('admin.uploadCenter.video.sub') }}</p>
+
+      <div class="work-columns">
+        <div>
+          <div
+            class="dropzone"
+            :class="{ 'dropzone--over': videoDragging }"
+            role="button"
+            tabindex="0"
+            :aria-label="t('admin.videos.dropzoneAria')"
+            @click="pickVideoFile"
+            @keydown.enter="pickVideoFile"
+            @dragover="event => { videoDragging = true; event.preventDefault() }"
+            @dragleave="videoDragging = false"
+            @drop="onVideoDrop"
+          >
+            <svg class="dropzone-icon" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <rect x="8" y="12" width="32" height="24" rx="4" />
+              <path d="m21 20 8 4-8 4v-8Z" stroke-linejoin="round" />
+            </svg>
+            <p class="dropzone-hint">{{ t('admin.uploadCenter.video.dropzoneHint') }}</p>
+            <p class="dropzone-sub">{{ t('admin.videos.dropzoneFormats') }}</p>
+            <input ref="videoFileInput" type="file" accept=".mp4,.mov,.webm,.m4v,video/mp4" class="visually-hidden-input" tabindex="-1" @change="onVideoFileChange" />
+          </div>
+
+          <p v-if="videoFile" class="picked-file">
+            <span class="picked-name">{{ videoFile.name }}</span>
+            <span class="picked-size">{{ mb(videoFile.size) }} MB</span>
+            <button type="button" class="chip-button" @click.stop="clearVideoFile">{{ t('admin.knowledge.removeFile') }}</button>
+          </p>
+
+          <div class="upload-fields">
+            <div class="field-grid">
+              <label class="field">
+                <span class="field-label">{{ t('admin.videos.categoryLabel') }}</span>
+                <select v-model="videoCategory" class="field-input">
+                  <option v-for="opt in videoCategories" :key="opt.code" :value="opt.code">{{ opt.label }}</option>
+                </select>
+              </label>
+              <label class="field">
+                <span class="field-label">{{ t('u.titleLabel') }}</span>
+                <input v-model="videoTitle" type="text" class="field-input" />
+              </label>
+            </div>
+          </div>
+        </div>
+
+        <div class="result-column">
+          <div v-if="videoUploading || videoProgress?.percent === 100" class="progress-block">
+            <div class="progress-track" aria-hidden="true">
+              <div class="progress-fill" :style="{ width: `${videoProgress?.percent ?? 0}%` }"></div>
+            </div>
+            <p class="progress-label cv-mono">{{ progressLabel(videoProgress) }}</p>
+          </div>
+
+          <p v-if="videoError" class="warn-line">{{ videoError }}</p>
+
+          <div class="action-row">
+            <button type="button" class="primary-button" :disabled="!videoFile || videoUploading" @click="onVideoUpload">
+              {{ videoUploading ? t('admin.videos.uploading') : t('admin.videos.uploadAction') }}
+            </button>
+            <router-link v-if="videoDone" class="ghost-button" to="/parent/library">
+              {{ t('admin.uploadCenter.video.verifyParent') }}
+            </router-link>
+          </div>
+
+          <template v-if="videoDone">
+            <p class="ok-line">{{ t('admin.uploadCenter.video.doneLine', { mb: mb(videoDone.bytes) }) }}</p>
+            <video class="preview-player" :key="videoDone.playUrl" :src="videoDone.playUrl" controls autoplay muted playsinline preload="metadata"></video>
+          </template>
+        </div>
+      </div>
+    </section>
+
+    <!-- Tab 3: calm audio ("for tired you") -->
+    <section v-show="activeTab === 'audio'" class="panel" data-testid="audio-panel">
+      <h2 class="panel-title">{{ t('admin.uploadCenter.audio.title') }}</h2>
+      <p class="panel-sub">{{ t('admin.uploadCenter.audio.sub') }}</p>
+
+      <div class="work-columns">
+        <div>
+          <div
+            class="dropzone"
+            :class="{ 'dropzone--over': audioDragging }"
+            role="button"
+            tabindex="0"
+            :aria-label="t('admin.uploadCenter.audio.dropzoneAria')"
+            @click="pickAudioFile"
+            @keydown.enter="pickAudioFile"
+            @dragover="event => { audioDragging = true; event.preventDefault() }"
+            @dragleave="audioDragging = false"
+            @drop="onAudioDrop"
+          >
+            <svg class="dropzone-icon" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <path d="M10 32V18h5v14h-5Zm11 4V14h6v22h-6Zm11-6v-8h5v8h-5Z" stroke-linejoin="round" />
+              <path d="M6 24a18 18 0 0 1 36 0" stroke-linecap="round" opacity="0.4" />
+            </svg>
+            <p class="dropzone-hint">{{ t('admin.uploadCenter.audio.dropzoneHint') }}</p>
+            <p class="dropzone-sub">{{ t('admin.uploadCenter.audio.dropzoneFormats') }}</p>
+            <input ref="audioFileInput" type="file" accept=".mp3,.wav,.m4a,.aac,.ogg,audio/mpeg" class="visually-hidden-input" tabindex="-1" @change="onAudioFileChange" />
+          </div>
+
+          <p v-if="audioFile" class="picked-file">
+            <span class="picked-name">{{ audioFile.name }}</span>
+            <span class="picked-size">{{ mb(audioFile.size) }} MB</span>
+            <button type="button" class="chip-button" @click.stop="clearAudioFile">{{ t('admin.knowledge.removeFile') }}</button>
+          </p>
+
+          <div class="upload-fields">
+            <label class="field">
+              <span class="field-label">{{ t('u.titleLabel') }}</span>
+              <input v-model="audioTitle" type="text" class="field-input" />
+            </label>
+          </div>
+        </div>
+
+        <div class="result-column">
+          <div v-if="audioUploading || audioProgress?.percent === 100" class="progress-block">
+            <div class="progress-track" aria-hidden="true">
+              <div class="progress-fill" :style="{ width: `${audioProgress?.percent ?? 0}%` }"></div>
+            </div>
+            <p class="progress-label cv-mono">{{ progressLabel(audioProgress) }}</p>
+          </div>
+
+          <p v-if="audioError" class="warn-line">{{ audioError }}</p>
+
+          <div class="action-row">
+            <button type="button" class="primary-button" :disabled="!audioFile || audioUploading" @click="onAudioUpload">
+              {{ audioUploading ? t('admin.videos.uploading') : t('admin.uploadCenter.audio.uploadAction') }}
+            </button>
+          </div>
+
+          <template v-if="audioDone">
+            <p class="ok-line">{{ t('admin.uploadCenter.audio.doneLine', { mb: mb(audioDone.bytes) }) }}</p>
+            <audio class="preview-audio" :key="audioDone.playUrl" :src="audioDone.playUrl" controls preload="metadata"></audio>
+            <p class="muted-line">{{ t('admin.uploadCenter.audio.parentNote') }}</p>
+          </template>
+        </div>
+      </div>
+    </section>
+
+    <!-- Tab 4: toolbox (printable PDF + demo video) -->
+    <section v-show="activeTab === 'toolbox'" class="panel" data-testid="toolbox-panel">
+      <h2 class="panel-title">{{ t('admin.uploadCenter.toolbox.title') }}</h2>
+      <p class="panel-sub">{{ t('admin.uploadCenter.toolbox.sub') }}</p>
+
+      <div class="work-columns">
+        <div class="tool-dropzones">
+          <div
+            class="dropzone dropzone--compact"
+            :class="{ 'dropzone--over': toolDragging === 'printable' }"
+            role="button"
+            tabindex="0"
+            :aria-label="t('admin.uploadCenter.toolbox.printableAria')"
+            @click="pickToolPrintable"
+            @keydown.enter="pickToolPrintable"
+            @dragover="event => { toolDragging = 'printable'; event.preventDefault() }"
+            @dragleave="toolDragging = ''"
+            @drop="onToolPrintableDrop"
+          >
+            <p class="dropzone-hint">{{ t('admin.uploadCenter.toolbox.printableHint') }}</p>
+            <p class="dropzone-sub">{{ t('admin.uploadCenter.toolbox.printableFormats') }}</p>
+            <input ref="toolPrintableInput" type="file" accept=".pdf,.png,.jpg,.jpeg,application/pdf" class="visually-hidden-input" tabindex="-1" @change="onToolPrintableChange" />
+          </div>
+          <div
+            class="dropzone dropzone--compact"
+            :class="{ 'dropzone--over': toolDragging === 'demo' }"
+            role="button"
+            tabindex="0"
+            :aria-label="t('admin.uploadCenter.toolbox.demoAria')"
+            @click="pickToolDemo"
+            @keydown.enter="pickToolDemo"
+            @dragover="event => { toolDragging = 'demo'; event.preventDefault() }"
+            @dragleave="toolDragging = ''"
+            @drop="onToolDemoDrop"
+          >
+            <p class="dropzone-hint">{{ t('admin.uploadCenter.toolbox.demoHint') }}</p>
+            <p class="dropzone-sub">{{ t('admin.uploadCenter.toolbox.demoFormats') }}</p>
+            <input ref="toolDemoInput" type="file" accept=".mp4,.mov,.webm,video/mp4" class="visually-hidden-input" tabindex="-1" @change="onToolDemoChange" />
+          </div>
+
+          <p v-if="toolPrintable" class="picked-file">
+            <span class="picked-name">{{ toolPrintable.name }}</span>
+            <span class="picked-size">{{ mb(toolPrintable.size) }} MB</span>
+            <button type="button" class="chip-button" @click.stop="clearToolPrintable">{{ t('admin.knowledge.removeFile') }}</button>
+          </p>
+          <p v-if="toolDemo" class="picked-file">
+            <span class="picked-name">{{ toolDemo.name }}</span>
+            <span class="picked-size">{{ mb(toolDemo.size) }} MB</span>
+            <button type="button" class="chip-button" @click.stop="clearToolDemo">{{ t('admin.knowledge.removeFile') }}</button>
+          </p>
+
+          <div class="upload-fields">
+            <label class="field">
+              <span class="field-label">{{ t('admin.uploadCenter.toolbox.nameLabel') }}</span>
+              <input v-model="toolTitle" type="text" class="field-input" />
+            </label>
+          </div>
+        </div>
+
+        <div class="result-column">
+          <div v-if="toolUploading || toolProgress?.percent === 100" class="progress-block">
+            <div class="progress-track" aria-hidden="true">
+              <div class="progress-fill" :style="{ width: `${toolProgress?.percent ?? 0}%` }"></div>
+            </div>
+            <p class="progress-label cv-mono">{{ progressLabel(toolProgress) }}</p>
+          </div>
+
+          <p v-if="toolError" class="warn-line">{{ toolError }}</p>
+
+          <div class="action-row">
+            <button type="button" class="primary-button" :disabled="!toolPrintable || toolUploading" @click="onToolUpload">
+              {{ toolUploading ? t('admin.videos.uploading') : t('admin.uploadCenter.toolbox.uploadAction') }}
+            </button>
+          </div>
+
+          <template v-if="toolDone">
+            <p class="ok-line">{{ t('admin.uploadCenter.toolbox.doneLine') }}</p>
+            <video v-if="toolDone.demoUrl" class="preview-player" :key="toolDone.demoUrl" :src="toolDone.demoUrl" controls autoplay muted playsinline preload="metadata"></video>
+            <p v-else class="muted-line">{{ t('admin.uploadCenter.toolbox.noDemo') }}</p>
+            <a v-if="toolDone.printableUrl" class="ghost-button" :href="toolDone.printableUrl" target="_blank" rel="noopener">
+              {{ t('admin.uploadCenter.toolbox.checkPrintable') }}
+            </a>
+          </template>
+        </div>
+      </div>
+    </section>
+
+    <!-- Bottom: live unified shelf -->
+    <section class="panel">
+      <div class="shelf-head">
+        <h2 class="panel-title">{{ t('admin.uploadCenter.shelfTitle') }}</h2>
+        <label class="filter-label">
+          <span class="field-label">{{ t('admin.uploadCenter.filterLabel') }}</span>
+          <select v-model="shelfFilter" class="field-input filter-select" :data-testid="'upload-center-shelf-filter'">
+            <option value="all">{{ t('admin.uploadCenter.filter_all') }}</option>
+            <option value="knowledge">{{ t('admin.uploadCenter.filter_knowledge') }}</option>
+            <option value="video_library">{{ t('admin.uploadCenter.filter_video') }}</option>
+            <option value="audio_calm">{{ t('admin.uploadCenter.filter_audio') }}</option>
+            <option value="toolbox">{{ t('admin.uploadCenter.filter_toolbox') }}</option>
+          </select>
+        </label>
+        <button type="button" class="ghost-button" :disabled="shelfLoading" @click="refreshAll">
+          {{ t('u.refresh') }}
+        </button>
+      </div>
+
+      <p v-if="shelfDegraded" class="muted-line">{{ t('admin.uploadCenter.shelfDegraded') }}</p>
+      <p v-if="shelfLoading" class="muted-line">{{ t('u.loading') }}</p>
+      <p v-else-if="shelfRows.length === 0" class="muted-line">{{ t('admin.uploadCenter.shelfEmpty') }}</p>
+
+      <div v-else class="table-wrap">
+        <table class="wb-table">
+          <thead>
+            <tr>
+              <th scope="col">{{ t('admin.uploadCenter.colContent') }}</th>
+              <th scope="col">{{ t('admin.uploadCenter.colLane') }}</th>
+              <th scope="col">{{ t('admin.uploadCenter.colStatus') }}</th>
+              <th scope="col">{{ t('admin.knowledge.colActions') }}</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="row in shelfRows" :key="`${row.kind}-${row.id}`">
+              <td>
+                <span class="row-title">{{ row.title }}</span>
+                <span class="row-sub cv-mono">{{ row.id }}</span>
+              </td>
+              <td>
+                <span v-if="row.kind === 'catalog'" class="tag" :class="`tag--${sectionTone(row.section)}`">
+                  {{ t(`admin.uploadCenter.lane_${row.section}`) }}
+                </span>
+                <span v-else class="tag tag--green">{{ t('admin.uploadCenter.lane_knowledge') }}</span>
+              </td>
+              <td>
+                <span v-if="row.kind === 'knowledge'" class="tag" :class="`tag--${parseTone(row.knowledge!.parse_status)}`">
+                  {{ row.knowledge!.parse_status }}
+                </span>
+                <span class="tag" :class="row.kind === 'knowledge' ? `tag--${publishTone(row.knowledge!.publish_status)}` : 'tag--green'">
+                  {{ row.kind === 'knowledge' ? row.knowledge!.publish_status : t('admin.videos.published') }}
+                </span>
+              </td>
+              <td class="actions-cell">
+                <button
+                  v-if="row.kind === 'catalog'"
+                  type="button"
+                  class="chip-button"
+                  @click="previewRow(row)"
+                >
+                  {{ t('admin.uploadCenter.actionPreview') }}
+                </button>
+                <button
+                  v-if="row.kind === 'knowledge'"
+                  type="button"
+                  class="chip-button"
+                  @click="probeRow(row)"
+                >
+                  {{ t('admin.knowledge.tryRetrieve') }}
+                </button>
+                <router-link v-if="row.kind === 'knowledge'" class="chip-button" to="/admin/review">
+                  {{ t('admin.knowledge.gotoReview') }}
+                </router-link>
+                <button
+                  v-if="row.kind === 'catalog'"
+                  type="button"
+                  class="chip-button chip-button--danger"
+                  :disabled="unpublishingId === row.id"
+                  @click="unpublishRow(row)"
+                >
+                  {{ t('admin.uploadCenter.actionUnpublish') }}
+                </button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <p v-if="previewError" class="warn-line">{{ previewError }}</p>
+      <video
+        v-if="previewingId && previewUrl && previewKind === 'video'"
+        :key="previewUrl"
+        class="preview-player"
+        :src="previewUrl"
+        controls
+        playsinline
+        preload="metadata"
+      ></video>
+      <audio
+        v-else-if="previewingId && previewUrl && previewKind === 'audio'"
+        :key="previewUrl"
+        class="preview-audio"
+        :src="previewUrl"
+        controls
+        preload="metadata"
+      ></audio>
+      <a
+        v-if="previewingId && previewPrintableUrl"
+        class="ghost-button shelf-printable"
+        :href="previewPrintableUrl"
+        target="_blank"
+        rel="noopener"
+      >
+        {{ t('admin.uploadCenter.toolbox.checkPrintable') }}
+      </a>
+    </section>
+  </div>
+</template>
+
+<style scoped>
+.upload-center {
+  display: grid;
+  gap: 18px;
+}
+
+/* ---- top switch cards ---- */
+.tab-row {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.tab-card {
+  display: grid;
+  gap: 6px;
+  justify-items: start;
+  border: 1px solid #dfe5d9;
+  border-radius: 16px;
+  background: #fffdf5;
+  padding: 14px 18px 12px;
+  text-align: left;
+  font-family: inherit;
+  cursor: pointer;
+  position: relative;
+  overflow: hidden;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.tab-card::before {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 4px;
+  background: #2d6a4f;
+}
+
+.tab-card--video::before {
+  background: #40618e;
+}
+
+.tab-card--audio::before {
+  background: #c98a2d;
+}
+
+.tab-card--toolbox::before {
+  background: #7d5ba6;
+}
+
+.tab-card:hover {
+  border-color: #2d6a4f;
+}
+
+.tab-card--active {
+  background: #eef3e2;
+  border-color: #2d6a4f;
+}
+
+.tab-name {
+  font-size: 14px;
+  font-weight: 600;
+  color: #294d39;
+}
+
+.tab-badge {
+  border-radius: 999px;
+  background: #2d6a4f;
+  color: #fffdf5;
+  padding: 2px 10px;
+  font-family: 'Azeret Mono', ui-monospace, monospace;
+  font-size: 11px;
+}
+
+.tab-sub {
+  font-size: 11.5px;
+  color: #6b7a6f;
+}
+
+/* ---- panels ---- */
+.panel {
+  border: 1px solid #dfe5d9;
+  border-radius: 16px;
+  background: #fffdf5;
+  padding: 20px 22px;
+}
+
+.panel-title {
+  margin: 0 0 6px;
+  font-size: 15px;
+  font-weight: 600;
+  color: #294d39;
+}
+
+.panel-sub {
+  margin: 0 0 14px;
+  font-size: 12.5px;
+  color: #6b7a6f;
+}
+
+.work-columns {
+  display: grid;
+  grid-template-columns: minmax(320px, 5fr) minmax(320px, 5fr);
+  gap: 22px;
+  align-items: start;
+}
+
+.result-column {
+  display: grid;
+  gap: 12px;
+  align-content: start;
+}
+
+/* ---- dropzone ---- */
+.dropzone {
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  border: 1.6px dashed #9db8a4;
+  border-radius: 14px;
+  background: #f6f8ee;
+  padding: 26px 18px;
+  text-align: center;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.dropzone:hover,
+.dropzone:focus-visible,
+.dropzone--over {
+  background: #eef3e2;
+  border-color: #2d6a4f;
+  outline: none;
+}
+
+.dropzone--compact {
+  padding: 16px 14px;
+}
+
+.dropzone-icon {
+  width: 34px;
+  height: 34px;
+  color: #2d6a4f;
+}
+
+.dropzone-hint {
+  margin: 0;
+  font-size: 13.5px;
+  color: #294d39;
+  font-weight: 600;
+}
+
+.dropzone-sub {
+  margin: 0;
+  font-size: 11.5px;
+  color: #7d8b80;
+}
+
+.tool-dropzones {
+  display: grid;
+  gap: 10px;
+}
+
+.visually-hidden-input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.picked-file {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 10px 0 0;
+  border: 1px solid #dfe5d9;
+  border-radius: 10px;
+  background: #fafbf6;
+  padding: 8px 12px;
+  font-size: 12.5px;
+}
+
+.picked-name {
+  font-weight: 600;
+  color: #294d39;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.picked-size {
+  color: #7d8b80;
+  flex: none;
+}
+
+/* ---- fields ---- */
+.upload-fields {
+  display: grid;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.field-grid {
+  display: grid;
+  grid-template-columns: minmax(160px, 220px) minmax(0, 1fr);
+  gap: 10px;
+}
+
+.field {
+  display: block;
+}
+
+.field-label {
+  display: block;
+  margin-bottom: 4px;
+  font-size: 12.5px;
+  color: #6b7a6f;
+}
+
+.field-input {
+  width: 100%;
+  border: 1px solid #dfe5d9;
+  border-radius: 10px;
+  background: #fafbf6;
+  padding: 9px 11px;
+  font-family: inherit;
+  font-size: 13px;
+  color: #294d39;
+  box-sizing: border-box;
+  outline: none;
+}
+
+.field-input:focus {
+  border-color: #2d6a4f;
+}
+
+/* ---- real byte progress ---- */
+.progress-block {
+  border: 1px solid #dfe5d9;
+  border-radius: 12px;
+  background: #f6f8ee;
+  padding: 12px 14px;
+}
+
+.progress-track {
+  height: 6px;
+  border-radius: 999px;
+  background: #e4e9dd;
+  overflow: hidden;
+}
+
+.progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: #2d6a4f;
+  transition: width 0.2s ease;
+}
+
+.progress-label {
+  margin: 8px 0 0;
+  font-size: 11.5px;
+  color: #445c4e;
+}
+
+/* ---- buttons ---- */
+.action-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.kb-action {
+  margin-top: 14px;
+}
+
+.primary-button {
+  border: none;
+  border-radius: 999px;
+  padding: 10px 20px;
+  font-size: 13.5px;
+  font-family: inherit;
+  font-weight: 600;
+  color: #fffdf5;
+  background: #2d6a4f;
+  cursor: pointer;
+}
+
+.primary-button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.ghost-button {
+  border: 1px solid #dfe5d9;
+  border-radius: 999px;
+  background: #fffdf5;
+  padding: 9px 16px;
+  font-size: 12.5px;
+  font-family: inherit;
+  color: #3d5d49;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.ghost-button:disabled {
+  opacity: 0.5;
+}
+
+.chip-button {
+  border: 1px solid #dfe5d9;
+  border-radius: 999px;
+  background: #fffdf5;
+  padding: 5px 12px;
+  font-size: 12px;
+  font-family: inherit;
+  color: #3d5d49;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.chip-button:hover {
+  border-color: #2d6a4f;
+}
+
+.chip-button--danger:hover {
+  border-color: #a4553f;
+  color: #a4553f;
+}
+
+/* ---- OpenViking result ---- */
+.ov-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.ov-uri {
+  font-size: 11px;
+  color: #3d6b4f;
+  word-break: break-all;
+}
+
+.extract-box {
+  border: 1px solid #dfe5d9;
+  border-radius: 12px;
+  background: #fafbf6;
+  padding: 12px 14px;
+}
+
+.extract-title {
+  margin: 0 0 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #294d39;
+}
+
+.extract-body {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.7;
+  color: #445c4e;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 180px;
+  overflow-y: auto;
+}
+
+.probe-box {
+  border: 1px solid #cfe3d4;
+  border-radius: 12px;
+  background: #f2f7ef;
+  padding: 12px 14px;
+}
+
+.probe-title {
+  margin: 0 0 8px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #294d39;
+}
+
+.search-row {
+  display: flex;
+  gap: 10px;
+}
+
+.search-button {
+  flex: none;
+}
+
+.search-meta {
+  margin: 12px 0 0;
+  font-size: 12px;
+  color: #6b7a6f;
+}
+
+.search-meta strong {
+  color: #294d39;
+  font-family: 'Azeret Mono', ui-monospace, monospace;
+}
+
+.hit-list {
+  list-style: none;
+  margin: 10px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 10px;
+}
+
+.hit-card {
+  border: 1px solid #e2e8dd;
+  border-radius: 12px;
+  background: #fafbf6;
+  padding: 10px 12px;
+}
+
+.hit-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.hit-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: #294d39;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hit-snippet {
+  margin: 6px 0 4px;
+  font-size: 12px;
+  line-height: 1.65;
+  color: #445c4e;
+}
+
+.hit-uri {
+  margin: 0;
+  font-family: 'Azeret Mono', ui-monospace, monospace;
+  font-size: 10.5px;
+  color: #7d8b80;
+  word-break: break-all;
+}
+
+/* ---- preview players ---- */
+.preview-player {
+  width: 100%;
+  max-width: 720px;
+  border-radius: 14px;
+  background: #14231b;
+  aspect-ratio: 16 / 9;
+}
+
+.preview-audio {
+  width: 100%;
+  max-width: 520px;
+}
+
+/* ---- shelf ---- */
+.shelf-head {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-bottom: 4px;
+}
+
+.shelf-head .panel-title {
+  margin: 0;
+}
+
+.filter-label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.filter-label .field-label {
+  margin: 0;
+  white-space: nowrap;
+}
+
+.filter-select {
+  width: auto;
+  min-width: 130px;
+}
+
+.table-wrap {
+  margin-top: 10px;
+  border: 1px solid #e2e8dd;
+  border-radius: 14px;
+  overflow: hidden;
+}
+
+.row-title {
+  display: block;
+  font-weight: 600;
+  color: #294d39;
+}
+
+.row-sub {
+  display: block;
+  margin-top: 2px;
+  font-size: 11px;
+  color: #7d8b80;
+}
+
+.actions-cell {
+  white-space: nowrap;
+}
+
+.actions-cell .chip-button {
+  margin-right: 8px;
+}
+
+.tag {
+  display: inline-block;
+  border-radius: 999px;
+  padding: 3px 10px;
+  font-size: 11.5px;
+  white-space: nowrap;
+  margin-right: 4px;
+}
+
+.tag--green {
+  background: #e6efe4;
+  color: #3d6b4f;
+}
+
+.tag--amber {
+  background: #f4ead6;
+  color: #92641c;
+}
+
+.tag--red {
+  background: #f5e7e0;
+  color: #a4553f;
+}
+
+.tag--blue {
+  background: #e3ecf5;
+  color: #40618e;
+}
+
+.tag--violet {
+  background: #ece6f4;
+  color: #7d5ba6;
+}
+
+.tag--grey {
+  background: #eef0e8;
+  color: #6b7a6f;
+}
+
+.shelf-printable {
+  justify-self: start;
+}
+
+.warn-line {
+  margin: 0;
+  font-size: 12.5px;
+  color: #a4553f;
+}
+
+.muted-line {
+  margin: 8px 0 0;
+  font-size: 12.5px;
+  color: #7d8b80;
+}
+
+.ok-line {
+  margin: 0;
+  font-size: 12.5px;
+  color: #3d6b4f;
+}
+
+.cv-mono {
+  font-family: 'Azeret Mono', ui-monospace, monospace;
+}
+
+@media (max-width: 1100px) {
+  .tab-row {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .work-columns {
+    grid-template-columns: 1fr;
+  }
+
+  .field-grid {
+    grid-template-columns: 1fr;
+  }
+}
+</style>

@@ -10,10 +10,10 @@ import {
   fetchVideoPlayUrl,
   listPublishedVideos,
   toVideoMediaUrl,
-  uploadVideo,
   type CatalogVideoItem,
   type VideoUploadResult,
 } from '../../services/adminVideos'
+import { uploadVideo } from '../../services/adminCatalog'
 import { getAdminToken, type AdminApiError } from '../../services/adminKnowledge'
 
 const { t } = useI18n()
@@ -105,16 +105,16 @@ async function onUpload(): Promise<void> {
   uploading.value = true
   uploadError.value = ''
   uploadResult.value = null
-  uploadProgress.value = 8
-  const fakeTimer = setInterval(() => {
-    // Cosmetic progress only; the browser keeps the real socket open.
-    uploadProgress.value = Math.min(uploadProgress.value + 6, 92)
-  }, 400)
+  // Real XHR upload.onprogress bytes; no cosmetic setInterval fill anymore.
+  uploadProgress.value = 0
   try {
     uploadResult.value = await uploadVideo({
       file: pickedFile.value,
       categoryCode: uploadCategory.value,
       titleZh: uploadTitle.value.trim() || t('admin.videos.defaultTitle'),
+      onProgress: progress => {
+        uploadProgress.value = progress.percent
+      },
     })
     uploadProgress.value = 100
     clearFile()
@@ -128,7 +128,6 @@ async function onUpload(): Promise<void> {
     else if (apiError.code === 'VIDEO_TOO_LARGE') uploadError.value = t('admin.videos.errTooLarge')
     else uploadError.value = t('admin.videos.errUpload', { msg: apiError.message })
   } finally {
-    clearInterval(fakeTimer)
     uploading.value = false
   }
 }

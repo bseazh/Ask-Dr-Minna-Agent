@@ -174,7 +174,13 @@ const router = createRouter({
       path: '/admin',
       component: () => import('../components/admin/AdminLayout.vue'),
       children: [
-        { path: '', redirect: { name: 'admin-knowledge' } },
+        { path: '', redirect: { name: 'admin-upload' } },
+        {
+          path: 'upload',
+          name: 'admin-upload',
+          component: () => import('../pages/admin/UploadCenterPage.vue'),
+          meta: { workbenchKicker: 'admin.uploadCenter.kicker', workbenchTitle: 'admin.uploadCenter.title' },
+        },
         {
           path: 'knowledge',
           name: 'admin-knowledge',
