@@ -78,6 +78,7 @@ CODE_DIR="${MINNA_REMOTE_CODE_DIR:-/home/ubuntu/Project/Ask-Dr-Minna-Agent-code}
 PRIVATE_DIR="${MINNA_REMOTE_PRIVATE_DIR:-/home/ubuntu/Project/Ask-Dr-Minna-Agent-private}"
 VENV_DIR="${MINNA_VENV:-$CODE_DIR/cv-engine/.venv}"
 SERVICES="${MINNA_SERVICES:-minna-api minna-worker}"
+API_PORT="${MINNA_API_PORT:-18110}"
 HEALTH_CMD="${MINNA_HEALTH_CMD:-deploy/health_watchdog.sh --json}"
 HEALTH_BUDGET="${MINNA_HEALTH_TIMEOUT:-120}"
 HISTORY_DIR="$CODE_DIR/.deploy-history"
@@ -201,6 +202,16 @@ $VENV_DIR/bin/python -c 'import fastapi, uvicorn, alembic, sqlalchemy; print(\"[
 RESTART_SNIPPET="for svc in $SERVICES; do
   echo \"[remote] systemctl restart \$svc\"
   sudo systemctl restart \"\$svc\"
+done
+# systemd restart returns before uvicorn finishes binding; wait for the API
+# port so the watchdog does not race a half-started server (w8).
+for i in \$(seq 1 30); do
+  if ss -ltn 2>/dev/null | grep -q \"\${API_PORT} \"; then
+    echo \"[remote] minna-api \${API_PORT} listening (waited \${i}s)\"
+    break
+  fi
+  sleep 1
+  [ \"\$i\" = 30 ] && { echo \"[remote][FAIL] minna-api \${API_PORT} never came up\" >&2; exit 1; }
 done
 if systemctl list-unit-files openviking.service >/dev/null 2>&1; then
   if ! systemctl is-active --quiet openviking; then
