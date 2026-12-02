@@ -502,6 +502,62 @@ func TestLegacyQwenCosyvoiceCloneSurvivesMigration(t *testing.T) {
 	}
 }
 
+// Ops finding (2026-11-18 MiniMax account rotation): cards pinned to the old
+// account's clone01 get base_resp 2042 (no permission) on every synthesis.
+// The persona was re-cloned as clone02 on the current account.
+func TestLegacyClone01VoiceMigratesToClone02(t *testing.T) {
+	baseDir := t.TempDir()
+	charID := "b594fb3c-0000-4000-8000-000000000001"
+	charDir := filepath.Join(baseDir, charDirName("Dr Minna", charID))
+	if err := os.MkdirAll(charDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	legacy := map[string]any{
+		"id":         charID,
+		"name":       "Dr Minna",
+		"mode":       "standard",
+		"components": map[string]any{"llm": "qwen", "asr": "qwen", "tts": "minimax", "tts_model": "speech-2.8-hd"},
+		"voice_type": "minna_cn_clone01",
+		"created_at": "2026-11-01T00:00:00Z",
+		"updated_at": "2026-11-01T00:00:00Z",
+	}
+	data, err := json.MarshalIndent(legacy, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(charDir, "character.json"), data, 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	store, err := NewStore(baseDir, Components{LLM: "qwen", ASR: "qwen", TTS: "minimax"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := store.Get(charID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.VoiceType != "minna_cn_clone02" {
+		t.Fatalf("expected clone01 remapped to clone02, got %q", got.VoiceType)
+	}
+	if got.Components.TTS != "minimax" {
+		t.Fatalf("components must stay untouched by the voice migration, got %+v", got.Components)
+	}
+
+	// Idempotent: clone02 survives a reload untouched.
+	reloaded, err := NewStore(baseDir, Components{LLM: "qwen", ASR: "qwen", TTS: "minimax"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	again, err := reloaded.Get(charID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again.VoiceType != "minna_cn_clone02" {
+		t.Fatalf("migration not idempotent, got %q", again.VoiceType)
+	}
+}
+
 func TestCreateWithInjectedDefaultsUsesRuntimeTTS(t *testing.T) {
 	store, err := NewStore(t.TempDir(), Components{LLM: "qwen", ASR: "qwen", TTS: "minimax"})
 	if err != nil {
