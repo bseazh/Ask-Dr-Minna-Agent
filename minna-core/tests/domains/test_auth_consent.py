@@ -516,3 +516,242 @@ def test_pg_withdraw_full_cascade_via_purge_worker(client, pg_users):
     # Idempotent: a second tick has nothing left to do for this request.
     again = data_purge.process_pending_once()
     assert all(row["request_id"] != del_id for row in again["processed"])
+
+
+# ---------------------------------------------------------------------------
+# Wave 8-B (Spec 14 T1.1/T1.2): default pilot accounts + phone registration.
+# ---------------------------------------------------------------------------
+
+DEFAULT_PILOT_ACCOUNTS = (
+    ("parent", "+8613800138000", "Minna2026!", "parent", 1200),
+    ("vip", "+8613900139000", "Minna2026!", "parent", 960),
+    ("admin", "+8613800000000", "MinnaAdmin2026!", "ops", 0),
+    ("reviewer", "+8613800000001", "MinnaReview2026!", "reviewer", 0),
+)
+
+
+def test_normalize_phone_or_account_matrix():
+    from minna.domains.auth_consent.service import normalize_phone_or_account as n
+
+    assert n("13800138000") == "+8613800138000"
+    assert n("138 0013-8000") == "+8613800138000"
+    assert n("(+86)13800138000".replace(")", "")) == "+8613800138000"
+    assert n("+8613800138000") == "+8613800138000"
+    assert n("91234567", "+852") == "+85291234567"
+    assert n("9123 4567", "+853") == "+85391234567"
+    assert n("+85291234567") == "+85291234567"
+    assert n("parent") == "parent"
+    assert n("vip") == "vip"
+    assert n("") == ""
+    assert n("12345") == "12345"  # not a phone; treated as a username lookup
+
+
+def test_default_accounts_seed_once_and_login_by_every_shape(client):
+    from minna.domains.admin_users import service
+    from minna.shared.store import default_store
+
+    service.ensure_default_accounts(default_store)
+    for username, phone, password, role, balance in DEFAULT_PILOT_ACCOUNTS:
+        by_name = client.post(
+            "/api/v1/auth/password/login", json={"account": username, "password": password}
+        )
+        by_phone = client.post(
+            "/api/v1/auth/password/login", json={"account": phone, "password": password}
+        )
+        bare = client.post(
+            "/api/v1/auth/password/login",
+            json={"account": phone.removeprefix("+86"), "password": password},
+        )
+        assert by_name.status_code == 200, (username, by_name.text)
+        assert by_phone.status_code == 200, (phone, by_phone.text)
+        assert bare.status_code == 200, (phone, bare.text)
+        assert by_name.json()["role"] == role
+        assert by_name.json()["user_id"] == by_phone.json()["user_id"] == bare.json()["user_id"]
+        assert by_name.json()["balance_seconds"] == balance
+        assert by_name.json()["needs_consent"] is False  # consent pre-accepted
+
+    # Passwords live only as PBKDF2 hashes; no plaintext anywhere in the store.
+    blob = repr(default_store.users)
+    for _, _, password, _, _ in DEFAULT_PILOT_ACCOUNTS:
+        assert password not in blob
+    admin_uid = default_store.identity_index[("username", "admin")]
+    assert default_store.users[admin_uid]["_password_hash"].startswith("pbkdf2_sha256$")
+
+
+def test_default_accounts_idempotent_and_password_change_survives(client):
+    from minna.domains.admin_users import service
+    from minna.shared.store import default_store
+
+    service.ensure_default_accounts(default_store)
+    count_first = len(default_store.users)
+    service.ensure_default_accounts(default_store)
+    assert len(default_store.users) == count_first  # no duplicates on rerun
+
+    # Rotating the admin password must survive another seeding round.
+    login = client.post(
+        "/api/v1/auth/password/login", json={"account": "admin", "password": "MinnaAdmin2026!"}
+    )
+    headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+    assert (
+        client.post(
+            "/api/v1/auth/password/set", json={"new_password": "RotatedPass99"}, headers=headers
+        ).status_code
+        == 200
+    )
+    service.ensure_default_accounts(default_store)
+    rotated = client.post(
+        "/api/v1/auth/password/login", json={"account": "admin", "password": "RotatedPass99"}
+    )
+    stale = client.post(
+        "/api/v1/auth/password/login", json={"account": "admin", "password": "MinnaAdmin2026!"}
+    )
+    assert rotated.status_code == 200
+    assert stale.status_code == 401
+
+
+def test_vip_account_carries_preset_plan_and_reports(client):
+    from minna.domains.admin_users import service
+    from minna.domains.plans_reports import service as plans_service
+    from minna.shared.store import default_store
+
+    service.ensure_default_accounts(default_store)
+    vip_uid = default_store.identity_index[("username", "vip")]
+    plans = plans_service.list_plans(vip_uid)
+    reports = plans_service.list_reports(vip_uid)
+    assert len(plans) == 1
+    assert plans[0]["title"] == "早上起床和孩子玩猜动物叫声小游戏"
+    assert len(reports) == 2
+    assert all(r["report_status"] == "ready" for r in reports)
+    parent_uid = default_store.identity_index[("username", "parent")]
+    assert plans_service.list_plans(parent_uid) == []  # plain parent has no preset plan
+
+
+def test_sms_endpoints_accept_bare_and_hkmo_numbers(client):
+    from minna.domains.admin_users import service
+    from minna.shared.store import default_store
+
+    service.ensure_default_accounts(default_store)
+    # sms/send survives spaces/dashes and a bare 11-digit number.
+    sent = client.post("/api/v1/auth/sms/send", json={"phone_e164": "138 0013-8000"})
+    assert sent.status_code == 200
+    # sms/verify with a bare 11-digit CN number lands on the preset parent.
+    bare = client.post(
+        "/api/v1/auth/sms/verify", json={"phone_e164": "13800138000", "otp_code": "123456"}
+    )
+    assert bare.status_code == 200
+    canonical = client.post(
+        "/api/v1/auth/sms/verify", json={"phone_e164": "+8613800138000", "otp_code": "123456"}
+    )
+    assert canonical.status_code == 200
+    assert bare.json()["user_id"] == canonical.json()["user_id"]
+    assert bare.json()["needs_consent"] is False  # preset parent already consented
+    # Hong Kong 8-digit number auto-prefixed with +852.
+    hk = client.post(
+        "/api/v1/auth/sms/verify", json={"phone_e164": "91234567", "otp_code": "123456"}
+    )
+    assert hk.status_code == 200
+
+
+def test_register_success_duplicate_and_upgrade_paths(client):
+    from minna.domains.admin_users import service
+    from minna.shared.store import default_store
+
+    service.ensure_default_accounts(default_store)
+    ok = client.post(
+        "/api/v1/auth/register",
+        json={"phone": "13512345678", "password": "Parent123", "display_name": "小明的妈妈"},
+    )
+    assert ok.status_code == 200, ok.text
+    body = ok.json()
+    assert body["role"] == "parent"
+    assert body["school_id"] == "sz_pilot"
+    assert body["needs_consent"] is True
+    assert body["balance_seconds"] == 1200
+    uid = body["user_id"]
+
+    # The fresh account can log in immediately, by username-less bare phone.
+    again = client.post(
+        "/api/v1/auth/password/login", json={"account": "13512345678", "password": "Parent123"}
+    )
+    assert again.status_code == 200
+    assert again.json()["user_id"] == uid
+
+    # Registering the same number again is a 409, not a second account.
+    dup = client.post(
+        "/api/v1/auth/register", json={"phone": "13512345678", "password": "Other668"}
+    )
+    assert dup.status_code == 409
+    assert dup.json()["detail"]["code"] == "PHONE_ALREADY_REGISTERED"
+
+    # An OTP-only account gets password-enabled on the same user id.
+    otp_login = client.post(
+        "/api/v1/auth/sms/verify", json={"phone_e164": "13599990000", "otp_code": "123456"}
+    ).json()
+    upgraded = client.post(
+        "/api/v1/auth/register", json={"phone": "13599990000", "password": "Parent123"}
+    )
+    assert upgraded.status_code == 200
+    assert upgraded.json()["user_id"] == otp_login["user_id"]
+    assert upgraded.json()["balance_seconds"] == 1200  # grant stays idempotent
+
+
+def test_register_rejects_invalid_phone_short_password_and_bad_otp(client):
+    from minna.domains.admin_users import service
+    from minna.shared.store import default_store
+
+    service.ensure_default_accounts(default_store)
+    cases = (
+        ({"phone": "12345", "password": "Parent123"}, 400, "INVALID_PHONE_FORMAT"),
+        ({"phone": "12345678901", "password": "Parent123"}, 400, "INVALID_PHONE_FORMAT"),
+        ({"phone": "13512345679", "password": "123"}, 400, "PASSWORD_TOO_SHORT"),
+        (
+            {"phone": "13512345680", "password": "Parent123", "otp_code": "999999"},
+            400,
+            "INVALID_OTP",
+        ),
+    )
+    for payload, status, code in cases:
+        res = client.post("/api/v1/auth/register", json=payload)
+        assert res.status_code == status, (payload, res.text)
+        assert res.json()["detail"]["code"] == code
+    # Dev pilot accepts both fixed codes; omitting otp_code defaults to valid.
+    for otp in ("123456", "000000"):
+        res = client.post(
+            "/api/v1/auth/register",
+            json={"phone": "13577788000", "password": "Parent123", "otp_code": otp},
+        )
+        assert res.status_code in (200, 409)  # first call 200, second 409
+
+
+def test_pg_default_accounts_register_and_idempotency(client, pg_users):
+    from minna.domains.admin_users import service
+    from minna.domains.plans_reports import service as plans_service
+    from minna.shared.store import default_store
+
+    try:
+        first = service.ensure_default_accounts(default_store)
+        assert len(first) == 4
+        second = service.ensure_default_accounts(default_store)
+        assert {a["id"] for a in first} == {a["id"] for a in second}  # same rows, no dupes
+        pg_users.extend(a["id"] for a in first)
+
+        for username, phone, password, role, balance in DEFAULT_PILOT_ACCOUNTS:
+            res = client.post(
+                "/api/v1/auth/password/login", json={"account": username, "password": password}
+            )
+            assert res.status_code == 200, (username, res.text)
+            assert res.json()["role"] == role
+            assert res.json()["balance_seconds"] == balance
+
+        vip_uid = next(a["id"] for a in first if a.get("username") == "vip")
+        assert plans_service.list_plans(vip_uid)
+        assert len(plans_service.list_reports(vip_uid)) == 2
+
+        reg = client.post(
+            "/api/v1/auth/register", json={"phone": "13622223333", "password": "PgReg123456"}
+        )
+        assert reg.status_code == 200
+        pg_users.append(reg.json()["user_id"])
+        assert reg.json()["balance_seconds"] == 1200
+    finally:
+        pass  # pg_users fixture purges every row created above

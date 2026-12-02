@@ -49,12 +49,16 @@ class UpdatePlanRequest(BaseModel):
 
 
 class PlanEntry(BaseModel):
-    """Full plan row; PG datetimes and memory ISO strings both serialize as ISO."""
+    """Full plan row; PG datetimes and memory ISO strings both serialize as ISO.
+
+    ``session_id`` is nullable in the schema (Spec 14 T1.1 preset plans are
+    seeded without a session) and must serialize as ``null`` here.
+    """
 
     id: str
     school_id: str
     user_id: str
-    session_id: str
+    session_id: str | None = None
     title: str
     detail: str
     opt_in_confirmed: bool
@@ -108,7 +112,7 @@ class SessionReportResponse(BaseModel):
     """pending exposes the 6 base keys; ready/failed add the optional ones."""
 
     report_id: str
-    session_id: str
+    session_id: str | None = None
     status: str
     report_status: str
     created_at: str | None = None
@@ -122,7 +126,7 @@ class SessionReportResponse(BaseModel):
 
 class ReportHistoryItem(BaseModel):
     report_id: str
-    session_id: str
+    session_id: str | None = None
     status: str
     core_concern: str | None = None
     empathy_affirmation: str | None = None

@@ -21,6 +21,7 @@ Business rules (Spec 02 redlines):
 from __future__ import annotations
 
 import os
+import re
 from typing import Any
 
 from sqlalchemy import delete, select
@@ -50,6 +51,54 @@ from minna.shared.store import StateStore, new_id, utc_now_iso
 DEV_OTP_CODES = frozenset({"123456", "000000"})
 INITIAL_GRANT_EVENT = "monthly_grant"
 INITIAL_GRANT_REF = "initial_grant"
+
+# Spec 14 T1.2: smart account normalisation. Mainland users type bare
+# ``13800138000``, Hong Kong / Macau users type 8 digits, pilot accounts may
+# sign in by plain username — all of them must reach the same login path.
+_NOISE_CHARS_RE = re.compile(r"[\s\-\(\)（）\[\]]")
+_CN_MOBILE_RE = re.compile(r"^1[3-9]\d{9}$")
+_E164_RE = re.compile(r"^\+[1-9]\d{6,14}$")
+_HKMO_DIGITS_RE = re.compile(r"^\d{8}$")
+_REGION_CODES = ("+852", "+853", "+86")
+
+
+def normalize_phone_or_account(raw: str, country_code: str = "+86") -> str:
+    """Normalise a login/register account string (Spec 14 T1.2).
+
+    Order of the rules (first match wins):
+
+    - strip spaces, dashes and (full/half width) brackets;
+    - already ``+``-prefixed and E.164-shaped -> kept verbatim;
+    - bare 11-digit mainland mobile (``1[3-9]\\d{9}``) -> prefixed with ``+86``;
+    - ``country_code`` ``+852``/``+853`` (or ``+86``) plus 8 pure digits for
+      HK/MO -> concatenated into ``+852...`` / ``+853...``;
+    - anything else is returned cleaned so callers may resolve it as a pilot
+      username (``parent`` / ``vip`` / ``admin`` / ``reviewer``).
+    """
+    cleaned = _NOISE_CHARS_RE.sub("", str(raw or "")).strip()
+    if not cleaned:
+        return ""
+    if cleaned.startswith("+"):
+        # Verbatim when well-formed; still returned as-is so the caller's
+        # validity check can reject malformed ``+`` input explicitly.
+        return cleaned
+    cc = (country_code or "").strip()
+    if cc and not cc.startswith("+"):
+        cc = f"+{cc}"
+    if cc not in _REGION_CODES:
+        cc = "+86"
+    if _CN_MOBILE_RE.match(cleaned):
+        return f"+86{cleaned}"
+    if cc in ("+852", "+853") and _HKMO_DIGITS_RE.match(cleaned):
+        return f"{cc}{cleaned}"
+    # Anything else (usernames, unqualified digit runs) comes back cleaned so
+    # callers can resolve it as a pilot username lookup.
+    return cleaned
+
+
+def is_valid_e164(value: str) -> bool:
+    """True when ``value`` is a well-formed ``+``-prefixed E.164 phone."""
+    return bool(_E164_RE.match(value or ""))
 
 
 class ServiceError(Exception):

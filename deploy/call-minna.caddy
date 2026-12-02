@@ -1,46 +1,61 @@
 call-minna.hehaizhao.site {
-    import /etc/caddy/minna-auth.caddy
-    route {
-    @foreign expression `{http.request.header.Origin} != "" && {http.request.header.Origin} != "https://call-minna.hehaizhao.site"`
-    respond @foreign 403
-    # Wave 8 dual-route (Spec 13 T1.3, aligned with the live /etc/caddy/Caddyfile):
-    # realtime engine paths go to cv-engine :18080, the business API stays on
-    # minna-core :18110 under /business-api/*, self-host OpenViking :1933 under
-    # /openviking-api/*, everything else is the static SPA on /srv/minna-test.
-    handle /api/v1/sessions {
-        reverse_proxy 127.0.0.1:18080
-    }
-    handle /api/v1/sessions/* {
-        reverse_proxy 127.0.0.1:18080
-    }
-    handle /api/v1/characters {
-        reverse_proxy 127.0.0.1:18080
-    }
-    handle /api/v1/characters/* {
-        reverse_proxy 127.0.0.1:18080
-    }
-    handle /api/v1/health {
-        reverse_proxy 127.0.0.1:18080
-    }
-    handle /rt/* {
-        reverse_proxy 127.0.0.1:18080
-    }
-    handle /ws/chat/* {
-        reverse_proxy 127.0.0.1:18080
-    }
-    handle_path /business-api/* {
-        request_body max_size 250MB
-        reverse_proxy 127.0.0.1:18110
-    }
-    handle_path /openviking-api/* {
-        reverse_proxy 127.0.0.1:1933
-    }
-    @blocked path /api/* /ws/*
-    respond @blocked 404
-    handle {
+    # Wave 8-B (Spec 14 T1.3): the site-wide Basic Auth is gone. It shared the
+    # Authorization header with API Bearer tokens and put a browser password
+    # prompt in front of every real user. Only the bare vendor test pages under
+    # /minna* (no JWT of their own) keep the auth import; every first-party
+    # route (/ , /login , /consent , /parent/* , /admin/* , /business-api/*)
+    # now goes straight to the Vue app's own JWT login.
+    @vendor_test path /minna /minna/*
+    handle @vendor_test {
+        import /etc/caddy/minna-auth.caddy
         root * /srv/minna-test
         try_files {path} /index.html
         file_server
     }
-}
+
+    handle {
+        route {
+        @foreign expression `{http.request.header.Origin} != "" && {http.request.header.Origin} != "https://call-minna.hehaizhao.site"`
+        respond @foreign 403
+        # Wave 8 dual-route (Spec 13 T1.3, aligned with the live /etc/caddy/Caddyfile):
+        # realtime engine paths go to cv-engine :18080, the business API stays on
+        # minna-core :18110 under /business-api/*, self-host OpenViking :1933 under
+        # /openviking-api/*, everything else is the static SPA on /srv/minna-test.
+        handle /api/v1/sessions {
+            reverse_proxy 127.0.0.1:18080
+        }
+        handle /api/v1/sessions/* {
+            reverse_proxy 127.0.0.1:18080
+        }
+        handle /api/v1/characters {
+            reverse_proxy 127.0.0.1:18080
+        }
+        handle /api/v1/characters/* {
+            reverse_proxy 127.0.0.1:18080
+        }
+        handle /api/v1/health {
+            reverse_proxy 127.0.0.1:18080
+        }
+        handle /rt/* {
+            reverse_proxy 127.0.0.1:18080
+        }
+        handle /ws/chat/* {
+            reverse_proxy 127.0.0.1:18080
+        }
+        handle_path /business-api/* {
+            request_body max_size 250MB
+            reverse_proxy 127.0.0.1:18110
+        }
+        handle_path /openviking-api/* {
+            reverse_proxy 127.0.0.1:1933
+        }
+        @blocked path /api/* /ws/*
+        respond @blocked 404
+        handle {
+            root * /srv/minna-test
+            try_files {path} /index.html
+            file_server
+        }
+        }
+    }
 }
