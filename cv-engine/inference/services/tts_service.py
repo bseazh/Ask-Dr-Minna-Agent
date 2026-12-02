@@ -6,7 +6,9 @@ from inference.generated import common_pb2, tts_pb2, tts_pb2_grpc
 from inference.plugins.tts.base import TTSPlugin
 
 _MODEL_PROVIDER_MARKER = "::model="
-_DEFAULT_TTS_PROVIDER = "qwen"
+# Follows the product-final provider (deploy yaml tts.default=minimax);
+# only used when a request arrives with an empty provider string.
+_DEFAULT_TTS_PROVIDER = "minimax"
 
 
 class TTSGRPCService(tts_pb2_grpc.TTSServiceServicer):

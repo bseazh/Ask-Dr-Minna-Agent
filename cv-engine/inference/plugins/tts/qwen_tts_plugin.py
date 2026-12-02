@@ -352,8 +352,16 @@ class QwenTTSPlugin(TTSPlugin):
                         )
                     for chunk in rechunker.feed(audio):
                         yield chunk
-                except Exception:
-                    logger.exception("Failed to decode Qwen TTS audio delta")
+                except Exception as exc:
+                    # Structured, allowlisted failure: abort this turn on the
+                    # first bad delta instead of silently dropping all of them
+                    # (zero audio -> robotic client-side fallback).
+                    logger.error(
+                        "Qwen TTS decode failed bytes=%d type=%s",
+                        len(delta),
+                        type(exc).__name__,
+                    )
+                    raise RuntimeError(f"Qwen TTS decode failed: {exc}") from exc
                 continue
 
             if event_type in {"response.done", "response.audio.done"}:
@@ -384,8 +392,15 @@ class QwenTTSPlugin(TTSPlugin):
                         )
                     for chunk in rechunker.feed(audio):
                         yield chunk
-                except Exception:
-                    logger.exception("Failed to decode CosyVoice audio binary")
+                except Exception as exc:
+                    # Same contract as the qwen path: first bad payload aborts
+                    # the turn with a structured, allowlisted log line.
+                    logger.error(
+                        "CosyVoice decode failed bytes=%d type=%s",
+                        len(msg),
+                        type(exc).__name__,
+                    )
+                    raise RuntimeError(f"CosyVoice decode failed: {exc}") from exc
                 continue
 
             event = json.loads(msg)
@@ -421,14 +436,26 @@ class QwenTTSPlugin(TTSPlugin):
     def _resample(audio: np.ndarray, orig_sr: int, target_sr: int) -> np.ndarray:
         if orig_sr == target_sr:
             return audio.astype(np.float32)
-        from scipy.signal import resample_poly
+        try:
+            from scipy.signal import resample_poly
 
-        divisor = gcd(orig_sr, target_sr)
-        return resample_poly(
-            audio,
-            target_sr // divisor,
-            orig_sr // divisor,
-        ).astype(np.float32)
+            divisor = gcd(orig_sr, target_sr)
+            return resample_poly(
+                audio,
+                target_sr // divisor,
+                orig_sr // divisor,
+            ).astype(np.float32)
+        except ImportError:
+            # Production servers ship without scipy; linear interpolation keeps
+            # the fallback TTS audible (session 2a1bf6fb follow-up: missing
+            # scipy turned every delta into a swallowed exception -> zero
+            # audio -> client speechSynthesis took over with a robotic voice).
+            step = orig_sr / target_sr
+            new_len = max(1, int(round(len(audio) / step)))
+            index = np.linspace(0.0, len(audio) - 1.0, num=new_len)
+            return np.interp(index, np.arange(len(audio), dtype=np.float64), audio).astype(
+                np.float32
+            )
 
     async def shutdown(self) -> None:
         return None

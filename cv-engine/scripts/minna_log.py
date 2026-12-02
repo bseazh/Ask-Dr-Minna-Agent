@@ -36,6 +36,8 @@ RULES = [
  ('Qwen TTS session error', 'tts_failed'),
  ('Qwen TTS response error', 'tts_failed'),
  ('CosyVoice task failed', 'tts_failed'),
+ ('Qwen TTS decode failed', 'tts_failed'),
+ ('CosyVoice decode failed', 'tts_failed'),
  ('LLM stream error', 'llm_failed'),
  ('HTTP Request: POST http://127.0.0.1:18100/', 'brain_response'),
  ('connection state: connected', 'media_connected'),

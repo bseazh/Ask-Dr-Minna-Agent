@@ -71,7 +71,8 @@ func (r *Router) pipelineDefault(category string) string {
 			}
 		}
 	}
-	return "qwen"
+	// Product-final default; only reached when the resolved yaml omits tts.default.
+	return "minimax"
 }
 
 func (r *Router) configuredComponentOptions(category string) ([]componentOption, error) {

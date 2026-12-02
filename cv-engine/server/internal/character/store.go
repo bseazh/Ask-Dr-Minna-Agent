@@ -228,6 +228,50 @@ func defaultVoiceTypeForComponents(components Components) string {
 	}
 }
 
+// qwenPresetVoices are the designed Qwen3-TTS voices that
+// defaultVoiceTypeForComponents assigned automatically to qwen-era cards.
+var qwenPresetVoices = map[string]bool{
+	"Maia":       true,
+	"Momo":       true,
+	"Cherry":     true,
+	"Serena":     true,
+	"Ethan":      true,
+	"Dylan":      true,
+	"Jada":       true,
+	"longanyang": true,
+}
+
+// migrateLegacyQwenTTS clears the components.tts=qwen value that
+// DefaultComponents hardcoded into character cards before the minimax
+// convergence (session 2a1bf6fb follow-up: such cards ignored the configured
+// tts.default=minimax and kept routing voice sessions to qwen). Explicit
+// cosyvoice clone models and MiniMax voice ids are kept; everything else is
+// re-filled from the injected runtime defaults by the NormalizeComponents
+// call right after this. VoiceProvider is left untouched: it selects the
+// omni speech LLM, not TTS. Idempotent by construction (TTS is empty on the
+// second pass).
+func migrateLegacyQwenTTS(c *Character) {
+	if c.Components.TTS != "qwen" {
+		return
+	}
+	model := strings.ToLower(strings.TrimSpace(c.Components.TTSModel))
+	if strings.Contains(model, "cosyvoice") {
+		return
+	}
+	c.Components.TTS = ""
+	c.Components.TTSModel = ""
+	voice := strings.TrimSpace(c.VoiceType)
+	if voice == "" || qwenPresetVoices[voice] {
+		c.VoiceType = ""
+		return
+	}
+	if !strings.HasPrefix(voice, "minna_") && !strings.Contains(voice, "clone") {
+		// A qwen-designed voice would be rejected by MiniMax with a
+		// base_resp error, so it cannot survive the provider switch.
+		c.VoiceType = ""
+	}
+}
+
 func normalizeAnamConfig(cfg *Anam) *Anam {
 	if cfg == nil {
 		return nil
@@ -269,14 +313,23 @@ type Store struct {
 	chars   map[string]*Character
 	// dirNames caches id to directory name, for example "char_8981e0a1".
 	dirNames map[string]string
+	// defaults fill in character cards that omit components; injected from the
+	// runtime config so cards follow deploy yaml instead of a compiled-in value.
+	defaults Components
 }
 
 // NewStore creates a store backed by per-character directories under baseDir.
-func NewStore(baseDir string) (*Store, error) {
+// The optional defaults override the qwen-era hard-coded component defaults;
+// production injects the resolved pipeline defaults (tts.default in deploy yaml).
+func NewStore(baseDir string, defaults ...Components) (*Store, error) {
 	s := &Store{
 		baseDir:  baseDir,
 		chars:    make(map[string]*Character),
 		dirNames: make(map[string]string),
+		defaults: DefaultComponents(),
+	}
+	if len(defaults) > 0 {
+		s.defaults = defaults[0]
 	}
 	if err := os.MkdirAll(baseDir, 0755); err != nil {
 		return nil, fmt.Errorf("create characters dir: %w", err)
@@ -330,7 +383,7 @@ func (s *Store) Create(c *Character) (*Character, error) {
 	}
 	c.AgentExtensions = NormalizeAgentExtensions(c.AgentExtensions)
 	c.Mode = normalizeMode(c.Mode, "standard")
-	c.Components = NormalizeComponents(c.Components, DefaultComponents())
+	c.Components = NormalizeComponents(c.Components, s.defaults)
 	c.OfflineVideoTTS = NormalizeOfflineVideoTTS(c.OfflineVideoTTS)
 	normalizeAvatarFields(c, nil)
 	if c.VoiceProvider == "" {
@@ -867,7 +920,8 @@ func (s *Store) load() error {
 		c.OfflineVideoTTS = NormalizeOfflineVideoTTS(c.OfflineVideoTTS)
 		// Legacy character.json files had no mode field; default to omni (prior voice_llm behavior).
 		c.Mode = normalizeMode(c.Mode, "omni")
-		c.Components = NormalizeComponents(c.Components, DefaultComponents())
+		migrateLegacyQwenTTS(&c)
+		c.Components = NormalizeComponents(c.Components, s.defaults)
 		if c.VoiceProvider == "" {
 			c.VoiceProvider = c.Components.TTS
 		}

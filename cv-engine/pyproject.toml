@@ -11,6 +11,10 @@ dependencies = [
     "numpy>=1.24",
     "pydantic>=2.0",
     "pyyaml>=6.0",
+    # TTS resampling fallback (scipy preferred; numpy linear interpolation is
+    # the no-scipy path). Base deps so servers installed without extras can
+    # still synthesize real audio (session 2a1bf6fb follow-up).
+    "scipy>=1.10",
 ]
 
 [project.optional-dependencies]
