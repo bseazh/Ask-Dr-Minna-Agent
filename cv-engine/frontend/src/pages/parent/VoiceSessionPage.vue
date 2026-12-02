@@ -1,23 +1,28 @@
 <script setup lang="ts">
-// L2 web-voice page (Spec 05 Step 2 / Spec 12 track 2): a free stage that
-// never touches the face-to-face minute ledger. Flow on entry:
-// POST /sessions/admit {audio_only} -> recognised/typed parent turn persisted
-// via /sessions/{id}/messages -> /chat/text SSE -> doctor reply persisted and
-// spoken.
+// L2 web-voice page (Spec 05 Step 2 / Spec 12 track 2 / Spec 15 track 2): a
+// free stage that never touches the face-to-face minute ledger. Flow on
+// entry: POST /sessions/admit {audio_only} -> recognised/typed parent turn
+// persisted via /sessions/{id}/messages -> /chat/text SSE -> doctor reply
+// persisted and spoken.
 //
-// Two voice engines, best first:
-//  1. "recorder"  - MediaRecorder captures the mic, the blob goes to
-//     POST /voice/session/turn (worker-be ASR -> brain -> MiniMax clone
-//     voice) and the reply audio plays through <audio>. Works on iOS Safari,
-//     Android Chrome and the WeChat in-app browser.
-//  2. "webspeech" - the legacy in-browser Web Speech API + speechSynthesis,
-//     used automatically when the real-voice endpoint is absent (404) or the
-//     network fails.
+// Wave 9 engines, best first:
+//  1. "realtime" - full-duplex WebRTC + /ws/chat against the cv-engine pure
+//     audio session (local_image character, avatar_enabled false, never a
+//     Baidu room). Live ASR text streams in as draft -> final bubbles, the
+//     MiniMax clone voice plays through the remote track, and speaking while
+//     the doctor talks barges in. Created WITHOUT the parent identity so the
+//     minute-ledger hooks stay silent: the call is genuinely free.
+//  2. "vad"      - WeChat / weak-network fallback inside useRealtimeVoice:
+//     Web Audio volume threshold, 1.3 s silence auto-stops, the blob goes to
+//     /voice/session/turn (Bailian ASR -> brain -> MiniMax clone audio).
+//  3. "webspeech" - the legacy in-browser Web Speech API + speechSynthesis,
+//     used when neither engine endpoint is reachable.
 // Browsers with neither degrade to the typing input; a refused microphone
 // permission always surfaces the dedicated guidance block.
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
+import { useRealtimeVoice } from '../../composables/useRealtimeVoice'
 import {
   admitSession,
   finishSession,
@@ -26,7 +31,6 @@ import {
   type ParentApiError,
   type SessionMessageRole,
 } from '../../services/sessions'
-import { voiceSessionTurn } from '../../services/voiceTurn'
 import {
   PARENT_PROMPT_PRESETS,
   presetQuestion,
@@ -78,11 +82,11 @@ const remainingSeconds = ref<number | null>(null)
 const ended = ref(false)
 const turns = ref<Turn[]>([])
 const draft = ref('')
-const interim = ref('')
 const listening = ref(false)
 const thinking = ref(false)
 const streaming = ref(false)
-const subtitlesOn = ref(false)
+/** Wave 9: live ASR text is shown BY DEFAULT; the toggle hides it. */
+const asrTextOn = ref(true)
 const speaking = ref(false)
 const voiceSupported = ref(true)
 const micDenied = ref(false)
@@ -94,24 +98,50 @@ const emptyNote = ref('')
 const shortRecording = ref('')
 
 const MAX_INPUT_CHARS = 500
-const MIN_RECORD_MS = 800
 
 let recognition: SpeechRecognitionLike | null = null
 let finalTranscript = ''
 let turnId = 0
 // Wall-clock start of the voice stage, for the summary duration label.
 let voiceStartedAt = 0
-// Wall-clock start of the current MediaRecorder capture, for the too-short guard.
-let recorderStartedAt = 0
 
-// --- Real-voice (MediaRecorder) engine state --------------------------------
-type VoiceEngine = 'recorder' | 'webspeech'
-const voiceEngine = ref<VoiceEngine>('recorder')
-let mediaRecorder: MediaRecorder | null = null
-let recorderChunks: Blob[] = []
-let recorderStream: MediaStream | null = null
-let replyAudioEl: HTMLAudioElement | null = null
-const lastReplyAudioUrl = ref('')
+// --- Wave 9 realtime engine --------------------------------------------------
+const rt = useRealtimeVoice({
+  get initialSessionId() {
+    return sessionId.value
+  },
+  onParentUtterance: text => {
+    if (!text) return
+    void persistTurn('parent', text)
+  },
+  onDoctorReply: text => {
+    if (text) void persistTurn('doctor', text)
+  },
+})
+
+const realtimeActive = computed(() => rt.phase.value !== 'idle')
+const asrDraft = computed(() => rt.draft.value)
+const micLevel = computed(() => rt.micLevel.value)
+// One deny block covers every engine: the legacy Web Speech path and the
+// realtime engine's getUserMedia both land here.
+const micDeniedVisible = computed(() => micDenied.value || rt.micDenied.value)
+
+/** Text bubbles: typed/SSE turns plus the realtime engine's transcript. */
+const logTurns = computed(() => {
+  const typed = turns.value.map(turn => ({
+    key: `typed-${turn.id}`,
+    role: turn.role,
+    content: turn.content,
+  }))
+  const live = rt.turns.value
+    .filter(turn => turn.final && turn.text)
+    .map(turn => ({
+      key: `rt-${turn.id}`,
+      role: turn.role === 'doctor' ? ('doctor' as const) : ('parent' as const),
+      content: turn.text,
+    }))
+  return [...typed, ...live]
+})
 
 const busy = computed(() => thinking.value || streaming.value)
 const overLimit = computed(() => draft.value.length > MAX_INPUT_CHARS)
@@ -122,11 +152,14 @@ const canSend = computed(
     && !busy.value
     && sessionReady.value,
 )
-const showAnswer = computed(() => subtitlesOn.value)
 
 const statusLine = computed(() => {
   if (!sessionReady.value) return errorMessage.value || t('parent.voice.preparing')
-  if (micDenied.value) return t('parent.voice.denyTitle')
+  if (micDeniedVisible.value) return t('parent.voice.denyTitle')
+  if (rt.phase.value === 'connecting') return t('parent.voice.rtConnecting')
+  if (rt.phase.value === 'thinking') return t('parent.voice.rtThinking')
+  if (rt.phase.value === 'speaking') return t('parent.voice.rtSpeaking')
+  if (realtimeActive.value) return t('parent.voice.rtListening')
   if (listening.value) return t('parent.voice.listening')
   if (thinking.value) return t('parent.voice.thinking')
   if (streaming.value) return t('parent.voice.answering')
@@ -145,7 +178,7 @@ function friendlyError(error: unknown): string {
   return t('parent.voice.sendFailed')
 }
 
-// --- Speech recognition ----------------------------------------------------
+// --- Web Speech fallback (legacy engine) ------------------------------------
 
 function resolveRecognition(): SpeechRecognitionLike | null {
   const scope = window as unknown as {
@@ -185,192 +218,26 @@ function resolveRecognition(): SpeechRecognitionLike | null {
   return instance
 }
 
+// `interim` feeds the legacy Web Speech engine only; the realtime engine owns
+// the shared asrDraft.
+const interim = ref('')
+
 function toggleListening() {
   if (ended.value || !sessionReady.value) return
-  if (voiceEngine.value === 'recorder') {
-    if (listening.value) {
-      mediaRecorder?.stop()
-      return
-    }
-    if (speaking.value) stopSpeaking()
-    void startRecording()
+  if (realtimeActive.value) {
+    rt.stop()
+    rt.rearm()
     return
   }
-  // Legacy Web Speech engine.
-  if (!recognition || !voiceSupported.value) return
-  if (listening.value) {
-    recognition.stop()
-    return
-  }
-  if (speaking.value) stopSpeaking()
-  errorMessage.value = ''
-  micDenied.value = false
-  finalTranscript = ''
-  interim.value = ''
-  try {
-    recognition.start()
-    listening.value = true
-  } catch {
-    // start() throws when the engine is already running; treat it as a no-op.
-    listening.value = false
-  }
+  // Wave 9: the primary button starts the realtime full-duplex call; a
+  // refused mic or a dead handshake flips micDenied / degraded inside rt.
+  void rt.start()
 }
 
-// --- Real-voice engine: MediaRecorder -> /voice/session/turn ----------------
-
-function stopRecorderTracks(): void {
-  recorderStream?.getTracks().forEach(track => track.stop())
-  recorderStream = null
-}
-
-async function startRecording(): Promise<void> {
-  errorMessage.value = ''
-  micDenied.value = false
-  shortRecording.value = ''
-  if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
-    downgradeToWebSpeech(null)
-    return
-  }
-  try {
-    recorderStream = await navigator.mediaDevices.getUserMedia({ audio: true })
-    const mimeType = MediaRecorder.isTypeSupported('audio/webm')
-      ? 'audio/webm'
-      : MediaRecorder.isTypeSupported('audio/mp4')
-        ? 'audio/mp4'
-        : ''
-    const recorder = new MediaRecorder(recorderStream, mimeType ? { mimeType } : undefined)
-    recorderChunks = []
-    recorder.ondataavailable = (event: BlobEvent) => {
-      if (event.data.size > 0) recorderChunks.push(event.data)
-    }
-    recorder.onstop = () => {
-      listening.value = false
-      stopRecorderTracks()
-      const blob = new Blob(recorderChunks, { type: recorder.mimeType || mimeType || 'audio/webm' })
-      recorderChunks = []
-      // Accidental tap-and-release: keep the blob but nudge instead of
-      // spending a round-trip on a sub-second clip.
-      const elapsed = recorderStartedAt ? Date.now() - recorderStartedAt : 0
-      if (elapsed < MIN_RECORD_MS) {
-        shortRecording.value = t('parent.voice.recordingTooShort')
-        return
-      }
-      if (blob.size > 0) void submitVoiceTurn(blob)
-    }
-    recorder.onerror = () => {
-      listening.value = false
-    }
-    mediaRecorder = recorder
-    recorder.start()
-    recorderStartedAt = Date.now()
-    listening.value = true
-  } catch {
-    // Permission refused or no microphone -> typing fallback with guidance.
-    micDenied.value = true
-  }
-}
-
-async function submitVoiceTurn(blob: Blob): Promise<void> {
-  if (busy.value || ended.value || !sessionReady.value) return
-  errorMessage.value = ''
-  thinking.value = true
-
-  turnId += 1
-  const parentTurn: Turn = { id: turnId, role: 'parent', content: '' }
-  turns.value.push(parentTurn)
-
-  try {
-    const result = await voiceSessionTurn(blob, sessionId.value || undefined)
-    if (result.sessionId && !sessionId.value) sessionId.value = result.sessionId
-    if (result.remainingSeconds !== null) remainingSeconds.value = result.remainingSeconds
-    parentTurn.content = result.parentText || t('parent.voice.voiceSent')
-    if (result.parentText) void persistTurn('parent', result.parentText)
-
-    thinking.value = false
-    turnId += 1
-    const reply: Turn = { id: turnId, role: 'doctor', content: result.replyText }
-    turns.value.push(reply)
-    if (!result.replyAudioUrl && !result.replyAudioBlob && !result.replyText) {
-      throw new Error('empty voice turn response')
-    }
-    if (result.replyAudioBlob) {
-      rememberReplyAudioUrl(URL.createObjectURL(result.replyAudioBlob))
-    } else if (result.replyAudioUrl) {
-      rememberReplyAudioUrl(result.replyAudioUrl)
-    }
-    if (lastReplyAudioUrl.value) {
-      void playReplyAudio(lastReplyAudioUrl.value)
-    } else {
-      speak(result.replyText)
-    }
-    if (result.replyText) {
-      void persistTurn('doctor', result.replyText)
-    }
-  } catch (error) {
-    thinking.value = false
-    // The parent's voice turn produced nothing usable; drop the placeholder.
-    turns.value = turns.value.filter(turn => turn.id !== parentTurn.id)
-    downgradeToWebSpeech(error)
-  } finally {
-    thinking.value = false
-    streaming.value = false
-  }
-}
-
-function rememberReplyAudioUrl(url: string): void {
-  if (lastReplyAudioUrl.value.startsWith('blob:')) URL.revokeObjectURL(lastReplyAudioUrl.value)
-  lastReplyAudioUrl.value = url
-}
-
-/**
- * Endpoint or network failure: fall back to the in-browser Web Speech engine
- * so the parent can keep talking; text input always remains available.
- */
-function downgradeToWebSpeech(error: unknown): void {
-  const apiError = error as ParentApiError | null
-  const endpointMissing = !error
-    || apiError?.status === 0
-    || apiError?.status === 404
-    || apiError?.status === 501
-    || apiError?.status === 502
-    || apiError?.status === 503
-  if (!endpointMissing) {
-    errorMessage.value = t('parent.voice.sendFailed')
-    return
-  }
-  voiceEngine.value = 'webspeech'
-  mediaRecorder = null
-  recognition = resolveRecognition()
-  voiceSupported.value = recognition !== null
-  errorMessage.value = t('parent.voice.voiceTurnFallback')
-}
-
-// --- Speech playback -------------------------------------------------------
-
-function playReplyAudio(url: string): Promise<void> {
-  stopSpeaking()
-  const audio = new Audio(url)
-  replyAudioEl = audio
-  speaking.value = true
-  audio.onended = () => {
-    speaking.value = false
-  }
-  audio.onerror = () => {
-    speaking.value = false
-  }
-  return audio.play().catch(() => {
-    speaking.value = false
-  })
-}
+// --- Speech playback (legacy Web Speech + VAD reply audio) -------------------
 
 function speak(text: string) {
   if (!text) return
-  // The MiniMax clone audio from the real-voice engine always wins; the
-  // browser voice is the offline fallback (typing + 听一听 flows).
-  if (lastReplyAudioUrl.value) {
-    void playReplyAudio(lastReplyAudioUrl.value)
-    return
-  }
   if (!('speechSynthesis' in window)) return
   window.speechSynthesis.cancel()
   const utterance = new SpeechSynthesisUtterance(text)
@@ -387,10 +254,7 @@ function speak(text: string) {
 }
 
 function stopSpeaking() {
-  if (replyAudioEl) {
-    replyAudioEl.pause()
-    replyAudioEl = null
-  }
+  rt.bargeIn()
   if ('speechSynthesis' in window) window.speechSynthesis.cancel()
   speaking.value = false
 }
@@ -467,6 +331,10 @@ function onPreset(question: string) {
 async function endSession() {
   if (!sessionId.value || ended.value) return
   stopSpeaking()
+  if (realtimeActive.value) {
+    rt.stop()
+    rt.rearm()
+  }
   if (listening.value && recognition) recognition.stop()
   // Talk seconds shown on the summary; the L2 stage itself stays free.
   const durationSeconds = voiceStartedAt
@@ -491,11 +359,6 @@ async function endSession() {
 }
 
 onMounted(async () => {
-  // Real-voice engine first (MediaRecorder + server ASR/clone TTS); browsers
-  // without it start on the legacy Web Speech engine.
-  const recorderCapable =
-    typeof MediaRecorder !== 'undefined' && !!navigator.mediaDevices?.getUserMedia
-  voiceEngine.value = recorderCapable ? 'recorder' : 'webspeech'
   recognition = resolveRecognition()
   voiceSupported.value = recognition !== null
   try {
@@ -511,16 +374,9 @@ onMounted(async () => {
 })
 
 onUnmounted(() => {
-  if (listening.value && mediaRecorder && mediaRecorder.state === 'recording') {
-    mediaRecorder.onstop = null
-    mediaRecorder.stop()
-  }
-  stopRecorderTracks()
+  if (realtimeActive.value) rt.stop()
   if (listening.value && recognition) recognition.abort()
   stopSpeaking()
-  if (lastReplyAudioUrl.value.startsWith('blob:')) {
-    URL.revokeObjectURL(lastReplyAudioUrl.value)
-  }
 })
 </script>
 
@@ -528,55 +384,73 @@ onUnmounted(() => {
   <main class="voice-page">
     <div class="voice-shell">
       <header class="voice-header">
-        <p class="voice-kicker">Ask Dr Minna · L2</p>
+        <p class="voice-kicker">Dr Minna</p>
         <h1 class="voice-title">{{ t('parent.voice.title') }}</h1>
         <p class="voice-sub">{{ t('parent.voice.freeSub') }}</p>
+        <p class="voice-free-badge" data-testid="voice-free-badge">
+          {{ t('parent.voice.rtFreeBadge') }}
+        </p>
         <p v-if="remainingSeconds !== null" class="voice-balance">
           {{ t('parent.voice.balanceSec', { n: remainingSeconds }) }}
         </p>
       </header>
 
       <section class="voice-stage" aria-live="polite">
-        <div class="wave" :class="{ 'wave-live': listening }">
-          <span v-for="bar in 5" :key="bar" class="wave-bar" />
+        <div class="wave" :class="{ 'wave-live': realtimeActive || listening }">
+          <span
+            v-for="bar in 5"
+            :key="bar"
+            class="wave-bar"
+            :style="realtimeActive ? { height: `${8 + micLevel * 46 * (bar % 2 ? 1 : 0.72)}px` } : undefined"
+          />
         </div>
-        <p class="voice-status" :class="{ 'voice-status--breathing': thinking }">{{ statusLine }}</p>
-        <p v-if="interim" class="voice-interim">{{ interim }}</p>
+        <p class="voice-status" :class="{ 'voice-status--breathing': thinking || rt.phase.value === 'thinking' }">
+          {{ statusLine }}
+        </p>
+        <p v-if="realtimeActive && rt.phase.value === 'speaking'" class="voice-barge-hint">
+          {{ t('parent.voice.rtBargeHint') }}
+        </p>
+        <p v-if="asrTextOn && asrDraft" class="voice-interim voice-interim--draft">{{ asrDraft }}</p>
 
-        <div v-if="micDenied" class="voice-deny" role="alert">
+        <div v-if="micDeniedVisible" class="voice-deny" role="alert">
           <p class="deny-title">{{ t('parent.voice.denyTitle') }}</p>
           <p class="deny-copy">{{ t('parent.voice.denyCopy') }}</p>
           <p class="deny-hint">{{ t('parent.voice.denyHint') }}</p>
         </div>
-        <p v-else-if="voiceEngine === 'webspeech' && !voiceSupported" class="voice-hint">
-          {{ t('parent.voice.noWebSpeech') }}
+        <p v-else-if="rt.degradedNotice && realtimeActive" class="voice-hint">
+          {{ t('parent.voice.rtDegraded') }}
         </p>
 
         <button
           type="button"
           class="mic"
-          :class="{ 'mic-live': listening }"
-          :disabled="(voiceEngine === 'webspeech' && !voiceSupported) || !sessionReady || ended"
+          :class="{ 'mic-live': realtimeActive || listening }"
+          :disabled="!sessionReady || ended"
+          data-testid="voice-mic"
           @click="toggleListening"
         >
-          {{ listening ? t('parent.voice.finishSend') : t('parent.voice.startTalk') }}
+          {{
+            realtimeActive
+              ? t('parent.voice.stopRealtime')
+              : t('parent.voice.startRealtime')
+          }}
         </button>
         <div class="mic-row">
           <button
             type="button"
             class="ghost"
-            :disabled="!speaking"
+            :disabled="!realtimeActive || rt.phase.value !== 'speaking'"
             @click="stopSpeaking"
           >
             {{ t('parent.voice.stopSpeaking') }}
           </button>
           <label class="switch">
-            <input v-model="subtitlesOn" type="checkbox" />
-            <span>{{ t('parent.voice.subtitles') }}</span>
+            <input v-model="asrTextOn" type="checkbox" data-testid="voice-asr-toggle" />
+            <span>{{ asrTextOn ? t('parent.voice.asrHide') : t('parent.voice.asrShow') }}</span>
           </label>
         </div>
-        <p v-if="!showAnswer" class="voice-hint">
-          {{ t('parent.voice.subtitleHint') }}
+        <p v-if="!asrTextOn" class="voice-hint">
+          {{ t('parent.voice.asrHiddenHint') }}
         </p>
       </section>
 
@@ -596,16 +470,15 @@ onUnmounted(() => {
         </div>
       </section>
 
-      <section class="voice-log">
-        <p v-if="turns.length === 0" class="voice-empty">
+      <section class="voice-log" :class="{ 'voice-log--dimmed': !asrTextOn }">
+        <p v-if="logTurns.length === 0 && !asrDraft" class="voice-empty">
           {{ t('parent.voice.emptyHint') }}
         </p>
-        <template v-for="turn in turns" :key="turn.id">
+        <p v-if="asrTextOn && asrDraft" class="bubble bubble-parent bubble-draft">{{ asrDraft }}</p>
+        <template v-for="turn in logTurns" :key="turn.key">
           <p v-if="turn.role === 'parent'" class="bubble bubble-parent">{{ turn.content }}</p>
-          <p v-else-if="showAnswer" class="bubble bubble-doctor">{{ turn.content }}</p>
-          <p v-else class="bubble bubble-doctor bubble-hidden">
-            {{ thinking || streaming ? '…' : t('parent.voice.answeredHidden') }}
-          </p>
+          <p v-else-if="asrTextOn" class="bubble bubble-doctor">{{ turn.content }}</p>
+          <p v-else class="bubble bubble-doctor bubble-hidden">{{ t('parent.voice.answeredHidden') }}</p>
         </template>
       </section>
 
@@ -693,6 +566,20 @@ onUnmounted(() => {
   margin: 0;
 }
 
+/* Wave 9 free-call badge: the realtime stage never spends the 20-minute
+   face-to-face balance. */
+.voice-free-badge {
+  display: inline-block;
+  margin: 10px 0 0;
+  border: 1px solid #bfd8c6;
+  border-radius: 999px;
+  background: #e7f2e4;
+  color: #2f6b4c;
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 5px 12px;
+}
+
 .voice-balance {
   font-size: 11px;
   color: #93a096;
@@ -713,7 +600,7 @@ onUnmounted(() => {
   align-items: flex-end;
   justify-content: center;
   gap: 5px;
-  height: 34px;
+  height: 56px;
 }
 
 .wave-bar {
@@ -721,6 +608,7 @@ onUnmounted(() => {
   height: 8px;
   border-radius: 3px;
   background: #9db8a6;
+  transition: height 90ms linear;
 }
 
 .wave-live .wave-bar {
@@ -769,6 +657,12 @@ onUnmounted(() => {
   50% {
     opacity: 1;
   }
+}
+
+.voice-barge-hint {
+  margin: 6px 0 0;
+  font-size: 11px;
+  color: #2f6b4c;
 }
 
 .preset-rail {
@@ -843,6 +737,10 @@ onUnmounted(() => {
   margin: 8px 0 0;
   font-size: 13px;
   color: #2f5243;
+}
+
+.voice-interim--draft {
+  color: #7d8a80;
 }
 
 .voice-hint {
@@ -943,6 +841,10 @@ onUnmounted(() => {
   gap: 8px;
 }
 
+.voice-log--dimmed .bubble-doctor {
+  background: #f4f2e8;
+}
+
 .voice-empty {
   margin: 12px 0;
   text-align: center;
@@ -964,6 +866,10 @@ onUnmounted(() => {
   align-self: flex-end;
   background: #dcebdd;
   color: #2f5243;
+}
+
+.bubble-draft {
+  opacity: 0.72;
 }
 
 .bubble-doctor {

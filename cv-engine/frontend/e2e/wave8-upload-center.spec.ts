@@ -59,7 +59,7 @@ async function openUploadCenter(page: Page, role = 'uploader'): Promise<void> {
   await page.goto('/admin/upload')
   // Vite dev-server HMR websocket keeps networkidle from firing; the tab cards
   // are the readiness signal instead.
-  await expect(page.getByRole('tab', { name: /知识库文档/ })).toBeVisible({ timeout: 20_000 })
+  await expect(page.getByRole('tab', { name: /全能入库/ })).toBeVisible({ timeout: 20_000 })
 }
 
 /** Click a lane's primary action and wait for the real progress bar to park at 100%. */
@@ -124,7 +124,7 @@ test('video uploads with real byte progress and shows up in the admin registry a
 }) => {
   await openUploadCenter(page)
 
-  await page.getByRole('tab', { name: /育儿视频库/ }).click()
+  await page.getByRole('tab', { name: /仅发育儿视频/ }).click()
   const videoPanel = page.getByTestId('video-panel')
   await videoPanel.locator('.dropzone input[type="file"]').setInputFiles(
     path.join(FIXTURE_DIR, 'w8_tiny_video.mp4'),
@@ -174,7 +174,7 @@ test('video uploads with real byte progress and shows up in the admin registry a
 test('calm audio uploads and reaches the parent audio shelf', async ({ page }) => {
   await openUploadCenter(page)
 
-  await page.getByRole('tab', { name: /放松音频/ }).click()
+  await page.getByRole('tab', { name: /仅发放松音频/ }).click()
   const audioPanel = page.getByTestId('audio-panel')
   await audioPanel.locator('.dropzone input[type="file"]').setInputFiles(
     path.join(FIXTURE_DIR, 'w8_tiny_audio.mp3'),

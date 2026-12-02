@@ -119,3 +119,11 @@ export async function setAdminToken(page: Page, token: string): Promise<void> {
     ['cyberverse.locale', 'zh-CN'],
   )
 }
+
+/** Wave 9: pin the admin role so ops-only switches (whitelist) render. */
+export async function setAdminRole(page: Page, role: string): Promise<void> {
+  await page.addInitScript(
+    ([key, value]) => window.localStorage.setItem(key, value),
+    ['minna_admin_role', role],
+  )
+}

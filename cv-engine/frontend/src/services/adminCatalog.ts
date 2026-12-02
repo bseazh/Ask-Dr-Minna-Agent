@@ -19,6 +19,31 @@ import {
   type AdminApiError,
   type KnowledgeUploadResult,
 } from './adminKnowledge'
+
+/**
+ * Wave 9 knowledge build pipeline state (Spec 15 T1.1/T2.2): the backend
+ * reports what the AV-to-OpenViking job is doing right now. When worker-be's
+ * endpoint has not landed yet (404) the upload center degrades to the classic
+ * preview polling, so the page stays usable either way.
+ */
+export type KnowledgePipelineStage =
+  | 'uploaded'
+  | 'transcribing'
+  | 'structuring'
+  | 'ingested_ov'
+  | 'published'
+  | 'failed'
+
+export interface KnowledgePipelineState {
+  version_id: string
+  stage: KnowledgePipelineStage
+  transcript_chars: number
+  ov_resource_uri: string
+  ov_mode: string
+  publish_status: string
+  preview_markdown: string
+  catalog_item_id: string
+}
 import {
   fetchVideoPlayUrl,
   toVideoMediaUrl,
@@ -137,6 +162,14 @@ export function uploadKnowledgeAsset(input: {
   title: string
   assetType: string
   licenseSource: string
+  /** Wave 9: publish straight onto the brain whitelist once ingestion ends (ops-only switch). */
+  autoPublish?: boolean
+  /** Wave 9: also mirror the asset onto the parent-facing catalog shelf. */
+  alsoPublishCatalog?: boolean
+  /** Wave 9: which parent shelf the mirror lands on (video_library / audio_calm / toolbox). */
+  catalogSection?: string
+  /** Wave 9: explicit category code for the mirrored catalog row. */
+  categoryCode?: string
   onProgress?: ProgressCallback
 }): Promise<KnowledgeUploadResult> {
   const form = new FormData()
@@ -144,7 +177,26 @@ export function uploadKnowledgeAsset(input: {
   form.set('title', input.title)
   form.set('asset_type', input.assetType)
   form.set('license_source', input.licenseSource)
+  if (input.autoPublish) form.set('auto_publish', 'true')
+  if (input.alsoPublishCatalog) form.set('also_publish_catalog', 'true')
+  if (input.catalogSection) form.set('catalog_section', input.catalogSection)
+  if (input.categoryCode) form.set('category_code', input.categoryCode)
   return xhrUpload('/admin/knowledge/upload', form, input.onProgress)
+}
+
+/**
+ * GET /admin/knowledge/versions/{id}/pipeline — Wave 9 build-pipeline poll.
+ * Returns null when the endpoint has not shipped yet so the caller can fall
+ * back to the classic preview polling without surfacing an error.
+ */
+export async function fetchKnowledgePipeline(versionId: string): Promise<KnowledgePipelineState | null> {
+  try {
+    return await request<KnowledgePipelineState>(
+      `/admin/knowledge/versions/${encodeURIComponent(versionId)}/pipeline`,
+    )
+  } catch {
+    return null
+  }
 }
 
 /** POST /admin/catalog/videos/upload — streamed MP4/MOV/WEBM, 200MB cap. */

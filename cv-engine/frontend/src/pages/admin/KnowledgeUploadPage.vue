@@ -319,8 +319,8 @@ function excerpt(item: OvBook): string {
         <template v-if="searchResult">
           <p class="search-meta">
             {{ t('admin.knowledge.searchBackend') }} <strong>{{ searchResult.backend }}</strong>
-            · {{ t('admin.knowledge.searchLatency') }} <strong>{{ searchResult.latency_ms }} ms</strong>
-            · {{ t('admin.knowledge.searchHits') }} <strong>{{ searchResult.count }}</strong>
+            · {{ t('admin.knowledge.searchLatency', { ms: searchResult.latency_ms }) }}
+            · {{ t('admin.knowledge.searchHits', { n: searchResult.count }) }}
           </p>
           <p v-if="searchResult.hits.length === 0" class="muted-line">{{ t('admin.knowledge.searchEmpty') }}</p>
           <ul v-else class="hit-list">

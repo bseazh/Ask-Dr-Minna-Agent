@@ -125,23 +125,17 @@ function onSend() {
 </script>
 
 <template>
-  <main class="mx-auto flex h-screen w-full max-w-3xl flex-col px-4 py-6">
-    <header class="border-b border-[color:var(--color-cv-border)] pb-3">
-      <p class="cv-mono text-xs uppercase tracking-widest text-[color:var(--color-cv-text-secondary)]">
-        Ask Dr Minna · L1
-      </p>
-      <h1 class="cv-display-title mt-1 text-xl text-[color:var(--color-cv-text)]">
-        {{ t('parent.textChat.title') }}
-      </h1>
-      <p class="mt-1 text-xs text-[color:var(--color-cv-text-muted)]">
-        {{ t('parent.textChat.freeNote') }}
-      </p>
+  <main class="chat-page">
+    <div class="chat-shell mx-auto flex h-screen w-full max-w-3xl flex-col px-4 py-6">
+    <header class="chat-header">
+      <h1 class="chat-title">{{ t('parent.textChat.title') }}</h1>
+      <p class="chat-sub">{{ t('parent.textChat.freeNote') }}</p>
     </header>
 
-    <section ref="listEl" class="mt-4 flex-1 space-y-3 overflow-y-auto pr-1">
+    <section ref="listEl" class="chat-log mt-4 flex-1 space-y-3 overflow-y-auto pr-1">
       <!-- Empty conversation: the eight preset scenario cards -->
       <div v-if="messages.length === 0" class="presets-block">
-        <p class="cv-mono text-center text-xs text-[color:var(--color-cv-text-muted)]">
+        <p class="chat-empty-hint text-center text-xs">
           {{ t('parent.textChat.emptyHint') }}
         </p>
         <div class="preset-grid">
@@ -172,14 +166,12 @@ function onSend() {
       <div
         v-for="message in messages"
         :key="message.id"
-        class="flex"
+        class="chat-row flex"
         :class="message.role === 'parent' ? 'justify-end' : 'justify-start'"
       >
         <div
-          class="max-w-[80%] whitespace-pre-wrap border px-3 py-2 text-sm leading-relaxed"
-          :class="message.role === 'parent'
-            ? 'border-[color:var(--color-cv-accent-muted)] bg-[color:var(--color-cv-accent-muted)] text-[color:var(--color-cv-text)]'
-            : 'border-[color:var(--color-cv-border)] bg-[color:var(--color-cv-elevated)] text-[color:var(--color-cv-text)]'"
+          class="chat-bubble max-w-[80%] whitespace-pre-wrap px-3 py-2 text-sm leading-relaxed"
+          :class="message.role === 'parent' ? 'chat-bubble--parent' : 'chat-bubble--doctor'"
         >
           <span
             v-if="message.role === 'minna' && !message.content && thinking"
@@ -191,7 +183,7 @@ function onSend() {
       </div>
     </section>
 
-    <p v-if="errorMessage" class="mt-3 text-xs text-[color:var(--color-cv-danger)]">{{ errorMessage }}</p>
+    <p v-if="errorMessage" class="chat-error mt-3 text-xs">{{ errorMessage }}</p>
 
     <!-- Conversation started: collapse the presets into a scrolling chip rail -->
     <div v-if="messages.length > 0" class="preset-rail mt-3">
@@ -209,43 +201,143 @@ function onSend() {
       </div>
     </div>
 
-    <form class="mt-3 flex items-end gap-2 border-t border-[color:var(--color-cv-border)] pt-3" @submit.prevent="onSend">
+    <form class="chat-form mt-3 flex items-end gap-2 pt-3" @submit.prevent="onSend">
       <div class="flex-1">
         <textarea
           ref="inputEl"
           v-model="draft"
           rows="2"
-          class="w-full resize-none border border-[color:var(--color-cv-border)] bg-[color:var(--color-cv-elevated)] px-3 py-2 text-sm text-[color:var(--color-cv-text)] outline-none focus:border-[color:var(--color-cv-accent)]"
+          class="chat-input w-full resize-none px-3 py-2 text-sm"
           :placeholder="t('parent.textChat.placeholder')"
           @keydown.enter.exact.prevent="onSend"
         />
         <div class="mt-1 flex items-center justify-between gap-2">
-          <p v-if="emptyNote" class="text-xs text-[color:var(--color-cv-text-muted)]">{{ emptyNote }}</p>
+          <p v-if="emptyNote" class="chat-note text-xs">{{ emptyNote }}</p>
           <span v-else></span>
-          <span
-            class="cv-mono text-[10px]"
-            :class="overLimit ? 'text-[color:var(--color-cv-danger)]' : 'text-[color:var(--color-cv-text-muted)]'"
-          >
+          <span class="chat-count cv-mono text-[10px]" :class="{ 'chat-count--over': overLimit }">
             {{ draft.length }} / {{ MAX_INPUT_CHARS }}
           </span>
         </div>
-        <p v-if="overLimit" class="mt-0.5 text-xs text-[color:var(--color-cv-danger)]">
+        <p v-if="overLimit" class="chat-note mt-0.5 text-xs">
           {{ t('parent.inputGuard.tooLong') }}
         </p>
       </div>
       <button
         type="submit"
         :disabled="thinking || streaming"
-        class="cv-pi-button !text-sm disabled:opacity-40"
-        :class="{ 'opacity-40': !canSend }"
+        class="chat-send"
+        :class="{ 'chat-send--idle': !canSend }"
       >
         {{ thinking || streaming ? t('parent.textChat.thinkingLine') : t('u.send') }}
       </button>
     </form>
+    </div>
   </main>
 </template>
 
 <style scoped>
+/* Wave 9 visual close-out (Spec 15 T2.3): the CyberVerse dark grid skin is
+   gone — this page now shares the exact cream + deep-green palette of the
+   home / login / voice pages (#f6f4ec base, #fffdf7 cards, #294d39 green). */
+.chat-page {
+  min-height: 100vh;
+  background: #f6f4ec;
+  color: #33413a;
+  font-family: 'Inter', system-ui, -apple-system, sans-serif;
+}
+
+.chat-header {
+  border-bottom: 1px solid #e2dbc9;
+  padding-bottom: 12px;
+}
+
+.chat-title {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 700;
+  color: #294d39;
+}
+
+.chat-sub {
+  margin: 4px 0 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: #6b7a70;
+}
+
+.chat-empty-hint {
+  margin: 0;
+  color: #93a096;
+}
+
+.chat-bubble {
+  border-radius: 14px;
+}
+
+.chat-bubble--parent {
+  background: #dcebdd;
+  color: #294d39;
+}
+
+.chat-bubble--doctor {
+  background: #fffdf7;
+  border: 1px solid #e2dbc9;
+  color: #33413a;
+}
+
+.chat-error {
+  color: #a4543f;
+}
+
+.chat-note {
+  color: #8a6d3b;
+}
+
+.chat-count {
+  color: #93a096;
+}
+
+.chat-count--over {
+  color: #a4543f;
+}
+
+.chat-form {
+  border-top: 1px solid #e2dbc9;
+}
+
+.chat-input {
+  border: 1px solid #e2dbc9;
+  border-radius: 12px;
+  background: #fffdf7;
+  color: #33413a;
+  outline: none;
+}
+
+.chat-input:focus {
+  border-color: #4d8168;
+}
+
+.chat-send {
+  border: none;
+  border-radius: 999px;
+  background: #3f7a5e;
+  color: #fffdf7;
+  font-size: 13px;
+  font-weight: 600;
+  font-family: inherit;
+  padding: 12px 18px;
+  cursor: pointer;
+}
+
+.chat-send:disabled {
+  background: #c3cdc5;
+  cursor: not-allowed;
+}
+
+.chat-send--idle {
+  opacity: 0.45;
+}
+
 .preset-grid {
   margin-top: 14px;
   display: grid;
@@ -264,9 +356,9 @@ function onSend() {
   display: flex;
   align-items: center;
   min-height: 56px;
-  border: 1px solid var(--color-cv-border);
-  border-radius: 12px;
-  background: var(--color-cv-elevated);
+  border: 1px solid #e2dbc9;
+  border-radius: 14px;
+  background: #fffdf7;
   padding: 8px 26px 8px 10px;
   text-align: left;
   cursor: pointer;
@@ -274,13 +366,13 @@ function onSend() {
 }
 
 .preset-card:hover {
-  border-color: var(--color-cv-accent);
+  border-color: #3f7a5e;
 }
 
 .preset-title {
   font-size: 12.5px;
   line-height: 1.5;
-  color: var(--color-cv-text);
+  color: #33413a;
 }
 
 .preset-send {
@@ -293,15 +385,15 @@ function onSend() {
   width: 20px;
   height: 20px;
   border-radius: 999px;
-  border: 1px solid var(--color-cv-border);
-  background: var(--color-cv-accent-muted);
-  color: var(--color-cv-accent);
+  border: 1px solid #d6ddcd;
+  background: #eef4e6;
+  color: #3f7a5e;
   font-size: 10px;
   cursor: pointer;
 }
 
 .preset-send:hover {
-  border-color: var(--color-cv-accent);
+  border-color: #3f7a5e;
 }
 
 .preset-rail {
@@ -313,7 +405,7 @@ function onSend() {
 .rail-mark {
   flex: none;
   font-size: 11px;
-  color: var(--color-cv-text-muted);
+  color: #93a096;
   white-space: nowrap;
 }
 
@@ -327,10 +419,10 @@ function onSend() {
 
 .rail-chip {
   flex: none;
-  border: 1px solid var(--color-cv-border);
+  border: 1px solid #d6ddcd;
   border-radius: 999px;
-  background: var(--color-cv-elevated);
-  color: var(--color-cv-text);
+  background: #fffdf7;
+  color: #3f7a5e;
   font-size: 12px;
   padding: 5px 12px;
   cursor: pointer;
@@ -338,13 +430,13 @@ function onSend() {
 }
 
 .rail-chip:hover {
-  border-color: var(--color-cv-accent);
+  border-color: #3f7a5e;
 }
 
 .breathing-line {
   display: inline-block;
   animation: breathing 1.8s ease-in-out infinite;
-  color: var(--color-cv-text-secondary);
+  color: #7d8a80;
   font-size: 13px;
 }
 
