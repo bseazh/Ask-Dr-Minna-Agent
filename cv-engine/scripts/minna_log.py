@@ -52,6 +52,9 @@ RULES = [
  ('ConnectionResetError', 'transport_reset'),
  ('HTTP 401', 'vendor_auth_failed'),
  ('HTTP 429', 'vendor_rate_limited'),
+ # Wide net for in-process ERROR lines: keeps them out of unclassified_error
+ # with zero detail. Only the logger name is kept (code path, not raw text).
+ ('ERROR:', 'python_log_error'),
 ]
 
 def normalize(service, line):
@@ -88,6 +91,11 @@ def normalize(service, line):
             if name in line.lower(): result['provider']=name;break
         provider_status=re.search(r'\berror[\'\"]?[:= ] ?(\d{1,8})\b',line)
         if provider_status: result['provider_status_code']=int(provider_status.group(1))
+    if event == 'python_log_error':
+        # Logger name only, e.g. asyncio / inference.plugins.tts.qwen_tts_plugin.
+        # Logging-formats without a name (uvicorn "ERROR:    msg") carry none.
+        component=re.search(r'\bERROR:([A-Za-z][A-Za-z0-9_.]{0,64}):',line)
+        if component: result['component']=component.group(1)
     if event == 'voice_timing':
         stage = re.search(r'\bstage=([a-z_]+)\b',line)
         if not stage or stage.group(1) not in {'asr_final','brain_first','tts_first','avatar_first_sent','avatar_turn_sent'}:

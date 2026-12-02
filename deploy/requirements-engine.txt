@@ -7,6 +7,8 @@
 grpcio            # cv-engine inference gRPC server (:15051)
 protobuf          # gRPC stubs runtime
 numpy             # inference preprocessing
+scipy             # qwen TTS resample_poly (numpy interpolation is the fallback)
+websockets        # qwen TTS/ASR DashScope realtime ws (also transitively in minna-core)
 pyyaml            # deploy/tencent-voice.yaml + engine config loading
 openai            # brain LLM client (bailian compatible endpoint)
 httpx             # brain selfhost/cloud OpenViking ladder + minna-core calls
