@@ -16,6 +16,7 @@ from minna.db.session import get_session_factory, ping_database
 from minna.shared.contracts import hash_text
 from minna.shared.store import default_store, new_id
 from minna.worker import queue as job_queue
+from minna.worker import transcribe as transcriber
 from tests.conftest import login_and_consent
 
 GUIDE_TEXT = (
@@ -313,7 +314,7 @@ def test_audio_transcribe_mock_then_dashscope_degrades(client, monkeypatch, tmp_
     assert preview["publish_status"] == "pending_review"
     assert preview["extracted_preview"].startswith("# Calm Audio Story")
 
-    # dashscope selected but unusable -> degraded mock, pipeline still finishes.
+    # Spec 15: no key -> silent mock fallback (a missing key is not an incident).
     monkeypatch.setenv("TRANSCRIBE_BACKEND", "dashscope")
     monkeypatch.delenv("DASHSCOPE_API_KEY", raising=False)
     up2 = _upload_multipart(
@@ -323,8 +324,24 @@ def test_audio_transcribe_mock_then_dashscope_degrades(client, monkeypatch, tmp_
     run2 = job_queue.process_pending_once("test-worker")
     assert run2["status"] == "done"
     assert run2["result"]["transcribe_backend"] == "mock"
-    assert run2["result"]["transcribe_degraded"] is True
-    assert run2["result"]["degraded_reason"]
+    assert run2["result"]["transcribe_degraded"] is False
+
+    # dashscope selected but the provider leg fails -> degraded mock, pipeline finishes.
+    monkeypatch.setenv("DASHSCOPE_API_KEY", "sk-unusable")
+
+    def _explode(content, filename, title):
+        raise RuntimeError("asr upstream 500")
+
+    monkeypatch.setattr(transcriber, "_dashscope_pipeline", _explode)
+    up3 = _upload_multipart(
+        client, uploader_h, title="Third Audio", filename="third.mp3", content=b"\x0aaudio", asset_type="audio"
+    )
+    assert up3.status_code == 200
+    run3 = job_queue.process_pending_once("test-worker")
+    assert run3["status"] == "done"
+    assert run3["result"]["transcribe_backend"] == "mock"
+    assert run3["result"]["transcribe_degraded"] is True
+    assert run3["result"]["degraded_reason"]
 
 
 def test_ov_strict_mode_marks_version_failed(client, monkeypatch, tmp_path):

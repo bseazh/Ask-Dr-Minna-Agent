@@ -15,7 +15,7 @@ from sqlalchemy import select
 
 from minna.db.models import AuditLog, KnowledgeAsset, KnowledgeReview, KnowledgeVersion
 from minna.db.session import get_session_factory, is_pg_enabled
-from minna.shared.contracts import PublishStatus
+from minna.shared.contracts import PublishStatus, hash_text
 from minna.shared.store import default_store, new_id, utc_now_iso
 
 VERSION_COLUMNS = (
@@ -426,6 +426,30 @@ def search_published(query: str, limit: int = 3) -> list[dict[str, Any]]:
         )
     scored.sort(key=lambda item: item[0], reverse=True)
     return [hit for _, hit in scored[: max(1, limit)]]
+
+
+def latest_ingest_detail(version_id: str) -> dict[str, Any]:
+    """Most recent ``knowledge_ingested`` audit detail for one version.
+
+    The pipeline status endpoint reads the real ``ov_mode`` / transcribe
+    backend flags from here (details only ever carry numbers and event codes,
+    never content).
+    """
+    target = hash_text(version_id)
+    if is_pg_enabled():
+        stmt = (
+            select(AuditLog)
+            .where(AuditLog.action == "knowledge_ingested", AuditLog.target_id == target)
+            .order_by(AuditLog.created_at.desc())
+            .limit(1)
+        )
+        with get_session_factory()() as session:
+            row = session.execute(stmt).scalars().first()
+            return dict(row.detail or {}) if row else {}
+    for entry in reversed(default_store.audit_logs):
+        if entry.get("action") == "knowledge_ingested" and entry.get("target_id") == target:
+            return dict(entry.get("detail") or {})
+    return {}
 
 
 # ---------------------------------------------------------------------------

@@ -28,6 +28,7 @@ import os
 import time
 import xml.etree.ElementTree as ET
 import zipfile
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -374,10 +375,20 @@ def ingest_version(version_id: str, *, worker_id: str = "worker") -> dict[str, A
             content = None
 
     preview = _build_preview(version, content)
-    payload = content if content is not None else preview["markdown"].encode("utf-8")
+    asset_type = version.get("asset_type") or ""
+    if asset_type in MEDIA_ASSET_TYPES:
+        # Spec 15 T1.1: OpenViking only parses documents — submit the structured
+        # transcription Markdown as ``<stem>.md``; storage_key above keeps the
+        # original audio/video playable from the backoffice/parent pages.
+        payload = preview["markdown"].encode("utf-8")
+        stem = Path(version.get("source_filename") or version_id).stem or version_id
+        upload_name = f"{stem}.md"
+    else:
+        payload = content if content is not None else preview["markdown"].encode("utf-8")
+        upload_name = version.get("source_filename") or f"{version_id}.md"
     try:
         upload = upload_resource(
-            filename=version.get("source_filename") or f"{version_id}.md",
+            filename=upload_name,
             content=payload,
             version_id=version_id,
         )
@@ -412,6 +423,9 @@ def ingest_version(version_id: str, *, worker_id: str = "worker") -> dict[str, A
             "ov_mode": upload["mode"],
             "ov_uri_fp": hash_text(upload["uri"]),
             "payload_fp": _digest(payload),
+            "upload_filename": upload_name,
+            "payload_chars": len(payload),
+            "transcript_chars": len(preview["markdown"]),
         },
         school_id=version.get("school_id"),
     )
@@ -425,4 +439,6 @@ def ingest_version(version_id: str, *, worker_id: str = "worker") -> dict[str, A
         "transcribe_backend": preview["backend"],
         "transcribe_degraded": bool(preview["degraded"]),
         "degraded_reason": preview["reason"] or upload["reason"],
+        "upload_filename": upload_name,
+        "transcript_chars": len(preview["markdown"]),
     }
