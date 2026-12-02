@@ -1,0 +1,12 @@
+# cv-engine inference + Brain runtime dependencies (Spec 13 T1.3 #2).
+#
+# Lesson from the 2026-11-30 remote outage: the Tencent cloud venv only had
+# minna-core/requirements.txt, so cv-engine's gRPC inference server and the
+# brain worker crashed on missing imports. deploy_tencent_full.sh installs
+# this file right after minna-core/requirements.txt in the do_deps stage.
+grpcio            # cv-engine inference gRPC server (:15051)
+protobuf          # gRPC stubs runtime
+numpy             # inference preprocessing
+pyyaml            # deploy/tencent-voice.yaml + engine config loading
+openai            # brain LLM client (bailian compatible endpoint)
+httpx             # brain selfhost/cloud OpenViking ladder + minna-core calls

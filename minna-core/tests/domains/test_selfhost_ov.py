@@ -127,7 +127,13 @@ def test_acceptance_question_hits_book_with_source(question, monkeypatch):
 # ---------------------------------------------------------------------------
 
 class _Always402Handler(BaseHTTPRequestHandler):
+    hit_count = 0  # class-level request counter (Spec 13: proves priority order)
+
     def do_POST(self):  # noqa: N802 - http.server API
+        type(self).hit_count += 1
+        length = int(self.headers.get('Content-Length') or 0)
+        if length:
+            self.rfile.read(length)
         payload = json.dumps({'error': {'code': 'QUOTA_EXCEEDED'}}).encode()
         self.send_response(402)
         self.send_header('Content-Type', 'application/json')
@@ -207,3 +213,102 @@ def test_source_titles_dedupes_and_caps_at_two():
     context = '\n'.join(
         f'- chunk {i} (出处: viking://resources/parenting-books/iy-ignore/page{i}.md)' for i in range(5))
     assert brain_mod._source_titles(context) == ['iy-ignore']
+
+
+# ---------------------------------------------------------------------------
+# Spec 13 T1.1: ov_ingest selfhost-first ingest (fake :1933 + 402 cloud)
+# ---------------------------------------------------------------------------
+
+def test_selfhost_base_env_compat_and_default(monkeypatch):
+    """Both env names resolve; selfhosted mode defaults to 127.0.0.1:1933."""
+    from minna.worker import ov_ingest
+
+    for key in ("OPENVIKING_SELFHOST_API_BASE", "OPENVIKING_SELFHOST_BASE", "KB_FALLBACK_MODE"):
+        monkeypatch.delenv(key, raising=False)
+    assert ov_ingest.selfhost_base() == ""  # local mode, nothing configured
+    monkeypatch.setenv("KB_FALLBACK_MODE", "selfhosted")
+    assert ov_ingest.selfhost_base() == "http://127.0.0.1:1933"  # Spec 13 default
+    monkeypatch.setenv("OPENVIKING_SELFHOST_BASE", "http://127.0.0.1:19999 ")  # legacy name
+    assert ov_ingest.selfhost_base() == "http://127.0.0.1:19999"
+    monkeypatch.setenv("OPENVIKING_SELFHOST_API_BASE", "http://127.0.0.1:1933")
+    assert ov_ingest.selfhost_base() == "http://127.0.0.1:1933"  # API_BASE wins
+
+
+def test_ov_ingest_selfhost_priority_real_uri_and_keyless(monkeypatch):
+    """selfhosted mode hits :1933 first (cloud 402 never contacted), key-less."""
+    from minna.worker import ov_ingest
+    from tests.conftest import _FakeSelfhostOVHandler
+
+    _FakeSelfhostOVHandler.seen_auth = []
+    server = HTTPServer(("127.0.0.1", 0), _FakeSelfhostOVHandler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    selfhost_base = f"http://127.0.0.1:{server.server_address[1]}"
+    cloud = HTTPServer(("127.0.0.1", 0), _Always402Handler)
+    cloud_thread = threading.Thread(target=cloud.serve_forever, daemon=True)
+    cloud_thread.start()
+    cloud_base = f"http://127.0.0.1:{cloud.server_address[1]}"
+    _Always402Handler.hit_count = 0
+    monkeypatch.setenv("KB_FALLBACK_MODE", "selfhosted")
+    monkeypatch.setenv("OPENVIKING_SELFHOST_API_BASE", selfhost_base)
+    monkeypatch.delenv("OPENVIKING_SELFHOST_BASE", raising=False)
+    monkeypatch.delenv("OPENVIKING_SELFHOST_KEY", raising=False)
+    monkeypatch.setenv("OPENVIKING_CLOUD_API_BASE", cloud_base)  # known-402 cloud
+    monkeypatch.setenv("OPENVIKING_CLOUD_SPACE_API_KEY", "exhausted-key")
+    monkeypatch.setattr(ov_ingest, "POLL_INTERVAL_SECONDS", 0.01)
+    try:
+        result = ov_ingest.upload_resource(filename="guide.md", content=b"hello wave8", version_id="ver_ov1")
+    finally:
+        server.shutdown()
+        thread.join(timeout=5)
+        cloud.shutdown()
+        cloud_thread.join(timeout=5)
+
+    assert result["mode"] == "selfhosted"
+    assert result["degraded"] is False
+    assert result["uri"] == _FakeSelfhostOVHandler.root_uri  # the real returned URI
+    assert result["uri"].startswith("viking://")
+    # The key-less self-host contract: no Authorization header may reach :1933.
+    assert _FakeSelfhostOVHandler.seen_auth and all(h is None for h in _FakeSelfhostOVHandler.seen_auth)
+    # Self-host priority: the known-402 cloud was never even contacted.
+    assert _Always402Handler.hit_count == 0
+
+
+def test_ov_ingest_selfhost_unreachable_degrades_with_marker(monkeypatch):
+    """Self-host down + no cloud -> local:// with an explicit degraded marker."""
+    from minna.worker import ov_ingest
+
+    monkeypatch.setenv("KB_FALLBACK_MODE", "selfhosted")
+    monkeypatch.setenv("OPENVIKING_SELFHOST_API_BASE", "http://127.0.0.1:1")  # closed port
+    for key in ("OPENVIKING_SELFHOST_BASE", "OPENVIKING_SELFHOST_KEY",
+                "OPENVIKING_CLOUD_API_BASE", "OPENVIKING_CLOUD_SPACE_API_KEY"):
+        monkeypatch.delenv(key, raising=False)
+    result = ov_ingest.upload_resource(filename="guide.md", content=b"x", version_id="ver_ov2")
+    assert result["mode"] == "local"
+    assert result["degraded"] is True
+    assert result["uri"] == "local://kb/ver_ov2"
+    assert result["attempts"] and result["attempts"][0].startswith("selfhosted:")  # explicit marker
+
+
+def test_remove_resource_selfhost_uses_query_delete(monkeypatch):
+    """Unpublish delete hits the self-host query-param DELETE (0.5.x shape)."""
+    from minna.worker import ov_ingest
+    from tests.conftest import _FakeSelfhostOVHandler
+
+    _FakeSelfhostOVHandler.seen_auth = []
+    server = HTTPServer(("127.0.0.1", 0), _FakeSelfhostOVHandler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    monkeypatch.setenv("KB_FALLBACK_MODE", "selfhosted")
+    monkeypatch.setenv("OPENVIKING_SELFHOST_API_BASE", f"http://127.0.0.1:{server.server_address[1]}")
+    monkeypatch.delenv("OPENVIKING_SELFHOST_KEY", raising=False)
+    monkeypatch.delenv("OPENVIKING_CLOUD_API_BASE", raising=False)
+    monkeypatch.delenv("OPENVIKING_CLOUD_SPACE_API_KEY", raising=False)
+    try:
+        result = ov_ingest.remove_resource(uri="viking://resources/uploads/gone.md", version_id="ver_ov3")
+    finally:
+        server.shutdown()
+        thread.join(timeout=5)
+    assert result["mode"] == "selfhosted"
+    assert result["deleted"] is True
+    assert result["audited"] is True

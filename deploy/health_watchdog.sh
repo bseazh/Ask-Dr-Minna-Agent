@@ -13,6 +13,13 @@
 #   4. Self-hosted OpenViking :1933 (systemd unit `openviking`) via the same
 #      POST /api/v1/search/search path brain's selfhost ladder uses.
 #
+# Frontend check (Spec 13 T1.3 #4) adapts to the hosting mode:
+#   - production static hosting: when $STATIC_ROOT/index.html exists, the
+#     check is "index.html non-empty + local Caddy/static service answers",
+#     and the dev vite port :15173 is no longer required (the prod machine
+#     disables minna-tencent@frontend to save ~232MB).
+#   - dev mode (no $STATIC_ROOT): keep the existing :15173 vite check.
+#
 # Usage:
 #   ./health_watchdog.sh                 # human-readable report
 #   ./health_watchdog.sh --json          # structured JSON only
@@ -27,6 +34,7 @@ HOST="127.0.0.1"
 TIMEOUT=5
 JSON_MODE=0
 DRY_RUN=0
+STATIC_ROOT="${MINNA_STATIC_ROOT:-/srv/minna-test}"
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -34,7 +42,7 @@ while [ $# -gt 0 ]; do
     --dry-run) DRY_RUN=1 ;;
     --host) HOST="${2:?--host needs a value}"; shift ;;
     --timeout) TIMEOUT="${2:?--timeout needs a value}"; shift ;;
-    --help|-h) sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --help|-h) sed -n '2,29p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown option: $1 (see --help)" >&2; exit 2 ;;
   esac
   shift
@@ -42,6 +50,10 @@ done
 
 REPO_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 TS="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+
+# Production static-hosting mode: Caddy serves $STATIC_ROOT, no dev vite needed.
+PROD_STATIC=0
+if [ -f "$STATIC_ROOT/index.html" ]; then PROD_STATIC=1; fi
 
 # --- result store (index arrays: bash 3.2 has no associative arrays) --------
 NAMES=(); KINDS=(); TARGETS=(); STATUSES=(); DETAILS=()
@@ -227,9 +239,43 @@ check_openviking() {
   esac
 }
 
+check_static_frontend() {
+  # Production mode: index.html non-empty + local static hosting reachable.
+  # Any HTTP answer counts — the site-level Basic auth may legitimately 401.
+  local index="$STATIC_ROOT/index.html" size code
+  if [ ! -f "$index" ]; then
+    record "frontend-static-index" "static" "$index" "FAIL" "index.html missing"
+  else
+    size="$(wc -c < "$index" | tr -d ' ')"
+    if [ "$size" -le 0 ]; then
+      record "frontend-static-index" "static" "$index" "FAIL" "index.html is empty"
+    else
+      record "frontend-static-index" "static" "$index" "PASS" "index.html present (${size} bytes)"
+    fi
+  fi
+
+  if ! have curl; then
+    record "caddy-static" "http" "$HOST:443" "WARN" "curl missing; only the index file check ran"
+    return 0
+  fi
+  code="$(curl -sk -o /dev/null -w '%{http_code}' --connect-timeout "$TIMEOUT" --max-time "$TIMEOUT" "https://$HOST/" 2>/dev/null)"
+  case "$code" in
+    ''|000) code="$(curl -s -o /dev/null -w '%{http_code}' --connect-timeout "$TIMEOUT" --max-time "$TIMEOUT" "http://$HOST/" 2>/dev/null)" ;;
+  esac
+  case "$code" in
+    ''|000) record "caddy-static" "http" "$HOST:443" "FAIL" "no HTTP answer from local static hosting" ;;
+    *) record "caddy-static" "http" "$HOST:443" "PASS" "HTTP $code from local static hosting (401 = Basic auth wall, still serving)" ;;
+  esac
+}
+
 # --- dry-run mode: print the plan, execute nothing --------------------------
 
 if [ "$DRY_RUN" = "1" ]; then
+  if [ "$PROD_STATIC" = "1" ]; then
+    frontend_spec="static|frontend-static|prod mode: $STATIC_ROOT/index.html non-empty + local Caddy/static reachable (no :15173 requirement)"
+  else
+    frontend_spec="port|frontend:15173|$(plan_port 15173)"
+  fi
   cat <<EOF
 [DRY-RUN] health_watchdog plan against $HOST (timeout ${TIMEOUT}s) — nothing will be probed:
 EOF
@@ -239,7 +285,7 @@ EOF
     "port|engine:18080|$(plan_port 18080)" \
     "port|brain:18100|$(plan_port 18100)" \
     "port|inference-gRPC:15051|$(plan_port 15051)" \
-    "port|frontend:15173|$(plan_port 15173)" \
+    "$frontend_spec" \
     "port|minna-api:18110|$(plan_port 18110)" \
     "http|engine-health|$(plan_http GET "http://$HOST:18080/api/v1/health" 200)" \
     "http|brain-health|$(plan_http GET "http://$HOST:18100/health" 200)" \
@@ -250,7 +296,7 @@ EOF
     printf ' %2d. [%-9s] %-22s %s\n' "$i" "$kind" "$name" "$what"
     i=$((i + 1))
   done
-  echo "[DRY-RUN] 11 checks planned. Exit code would be 0 (= no probe ran, no failure)."
+  echo "[DRY-RUN] $((i - 1)) checks planned. Exit code would be 0 (= no probe ran, no failure)."
   exit 0
 fi
 
@@ -260,7 +306,12 @@ check_port "postgres"            5432  "yes"
 check_port "engine"              18080 "yes"
 check_port "brain"               18100 "yes"
 check_port "inference-gRPC"      15051 "yes"
-check_port "frontend"            15173 "yes"
+if [ "$PROD_STATIC" = "1" ]; then
+  # Production static hosting: no dev vite (:15173) required.
+  check_static_frontend
+else
+  check_port "frontend"            15173 "yes"
+fi
 check_port "minna-api"           18110 "yes"
 
 check_http "engine-health"  GET "http://$HOST:18080/api/v1/health" "" "yes" ""

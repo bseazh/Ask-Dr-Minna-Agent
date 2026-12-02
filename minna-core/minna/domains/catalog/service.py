@@ -395,24 +395,99 @@ def create_video_item(
     school_id: str | None = None,
 ) -> dict[str, Any]:
     """Persist an admin-uploaded video into media_catalog_items (dual-mode)."""
+    code = category_code if category_code in _CATEGORY_LABELS_ZH else "emotion_behavior"
+    return create_catalog_item(
+        section=SECTION_VIDEO,
+        category_code=code,
+        category_label_zh=_CATEGORY_LABELS_ZH[code],
+        title_zh=title_zh,
+        title_en=title_en,
+        duration_sec=duration_sec,
+        cos_key=cos_key,
+        printable_cos_key=None,
+        school_id=school_id,
+    )
+
+
+def create_audio_item(
+    *,
+    title_zh: str,
+    title_en: str,
+    duration_sec: int,
+    cos_key: str,
+    school_id: str | None = None,
+) -> dict[str, Any]:
+    """Persist an admin-uploaded calm audio ("给疲惫的你", Spec 13 T1.2 #2)."""
+    return create_catalog_item(
+        section=SECTION_AUDIO,
+        category_code="calm",
+        category_label_zh="给疲惫的你",
+        title_zh=title_zh,
+        title_en=title_en,
+        duration_sec=duration_sec,
+        cos_key=cos_key,
+        printable_cos_key=None,
+        school_id=school_id,
+    )
+
+
+def create_toolbox_item(
+    *,
+    title_zh: str,
+    title_en: str,
+    duration_sec: int,
+    cos_key: str,
+    printable_cos_key: str,
+    school_id: str | None = None,
+) -> dict[str, Any]:
+    """Persist a toolbox entry (printable PDF mandatory, demo video optional).
+
+    ``cos_key`` carries the demo video key, or stays empty as an honest
+    placeholder when only the printable was uploaded.
+    """
+    return create_catalog_item(
+        section=SECTION_TOOLBOX,
+        category_code="toolbox",
+        category_label_zh="工具箱",
+        title_zh=title_zh,
+        title_en=title_en,
+        duration_sec=duration_sec,
+        cos_key=cos_key,
+        printable_cos_key=printable_cos_key,
+        school_id=school_id,
+    )
+
+
+def create_catalog_item(
+    *,
+    section: str,
+    category_code: str,
+    category_label_zh: str,
+    title_zh: str,
+    title_en: str,
+    duration_sec: int,
+    cos_key: str,
+    printable_cos_key: str | None = None,
+    school_id: str | None = None,
+    sort_order: int = 50,
+) -> dict[str, Any]:
+    """Persist one admin-uploaded catalog row into media_catalog_items (dual-mode)."""
     from minna.shared.store import new_id
 
-    code = category_code if category_code in _CATEGORY_LABELS_ZH else "emotion_behavior"
-    label_zh = _CATEGORY_LABELS_ZH[code]
-    item_id = new_id("vid")
+    item_id = new_id("cat")
     row_dict = {
         "id": item_id,
         "school_id": school_id,
-        "section": SECTION_VIDEO,
-        "category_code": code,
-        "category_label_zh": label_zh,
-        "title_zh": title_zh.strip() or label_zh,
-        "title_en": title_en.strip() or title_zh.strip() or code,
+        "section": section,
+        "category_code": category_code,
+        "category_label_zh": category_label_zh,
+        "title_zh": title_zh.strip() or category_label_zh,
+        "title_en": title_en.strip() or title_zh.strip() or category_code,
         "duration_sec": max(1, int(duration_sec)),
         "cos_key": cos_key,
-        "printable_cos_key": None,
+        "printable_cos_key": printable_cos_key,
         "is_published": True,
-        "sort_order": 50,
+        "sort_order": sort_order,
     }
     if is_pg_enabled():
         with get_session_factory()() as session:
@@ -420,19 +495,48 @@ def create_video_item(
                 MediaCatalogItem(
                     id=item_id,
                     school_id=school_id,
-                    section=SECTION_VIDEO,
-                    category_code=code,
-                    category_label_zh=label_zh,
+                    section=section,
+                    category_code=category_code,
+                    category_label_zh=category_label_zh,
                     title_zh=row_dict["title_zh"],
                     title_en=row_dict["title_en"],
                     duration_sec=row_dict["duration_sec"],
                     cos_key=cos_key,
-                    printable_cos_key=None,
+                    printable_cos_key=printable_cos_key,
                     is_published=True,
-                    sort_order=50,
+                    sort_order=sort_order,
                 )
             )
             session.commit()
     else:
         default_store.catalog_items.append(row_dict)
     return row_dict
+
+
+def get_item(item_id: str) -> dict[str, Any] | None:
+    """Fetch a catalog row regardless of publish state (admin takedown path)."""
+    if is_pg_enabled():
+        with get_session_factory()() as session:
+            row = session.get(MediaCatalogItem, item_id)
+            return _row_dict(row) if row else None
+    for item in default_store.catalog_items:
+        if item.get("id") == item_id:
+            return dict(item)
+    return None
+
+
+def unpublish_item(item_id: str) -> dict[str, Any] | None:
+    """Set ``is_published=False`` synchronously; parents lose it immediately."""
+    if is_pg_enabled():
+        with get_session_factory()() as session:
+            row = session.get(MediaCatalogItem, item_id)
+            if row is None:
+                return None
+            row.is_published = False
+            session.commit()
+            return _row_dict(row)
+    for item in default_store.catalog_items:
+        if item.get("id") == item_id:
+            item["is_published"] = False
+            return dict(item)
+    return None

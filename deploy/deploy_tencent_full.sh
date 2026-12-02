@@ -17,6 +17,11 @@
 #                   (首次部署需远端已 clone 同一历史线, 否则 ff-only 会拒绝)
 #   2. deps       : 远端 venv (默认 cv-engine/.venv, systemd 单元同款) 缺失则创建,
 #                   `pip install -r minna-core/requirements.txt`
+#                   + deploy/requirements-engine.txt (cv-engine 推理依赖, Spec 13)
+#   2.5 frontend  : 发版机本地构建 cv-engine/frontend (VITE_WS_BASE=wss://...)
+#                   → dist/ 打包 scp → 远端原子同步 /srv/minna-test
+#                   (严禁在 4C4G 远端跑 npm run build! SKIP_FRONTEND_BUILD=1 跳过;
+#                    回滚只回代码, 静态产物不随 --rollback 回退)
 #   3. migrate    : 远端 `sudo bash -c 'source /etc/minna/env && alembic upgrade head'`
 #                   (URL 由 MINNA_DATABASE_URL 注入, 见 minna-core/alembic/env.py)
 #   4. services   : systemd 重启 minna-api + minna-worker (deploy/minna-*.service),
@@ -44,6 +49,9 @@
 #   MINNA_SERVICES         要重启的 systemd 服务列表, 默认 "minna-api minna-worker"
 #   MINNA_HEALTH_CMD       远端探活命令, 默认 "deploy/health_watchdog.sh --json"
 #   MINNA_HEALTH_TIMEOUT   探活整体预算秒数, 默认 120
+#   MINNA_STATIC_ROOT      远端前端静态根目录, 默认 /srv/minna-test
+#   MINNA_FRONTEND_WS_BASE 前端构建注入的 WS 基址, 默认 wss://call-minna.hehaizhao.site
+#   SKIP_FRONTEND_BUILD    设 1 跳过前端构建与静态同步 (远端保留现有产物)
 #   PIP_INDEX_URL          可选, 远端 pip 镜像源 (如 https://mirrors.cloud.tencent.com/pypi/simple)
 #
 # 前提: 本地改动已 commit; ubuntu 用户具备 NOPASSWD sudo (systemctl/caddy/读 /etc/minna/env)。
@@ -58,7 +66,7 @@ while [ $# -gt 0 ]; do
     --rollback) MODE="rollback" ;;
     --skip-health) SKIP_HEALTH=1 ;;
     --yes|-y) ASSUME_YES=1 ;;
-    --help|-h) sed -n '2,63p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --help|-h) sed -n '2,57p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown option: $1 (see --help)" >&2; exit 2 ;;
   esac
   shift
@@ -80,6 +88,12 @@ BUNDLE_REMOTE="$PRIVATE_DIR/deploy-full.bundle"
 STAMP="$(date -u +%Y%m%d-%H%M%S)"
 LOG_DIR="$REPO_DIR/deploy/logs"
 LOG_FILE="$LOG_DIR/deploy-$STAMP.log"
+STATIC_ROOT="${MINNA_STATIC_ROOT:-/srv/minna-test}"
+FRONTEND_DIR="$REPO_DIR/cv-engine/frontend"
+FRONTEND_WS_BASE="${MINNA_FRONTEND_WS_BASE:-wss://call-minna.hehaizhao.site}"
+SKIP_FRONTEND_BUILD="${SKIP_FRONTEND_BUILD:-0}"
+FRONTEND_DIST_LOCAL="$REPO_DIR/.deploy-cache/frontend-dist-$STAMP.tgz"
+FRONTEND_DIST_REMOTE="/tmp/minna-frontend-$STAMP.tgz"
 
 REF="${MINNA_DEPLOY_REF:-$(git -C "$REPO_DIR" branch --show-current)}"
 if [ -z "$REF" ]; then REF="main"; fi
@@ -177,6 +191,11 @@ fi
 $VENV_DIR/bin/python -m pip install --upgrade pip --quiet
 $PIP_LINE
 $VENV_DIR/bin/python -m pip install --quiet -r $CODE_DIR/minna-core/requirements.txt
+if [ -f $CODE_DIR/deploy/requirements-engine.txt ]; then
+  $VENV_DIR/bin/python -m pip install --quiet -r $CODE_DIR/deploy/requirements-engine.txt
+else
+  echo '[remote][WARN] deploy/requirements-engine.txt 不存在, 跳过 engine 依赖 (旧 bundle?)'
+fi
 $VENV_DIR/bin/python -c 'import fastapi, uvicorn, alembic, sqlalchemy; print(\"[remote] deps ok: fastapi\", fastapi.__version__)'"
 
 RESTART_SNIPPET="for svc in $SERVICES; do
@@ -247,10 +266,43 @@ EOF
 }
 
 do_deps() {
-  plan "2/5 deps · Python 依赖安装 (venv + requirements.txt)"
+  plan "2/5 deps · Python 依赖安装 (venv + requirements.txt + requirements-engine.txt)"
   run_remote_script "远端 venv + pip install" <<EOF
 set -eu
 $DEPS_SNIPPET
+EOF
+}
+
+do_frontend() {
+  # Spec 13 T1.3 #3: build the SPA on the release machine, ship dist/, swap
+  # atomically on the remote. Never run `npm run build` on the 4C4G host —
+  # extraction lands in a staging dir first so a failure cannot hurt the old
+  # version. --rollback is code-only and never touches $STATIC_ROOT.
+  if [ "$SKIP_FRONTEND_BUILD" = "1" ]; then
+    warn "SKIP_FRONTEND_BUILD=1: 跳过前端构建与静态同步 ($STATIC_ROOT 保留现有产物)"
+    return 0
+  fi
+  plan "2.5/5 frontend · 发版机构建 dist → 远端原子同步 $STATIC_ROOT"
+  if [ "$DRYRUN" != "1" ]; then
+    have npm || die "发版机无 npm, 无法构建前端 (或设 SKIP_FRONTEND_BUILD=1 跳过本阶段)"
+    [ -d "$FRONTEND_DIR" ] || die "前端目录不存在: $FRONTEND_DIR"
+  fi
+  run_local "前端构建" bash -c "cd '$FRONTEND_DIR' && VITE_WS_BASE='$FRONTEND_WS_BASE' npm run build"
+  run_local "打包 dist" bash -c "tar -C '$FRONTEND_DIR/dist' -czf '$FRONTEND_DIST_LOCAL' ."
+  run_local "传输" "${SCP_BASE[@]}" "$FRONTEND_DIST_LOCAL" "$SERVER_USER@$SERVER_IP:$FRONTEND_DIST_REMOTE"
+  run_remote_script "远端原子同步静态产物 → $STATIC_ROOT (先解 staging, 再换名, 失败不破坏旧版)" <<EOF
+set -eu
+as_root() { if [ -w /srv ] || [ -w $STATIC_ROOT ]; then "\$@"; else sudo -n "\$@"; fi }
+staging=$STATIC_ROOT.staging
+prev=$STATIC_ROOT.prev
+as_root mkdir -p $STATIC_ROOT "\$staging"
+as_root rm -rf "\$staging"/* "\$staging"/.[!.]* 2>/dev/null || true
+tar -xzf $FRONTEND_DIST_REMOTE -C "\$staging"
+test -f "\$staging/index.html" || { echo '[remote][FAIL] dist 缺 index.html, 放弃同步, 旧版本未动' >&2; exit 1; }
+if [ -d $STATIC_ROOT ]; then as_root mv $STATIC_ROOT "\$prev"; fi
+as_root mv "\$staging" $STATIC_ROOT
+as_root rm -rf "\$prev" $FRONTEND_DIST_REMOTE
+echo "[remote] 静态产物已同步: $STATIC_ROOT (\$(du -sh $STATIC_ROOT 2>/dev/null | cut -f1))"
 EOF
 }
 
@@ -280,6 +332,7 @@ EOF
 do_deploy() {
   do_sync
   do_deps
+  do_frontend
   do_migrate
   do_services
 

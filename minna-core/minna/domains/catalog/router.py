@@ -37,6 +37,57 @@ from minna.shared.store import StateStore, new_id
 
 router = APIRouter(tags=["domain:catalog"])
 
+# Spec 13 T1.2: streaming upload budgets per content type (1MB chunked writes).
+STREAM_CHUNK_BYTES = 1024 * 1024
+VIDEO_EXTS = {".mp4", ".mov", ".webm", ".m4v"}
+VIDEO_MAX_BYTES = 200 * 1024 * 1024
+AUDIO_EXTS = {".mp3", ".wav", ".m4a", ".aac", ".ogg"}
+AUDIO_MAX_BYTES = 100 * 1024 * 1024
+PRINTABLE_EXTS = {".pdf", ".png", ".jpg"}
+PRINTABLE_MAX_BYTES = 50 * 1024 * 1024
+
+
+async def _stream_save(
+    upload: UploadFile,
+    *,
+    allowed_exts: set[str],
+    max_bytes: int,
+    storage_prefix: str,
+    unsupported_code: str,
+    too_large_code: str,
+) -> tuple[str, int]:
+    """Validate extension, then stream to local storage in 1MB chunks.
+
+    Oversized or empty uploads never leave a partial file behind: the target is
+    unlinked before the HTTP error is raised, and the storage key is returned
+    only for a fully written payload.
+    """
+    ext = Path(upload.filename or "").suffix.lower()
+    if ext not in allowed_exts:
+        raise HTTPException(status_code=400, detail={"code": unsupported_code})
+    storage_key = f"{storage_prefix}/{new_id('cat')}{ext}"
+    dest = resolve_local_media_path(storage_key)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+
+    total_bytes = 0
+    try:
+        with dest.open("wb") as out:
+            while True:
+                chunk = await upload.read(STREAM_CHUNK_BYTES)
+                if not chunk:
+                    break
+                total_bytes += len(chunk)
+                if total_bytes > max_bytes:
+                    raise HTTPException(status_code=413, detail={"code": too_large_code})
+                out.write(chunk)
+    except HTTPException:
+        dest.unlink(missing_ok=True)
+        raise
+    if total_bytes == 0:
+        dest.unlink(missing_ok=True)
+        raise HTTPException(status_code=400, detail={"code": "FILE_EMPTY"})
+    return storage_key, total_bytes
+
 
 class CatalogItemPublic(BaseModel):
     """Public catalog item shape (storage keys and publish state never leak)."""
@@ -178,30 +229,15 @@ async def upload_catalog_video(
     duration_sec: int = Form(180),
     actor: ActorContext = Depends(require_roles(UserRole.UPLOADER, UserRole.OPS)),
 ):
-    """Stream-save an uploaded MP4 to local storage and publish into the video catalog."""
-    ext = Path(file.filename or "video.mp4").suffix.lower() or ".mp4"
-    if ext not in {".mp4", ".mov", ".webm", ".m4v"}:
-        raise HTTPException(status_code=400, detail={"code": "UNSUPPORTED_VIDEO_FORMAT"})
-    storage_key = f"catalog/videos/{new_id('mp4')}{ext}"
-    dest = resolve_local_media_path(storage_key)
-    dest.parent.mkdir(parents=True, exist_ok=True)
-
-    total_bytes = 0
-    max_bytes = 200 * 1024 * 1024  # 200 MB cap
-    with dest.open("wb") as out:
-        while True:
-            chunk = await file.read(1024 * 1024)
-            if not chunk:
-                break
-            total_bytes += len(chunk)
-            if total_bytes > max_bytes:
-                dest.unlink(missing_ok=True)
-                raise HTTPException(status_code=413, detail={"code": "VIDEO_TOO_LARGE"})
-            out.write(chunk)
-    if total_bytes == 0:
-        dest.unlink(missing_ok=True)
-        raise HTTPException(status_code=400, detail={"code": "FILE_EMPTY"})
-
+    """Stream-save an uploaded video to local storage and publish into the video catalog."""
+    storage_key, total_bytes = await _stream_save(
+        file,
+        allowed_exts=VIDEO_EXTS,
+        max_bytes=VIDEO_MAX_BYTES,
+        storage_prefix="catalog/videos",
+        unsupported_code="UNSUPPORTED_VIDEO_FORMAT",
+        too_large_code="VIDEO_TOO_LARGE",
+    )
     item = service.create_video_item(
         category_code=category_code,
         title_zh=title_zh,
@@ -215,4 +251,137 @@ async def upload_catalog_video(
         "bytes": total_bytes,
         "item": service.serialize_item(item),
         "play_url": _signed_link(storage_key, actor.user_id),
+    }
+
+
+@router.post(
+    "/api/v1/admin/catalog/audio/upload",
+    summary="管理后台：流式上传放松音频（「给疲惫的你」，100MB 上限）并立即发布",
+)
+async def upload_catalog_audio(
+    file: UploadFile = File(...),
+    title_zh: str = Form(...),
+    title_en: str = Form(""),
+    duration_sec: int = Form(180),
+    actor: ActorContext = Depends(require_roles(UserRole.UPLOADER, UserRole.OPS)),
+):
+    """Stream-save a calm audio (1MB chunks) and publish it into audio_calm."""
+    storage_key, total_bytes = await _stream_save(
+        file,
+        allowed_exts=AUDIO_EXTS,
+        max_bytes=AUDIO_MAX_BYTES,
+        storage_prefix="catalog/audio",
+        unsupported_code="UNSUPPORTED_AUDIO_FORMAT",
+        too_large_code="AUDIO_TOO_LARGE",
+    )
+    item = service.create_audio_item(
+        title_zh=title_zh,
+        title_en=title_en,
+        duration_sec=duration_sec,
+        cos_key=storage_key,
+        school_id=actor.school_id,
+    )
+    return {
+        "uploaded": True,
+        "bytes": total_bytes,
+        "item": service.serialize_item(item),
+        "play_url": _signed_link(storage_key, actor.user_id),
+    }
+
+
+@router.post(
+    "/api/v1/admin/catalog/toolbox/upload",
+    summary="管理后台：上传工具箱条目（可打印 PDF 必选 + 演示视频可选）并立即发布",
+)
+async def upload_catalog_toolbox(
+    printable_file: UploadFile = File(...),
+    demo_file: UploadFile | None = File(None),
+    title_zh: str = Form(...),
+    title_en: str = Form(""),
+    duration_sec: int = Form(150),
+    actor: ActorContext = Depends(require_roles(UserRole.UPLOADER, UserRole.OPS)),
+):
+    """Stream-save a printable (mandatory) plus optional demo video, publish the tool."""
+    printable_key, printable_bytes = await _stream_save(
+        printable_file,
+        allowed_exts=PRINTABLE_EXTS,
+        max_bytes=PRINTABLE_MAX_BYTES,
+        storage_prefix="catalog/tools",
+        unsupported_code="UNSUPPORTED_PRINTABLE_FORMAT",
+        too_large_code="PRINTABLE_TOO_LARGE",
+    )
+    demo_key = ""
+    demo_bytes = 0
+    if demo_file is not None and (demo_file.filename or "").strip():
+        demo_key, demo_bytes = await _stream_save(
+            demo_file,
+            allowed_exts=VIDEO_EXTS,
+            max_bytes=VIDEO_MAX_BYTES,
+            storage_prefix="catalog/tools/demo",
+            unsupported_code="UNSUPPORTED_DEMO_FORMAT",
+            too_large_code="DEMO_TOO_LARGE",
+        )
+    item = service.create_toolbox_item(
+        title_zh=title_zh,
+        title_en=title_en,
+        duration_sec=duration_sec,
+        cos_key=demo_key,
+        printable_cos_key=printable_key,
+        school_id=actor.school_id,
+    )
+    return {
+        "uploaded": True,
+        "bytes": printable_bytes + demo_bytes,
+        "item": service.serialize_item(item),
+        "demo_play_url": _signed_link(demo_key, actor.user_id) if demo_key else None,
+        "printable_url": _signed_link(printable_key, actor.user_id),
+    }
+
+
+@router.get(
+    "/api/v1/admin/catalog/items",
+    summary="管理后台：全站已上传内容总表（section 筛选 + 签名预览 URL）",
+)
+def list_admin_catalog_items(
+    section: str = "all",
+    limit: int = 200,
+    actor: ActorContext = Depends(require_roles(UserRole.UPLOADER, UserRole.REVIEWER, UserRole.OPS)),
+):
+    """Backoffice inventory of published items with signed preview URLs."""
+    if section not in ("all", *service.SECTION_ORDER):
+        raise HTTPException(status_code=400, detail={"code": "INVALID_SECTION"})
+    items = service.list_published_items(actor.school_id)
+    if section != "all":
+        items = [item for item in items if item.get("section") == section]
+    items = items[: max(1, min(limit, 500))]
+    entries = []
+    for item in items:
+        entry = service.serialize_item(item)
+        entry["demo_play_url"] = _signed_link(item.get("cos_key"), actor.user_id) if item.get("cos_key") else None
+        entry["printable_url"] = (
+            _signed_link(item.get("printable_cos_key"), actor.user_id) if item.get("printable_cos_key") else None
+        )
+        entries.append(entry)
+    return {"items": entries, "count": len(entries), "section": section}
+
+
+@router.delete(
+    "/api/v1/admin/catalog/items/{item_id}",
+    summary="管理后台：下架目录条目（is_published=False，家长端立即可见下架）",
+)
+def takedown_catalog_item(
+    item_id: str,
+    actor: ActorContext = Depends(require_roles(UserRole.OPS, UserRole.REVIEWER)),
+):
+    """Soft takedown: published=False synchronously, before the response is written."""
+    item = service.get_item(item_id)
+    if item is None:
+        raise HTTPException(status_code=404, detail={"code": "CATALOG_ITEM_NOT_FOUND"})
+    service.unpublish_item(item_id)
+    return {
+        "taken_down": True,
+        "item_id": item_id,
+        "section": item.get("section"),
+        "title_zh": item.get("title_zh"),
+        "is_published": False,
     }

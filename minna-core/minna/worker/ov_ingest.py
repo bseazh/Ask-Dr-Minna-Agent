@@ -6,8 +6,14 @@ when the cloud space is unreachable, unconfigured or out of quota (HTTP 402):
 
 - ``local``      (default) store nothing remotely, point the URI at
   ``local://kb/<version_id>`` and keep the pipeline green.
-- ``selfhosted`` try the cloud space, then ``OPENVIKING_SELFHOST_BASE``, then local.
+- ``selfhosted`` try the self-hosted OpenViking first (Spec 13: never burn a
+  timeout on the known-402 cloud before the local :1933), then the cloud space,
+  then local — and a degraded local URI is always flagged, never faked.
 - ``strict``     no fallback: the version is marked ``failed`` and the job fails.
+
+Self-host base resolution (Spec 13 gap 1): ``OPENVIKING_SELFHOST_API_BASE`` and
+the legacy ``OPENVIKING_SELFHOST_BASE`` are both accepted; when the mode is
+``selfhosted`` and neither is set, ``http://127.0.0.1:1933`` is assumed.
 
 Privacy: logs carry only sha256 fingerprints (16 hex chars) of payloads and
 identifiers, never the content itself.
@@ -15,10 +21,13 @@ identifiers, never the content itself.
 from __future__ import annotations
 
 import hashlib
+import importlib
 import io
 import logging
 import os
 import time
+import xml.etree.ElementTree as ET
+import zipfile
 from typing import Any
 
 import httpx
@@ -39,8 +48,10 @@ TEMP_UPLOAD_PATH = "/api/v1/resources/temp_upload"
 RESOURCES_PATH = "/api/v1/resources"
 TASKS_PATH = "/api/v1/tasks"
 
-POLL_ATTEMPTS = 3
+SELFHOST_DEFAULT_BASE = "http://127.0.0.1:1933"
+
 POLL_INTERVAL_SECONDS = 2.0
+POLL_MAX_SECONDS = 15.0  # Spec 13: ingest parsing may take a while; poll up to 15s.
 SUBMIT_TIMEOUT = 30.0
 
 
@@ -51,6 +62,22 @@ def _env(key: str, default: str = "") -> str:
 def fallback_mode() -> str:
     mode = _env("KB_FALLBACK_MODE", MODE_LOCAL).lower()
     return mode if mode in (MODE_LOCAL, MODE_SELFHOSTED, MODE_STRICT) else MODE_LOCAL
+
+
+def selfhost_base() -> str:
+    """Unified self-host base (Spec 13: API_BASE first, legacy BASE second).
+
+    Both names exist in the wild (brain reads API_BASE, the old worker read
+    BASE) — the mismatch silently degraded every upload to ``local://``. When
+    the mode is ``selfhosted`` and neither variable is set, default to the
+    well-known local :1933 instead of disabling the self-host leg.
+    """
+    base = _env("OPENVIKING_SELFHOST_API_BASE") or _env("OPENVIKING_SELFHOST_BASE")
+    if base:
+        return base.rstrip("/")
+    if fallback_mode() == MODE_SELFHOSTED:
+        return SELFHOST_DEFAULT_BASE
+    return ""
 
 
 def _credentials() -> tuple[str, str]:
@@ -76,13 +103,21 @@ def _mime_for(filename: str) -> str:
 
 
 # ---------------------------------------------------------------------------
-# Cloud client
+# Cloud / self-host client
 # ---------------------------------------------------------------------------
+
+def _auth_headers(api_key: str, extra: dict[str, str] | None = None) -> dict[str, str]:
+    """Bearer header only when a key exists (self-host :1933 runs key-less)."""
+    headers = dict(extra or {})
+    if api_key.strip():
+        headers["Authorization"] = f"Bearer {api_key.strip()}"
+    return headers
+
 
 def _submit_two_step(base: str, api_key: str, filename: str, content: bytes) -> dict[str, Any]:
     """temp_upload -> create resource; returns the raw provider result dict."""
     fp = _digest(content)
-    headers = {"Authorization": f"Bearer {api_key}"}
+    headers = _auth_headers(api_key)
     with httpx.Client(trust_env=False, timeout=SUBMIT_TIMEOUT) as client:
         upload = client.post(
             f"{base}{TEMP_UPLOAD_PATH}",
@@ -109,11 +144,12 @@ def _submit_two_step(base: str, api_key: str, filename: str, content: bytes) -> 
 
 
 def _poll_task(base: str, api_key: str, task_id: str) -> str:
-    """Best-effort short poll; returns terminal status or ``timeout``."""
+    """Best-effort bounded poll (<= POLL_MAX_SECONDS); terminal status or ``timeout``."""
+    deadline = time.monotonic() + POLL_MAX_SECONDS
     with httpx.Client(trust_env=False, timeout=SUBMIT_TIMEOUT) as client:
-        for _ in range(POLL_ATTEMPTS):
+        while time.monotonic() < deadline:
             time.sleep(POLL_INTERVAL_SECONDS)
-            response = client.get(f"{base}{TASKS_PATH}/{task_id}", headers={"Authorization": f"Bearer {api_key}"})
+            response = client.get(f"{base}{TASKS_PATH}/{task_id}", headers=_auth_headers(api_key))
             if response.status_code >= 400:
                 return "poll_error"
             status = str((response.json().get("result") or {}).get("status") or "")
@@ -123,16 +159,22 @@ def _poll_task(base: str, api_key: str, task_id: str) -> str:
 
 
 def upload_resource(*, filename: str, content: bytes, version_id: str) -> dict[str, Any]:
-    """Upload one asset to OpenViking, applying the fallback policy on failure."""
+    """Upload one asset to OpenViking, applying the fallback policy on failure.
+
+    ``selfhosted`` mode puts the self-host leg first (Spec 13: the cloud space
+    is known to 402 — never spend the submit timeout on it before :1933).
+    """
     mode = fallback_mode()
     base, api_key = _credentials()
     attempts: list[str] = []
 
     targets: list[tuple[str, str, str]] = []
+    if mode == MODE_SELFHOSTED:
+        sh_base = selfhost_base()
+        if sh_base:
+            targets.append((sh_base, _env("OPENVIKING_SELFHOST_KEY"), MODE_SELFHOSTED))
     if base and api_key:
         targets.append((base, api_key, MODE_CLOUD))
-    if mode == MODE_SELFHOSTED and _env("OPENVIKING_SELFHOST_BASE"):
-        targets.append((_env("OPENVIKING_SELFHOST_BASE"), _env("OPENVIKING_SELFHOST_KEY"), MODE_SELFHOSTED))
 
     for candidate_base, candidate_key, label in targets:
         try:
@@ -167,26 +209,49 @@ def upload_resource(*, filename: str, content: bytes, version_id: str) -> dict[s
 
 
 def remove_resource(*, uri: str, version_id: str) -> dict[str, Any]:
-    """Best-effort remote delete after an unpublish (whitelist is already updated)."""
+    """Best-effort remote delete after an unpublish (whitelist is already updated).
+
+    Both configured remotes are attempted (cloud first, then self-host) so a
+    viking:// URI created on :1933 is actually removed there too.
+    """
     if not uri or uri.startswith("local://"):
         logger.info("ov delete skipped local target=%s", hash_text(version_id))
         return {"mode": MODE_LOCAL, "deleted": False, "audited": True, "reason": "local fallback uri"}
     base, api_key = _credentials()
-    if not base or not api_key:
+    targets: list[tuple[str, str, str]] = []
+    if base and api_key:
+        targets.append((base, api_key, MODE_CLOUD))
+    sh_base = selfhost_base()
+    if sh_base:
+        targets.append((sh_base, _env("OPENVIKING_SELFHOST_KEY"), MODE_SELFHOSTED))
+    if not targets:
         return {
             "mode": MODE_CLOUD,
             "deleted": False,
             "audited": True,
             "reason": "OpenViking credentials not configured",
         }
-    try:
-        with httpx.Client(trust_env=False, timeout=SUBMIT_TIMEOUT) as client:
-            response = client.delete(f"{base}{RESOURCES_PATH}/{hash_text(uri)}", headers={"Authorization": f"Bearer {api_key}"})
-        if response.status_code >= 400:
-            return {"mode": MODE_CLOUD, "deleted": False, "audited": True, "reason": f"status={response.status_code}"}
-        return {"mode": MODE_CLOUD, "deleted": True, "audited": True, "reason": ""}
-    except Exception as exc:  # noqa: BLE001 - unpublish must never roll back
-        return {"mode": MODE_CLOUD, "deleted": False, "audited": True, "reason": str(exc)[:160]}
+    reasons: list[str] = []
+    for candidate_base, candidate_key, label in targets:
+        try:
+            with httpx.Client(trust_env=False, timeout=SUBMIT_TIMEOUT) as client:
+                if label == MODE_SELFHOSTED:
+                    # Self-host 0.5.x: DELETE /api/v1/resources?uri=...&recursive=true
+                    response = client.delete(
+                        f"{candidate_base}{RESOURCES_PATH}",
+                        params={"uri": uri, "recursive": "true"},
+                        headers=_auth_headers(candidate_key),
+                    )
+                else:
+                    response = client.delete(
+                        f"{candidate_base}{RESOURCES_PATH}/{hash_text(uri)}", headers=_auth_headers(candidate_key)
+                    )
+            if response.status_code < 400:
+                return {"mode": label, "deleted": True, "audited": True, "reason": ""}
+            reasons.append(f"{label}:status={response.status_code}")
+        except Exception as exc:  # noqa: BLE001 - unpublish must never roll back
+            reasons.append(f"{label}:{str(exc)[:120]}")
+    return {"mode": MODE_CLOUD, "deleted": False, "audited": True, "reason": "; ".join(reasons)[:160]}
 
 
 # ---------------------------------------------------------------------------
@@ -203,8 +268,60 @@ def _display_title(version: dict[str, Any]) -> str:
     ).strip() or "Untitled"
 
 
+_DOCX_WORD_NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+
+
+def _extract_docx_text(content: bytes, max_chars: int) -> str:
+    """Extract paragraph text from a .docx via stdlib zipfile + ElementTree.
+
+    Only ``word/document.xml`` is read (``w:p`` paragraphs joined with
+    newlines), so no extra dependency is introduced.
+    """
+    try:
+        with zipfile.ZipFile(io.BytesIO(content)) as archive:
+            xml_bytes = archive.read("word/document.xml")
+    except (zipfile.BadZipFile, KeyError):
+        return ""
+    try:
+        root = ET.fromstring(xml_bytes)
+    except ET.ParseError:
+        return ""
+    paragraph_texts: list[str] = []
+    for paragraph in root.iter(f"{{{_DOCX_WORD_NS}}}p"):
+        text = "".join(node.text or "" for node in paragraph.iter(f"{{{_DOCX_WORD_NS}}}t"))
+        if text.strip():
+            paragraph_texts.append(text.strip())
+    return "\n".join(paragraph_texts)[:max_chars]
+
+
+def _extract_pdf_text(content: bytes, max_chars: int) -> str:
+    """Extract PDF text with pypdf/pdfplumber when available; empty when not."""
+    for module_name in ("pypdf", "pdfplumber"):
+        try:
+            module = importlib.import_module(module_name)
+        except ImportError:
+            continue
+        try:
+            if module_name == "pypdf":
+                reader = module.PdfReader(io.BytesIO(content))
+                text = "\n".join((page.extract_text() or "") for page in reader.pages)
+            else:
+                with module.open(io.BytesIO(content)) as pdf:  # type: ignore[attr-defined]
+                    text = "\n".join((page.extract_text() or "") for page in pdf.pages)
+        except Exception:  # noqa: BLE001 - a broken page must not kill ingest
+            continue
+        if text.strip():
+            return text[:max_chars]
+    return ""
+
+
 def _build_preview(version: dict[str, Any], content: bytes | None) -> dict[str, Any]:
-    """Transcribe media / decode text, returning markdown plus worker metadata."""
+    """Transcribe media / decode text / unpack docx-pdf, returning real markdown.
+
+    Spec 13: previews must carry a real readable summary — the old dead
+    "(provider-side parse pending)" placeholder is reserved for the truly
+    unextractable case and then clearly says OpenViking owns the parsing.
+    """
     asset_type = version.get("asset_type") or "pdf"
     filename = version.get("source_filename") or f"{version['id']}.{asset_type}"
     title = _display_title(version)
@@ -212,14 +329,30 @@ def _build_preview(version: dict[str, Any], content: bytes | None) -> dict[str, 
     if content is not None and filename.lower().endswith(TEXT_SUFFIXES):
         text = content.decode("utf-8", errors="replace")[:MAX_PREVIEW_CHARS]
         return {"markdown": transcriber.build_markdown(title, text), "backend": "plaintext", "degraded": False, "reason": ""}
+    if content is not None and filename.lower().endswith(".docx"):
+        text = _extract_docx_text(content, MAX_PREVIEW_CHARS)
+        if text.strip():
+            return {"markdown": transcriber.build_markdown(title, text), "backend": "docx", "degraded": False, "reason": ""}
+    if content is not None and filename.lower().endswith(".pdf"):
+        text = _extract_pdf_text(content, MAX_PREVIEW_CHARS)
+        if text.strip():
+            return {"markdown": transcriber.build_markdown(title, text), "backend": "pdf", "degraded": False, "reason": ""}
+        return {
+            "markdown": f"# {title}\n\n(本 PDF 未提取到可读文本层，正文解析已交由 OpenViking 完成)",
+            "backend": "pdf_deferred",
+            "degraded": False,
+            "reason": "pdf text layer empty; OpenViking owns parsing",
+        }
     if content is not None and asset_type in MEDIA_ASSET_TYPES:
         return transcriber.transcribe_media(
             content=content, filename=filename, title=title, asset_type=asset_type
         )
-    placeholder = (
-        f"# {title}\n\n(provider-side parse pending: local text extraction not applicable)"
-    )
-    return {"markdown": placeholder, "backend": "deferred", "degraded": False, "reason": ""}
+    return {
+        "markdown": f"# {title}\n\n(本地无法预览该格式，正文解析已交由 OpenViking 完成)",
+        "backend": "deferred",
+        "degraded": False,
+        "reason": "no local extractor for this format",
+    }
 
 
 def ingest_version(version_id: str, *, worker_id: str = "worker") -> dict[str, Any]:
