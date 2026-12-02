@@ -225,6 +225,13 @@ do_sync() {
   run_remote_script "远端拉 bundle 更新工作区 (拒绝脏工作区, ff-only)" <<EOF
 set -eu
 cd $CODE_DIR
+# The script itself creates .deploy-history/ in the repo dir on every run;
+# register it as clone-local exclude BEFORE the dirty check or the second
+# deploy would refuse to run against its own marker directory.
+if ! grep -qxF '$HISTORY_DIR/' .git/info/exclude 2>/dev/null; then
+  mkdir -p .git/info
+  echo '$HISTORY_DIR/' >> .git/info/exclude
+fi
 test -z "\$(git status --porcelain)" || { echo "[remote][FAIL] 远端工作区有改动, 拒绝覆盖" >&2; exit 1; }
 mkdir -p $HISTORY_DIR
 prev_head=\$(git rev-parse HEAD)
