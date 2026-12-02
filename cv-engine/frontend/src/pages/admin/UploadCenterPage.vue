@@ -4,11 +4,12 @@
 // calm audio and the printable toolbox. Every upload reports the real
 // XMLHttpRequest byte progress (no fake setInterval), and the live shelf below
 // reads the unified admin catalog endpoint as soon as worker-be lands it.
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
   fetchAdminCatalogItems,
   fetchCatalogPlayUrl,
+  fetchKnowledgePipeline,
   toCatalogMediaUrl,
   unpublishCatalogItem,
   uploadAudio,
@@ -18,12 +19,15 @@ import {
   type AdminCatalogItem,
   type AdminProgress,
   type CatalogSectionFilter,
+  type KnowledgePipelineStage,
 } from '../../services/adminCatalog'
 import {
   fetchPreview,
+  getAdminRole,
   getAdminToken,
   listVersions,
   testSearch,
+  tickJobs,
   type AdminApiError,
   type KnowledgePreview,
   type KnowledgeVersionRow,
@@ -107,6 +111,48 @@ const kbError = ref('')
 const kbPreview = ref<KnowledgePreview | null>(null)
 const kbFileInput = ref<HTMLInputElement | null>(null)
 
+// Wave 9: the three default-on publish switches on the AV intake form. The
+// whitelist switch is rendered (and honored) for ops accounts only; everyone
+// else lands in the review queue instead.
+const isOps = getAdminRole() === 'ops'
+const kbAutoTranscribe = ref(true)
+const kbAlsoCatalog = ref(true)
+const kbAutoPublish = ref(true)
+
+// --- Wave 9 four-stage build pipeline (upload -> ASR -> Markdown -> viking) ---
+type PipeStatus = 'pending' | 'active' | 'done' | 'skipped' | 'failed'
+const PIPE_POLL_ROUNDS = 40
+const PIPE_POLL_INTERVAL_MS = 1500
+const pipeline = reactive({
+  running: false,
+  upload: 'pending' as PipeStatus,
+  transcribe: 'pending' as PipeStatus,
+  structure: 'pending' as PipeStatus,
+  ingest: 'pending' as PipeStatus,
+  uri: '',
+  chars: 0,
+  markdown: '',
+  note: '',
+})
+/** Local blob playback of the just-uploaded AV file, kept after the form resets. */
+const kbDoneMedia = ref<{ kind: 'doc' | 'audio' | 'video'; url: string }>({ kind: 'doc', url: '' })
+const kbMeta = ref<{ kind: string; duration: string }>({ kind: '', duration: '' })
+let kbMetaUrl = ''
+
+const kbMediaKind = computed<'doc' | 'audio' | 'video'>(() => {
+  if (!kbFile.value) return 'doc'
+  return kbMediaKindOf(kbFile.value)
+})
+
+const kbAlsoCatalogEnabled = computed(() => kbMediaKind.value !== 'doc')
+
+const pipeSteps = computed(() => [
+  { no: '①', key: 'upload', state: pipeline.upload, name: t('admin.uploadCenter.kb.pipeUpload') },
+  { no: '②', key: 'transcribe', state: pipeline.transcribe, name: t('admin.uploadCenter.kb.pipeTranscribe') },
+  { no: '③', key: 'structure', state: pipeline.structure, name: t('admin.uploadCenter.kb.pipeStructure') },
+  { no: '④', key: 'ingest', state: pipeline.ingest, name: t('admin.uploadCenter.kb.pipeIngest') },
+])
+
 // --- inline OpenViking probe (after a knowledge upload) ---
 const probeOpen = ref(false)
 const probeQuery = ref('')
@@ -165,6 +211,11 @@ const kbCanSubmit = computed(() =>
 
 onMounted(() => {
   if (getAdminToken()) void refreshAll()
+})
+
+onUnmounted(() => {
+  releaseKbDoneMedia()
+  if (kbMetaUrl) URL.revokeObjectURL(kbMetaUrl)
 })
 
 async function refreshAll(): Promise<void> {
@@ -239,11 +290,49 @@ function acceptKbFile(file: File): void {
   kbPreview.value = null
   kbFile.value = file
   if (!kbTitle.value.trim()) kbTitle.value = file.name.replace(/\.[^.]+$/, '')
+  probeKbMedia(file)
 }
 
 function clearKbFile(): void {
   kbFile.value = null
+  kbMeta.value = { kind: '', duration: '' }
+  if (kbMetaUrl) {
+    URL.revokeObjectURL(kbMetaUrl)
+    kbMetaUrl = ''
+  }
   if (kbFileInput.value) kbFileInput.value.value = ''
+}
+
+function kbMediaKindOf(file: File): 'doc' | 'audio' | 'video' {
+  const suffix = suffixOf(file)
+  if (['mp3', 'wav', 'm4a', 'aac'].includes(suffix)) return 'audio'
+  if (['mp4', 'mov', 'webm'].includes(suffix)) return 'video'
+  return 'doc'
+}
+
+/**
+ * Auto-detect the media kind and duration straight from the local file
+ * (blob URL + loadedmetadata) so the workbench shows type/duration/size
+ * before anything is sent.
+ */
+function probeKbMedia(file: File): void {
+  if (kbMetaUrl) {
+    URL.revokeObjectURL(kbMetaUrl)
+    kbMetaUrl = ''
+  }
+  kbMeta.value = { kind: '', duration: '' }
+  const kind = kbMediaKindOf(file)
+  kbMeta.value.kind = t(`admin.uploadCenter.kb.metaKind_${kind}`)
+  if (kind === 'doc') return
+  const el = document.createElement(kind === 'audio' ? 'audio' : 'video')
+  kbMetaUrl = URL.createObjectURL(file)
+  el.preload = 'metadata'
+  el.onloadedmetadata = () => {
+    if (Number.isFinite(el.duration) && el.duration > 0) {
+      kbMeta.value.duration = formatDuration(el.duration)
+    }
+  }
+  el.src = kbMetaUrl
 }
 
 function guessKbAssetType(file: File): string {
@@ -257,32 +346,46 @@ function guessKbAssetType(file: File): string {
 
 async function onKbUpload(): Promise<void> {
   if (!kbCanSubmit.value || kbUploading.value) return
+  const file = kbFile.value as File
+  const mediaKind = kbMediaKindOf(file)
   kbUploading.value = true
   kbError.value = ''
   kbPreview.value = null
   probeOpen.value = false
   probeResult.value = null
-  kbProgress.value = { loaded: 0, total: kbFile.value?.size ?? 0, percent: 0 }
+  releaseKbDoneMedia()
+  resetPipeline()
+  pipeline.upload = 'active'
+  kbProgress.value = { loaded: 0, total: file.size, percent: 0 }
   try {
     const result = await uploadKnowledgeAsset({
-      file: kbFile.value as File,
+      file,
       title: kbTitle.value.trim(),
-      assetType: guessKbAssetType(kbFile.value as File),
+      assetType: guessKbAssetType(file),
       licenseSource: kbLicense.value.trim(),
+      autoPublish: isOps && kbAutoPublish.value,
+      alsoPublishCatalog: mediaKind !== 'doc' && kbAlsoCatalog.value,
+      catalogSection: mediaKind === 'audio' ? 'audio_calm' : mediaKind === 'video' ? 'video_library' : '',
       onProgress: progress => {
         kbProgress.value = progress
       },
     })
     kbProgress.value = { loaded: 1, total: 1, percent: 100 }
+    pipeline.upload = 'done'
+    pipeline.transcribe = mediaKind === 'doc' ? 'skipped' : 'active'
+    if (mediaKind !== 'doc') kbDoneMedia.value = { kind: mediaKind, url: URL.createObjectURL(file) }
     // The upload response carries ids only; the preview holds the OpenViking
     // URI and the extracted text shown right after the progress bar hits 100%.
     kbPreview.value = await fetchPreview(result.version_id)
+    seedPipelineFromPreview(kbPreview.value)
+    void pollPipeline(result.version_id)
     clearKbFile()
     kbTitle.value = ''
     kbLicense.value = ''
     void refreshAll()
   } catch (error) {
     const apiError = error as AdminApiError
+    if (pipeline.upload === 'active') pipeline.upload = 'failed'
     kbError.value =
       apiError.code === 'LICENSE_REQUIRED'
         ? t('admin.uploadCenter.kb.errLicense')
@@ -290,6 +393,116 @@ async function onKbUpload(): Promise<void> {
   } finally {
     kbUploading.value = false
   }
+}
+
+function releaseKbDoneMedia(): void {
+  if (kbDoneMedia.value.url) {
+    URL.revokeObjectURL(kbDoneMedia.value.url)
+    kbDoneMedia.value = { kind: 'doc', url: '' }
+  }
+}
+
+function resetPipeline(): void {
+  pipeline.running = false
+  pipeline.upload = 'pending'
+  pipeline.transcribe = 'pending'
+  pipeline.structure = 'pending'
+  pipeline.ingest = 'pending'
+  pipeline.uri = ''
+  pipeline.chars = 0
+  pipeline.markdown = ''
+  pipeline.note = ''
+}
+
+/** First synchronous read right after upload so the ladder starts moving. */
+function seedPipelineFromPreview(preview: KnowledgePreview): void {
+  const text = preview.extracted_preview ?? ''
+  pipeline.uri = preview.ov_resource_uri || pipeline.uri
+  pipeline.chars = text.length
+  pipeline.markdown = text
+  pipeline.structure = text ? 'done' : 'pending'
+}
+
+/**
+ * Derive the stage ladder from the classic preview payload when worker-be's
+ * `/pipeline` endpoint has not landed yet: extracted text means ASR + AI
+ * structuring finished, a viking:// URI means vector ingestion finished.
+ */
+async function pipelineFromPreview(versionId: string, mediaHasTrack: boolean): Promise<'done' | 'failed' | 'pending'> {
+  const preview = await fetchPreview(versionId)
+  kbPreview.value = preview
+  const text = preview.extracted_preview ?? ''
+  pipeline.uri = preview.ov_resource_uri || pipeline.uri
+  pipeline.chars = text.length
+  pipeline.markdown = text
+  pipeline.transcribe = mediaHasTrack ? (text ? 'done' : 'active') : 'skipped'
+  pipeline.structure = text ? 'done' : 'pending'
+  pipeline.ingest = preview.ov_resource_uri?.startsWith('viking://') ? 'done' : 'pending'
+  if (preview.parse_status === 'failed') {
+    pipeline.transcribe = mediaHasTrack ? 'failed' : 'skipped'
+    pipeline.structure = 'failed'
+    return 'failed'
+  }
+  return pipeline.ingest === 'done' ? 'done' : 'pending'
+}
+
+function applyPipelineStage(stage: KnowledgePipelineStage): void {
+  pipeline.upload = 'done'
+  const mediaHasTrack = kbDoneMedia.value.kind !== 'doc'
+  pipeline.transcribe = !mediaHasTrack ? 'skipped' : stage === 'uploaded' ? 'active' : 'done'
+  pipeline.structure =
+    stage === 'uploaded' || stage === 'transcribing' ? 'pending' : stage === 'structuring' ? 'active' : 'done'
+  pipeline.ingest = stage === 'ingested_ov' || stage === 'published' ? 'done' : 'pending'
+  if (stage === 'failed') {
+    if (pipeline.transcribe === 'active') pipeline.transcribe = 'failed'
+    else if (pipeline.structure === 'active') pipeline.structure = 'failed'
+    else pipeline.ingest = 'failed'
+  }
+}
+
+/**
+ * Poll the Wave 9 build pipeline until ingestion lands (or the round budget
+ * runs out). Primary source is worker-be's GET .../pipeline; when it 404s the
+ * loop nudges the inline worker and falls back to preview-derived stages, so
+ * the visualization keeps moving on the current branch either way.
+ */
+async function pollPipeline(versionId: string): Promise<void> {
+  const mediaHasTrack = kbDoneMedia.value.kind !== 'doc'
+  pipeline.running = true
+  for (let round = 0; round < PIPE_POLL_ROUNDS; round++) {
+    if (round > 0) await new Promise(resolve => setTimeout(resolve, PIPE_POLL_INTERVAL_MS))
+    try {
+      const state = await fetchKnowledgePipeline(versionId)
+      if (state) {
+        applyPipelineStage(state.stage)
+        if (state.ov_resource_uri) pipeline.uri = state.ov_resource_uri
+        if (state.preview_markdown) pipeline.markdown = state.preview_markdown
+        pipeline.chars = state.transcript_chars || pipeline.chars
+        if (state.stage === 'failed') {
+          pipeline.note = t('admin.uploadCenter.kb.pipeFailed')
+          break
+        }
+        if (state.stage === 'ingested_ov' || state.stage === 'published') {
+          pipeline.note = t('admin.uploadCenter.kb.pipeDone')
+          break
+        }
+        continue
+      }
+      // Endpoint missing: drive the inline worker, then read the preview.
+      await tickJobs().catch(() => undefined)
+      const outcome = await pipelineFromPreview(versionId, mediaHasTrack)
+      if (outcome !== 'pending') {
+        pipeline.note =
+          outcome === 'done'
+            ? t('admin.uploadCenter.kb.pipeDone')
+            : t('admin.uploadCenter.kb.pipeFailed')
+        break
+      }
+    } catch {
+      // Preview may 404 while the parse queue spins up; keep polling.
+    }
+  }
+  pipeline.running = false
 }
 
 function openProbe(): void {
@@ -668,6 +881,8 @@ function sectionTone(section: string): string {
 
           <p v-if="kbFile" class="picked-file">
             <span class="picked-name">{{ kbFile.name }}</span>
+            <span v-if="kbMeta.kind" class="picked-meta">{{ kbMeta.kind }}</span>
+            <span v-if="kbMeta.duration" class="picked-meta">{{ t('admin.uploadCenter.kb.metaDuration', { d: kbMeta.duration }) }}</span>
             <span class="picked-size">{{ mb(kbFile.size) }} MB</span>
             <button type="button" class="chip-button" @click.stop="clearKbFile">{{ t('admin.knowledge.removeFile') }}</button>
           </p>
@@ -686,6 +901,32 @@ function sectionTone(section: string): string {
                 class="field-input"
               />
             </label>
+
+            <!-- Wave 9: three default-on switches for AV intake; whitelist is ops-only. -->
+            <div class="switch-row" data-testid="kb-switches">
+              <label class="switch-item">
+                <input v-model="kbAutoTranscribe" type="checkbox" />
+                <span class="switch-text">
+                  <span class="switch-name">{{ t('admin.uploadCenter.kb.swTranscribe') }}</span>
+                  <span class="switch-sub">{{ t('admin.uploadCenter.kb.swTranscribeSub') }}</span>
+                </span>
+              </label>
+              <label class="switch-item" :class="{ 'switch-item--off': !kbAlsoCatalogEnabled }">
+                <input v-model="kbAlsoCatalog" type="checkbox" :disabled="!kbAlsoCatalogEnabled" />
+                <span class="switch-text">
+                  <span class="switch-name">{{ t('admin.uploadCenter.kb.swCatalog') }}</span>
+                  <span class="switch-sub">{{ t('admin.uploadCenter.kb.swCatalogSub') }}</span>
+                </span>
+              </label>
+              <label v-if="isOps" class="switch-item">
+                <input v-model="kbAutoPublish" type="checkbox" data-testid="kb-auto-publish" />
+                <span class="switch-text">
+                  <span class="switch-name">{{ t('admin.uploadCenter.kb.swAutoPublish') }}</span>
+                  <span class="switch-sub">{{ t('admin.uploadCenter.kb.swAutoPublishSub') }}</span>
+                </span>
+              </label>
+              <p v-else class="muted-line switch-queue-note">{{ t('admin.uploadCenter.kb.swQueueNote') }}</p>
+            </div>
           </div>
 
           <div class="action-row kb-action">
@@ -697,6 +938,35 @@ function sectionTone(section: string): string {
         </div>
 
         <div class="result-column">
+          <!-- Wave 9: the four-stage build ladder, always visible on the workbench. -->
+          <div class="pipe-card" data-testid="kb-pipeline">
+            <p class="pipe-title">{{ t('admin.uploadCenter.kb.pipeTitle') }}</p>
+            <ol class="pipe-steps">
+              <li
+                v-for="step in pipeSteps"
+                :key="step.no"
+                class="pipe-step"
+                :class="[`pipe-stage--${step.key}`, `pipe-step--${step.state}`]"
+              >
+                <span class="pipe-index">{{ step.no }}</span>
+                <span class="pipe-copy">
+                  <span class="pipe-name">{{ step.name }}</span>
+                  <span v-if="step.state === 'active'" class="pipe-state">{{ t('admin.uploadCenter.kb.pipeRunning') }}</span>
+                  <span v-else-if="step.state === 'done'" class="pipe-state">{{ t('admin.uploadCenter.kb.pipeOk') }}</span>
+                  <span v-else-if="step.state === 'skipped'" class="pipe-state">{{ t('admin.uploadCenter.kb.pipeSkipNote') }}</span>
+                  <span v-else-if="step.state === 'failed'" class="pipe-state">{{ t('admin.uploadCenter.kb.pipeFailNote') }}</span>
+                </span>
+              </li>
+            </ol>
+            <div v-if="pipeline.uri" class="pipe-uri-line">
+              <span class="tag" :class="pipeline.uri.startsWith('viking://') ? 'tag--green' : 'tag--amber'">
+                {{ pipeline.uri.startsWith('viking://') ? t('admin.uploadCenter.kb.ov_viking') : t('admin.uploadCenter.kb.ov_local') }}
+              </span>
+              <span class="pipe-uri cv-mono">{{ pipeline.uri }}</span>
+            </div>
+            <p v-if="pipeline.note" class="ok-line">{{ pipeline.note }}</p>
+          </div>
+
           <!-- Stays visible at 100% after completion so the admin sees the final state. -->
           <div v-if="kbUploading || kbProgress?.percent === 100" class="progress-block">
             <div class="progress-track" aria-hidden="true">
@@ -721,6 +991,28 @@ function sectionTone(section: string): string {
             <div class="extract-box">
               <p class="extract-title">{{ t('admin.uploadCenter.kb.extractTitle') }}</p>
               <p class="extract-body">{{ kbPreview.extracted_preview || t('admin.uploadCenter.kb.extractEmpty') }}</p>
+            </div>
+
+            <details class="transcript-box">
+              <summary>
+                {{ t('admin.uploadCenter.kb.transcriptTitle') }}
+                <span v-if="pipeline.chars" class="transcript-chars">{{ t('admin.uploadCenter.kb.transcriptChars', { n: pipeline.chars }) }}</span>
+              </summary>
+              <pre class="transcript-body">{{ pipeline.markdown || kbPreview.extracted_preview || t('admin.uploadCenter.kb.transcriptEmpty') }}</pre>
+            </details>
+
+            <div v-if="kbDoneMedia.url" class="kb-media-preview">
+              <p class="extract-title">{{ t('admin.uploadCenter.kb.mediaPreviewTitle') }}</p>
+              <video
+                v-if="kbDoneMedia.kind === 'video'"
+                class="preview-player"
+                :src="kbDoneMedia.url"
+                controls
+                muted
+                playsinline
+                preload="metadata"
+              ></video>
+              <audio v-else class="preview-audio" :src="kbDoneMedia.url" controls preload="metadata"></audio>
             </div>
 
             <div class="action-row">
@@ -757,8 +1049,8 @@ function sectionTone(section: string): string {
               <template v-if="probeResult">
                 <p class="search-meta">
                   {{ t('admin.knowledge.searchBackend') }} <strong>{{ probeResult.backend }}</strong>
-                  · {{ t('admin.knowledge.searchLatency') }} <strong>{{ probeResult.latency_ms }} ms</strong>
-                  · {{ t('admin.knowledge.searchHits') }} <strong>{{ probeResult.count }}</strong>
+                  · {{ t('admin.knowledge.searchLatency', { ms: probeResult.latency_ms }) }}
+                  · {{ t('admin.knowledge.searchHits', { n: probeResult.count }) }}
                 </p>
                 <p v-if="probeResult.hits.length === 0" class="muted-line">{{ t('admin.knowledge.searchEmpty') }}</p>
                 <ul v-else class="hit-list">
@@ -1164,7 +1456,7 @@ function sectionTone(section: string): string {
   position: absolute;
   inset: 0 auto 0 0;
   width: 4px;
-  background: #2d6a4f;
+  background: #1b4332;
 }
 
 .tab-card--video::before {
@@ -1180,12 +1472,12 @@ function sectionTone(section: string): string {
 }
 
 .tab-card:hover {
-  border-color: #2d6a4f;
+  border-color: #1b4332;
 }
 
 .tab-card--active {
   background: #eef3e2;
-  border-color: #2d6a4f;
+  border-color: #1b4332;
 }
 
 .tab-name {
@@ -1196,7 +1488,7 @@ function sectionTone(section: string): string {
 
 .tab-badge {
   border-radius: 999px;
-  background: #2d6a4f;
+  background: #1b4332;
   color: #fffdf5;
   padding: 2px 10px;
   font-family: 'Azeret Mono', ui-monospace, monospace;
@@ -1260,7 +1552,7 @@ function sectionTone(section: string): string {
 .dropzone:focus-visible,
 .dropzone--over {
   background: #eef3e2;
-  border-color: #2d6a4f;
+  border-color: #1b4332;
   outline: none;
 }
 
@@ -1271,7 +1563,7 @@ function sectionTone(section: string): string {
 .dropzone-icon {
   width: 34px;
   height: 34px;
-  color: #2d6a4f;
+  color: #1b4332;
 }
 
 .dropzone-hint {
@@ -1325,6 +1617,214 @@ function sectionTone(section: string): string {
   flex: none;
 }
 
+.picked-meta {
+  border: 1px solid #dfe5d9;
+  border-radius: 999px;
+  background: #eef3e2;
+  padding: 2px 8px;
+  font-size: 11px;
+  color: #1b4332;
+  flex: none;
+}
+
+/* ---- Wave 9 publish switches ---- */
+.switch-row {
+  display: grid;
+  gap: 8px;
+  border: 1px solid #dfe5d9;
+  border-radius: 12px;
+  background: #f6f8ee;
+  padding: 10px 12px;
+}
+
+.switch-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  cursor: pointer;
+}
+
+.switch-item input[type='checkbox'] {
+  width: 16px;
+  height: 16px;
+  margin: 2px 0 0;
+  accent-color: #1b4332;
+  flex: none;
+}
+
+.switch-item--off {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.switch-text {
+  display: grid;
+  gap: 2px;
+}
+
+.switch-name {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #294d39;
+}
+
+.switch-sub {
+  font-size: 11.5px;
+  color: #7d8b80;
+}
+
+.switch-queue-note {
+  margin: 0;
+  font-size: 11.5px;
+}
+
+/* ---- Wave 9 four-stage pipeline card ---- */
+.pipe-card {
+  display: grid;
+  gap: 10px;
+  border: 1px solid #cfe3d4;
+  border-radius: 14px;
+  background: #f2f7ef;
+  padding: 14px 16px;
+}
+
+.pipe-title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 700;
+  color: #1b4332;
+}
+
+.pipe-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.pipe-step {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.pipe-index {
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  display: grid;
+  place-items: center;
+  font-size: 12px;
+  flex: none;
+  background: #e4e9dd;
+  color: #6b7a6f;
+}
+
+.pipe-copy {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+}
+
+.pipe-name {
+  font-size: 12.5px;
+  color: #445c4e;
+}
+
+.pipe-state {
+  font-size: 11px;
+  color: #7d8b80;
+}
+
+.pipe-step--active .pipe-index {
+  background: #1b4332;
+  color: #fffdf5;
+}
+
+.pipe-step--active .pipe-name {
+  color: #1b4332;
+  font-weight: 600;
+}
+
+.pipe-step--done .pipe-index {
+  background: #dcebdd;
+  color: #1b4332;
+}
+
+.pipe-step--done .pipe-name {
+  color: #294d39;
+}
+
+.pipe-step--skipped {
+  opacity: 0.6;
+}
+
+.pipe-step--failed .pipe-index {
+  background: #f5e7e0;
+  color: #a4553f;
+}
+
+.pipe-step--failed .pipe-name,
+.pipe-step--failed .pipe-state {
+  color: #a4553f;
+}
+
+.pipe-uri-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  border-top: 1px dashed #cfe3d4;
+  padding-top: 10px;
+}
+
+.pipe-uri {
+  font-size: 11px;
+  color: #1b4332;
+  font-weight: 600;
+  word-break: break-all;
+}
+
+/* ---- Wave 9 transcript markdown reader ---- */
+.transcript-box {
+  border: 1px solid #dfe5d9;
+  border-radius: 12px;
+  background: #fafbf6;
+  padding: 10px 14px;
+}
+
+.transcript-box summary {
+  cursor: pointer;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #294d39;
+}
+
+.transcript-chars {
+  margin-left: 8px;
+  font-size: 11px;
+  font-weight: 400;
+  color: #7d8b80;
+}
+
+.transcript-body {
+  margin: 10px 0 0;
+  font-family: inherit;
+  font-size: 12.5px;
+  line-height: 1.7;
+  color: #445c4e;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 240px;
+  overflow-y: auto;
+}
+
+.kb-media-preview {
+  display: grid;
+  gap: 8px;
+}
+
 /* ---- fields ---- */
 .upload-fields {
   display: grid;
@@ -1363,7 +1863,7 @@ function sectionTone(section: string): string {
 }
 
 .field-input:focus {
-  border-color: #2d6a4f;
+  border-color: #1b4332;
 }
 
 /* ---- real byte progress ---- */
@@ -1384,7 +1884,7 @@ function sectionTone(section: string): string {
 .progress-fill {
   height: 100%;
   border-radius: 999px;
-  background: #2d6a4f;
+  background: #1b4332;
   transition: width 0.2s ease;
 }
 
@@ -1414,7 +1914,7 @@ function sectionTone(section: string): string {
   font-family: inherit;
   font-weight: 600;
   color: #fffdf5;
-  background: #2d6a4f;
+  background: #1b4332;
   cursor: pointer;
 }
 
@@ -1452,7 +1952,7 @@ function sectionTone(section: string): string {
 }
 
 .chip-button:hover {
-  border-color: #2d6a4f;
+  border-color: #1b4332;
 }
 
 .chip-button--danger:hover {

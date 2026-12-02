@@ -10,6 +10,8 @@
 const BUSINESS_API = '/business-api/api/v1'
 
 export const ADMIN_TOKEN_KEY = 'minna_admin_token'
+/** Wave 9: the signed-in admin role gates the auto-publish whitelist switch. */
+export const ADMIN_ROLE_KEY = 'minna_admin_role'
 
 export type AdminRole = 'uploader' | 'reviewer' | 'ops'
 
@@ -114,6 +116,17 @@ export function clearAdminToken(): void {
   window.localStorage.removeItem(ADMIN_TOKEN_KEY)
 }
 
+/** The admin role (uploader/reviewer/ops) saved alongside the token at login. */
+export function getAdminRole(): string {
+  if (typeof window === 'undefined') return ''
+  return window.localStorage.getItem(ADMIN_ROLE_KEY) ?? ''
+}
+
+export function setAdminRole(role: string): void {
+  if (typeof window === 'undefined') return
+  window.localStorage.setItem(ADMIN_ROLE_KEY, role)
+}
+
 function authHeaders(extra?: HeadersInit): Record<string, string> {
   const token = getAdminToken()
   const headers: Record<string, string> = {}
@@ -152,6 +165,7 @@ export async function adminLogin(phone: string, otp: string, role: AdminRole): P
   if (!res.ok) throw await parseError(res)
   const body = (await res.json()) as AdminLoginResponse
   setAdminToken(body.access_token)
+  setAdminRole(body.role)
   return body
 }
 
@@ -165,6 +179,7 @@ export async function adminPasswordLogin(account: string, password: string): Pro
   if (!res.ok) throw await parseError(res)
   const body = (await res.json()) as AdminLoginResponse
   setAdminToken(body.access_token)
+  setAdminRole(body.role)
   return body
 }
 
