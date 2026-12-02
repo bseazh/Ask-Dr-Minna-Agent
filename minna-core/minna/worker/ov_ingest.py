@@ -48,6 +48,10 @@ MODE_CLOUD = "cloud"
 TEMP_UPLOAD_PATH = "/api/v1/resources/temp_upload"
 RESOURCES_PATH = "/api/v1/resources"
 TASKS_PATH = "/api/v1/tasks"
+# Spec 15 fix: the online OpenViking instance has no DELETE on /api/v1/resources
+# (405/404) but exposes the resources namespace over WebDAV — the same storage
+# plane temp_upload writes into. DELETE there returns 204 (404 = already gone).
+WEBDAV_RESOURCES_PATH = "/webdav/resources"
 
 SELFHOST_DEFAULT_BASE = "http://127.0.0.1:1933"
 
@@ -209,11 +213,56 @@ def upload_resource(*, filename: str, content: bytes, version_id: str) -> dict[s
     }
 
 
+def _webdav_resources_path(uri: str) -> str:
+    """Map a ``viking://resources/<path>`` URI onto ``/webdav/resources/<path>``.
+
+    WebDAV only exposes the resources namespace; URIs from other namespaces
+    (e.g. legacy ``viking://kb/<hash>``) return "" and fall through to the
+    legacy API delete.
+    """
+    if not uri.startswith("viking://"):
+        return ""
+    rest = uri[len("viking://"):]
+    namespace, _, path = rest.partition("/")
+    if namespace != "resources" or not path:
+        return ""
+    return f"{WEBDAV_RESOURCES_PATH}/{path}"
+
+
+def _webdav_delete(base: str, api_key: str, uri: str) -> tuple[bool, str]:
+    """One WebDAV DELETE against the resources storage plane.
+
+    204/200 = deleted; 404 = the target is already gone, which satisfies the
+    no-orphan goal, so it counts as success (idempotent retries stay green).
+    """
+    dav_path = _webdav_resources_path(uri)
+    if not dav_path:
+        return False, "uri not in webdav resources namespace"
+    headers = _auth_headers(api_key)
+    if api_key.strip():
+        # WebDAV authenticates via X-API-Key (docs: all methods except OPTIONS).
+        headers["X-API-Key"] = api_key.strip()
+    try:
+        with httpx.Client(trust_env=False, timeout=SUBMIT_TIMEOUT) as client:
+            response = client.delete(f"{base}{dav_path}", headers=headers)
+    except Exception as exc:  # noqa: BLE001 - caller keeps trying other targets
+        return False, f"webdav:{str(exc)[:100]}"
+    if response.status_code in (200, 204):
+        return True, ""
+    if response.status_code == 404:
+        return True, "already gone"
+    return False, f"webdav:status={response.status_code}"
+
+
 def remove_resource(*, uri: str, version_id: str) -> dict[str, Any]:
     """Best-effort remote delete after an unpublish (whitelist is already updated).
 
-    Both configured remotes are attempted (cloud first, then self-host) so a
-    viking:// URI created on :1933 is actually removed there too.
+    Capability probe order per configured remote (Spec 15 fix): WebDAV DELETE
+    first — the online instance rejects DELETE /api/v1/resources with
+    405/404, but its WebDAV plane (same storage temp_upload writes) accepts
+    DELETE and returns 204. The legacy API delete stays as the fallback for
+    older instances and non-resources namespaces. Cloud is tried before the
+    self-host so a viking:// URI is removed wherever it was created.
     """
     if not uri or uri.startswith("local://"):
         logger.info("ov delete skipped local target=%s", hash_text(version_id))
@@ -234,10 +283,17 @@ def remove_resource(*, uri: str, version_id: str) -> dict[str, Any]:
         }
     reasons: list[str] = []
     for candidate_base, candidate_key, label in targets:
+        deleted, webdav_reason = _webdav_delete(candidate_base, candidate_key, uri)
+        if deleted:
+            if webdav_reason:
+                logger.info("ov delete gone target=%s via=webdav", hash_text(version_id))
+            return {"mode": label, "deleted": True, "audited": True, "reason": webdav_reason}
+        if webdav_reason != "uri not in webdav resources namespace":
+            reasons.append(f"{label}:{webdav_reason}")
         try:
             with httpx.Client(trust_env=False, timeout=SUBMIT_TIMEOUT) as client:
                 if label == MODE_SELFHOSTED:
-                    # Self-host 0.5.x: DELETE /api/v1/resources?uri=...&recursive=true
+                    # Legacy 0.5.x shape: DELETE /api/v1/resources?uri=...&recursive=true
                     response = client.delete(
                         f"{candidate_base}{RESOURCES_PATH}",
                         params={"uri": uri, "recursive": "true"},
@@ -249,7 +305,7 @@ def remove_resource(*, uri: str, version_id: str) -> dict[str, Any]:
                     )
             if response.status_code < 400:
                 return {"mode": label, "deleted": True, "audited": True, "reason": ""}
-            reasons.append(f"{label}:status={response.status_code}")
+            reasons.append(f"{label}:api_status={response.status_code}")
         except Exception as exc:  # noqa: BLE001 - unpublish must never roll back
             reasons.append(f"{label}:{str(exc)[:120]}")
     return {"mode": MODE_CLOUD, "deleted": False, "audited": True, "reason": "; ".join(reasons)[:160]}

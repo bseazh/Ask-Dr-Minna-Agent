@@ -18,8 +18,9 @@ Dashscope media pipeline (4C4G friendly, all disk work in one temp dir):
 3. Audio longer than :data:`SEGMENT_SECONDS` is split with
    ``ffmpeg -f segment -segment_time 180`` so every ASR submit stays small.
 4. Each segment goes to Bailian ``qwen3-asr-flash`` through the OpenAI
-   compatible ``/chat/completions`` call with a ``data:audio/mp3;base64,``
-   audio part; segment texts are merged in order.
+   compatible ``/chat/completions`` call with a single plain-string
+   ``data:audio/mp3;base64,`` audio part (the ASR task rejects dict-shaped
+   audio values and any extra text part); segment texts are merged in order.
 5. Bailian ``qwen-flash`` distills the merged transcript into the canonical
    structured parenting-knowledge Markdown (``# title`` / ``## 核心育儿要点``
    / ``## 实操沟通话术示例`` / ``## 完整语音转写全文``).
@@ -64,10 +65,6 @@ SUPPORTED_MEDIA_SUFFIXES = (".mp4", ".mov", ".webm", ".m4v", ".mp3", ".wav", ".m
 
 # Segments above this length are split again by ffmpeg before each ASR submit.
 SEGMENT_SECONDS = 180
-
-# ASR asks for a verbatim transcript only; the text part doubles as the
-# instruction slot of the compatible-mode audio chat contract.
-ASR_PROMPT = "把这段音频逐字转写为文本，保持原语言，不要添加任何解释、总结或标点说明。"
 
 STRUCTURE_SYSTEM_PROMPT = (
     "你是资深育儿知识编辑。把用户给出的语音逐字稿提炼成结构化育儿知识 Markdown。"
@@ -222,7 +219,16 @@ def _chat_completion(payload: dict[str, Any]) -> str:
 
 
 def _asr_segment(mp3_bytes: bytes) -> str:
-    """Transcribe one MP3 slice with ``qwen3-asr-flash`` (data-URL audio part)."""
+    """Transcribe one MP3 slice with ``qwen3-asr-flash``.
+
+    Live contract (provider matrix 2026-12-02, same shape as
+    ``domains/voice/service.py:asr_transcribe`` which passes online): the
+    ``audio`` value must be a *plain string* data-URL and ``content`` carries
+    exactly one part. A ``{"url": ...}`` dict hits a 500 pydantic validation
+    error and any extra text part hits 400 "the dedicated task 'asr' does not
+    support this input". The title/structure intent therefore lives in the
+    follow-up ``qwen-flash`` structuring call, not here.
+    """
     if len(mp3_bytes) > MAX_SUBMIT_BYTES:
         raise RuntimeError("segment too large for inline ASR submit")
     data_url = "data:audio/mp3;base64," + base64.b64encode(mp3_bytes).decode("ascii")
@@ -232,8 +238,7 @@ def _asr_segment(mp3_bytes: bytes) -> str:
             {
                 "role": "user",
                 "content": [
-                    {"type": "audio", "audio": {"url": data_url}},
-                    {"type": "text", "text": ASR_PROMPT},
+                    {"type": "audio", "audio": data_url},
                 ],
             }
         ],

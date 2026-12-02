@@ -52,6 +52,8 @@ class _FakeSelfhostOVHandler(BaseHTTPRequestHandler):
     """
 
     seen_auth: list = []
+    seen_webdav_deletes: list = []
+    seen_api_deletes: list = []
     root_uri = "viking://resources/uploads/wave8-doc.md"
 
     def do_POST(self):  # noqa: N802 - http.server API
@@ -72,11 +74,18 @@ class _FakeSelfhostOVHandler(BaseHTTPRequestHandler):
             self._json(404, {"error": "not found"})
 
     def do_DELETE(self):  # noqa: N802 - http.server API
-        # Self-host shape: DELETE /api/v1/resources?uri=...&recursive=true
+        # Spec 15 fix: the online instance exposes deletes over WebDAV
+        # (/webdav/resources/<path> -> 204); the API DELETE below stays as the
+        # legacy fallback shape (DELETE /api/v1/resources?uri=...&recursive=true).
+        if self.path.startswith("/webdav/resources/"):
+            self.seen_webdav_deletes.append(self.path)
+            self._no_content(204)
+            return
         from urllib.parse import parse_qs, urlparse
 
         query = parse_qs(urlparse(self.path).query)
         if urlparse(self.path).path == "/api/v1/resources" and query.get("uri"):
+            self.seen_api_deletes.append(query["uri"][0])
             self._json(200, {"result": {"uri": query["uri"][0], "estimated_deleted_count": 1}})
         else:
             self._json(404, {"error": "not found"})
@@ -89,6 +98,12 @@ class _FakeSelfhostOVHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _no_content(self, code: int) -> None:
+        """RFC-compliant bodyless reply (204 WebDAV DELETE)."""
+        self.send_response(code)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
     def log_message(self, *args):  # silence the test console
         pass
 
@@ -99,6 +114,8 @@ def fake_selfhost_ov(monkeypatch):
     from minna.worker import ov_ingest
 
     _FakeSelfhostOVHandler.seen_auth = []
+    _FakeSelfhostOVHandler.seen_webdav_deletes = []
+    _FakeSelfhostOVHandler.seen_api_deletes = []
     server = HTTPServer(("127.0.0.1", 0), _FakeSelfhostOVHandler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -113,3 +130,19 @@ def fake_selfhost_ov(monkeypatch):
     yield base
     server.shutdown()
     thread.join(timeout=5)
+
+
+@pytest.fixture()
+def fake_ov_seen(fake_selfhost_ov):
+    """Seen-request lists owned by the pytest-loaded handler class.
+
+    Tests must assert on these references instead of importing
+    ``_FakeSelfhostOVHandler`` from ``tests.conftest``: there is no
+    ``tests/__init__.py``, so pytest loads conftest.py as module ``conftest``
+    while ``from tests.conftest import ...`` builds a second module object —
+    two distinct classes, each with its own class-level ``seen_*`` lists.
+    """
+    return {
+        "webdav": _FakeSelfhostOVHandler.seen_webdav_deletes,
+        "api": _FakeSelfhostOVHandler.seen_api_deletes,
+    }

@@ -14,7 +14,6 @@ from __future__ import annotations
 import asyncio
 import json
 import os
-import socket
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
@@ -290,12 +289,19 @@ def test_ov_ingest_selfhost_unreachable_degrades_with_marker(monkeypatch):
     assert result["attempts"] and result["attempts"][0].startswith("selfhosted:")  # explicit marker
 
 
-def test_remove_resource_selfhost_uses_query_delete(monkeypatch):
-    """Unpublish delete hits the self-host query-param DELETE (0.5.x shape)."""
+def test_remove_resource_selfhost_uses_webdav_delete(monkeypatch):
+    """Spec 15 fix: unpublish delete goes through the WebDAV plane (204).
+
+    The online OpenViking instance has no DELETE on /api/v1/resources
+    (405/404); its WebDAV resources namespace — the same storage plane
+    temp_upload writes into — accepts DELETE and returns 204.
+    """
     from minna.worker import ov_ingest
     from tests.conftest import _FakeSelfhostOVHandler
 
     _FakeSelfhostOVHandler.seen_auth = []
+    _FakeSelfhostOVHandler.seen_webdav_deletes = []
+    _FakeSelfhostOVHandler.seen_api_deletes = []
     server = HTTPServer(("127.0.0.1", 0), _FakeSelfhostOVHandler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -312,3 +318,83 @@ def test_remove_resource_selfhost_uses_query_delete(monkeypatch):
     assert result["mode"] == "selfhosted"
     assert result["deleted"] is True
     assert result["audited"] is True
+    # WebDAV 直删命中，且无需再降级到 API DELETE。
+    assert _FakeSelfhostOVHandler.seen_webdav_deletes == ["/webdav/resources/uploads/gone.md"]
+    assert _FakeSelfhostOVHandler.seen_api_deletes == []
+
+
+def test_remove_resource_webdav_404_is_idempotent_success(monkeypatch):
+    """A 404 from WebDAV means the orphan is already gone — still a success."""
+    from minna.worker import ov_ingest
+    from tests.conftest import _FakeSelfhostOVHandler
+
+    _FakeSelfhostOVHandler.seen_webdav_deletes = []
+    _FakeSelfhostOVHandler.seen_api_deletes = []
+
+    class GoneHandler(_FakeSelfhostOVHandler):
+        def do_DELETE(self):  # noqa: N802 - http.server API
+            if self.path.startswith("/webdav/resources/"):
+                self.seen_webdav_deletes.append(self.path)
+                self._no_content(404)
+                return
+            self._json(404, {"error": "not found"})
+
+    server = HTTPServer(("127.0.0.1", 0), GoneHandler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    monkeypatch.setenv("KB_FALLBACK_MODE", "selfhosted")
+    monkeypatch.setenv("OPENVIKING_SELFHOST_API_BASE", f"http://127.0.0.1:{server.server_address[1]}")
+    for key in ("OPENVIKING_SELFHOST_KEY", "OPENVIKING_CLOUD_API_BASE", "OPENVIKING_CLOUD_SPACE_API_KEY"):
+        monkeypatch.delenv(key, raising=False)
+    try:
+        result = ov_ingest.remove_resource(uri="viking://resources/uploads/gone.md", version_id="ver_ov4")
+    finally:
+        server.shutdown()
+        thread.join(timeout=5)
+    assert result["deleted"] is True
+    assert result["reason"] == "already gone"
+
+
+def test_remove_resource_falls_back_to_api_delete_when_webdav_missing(monkeypatch):
+    """Capability probe: a WebDAV 405 instance falls through to the API DELETE."""
+    from minna.worker import ov_ingest
+    from tests.conftest import _FakeSelfhostOVHandler
+
+    _FakeSelfhostOVHandler.seen_webdav_deletes = []
+    _FakeSelfhostOVHandler.seen_api_deletes = []
+
+    class LegacyOnlyHandler(_FakeSelfhostOVHandler):
+        """Mimics the pre-WebDAV shape: WebDAV 405, query-param API DELETE 200."""
+
+        def do_DELETE(self):  # noqa: N802 - http.server API
+            if self.path.startswith("/webdav/resources/"):
+                self.seen_webdav_deletes.append(self.path)
+                self._json(405, {"error": "method not allowed"})
+                return
+            super().do_DELETE()
+
+    server = HTTPServer(("127.0.0.1", 0), LegacyOnlyHandler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    monkeypatch.setenv("KB_FALLBACK_MODE", "selfhosted")
+    monkeypatch.setenv("OPENVIKING_SELFHOST_API_BASE", f"http://127.0.0.1:{server.server_address[1]}")
+    for key in ("OPENVIKING_SELFHOST_KEY", "OPENVIKING_CLOUD_API_BASE", "OPENVIKING_CLOUD_SPACE_API_KEY"):
+        monkeypatch.delenv(key, raising=False)
+    try:
+        result = ov_ingest.remove_resource(uri="viking://resources/uploads/old.md", version_id="ver_ov5")
+    finally:
+        server.shutdown()
+        thread.join(timeout=5)
+    assert result["deleted"] is True
+    assert result["mode"] == "selfhosted"
+    assert _FakeSelfhostOVHandler.seen_webdav_deletes == ["/webdav/resources/uploads/old.md"]
+    assert _FakeSelfhostOVHandler.seen_api_deletes == ["viking://resources/uploads/old.md"]
+
+
+def test_webdav_path_mapping():
+    from minna.worker import ov_ingest
+
+    assert ov_ingest._webdav_resources_path("viking://resources/uploads/doc.md") == "/webdav/resources/uploads/doc.md"
+    assert ov_ingest._webdav_resources_path("viking://kb/deadbeef") == ""  # non-resources namespace
+    assert ov_ingest._webdav_resources_path("local://kb/ver") == ""
+    assert ov_ingest._webdav_resources_path("viking://resources") == ""
