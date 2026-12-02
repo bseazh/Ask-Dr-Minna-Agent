@@ -27,7 +27,7 @@ qwen:
 		t.Fatal(err)
 	}
 	configPath := filepath.Join(configDir, "cyberverse.yaml")
-	if err := os.WriteFile(configPath, []byte("inference: {}\n"), 0644); err != nil {
+	if err := os.WriteFile(configPath, []byte("inference:\n  tts:\n    default: qwen\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
 	cfg, err := config.Load(configPath)

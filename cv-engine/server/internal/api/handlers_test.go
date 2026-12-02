@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -59,6 +60,45 @@ func newTestRouterWithMgrAndInference(mgr *orchestrator.SessionManager, inf *fak
 		Server: config.ServerConfig{CORSOrigins: []string{"https://app.example.com"}},
 	}
 	return NewRouter(mgr, orch, hub, nil, cfg, cs, "", "")
+}
+
+// newTestRouterWithTTSConfig builds a router with a resolved yaml that
+// explicitly registers qwen and minimax TTS (tts.default=minimax, the
+// product-final provider), instead of relying on the no-config fallback
+// pseudo option. Use it for tests exercising explicit provider requests.
+func newTestRouterWithTTSConfig(t *testing.T, inf *fakeInferenceService) *Router {
+	t.Helper()
+	if inf.avatarInfo == nil {
+		inf.avatarInfo = &pb.AvatarInfo{ModelName: "avatar.flash_head", OutputFps: 25, OutputWidth: 512, OutputHeight: 512}
+	}
+	dir := t.TempDir()
+	configPath := filepath.Join(dir, "cyberverse.yaml")
+	yamlBody := `inference:
+  tts:
+    default: minimax
+    qwen:
+      plugin_class: inference.plugins.tts.qwen_tts_plugin.QwenTTSPlugin
+      model: qwen3-tts-flash-realtime
+      voice: Maia
+    minimax:
+      plugin_class: inference.plugins.tts.minimax_tts_plugin.MiniMaxTTSPlugin
+      voice: minna_cn_clone02
+`
+	if err := os.WriteFile(configPath, []byte(yamlBody), 0644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hub := ws.NewHub()
+	mgr := orchestrator.NewSessionManager(4)
+	cs, err := character.NewStore(filepath.Join(dir, "characters"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	orch := orchestrator.New(inf, hub, mgr, nil, cs)
+	return NewRouter(mgr, orch, hub, nil, cfg, cs, "", configPath)
 }
 
 func TestHealthEndpoint(t *testing.T) {

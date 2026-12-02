@@ -132,10 +132,17 @@ func main() {
 	// Create LiveKit room manager
 	roomMgr := livekit.NewRoomManager(cfg.LiveKit.URL, cfg.LiveKit.APIKey, cfg.LiveKit.APISecret)
 
-	// Create character store (directory-based, one dir per character)
+	// Create character store (directory-based, one dir per character).
+	// Inject the resolved pipeline defaults so cards omitting components
+	// follow the deploy yaml (tts.default=minimax) instead of the compiled-in
+	// qwen-era hardcode, and legacy qwen-hardcoded cards are migrated on load.
 	dataDir := filepath.Join(configRoot(configPath), "data")
 	os.MkdirAll(dataDir, 0755)
-	charStore, err := character.NewStore(filepath.Join(dataDir, "characters"))
+	charStore, err := character.NewStore(filepath.Join(dataDir, "characters"), character.Components{
+		LLM: cfg.Pipeline.DefaultLLM,
+		ASR: cfg.Pipeline.DefaultASR,
+		TTS: cfg.Pipeline.DefaultTTS,
+	})
 	if err != nil {
 		log.Fatalf("Failed to init character store: %v", err)
 	}

@@ -1892,7 +1892,9 @@ func modeStringForLog(mode PipelineMode) string {
 }
 
 func (o *Orchestrator) standardComponentDefaults() character.Components {
-	defaults := character.Components{LLM: "qwen", ASR: "qwen", TTS: "qwen"}
+	// TTS fallback follows the product-final voice provider (minimax clone02);
+	// LLM/ASR stay qwen, which is the configured live provider.
+	defaults := character.Components{LLM: "qwen", ASR: "qwen", TTS: "minimax"}
 	if o.pipelineCfg.DefaultLLM != "" {
 		defaults.LLM = o.pipelineCfg.DefaultLLM
 	}

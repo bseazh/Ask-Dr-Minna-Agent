@@ -60,3 +60,14 @@ def test_tts_failure_carries_provider_and_numeric_status_only():
         encoded=json.dumps(record)
         assert 'invalid group' not in encoded and 'invalid_parameter' not in encoded and 'private' not in encoded
     assert module.normalize('inference','tts synth ok') is None
+
+
+def test_tts_decode_failure_is_structured_and_aborts():
+    """Decode failures must land as tts_failed with byte counts, never as
+    swallowed exceptions (zero-audio -> robotic fallback, session 2a1bf6fb)."""
+    qwen=module.normalize('inference','Qwen TTS decode failed bytes=6144 type=binascii.Error')
+    assert qwen['event']=='tts_failed' and qwen['provider']=='qwen' and qwen['level']=='error'
+    assert 'provider_status_code' not in qwen
+    cosy=module.normalize('inference','CosyVoice decode failed bytes=3200 type=ValueError')
+    assert cosy['event']=='tts_failed' and cosy['provider']=='cosyvoice'
+    assert 'binascii.Error' not in json.dumps(qwen) and 'ValueError' not in json.dumps(cosy)

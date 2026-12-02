@@ -261,7 +261,8 @@ func Load(path string) (*Config, error) {
 		cfg.Plugins.ASR.Default = "qwen"
 	}
 	if cfg.Plugins.TTS.Default == "" {
-		cfg.Plugins.TTS.Default = "qwen"
+		// Product-final provider; deploy yaml sets minimax explicitly.
+		cfg.Plugins.TTS.Default = "minimax"
 	}
 	idleStrategy, err := NormalizeAvatarIdleStrategy(cfg.Plugins.Avatar.IdleStrategy)
 	if err != nil {

@@ -25,7 +25,7 @@ func TestLocalOfflineVideoTextUsesOfflineTTSPreferenceNotOmniVoice(t *testing.T)
 			Format:     "pcm_s16le",
 		}},
 	}
-	r := newTestRouterWithInference(inf)
+	r := newTestRouterWithTTSConfig(t, inf)
 	char, err := r.charStore.Create(&character.Character{
 		Name:          "Offline Voice",
 		VoiceProvider: "qwen_omni",
@@ -62,7 +62,7 @@ func TestLocalOfflineVideoTextUsesOfflineTTSPreferenceNotOmniVoice(t *testing.T)
 }
 
 func TestLocalOfflineVideoTextFormTTSOverridesPreference(t *testing.T) {
-	r := newTestRouter()
+	r := newTestRouterWithTTSConfig(t, &fakeInferenceService{})
 	char := &character.Character{
 		OfflineVideoTTS: &character.OfflineVideoTTS{
 			Provider: "qwen",
@@ -97,8 +97,8 @@ func TestLocalOfflineVideoTextFallsBackToDefaultTTS(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Provider != "qwen" || cfg.Voice != "Maia" {
-		t.Fatalf("expected default qwen/Maia, got %+v", cfg)
+	if cfg.Provider != "minimax" || cfg.Voice != "minna_cn_clone02" {
+		t.Fatalf("expected product-final default minimax/clone02, got %+v", cfg)
 	}
 }
 

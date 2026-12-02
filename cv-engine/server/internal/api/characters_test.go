@@ -162,7 +162,7 @@ func TestCharacterVoiceTypeAllowsCustomSpeakerID(t *testing.T) {
 }
 
 func TestUpdateCharacterOfflineVideoTTS(t *testing.T) {
-	r := newTestRouter()
+	r := newTestRouterWithTTSConfig(t, &fakeInferenceService{})
 	char, err := r.charStore.Create(&character.Character{
 		Name:          "Offline TTS",
 		VoiceProvider: "qwen_omni",
@@ -393,7 +393,7 @@ func TestTestCharacterVoiceSupportsQwenTTS(t *testing.T) {
 		ttsConfigs: make(chan inference.TTSConfig, 1),
 		ttsChunks:  []*pb.AudioChunk{{Data: []byte{1, 2, 3}, SampleRate: 16000, Channels: 1, Format: "pcm"}},
 	}
-	r := newTestRouterWithInference(inf)
+	r := newTestRouterWithTTSConfig(t, inf)
 
 	req := httptest.NewRequest(
 		"POST",
@@ -423,7 +423,7 @@ func TestTestCharacterVoiceSupportsCosyVoiceTTS(t *testing.T) {
 		ttsConfigs: make(chan inference.TTSConfig, 1),
 		ttsChunks:  []*pb.AudioChunk{{Data: []byte{1, 2, 3}, SampleRate: 16000, Channels: 1, Format: "pcm"}},
 	}
-	r := newTestRouterWithInference(inf)
+	r := newTestRouterWithTTSConfig(t, inf)
 
 	req := httptest.NewRequest(
 		"POST",

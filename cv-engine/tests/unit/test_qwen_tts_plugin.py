@@ -243,3 +243,69 @@ async def test_minna_qwen_stream_decodes_deltas_and_finishes_session():
     assert "input_text_buffer.append" in sent_types
     assert sent_types[-1] == "session.finish"
     assert ws.closed is True
+
+
+@pytest.mark.asyncio
+async def test_minna_qwen_bad_delta_aborts_turn_instead_of_silence(caplog):
+    """A corrupt audio delta must abort the turn with a structured, allowlisted
+    log line (minna_log tts_failed). Swallowing every delta produced zero audio
+    and the robotic client-side speechSynthesis fallback (session 2a1bf6fb)."""
+    import logging
+
+    plugin = QwenTTSPlugin()
+    await plugin.initialize(
+        PluginConfig(
+            plugin_name="tts.qwen",
+            params={
+                "api_key": "dashscope-key",
+                "voice": "Maia",
+                "sample_rate": 16000,
+                "target_sample_rate": 16000,
+                "rechunk_samples": 3200,
+                "model": "qwen3-tts-flash-realtime",
+            },
+        )
+    )
+    ws = FakeQwenRealtimeWebSocket([])
+
+    async def fake_connect(url: str, **kwargs):
+        return ws
+
+    async def scripted_send(payload: str) -> None:
+        event = json.loads(payload)
+        ws.sent.append(event)
+        if event["type"] == "session.update":
+            ws.inbox.put_nowait(json.dumps({"type": "session.created"}))
+            ws.inbox.put_nowait(json.dumps({"type": "session.updated"}))
+        elif event["type"] == "input_text_buffer.commit":
+            ws.inbox.put_nowait(json.dumps({"type": "response.audio.delta", "delta": "!!!not-base64!!!"}))
+            ws.inbox.put_nowait(json.dumps({"type": "response.audio.delta", "delta": ""}))
+            ws.inbox.put_nowait(json.dumps({"type": "response.done"}))
+
+    ws.send = scripted_send  # type: ignore[method-assign]
+
+    async def text_stream():
+        yield "你好"
+
+    with (
+        patch.dict(sys.modules, {"websockets": SimpleNamespace(connect=fake_connect)}),
+        caplog.at_level(logging.ERROR, logger="inference.plugins.tts.qwen_tts_plugin"),
+    ):
+        with pytest.raises(RuntimeError, match="Qwen TTS decode failed"):
+            async for _ in plugin.synthesize_stream(text_stream()):
+                pass
+
+    assert any("Qwen TTS decode failed" in record.message for record in caplog.records)
+
+
+@pytest.mark.asyncio
+async def test_minna_qwen_resamples_without_scipy():
+    """Servers without scipy must still produce real audio: the resample
+    fallback is plain numpy linear interpolation (no silent zero output)."""
+    audio = np.sin(np.linspace(0.0, np.pi, 48)).astype(np.float32)  # 24k -> 16k
+    with patch.dict(sys.modules, {"scipy": None, "scipy.signal": None}):
+        resampled = QwenTTSPlugin._resample(audio, 24000, 16000)
+    assert resampled.dtype == np.float32
+    assert len(resampled) == 32  # round(48 * 16000 / 24000)
+    # Continuous sine survives interpolation (no discontinuities / zeros).
+    assert np.all(np.abs(np.diff(resampled)) < 0.2)
