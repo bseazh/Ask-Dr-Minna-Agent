@@ -133,16 +133,26 @@ export function useRealtimeVoice(options: RealtimeVoiceOptions = {}) {
         resolve(false)
         return
       }
+      // Safety net: engines without voices (headless browsers, some WebViews)
+      // can leave onend/onerror unfired forever; release the turn anyway.
+      let settled = false
+      const done = (value: boolean) => {
+        if (settled) return
+        settled = true
+        clearTimeout(guard)
+        resolve(value)
+      }
+      const guard = setTimeout(() => done(false), 6000)
       try {
         window.speechSynthesis.cancel()
         const utterance = new SpeechSynthesisUtterance(text)
         utterance.lang = 'zh-CN'
         utterance.rate = 1
-        utterance.onend = () => resolve(true)
-        utterance.onerror = () => resolve(false)
+        utterance.onend = () => done(true)
+        utterance.onerror = () => done(false)
         window.speechSynthesis.speak(utterance)
       } catch {
-        resolve(false)
+        done(false)
       }
     })
   }
@@ -531,10 +541,15 @@ export function useRealtimeVoice(options: RealtimeVoiceOptions = {}) {
       return
     }
     if (vadSpeaking) {
-      if (vadSilenceTimer) clearTimeout(vadSilenceTimer)
+      // Arm the auto-stop once when the frame goes quiet and let it run; the
+      // meter feeds ~60fps, so re-arming clearTimeout/setTimeout every frame
+      // would push the deadline out forever and the turn would never submit.
       if (level < opts.vadStopThreshold) {
-        vadSilenceTimer = setTimeout(() => stopVadCapture(), opts.vadSilenceMs)
-      } else {
+        if (!vadSilenceTimer) {
+          vadSilenceTimer = setTimeout(() => stopVadCapture(), opts.vadSilenceMs)
+        }
+      } else if (vadSilenceTimer) {
+        clearTimeout(vadSilenceTimer)
         vadSilenceTimer = null
       }
     }
@@ -602,6 +617,9 @@ export function useRealtimeVoice(options: RealtimeVoiceOptions = {}) {
       // tts_backend='client_tts_fallback' — and every failed playback falls
       // back to on-device speech. A turn is never silent without a notice.
       const hadServerAudio = !!(result.replyAudioBlob || result.replyAudioB64 || result.replyAudioUrl)
+      // The voice source is switching to the device: say so right away
+      // instead of waiting for the synthesiser to finish (or to hang).
+      if (!hadServerAudio) showTtsNotice()
       let played = false
       if (result.replyAudioBlob) {
         played = await playReplyBlob(result.replyAudioBlob)

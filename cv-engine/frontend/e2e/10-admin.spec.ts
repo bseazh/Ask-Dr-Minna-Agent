@@ -7,12 +7,15 @@ test('knowledge review desk publishes an uploaded version', async ({ page, reque
   const uploader = randomPhone()
   const uploaderToken = await adminLoginApi(request, uploader, 'uploader')
 
+  // Unique per run: a fixed title left a pending row behind on every run and
+  // the second run's review desk locator then hit strict-mode collisions.
+  const DOC_TITLE = `E2E 睡前流程指南 ${new Date().toISOString().replace(/[-:TZ.]/g, '').slice(8, 14)}`
   const boundary = 'e2e-boundary'
   const fileBody = [
     `--${boundary}`,
     'Content-Disposition: form-data; name="title"',
     '',
-    'E2E 睡前流程指南',
+    DOC_TITLE,
     `--${boundary}`,
     'Content-Disposition: form-data; name="asset_type"',
     '',
@@ -62,7 +65,7 @@ test('knowledge review desk publishes an uploaded version', async ({ page, reque
   await setAdminToken(page, reviewerToken)
   await page.goto('/admin/review')
 
-  await page.locator('ul.divide-y li button').filter({ hasText: 'E2E 睡前流程指南' }).click()
+  await page.locator('ul.divide-y li button').filter({ hasText: DOC_TITLE }).click()
   await page.locator('button', { hasText: '批准发布' }).click()
   await expect(page.getByText(/批准成功，当前状态：published/)).toBeVisible({ timeout: 15_000 })
 
