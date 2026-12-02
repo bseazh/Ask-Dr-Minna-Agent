@@ -1,28 +1,22 @@
 #!/usr/bin/env bash
-# Unified tmux + cc-d Swarm Controller for Ask Dr Minna.
+# Unified tmux + cc-d Swarm Controller for Ask Dr Minna (`minna` Skill).
 #
 # Two swarm shapes:
-#   full       (macOS dev hosts): 0:main 1:worker-be 2:worker-fe 3:ops
-#   cloud-lite (Linux 4C4G hosts):   0:main 1:ops
-#              be/fe dispatches are routed to window 0 serially - the cloud
-#              never runs three claude processes in parallel.
+#   full       (macOS dev hosts):   0:main(cc-d) 1:worker-be(cc-d) 2:worker-fe(cc-d) 3:ops(cc-d)
+#   cloud-lite (Linux 4C4G hosts):  0:main(cc-d) 1:ops(shell)
+#              be/fe/ops dispatches route to window 0 serially so 4C4G never OOMs.
 #
 # Usage (local):
 #   ./scripts/swarm_ctl.sh status
 #   ./scripts/swarm_ctl.sh dispatch <main|be|fe|ops> "<prompt>"
 #   ./scripts/swarm_ctl.sh broadcast "<prompt>"
-#   ./scripts/swarm_ctl.sh clear <main|be|fe|all>
+#   ./scripts/swarm_ctl.sh clear <main|be|fe|ops|all|full>
 #   ./scripts/swarm_ctl.sh verify [wave0|wave1|wave2|wave3|all]
+#   ./scripts/swarm_ctl.sh bootstrap [--recreate]
 # Usage (cloud passthrough - runs the same script on 134.175.154.244):
 #   ./scripts/swarm_ctl.sh --cloud status
 #   ./scripts/swarm_ctl.sh --cloud dispatch main "<prompt>"
 #   ./scripts/swarm_ctl.sh --cloud bootstrap
-#
-# Environment:
-#   SWARM_MODE   full|cloud-lite  (default: Darwin -> full, Linux -> cloud-lite)
-#   MINNA_CLOUD  user@host        (default: ubuntu@134.175.154.244)
-#   MINNA_CLOUD_KEY                   ssh key path (default: repo-adjacent
-#                                     private-workspace/tencent-deploy)
 set -euo pipefail
 
 SESSION="minna-swarm"
@@ -37,7 +31,6 @@ for cand in "$HOME"/.nvm/versions/node/*/bin /opt/homebrew/bin /usr/local/bin "$
   esac
 done
 shopt -u nullglob
-# `for` over globs that may not match: re-enable strict mode untouched.
 if [ -s "$HOME/.nvm/nvm.sh" ]; then
   # shellcheck disable=SC1091
   . "$HOME/.nvm/nvm.sh" >/dev/null 2>&1 || true
@@ -74,11 +67,9 @@ fi
 window_for() {
   local target="$1"
   if [ "$MODE" = "cloud-lite" ]; then
-    # cloud-lite: route heavy workers to the single main window (serial safe).
     case "$target" in
-      main|0)          echo "0" ;;
-      ops|1)           echo "1" ;;
-      be|backend|fe|frontend) echo "0" ;;
+      main|0|be|backend|fe|frontend|ops) echo "0" ;;
+      shell|1)                           echo "1" ;;
       *) echo "Unknown target: $target (use main|be|fe|ops)" >&2; exit 2 ;;
     esac
     return
@@ -96,8 +87,7 @@ send_prompt() {
   local win="$1"
   local msg="$2"
   printf '%s' "$msg" | tmux load-buffer -
-  # -p = bracketed paste: long/CJK prompts arrive intact in claude's Ink TUI;
-  # plain paste truncated mid-string on the cloud host.
+  # -p = bracketed paste: long/CJK prompts arrive intact in claude's Ink TUI.
   tmux paste-buffer -p -t "${SESSION}:${win}"
   sleep 1
   tmux send-keys -t "${SESSION}:${win}" C-m
@@ -117,14 +107,14 @@ case "$CMD" in
       echo "=== GITHUB OPEN ISSUES ==="
       (cd "$REPO_DIR" && gh issue list --state open --limit 10 2>&1 || true)
       echo ""
-      echo "=== TMUX SWARM (${SESSION}: 0=main, 1=worker-be, 2=worker-fe, 3=ops) ==="
+      echo "=== TMUX SWARM (${SESSION}: 0=main, 1=worker-be, 2=worker-fe, 3=ops [ALL cc-d]) ==="
       for w in 0 1 2 3; do
         wname=$(tmux display-message -p -t "${SESSION}:${w}" "#{window_name}" 2>/dev/null || echo "missing")
         echo "--- [${w}: ${wname}] ---"
         tmux capture-pane -t "${SESSION}:${w}" -p 2>/dev/null | grep -v "^$" | tail -n 4 || true
       done
     else
-      echo "=== TMUX SWARM (${SESSION}: 0=main, 1=ops) ==="
+      echo "=== TMUX SWARM (${SESSION}: 0=main[cc-d], 1=ops[shell]) ==="
       for w in 0 1; do
         wname=$(tmux display-message -p -t "${SESSION}:${w}" "#{window_name}" 2>/dev/null || echo "missing")
         echo "--- [${w}: ${wname}] ---"
@@ -145,10 +135,9 @@ case "$CMD" in
   broadcast)
     PROMPT="${1:?missing prompt text}"
     if [ "$MODE" = "cloud-lite" ]; then
-      # Serial safety: a broadcast becomes one main-window dispatch.
       send_prompt 0 "$PROMPT"
     else
-      for w in 1 2; do
+      for w in 1 2 3; do
         send_prompt "$w" "$PROMPT"
       done
     fi
@@ -158,8 +147,12 @@ case "$CMD" in
     TARGET="${1:-all}"
     if [ "$MODE" = "cloud-lite" ]; then
       send_prompt 0 "/clear"
+    elif [[ "$TARGET" == "full" ]]; then
+      for w in 0 1 2 3; do
+        send_prompt "$w" "/clear"
+      done
     elif [[ "$TARGET" == "all" ]]; then
-      for w in 1 2; do
+      for w in 1 2 3; do
         send_prompt "$w" "/clear"
       done
     else
@@ -169,7 +162,7 @@ case "$CMD" in
     ;;
 
   bootstrap)
-    exec "${REPO_DIR}/scripts/swarm_bootstrap.sh" --mode "$MODE"
+    exec "${REPO_DIR}/scripts/swarm_bootstrap.sh" --mode "$MODE" "$@"
     ;;
 
   verify)
@@ -178,7 +171,7 @@ case "$CMD" in
     ;;
 
   *)
-    echo "Usage: $0 [--cloud] {status|dispatch <main|be|fe|ops> <prompt>|broadcast <prompt>|clear <main|be|fe|all>|verify [stage]|bootstrap}" >&2
+    echo "Usage: $0 [--cloud] {status|dispatch <main|be|fe|ops> <prompt>|broadcast <prompt>|clear <main|be|fe|ops|all|full>|verify [stage]|bootstrap [--recreate]}" >&2
     exit 2
     ;;
 esac
