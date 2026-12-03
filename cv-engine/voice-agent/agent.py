@@ -136,6 +136,18 @@ def build_turn_handling() -> TurnHandlingOptions:
     )
 
 
+class _BrainLLMStream(openai.LLMStream):
+    def _parse_choice(self, id, choice, *args, **kwargs):
+        return super()._parse_choice(id or "brain-chunk", choice, *args, **kwargs)
+
+
+class _BrainLLM(openai.LLM):
+    def chat(self, *args, **kwargs):
+        stream = super().chat(*args, **kwargs)
+        stream.__class__ = _BrainLLMStream
+        return stream
+
+
 def build_brain_llm(language: str, session_id: str) -> openai.LLM:
     """Create OpenAI-compatible LLM client pointing to Minna Brain /v1/chat/completions."""
     base_url = os.getenv("MINNA_BRAIN_BASE_URL", "http://127.0.0.1:18100/v1").rstrip("/")
@@ -154,7 +166,7 @@ def build_brain_llm(language: str, session_id: str) -> openai.LLM:
     internal_token = os.getenv("BRAIN_INTERNAL_TOKEN", "")
     if internal_token:
         headers["X-Minna-Internal-Token"] = internal_token
-    return openai.LLM(
+    return _BrainLLM(
         base_url=base_url,
         api_key=api_key,
         model=model,
@@ -165,7 +177,7 @@ def build_brain_llm(language: str, session_id: str) -> openai.LLM:
 class MinnaVoiceAssistant(Agent):
     """Thin Agent wrapper; persona, retrieval, and language pinning live in Minna Brain."""
 
-    def __init__(self, language: str) -> None:
+    def __init__(self, language: str, on_assistant_chunk=None) -> None:
         super().__init__(
             instructions=(
                 "You are Dr. Minna in a live voice call. "
@@ -174,6 +186,26 @@ class MinnaVoiceAssistant(Agent):
             )
         )
         self.language = language
+        self._on_assistant_chunk = on_assistant_chunk
+
+    async def llm_node(self, chat_ctx, tools, model_settings):
+        buf = ""
+        async for chunk in Agent.default.llm_node(self, chat_ctx, tools, model_settings):
+            text = ""
+            if isinstance(chunk, str):
+                text = chunk
+            else:
+                delta = getattr(chunk, "delta", None)
+                if delta is not None:
+                    text = getattr(delta, "content", None) or ""
+            if text and self._on_assistant_chunk is not None:
+                buf += text
+                if any(ch in buf for ch in ("。", "！", "？", "!", "?", chr(10))) or len(buf) >= 24:
+                    self._on_assistant_chunk(buf, False)
+                    buf = ""
+            yield chunk
+        if buf and self._on_assistant_chunk is not None:
+            self._on_assistant_chunk(buf, True)
 
 
 def _load_silero_vad(silence_s: float = DEFAULT_VAD_SILENCE_S):
@@ -253,6 +285,7 @@ async def minna_voice(ctx: JobContext) -> None:
     async def handle_client_event(event: dict) -> None:
         nonlocal greeting_sent
         evt_type = str(event.get("type") or "")
+        logger.info("client_event received type=%s session=%s", evt_type, session_id)
         if evt_type == "interrupt":
             logger.info("client interrupt received session=%s", session_id)
             try:
@@ -303,14 +336,15 @@ async def minna_voice(ctx: JobContext) -> None:
         if not text:
             return
         if role == "assistant":
-            bridge.send_transcript("assistant", text, True)
+            # Streamed in real time via MinnaVoiceAssistant.llm_node; keep idle sync only.
+            pass
 
     @session.on("agent_state_changed")
     def _on_agent_state_changed(event) -> None:
         new_state = str(getattr(event, "new_state", "") or "")
         bridge.send_avatar_status(map_agent_state_to_avatar_status(new_state))
 
-    assistant = MinnaVoiceAssistant(language=language)
+    assistant = MinnaVoiceAssistant(language=language, on_assistant_chunk=lambda t, f: bridge.send_transcript("assistant", t, f))
     await session.start(agent=assistant, room=ctx.room)
 
 

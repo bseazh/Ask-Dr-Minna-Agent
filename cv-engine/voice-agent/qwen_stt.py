@@ -19,7 +19,7 @@ class QwenSTT(stt.STT):
         super().__init__(capabilities=stt.STTCapabilities(streaming=False, interim_results=False))
         self.key = key or os.environ['DASHSCOPE_API_KEY']
         self.workspace = os.getenv('DASHSCOPE_WORKSPACE', '') if workspace is None else workspace
-        self.url = ((f'https://{self.workspace}.cn-beijing.maas.aliyuncs.com/api/v1' if self.workspace else 'https://dashscope.aliyuncs.com/api/v1') + '/services/aigc/multimodal-generation/generation') if key else os.environ['QWEN_ASR_URL']
+        self.url = ((f'https://{self.workspace}.cn-beijing.maas.aliyuncs.com/api/v1' if self.workspace else 'https://dashscope.aliyuncs.com/api/v1') + '/services/aigc/multimodal-generation/generation') if key else os.getenv('QWEN_ASR_URL', 'https://dashscope.aliyuncs.com/api/v1/services/aigc/multimodal-generation/generation')
 
     @property
     def model(self):
