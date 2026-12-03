@@ -22,6 +22,13 @@
 #                   → dist/ 打包 scp → 远端原子同步 /srv/minna-test
 #                   (严禁在 4C4G 远端跑 npm run build! SKIP_FRONTEND_BUILD=1 跳过;
 #                    回滚只回代码, 静态产物不随 --rollback 回退)
+#   2.6 proto     : 远端 venv grpcio-tools 再生成 cv-engine/inference/generated Python pb2
+#                   (该目录 git-ignored, git bundle 不携带生成物; 漏再生成 = 新 proto 字段
+#                    在生产 AttributeError, Wave 12 Bug 3 教训: LLMConfig.language=5)。
+#                   与 cv-engine/scripts/generate_proto.sh 的 Python 段同参 (protoc 旗标 +
+#                   import 改写) + 契约自检; Go 段不在服务器执行 — 服务器无 pinned protoc
+#                   5.29.3, 生产不构建 Go, server/internal/pb 完全不受影响。
+#                   回滚后同样再生成, 保证 pb2 与回滚后代码的 proto 精确同步。
 #   3. migrate    : 远端 `sudo bash -c 'source /etc/minna/env && alembic upgrade head'`
 #                   (URL 由 MINNA_DATABASE_URL 注入, 见 minna-core/alembic/env.py)
 #   4. services   : systemd 重启 minna-api + minna-worker (deploy/minna-*.service),
@@ -67,7 +74,7 @@ while [ $# -gt 0 ]; do
     --rollback) MODE="rollback" ;;
     --skip-health) SKIP_HEALTH=1 ;;
     --yes|-y) ASSUME_YES=1 ;;
-    --help|-h) sed -n '2,57p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --help|-h) sed -n '2,64p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown option: $1 (see --help)" >&2; exit 2 ;;
   esac
   shift
@@ -200,6 +207,32 @@ else
 fi
 $VENV_DIR/bin/python -c 'import fastapi, uvicorn, alembic, sqlalchemy; print(\"[remote] deps ok: fastapi\", fastapi.__version__)'"
 
+# Python-only pb2 regen, run on the REMOTE (Wave 12 Bug 3: inference/generated/
+# *_pb2*.py is git-ignored, so the bundle sync never ships generated stubs and the
+# server kept a stale llm_pb2.py without LLMConfig.language=5 -> AttributeError in
+# llm_service.py killed the prod voice LLM). Mirrors the Python half of
+# cv-engine/scripts/generate_proto.sh (identical protoc flags + import rewrite);
+# that script cannot run as-is here: its Go half hard-fails without the pinned
+# protoc 5.29.3, and prod builds no Go binary, so server/internal/pb is untouched.
+# grpcio-tools is installed into the SAME venv as the protobuf runtime
+# (deploy/requirements-engine.txt), keeping gencode/runtime versions matched by
+# construction. Idempotent: protoc overwrites in place; safe on every deploy and
+# after --rollback (regenerates from the rolled-back proto, so stubs always match
+# the checked-out code). Contract self-check fails the deploy before any restart.
+PROTO_SNIPPET="cd $CODE_DIR/cv-engine
+mkdir -p inference/generated
+echo '[remote] proto regen (Python only): grpc_tools.protoc -> inference/generated'
+$VENV_DIR/bin/python -m grpc_tools.protoc \
+  -I proto \
+  --python_out=inference/generated \
+  --grpc_python_out=inference/generated \
+  proto/*.proto
+for f in inference/generated/*_pb2_grpc.py inference/generated/*_pb2.py; do
+  sed -i 's/^import \([a-z_]*\)_pb2/from inference.generated import \1_pb2/' \"\$f\"
+done
+$VENV_DIR/bin/python -c 'from inference.generated import llm_pb2, llm_pb2_grpc; c = llm_pb2.LLMConfig(language=\"zh\"); assert c.language == \"zh\"; print(\"[remote] proto self-check ok: llm_pb2/llm_pb2_grpc import clean, LLMConfig.language present\")'
+echo '[remote] proto regen complete'"
+
 RESTART_SNIPPET="for svc in $SERVICES; do
   echo \"[remote] systemctl restart \$svc\"
   sudo systemctl restart \"\$svc\"
@@ -285,6 +318,18 @@ $DEPS_SNIPPET
 EOF
 }
 
+do_proto() {
+  # Wave 12 Bug 3: pb2 stubs are git-ignored, so they must be rebuilt from the
+  # freshly synced proto BEFORE any service restart reads them. Runs after deps
+  # (needs grpcio-tools in the venv), before services/migrate; a failed
+  # self-check aborts the deploy before anything is restarted.
+  plan "2.6/5 proto · 远端再生成 Python pb2 (inference/generated, 生成物不随 bundle 同步)"
+  run_remote_script "远端 pb2 再生成 + 契约自检 (Python 段, 不动 Go)" <<EOF
+set -eu
+$PROTO_SNIPPET
+EOF
+}
+
 do_frontend() {
   # Spec 13 T1.3 #3: build the SPA on the release machine, ship dist/, swap
   # atomically on the remote. Never run `npm run build` on the 4C4G host —
@@ -346,6 +391,7 @@ EOF
 do_deploy() {
   do_sync
   do_deps
+  do_proto
   do_frontend
   do_migrate
   do_services
@@ -384,6 +430,9 @@ anchor=\$(cat $HISTORY_DIR/previous-release.ref 2>/dev/null) || { echo '[remote]
 echo "[remote] git reset --hard \$anchor"
 git reset --hard "\$anchor"
 $DEPS_SNIPPET
+# Rollback is code-only (git reset), but pb2 stubs live OUTSIDE git (ignored):
+# regenerate them from the rolled-back proto or stub/code pairing drifts.
+$PROTO_SNIPPET
 $RESTART_SNIPPET
 if $HEALTH_CMD; then
   echo "\$(date -u +%Y-%m-%dT%H:%M:%SZ) \$(git rev-parse --short HEAD) rolled-back ($trigger)" >> $HISTORY_DIR/history.log
@@ -404,6 +453,9 @@ test -z "\$(git status --porcelain)" || { echo '[remote][FAIL] 远端工作区�
 echo "[remote] 回滚 ($trigger): git reset --hard \$anchor"
 git reset --hard "\$anchor"
 $DEPS_SNIPPET
+# Rollback is code-only (git reset), but pb2 stubs live OUTSIDE git (ignored):
+# regenerate them from the rolled-back proto or stub/code pairing drifts.
+$PROTO_SNIPPET
 $RESTART_SNIPPET
 if $HEALTH_CMD; then
   echo "\$(date -u +%Y-%m-%dT%H:%M:%SZ) \$(git rev-parse --short HEAD) rolled-back ($trigger)" >> $HISTORY_DIR/history.log
