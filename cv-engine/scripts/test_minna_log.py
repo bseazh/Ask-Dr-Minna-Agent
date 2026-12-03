@@ -89,3 +89,23 @@ def test_minimax_no_permission_stream_error_is_one_shot_readable():
     # stream variant keeps extracting the numeric status too
     stream=module.normalize('engine','TTS stream error for session 22f0b196-9f56-442e-823f-c0dd7c0d9212: MiniMax TTS error 2042: no permission')
     assert stream['event']=='tts_failed' and stream['provider_status_code']==2042 and stream['provider']=='minimax'
+
+
+def test_python_log_error_keeps_component_only():
+    """In-process ERROR lines with no allowlisted marker (e.g. the per-turn
+    ~60s unclassified_error ops sees on the pure-voice path) land as
+    python_log_error carrying only the logger name; message text stays out."""
+    asyncio_row=module.normalize('inference','ERROR:asyncio:Task exception was never retrieved future: <Task finished name=Task-7>')
+    assert asyncio_row['event']=='python_log_error'
+    assert asyncio_row['component']=='asyncio'
+    assert asyncio_row['level']=='error'
+    assert 'never retrieved' not in json.dumps(asyncio_row) and 'Task finished' not in json.dumps(asyncio_row)
+    dotted=module.normalize('inference','ERROR:inference.plugins.tts.qwen_tts_plugin:boom secret-token')
+    assert dotted['component']=='inference.plugins.tts.qwen_tts_plugin'
+    assert 'secret-token' not in json.dumps(dotted)
+    # name-less logging formats still get classified, just without a component
+    plain=module.normalize('engine','ERROR:    something failed badly')
+    assert plain['event']=='python_log_error' and 'component' not in plain
+    # existing allowlisted markers win over the generic ERROR: catch
+    minimax=module.normalize('inference','ERROR:root:MiniMax TTS error 2042: no permission')
+    assert minimax['event']=='tts_failed' and minimax['provider_status_code']==2042
