@@ -71,8 +71,9 @@ test('parent voice: centered halo avatar, free badge and two-state pill', async 
   await setParentToken(page, token)
   await page.goto('/parent/voice')
 
-  // No red permission box before the parent ever taps the mic.
-  await expect(page.locator('.mic-note')).toHaveCount(0)
+  // No retry card before the parent ever taps the mic (Wave 12: failures
+  // surface only after a deliberate tap, never on page load).
+  await expect(page.getByTestId('voice-retry-card')).toHaveCount(0)
   await expect(page.getByTestId('voice-free-badge')).toBeVisible()
   await expect(page.getByTestId('voice-asr-toggle')).toBeVisible()
   await expect(page.getByTestId('voice-asr-toggle')).toHaveAttribute('aria-pressed', 'true')
