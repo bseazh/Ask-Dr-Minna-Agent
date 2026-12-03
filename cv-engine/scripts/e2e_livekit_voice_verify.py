@@ -6,16 +6,20 @@ Four gates, two targets:
   --target loopback  : local stack (server :18080, brain :18100, MiniMax real WS)
   --target prod      : https://call-minna.hehaizhao.site (sessions + MiniMax real WS)
 
-  gate1  session contract x3 languages: streaming_mode=livekit, public
-         livekit_url, JWT token whose room starts with "minna-voice-", and
-         strict tts_voice routing (yue -> minna_yue_clone01, rest ->
-         minna_cn_clone03)
+  gate1  session contract x3 languages: mode=standard (the production LiveKit
+         voice funnel — see frontend useLiveKitVoice.ts; the test-workspace
+         gate in handlers.go rejects every non-standard mode), streaming_mode=
+         livekit, public livekit_url, JWT token whose room starts with
+         "minna-voice-", and strict tts_voice routing (yue ->
+         minna_yue_clone01, rest -> minna_cn_clone03)
   gate2  real MiniMax bidi WS synthesis for both clone voices: first-chunk
          TTFA <= 2000 ms, and after a client hangup no further audio for
          500 ms (the interruption stop-loss)
   gate3  15 trilingual brain turns (zh5/yue5/en5): zero citation leaks, zero
          AI-phrase filler, zero Markdown numbered lists, zh/yue <= 130 han
-         chars, en <= 80 words, every yue turn hits >= 2 distinct colloquial
+         chars, en <= 80 words, every en turn proves the english pin (>= 12
+         english words, han chars capped, >= 0.8 english-word ratio, spoken
+         empathy marker), every yue turn hits >= 2 distinct colloquial
          markers, and the parenting-conflict turns prove the Dr-Zhou library
          retrieval via the OV latency log (dr_minna_hit)
   gate4  unit suites (go test ./internal/... + pytest) are covered by CI/the
@@ -69,6 +73,18 @@ HAN_RE = re.compile(r'[一-鿿]')
 EN_WORD_RE = re.compile(r"[A-Za-z']+")
 # Colloquial Cantonese markers that must appear in every yue turn (>=2 distinct).
 YUE_MARKERS = ('嘅', '咗', '唔', '佢', '點', '嗰', '哋', '試下', '唞')
+# English pinning hard gate (prod regression: an "en" turn came back as 78 han
+# chars / 0 english words and the old length-only check passed it). Mirrors the
+# brain-side opening-empathy table in minna-core/minna/brain/prompts.py.
+EN_MIN_WORDS = 12      # spoken budget is 35-65 words; 12 catches pinning loss
+EN_MAX_HAN = 2         # a pinned-English reply must not carry Chinese prose
+EN_RATIO_FLOOR = 0.8   # english words / (english words + han chars)
+EN_EMPATHY_MARKERS = (
+    'i hear', 'i understand', 'understand', 'that sounds', 'sounds really',
+    'sounds tough', 'not easy', 'so hard', "you're doing", 'you are doing',
+    'makes sense', 'totally normal', 'completely normal', 'hear you',
+    'really tough', 'so frustrating', 'i get it', 'deep breath', 'take a breath',
+)
 
 # 15 evaluation turns: parenting-conflict / emotion-burst scenes front-loaded
 # so the Dr-Zhou retrieval proof lands inside the log window we read.
@@ -219,7 +235,11 @@ def gate1_sessions(base: str, livekit_url_expected: str) -> list[Verdict]:
         name = f'gate1 session[{lang}]'
         status, body = http_json(
             f'{base}/api/v1/sessions',
-            payload={'mode': 'voice_llm', 'avatar_enabled': False,
+            # mode=standard is the production voice funnel (frontend
+            # useLiveKitVoice.ts creates the same shape); a non-standard mode
+            # is rejected by the test-workspace gate when MINNA_VOICE_TEST is
+            # set, which is the loopback case.
+            payload={'mode': 'standard', 'avatar_enabled': False,
                      'streaming_mode': 'livekit', 'language': lang})
         if status != 201 or not isinstance(body, dict):
             verdicts.append(Verdict(name, 'FAIL', f'http {status}: {str(body)[:120]}'))
@@ -255,13 +275,24 @@ async def _bidi_probe(api_key: str, voice: str, text: str, interruption: bool) -
 
     out: dict = {}
     headers = {'Authorization': f'Bearer {api_key}'}
-    try:
+    ws = None
+    # One short backoff-retry: the bidi endpoint occasionally resets the first
+    # connection of a burst (observed as ConnectionResetError during the prod
+    # acceptance run); a retry keeps the gate measuring TTFA, not TCP weather.
+    last_connect_error: Exception | None = None
+    for attempt in range(2):
         try:
-            ws = await websockets.connect(BIDI_WS_URL, additional_headers=headers)
-        except TypeError:
-            ws = await websockets.connect(BIDI_WS_URL, extra_headers=headers)
-    except Exception as exc:
-        return {'error': f'connect failed: {type(exc).__name__}'}
+            try:
+                ws = await websockets.connect(BIDI_WS_URL, additional_headers=headers)
+            except TypeError:
+                ws = await websockets.connect(BIDI_WS_URL, extra_headers=headers)
+            break
+        except Exception as exc:
+            last_connect_error = exc
+            if attempt == 0:
+                await asyncio.sleep(0.8)
+    if ws is None:
+        return {'error': f'connect failed: {type(last_connect_error).__name__}'}
 
     t_conn = time.monotonic()
     try:
@@ -372,8 +403,16 @@ def _check_turn(text: str, lang: str) -> list[str]:
         problems.append('numbered list')
     if lang == 'en':
         words = len(EN_WORD_RE.findall(text))
+        han = len(HAN_RE.findall(text))
         if words > 80:
             problems.append(f'{words} words > 80')
+        # Language-pinning hard gate: a Chinese-prose reply must fail loudly
+        # even though its word count stays under the cap.
+        if words < EN_MIN_WORDS:
+            problems.append(f'en pinning: only {words} en words < {EN_MIN_WORDS}')
+        ratio = words / max(1, words + han)
+        if han > EN_MAX_HAN or ratio < EN_RATIO_FLOOR:
+            problems.append(f'en pinning: han={han} en_word_ratio={ratio:.2f}')
     else:
         han = len(HAN_RE.findall(text))
         if han > 130:
@@ -393,6 +432,7 @@ def gate3_brain(base: str, token: str, dr_log: Path, first_rounds: int = 5) -> l
     if dr_log.exists():
         log_len_before = len(dr_log.read_text(encoding='utf-8').splitlines())
     yue_marker_ok = 0
+    en_marker_ok = 0
     round_failures = 0
     for i, (lang, turn) in enumerate(GATE3_ROUNDS, start=1):
         headers = {'Authorization': f'Bearer {token}', 'X-Minna-Language': lang}
@@ -420,10 +460,18 @@ def gate3_brain(base: str, token: str, dr_log: Path, first_rounds: int = 5) -> l
             markers = {m for m in YUE_MARKERS if m in text}
             if len(markers) >= 2:
                 yue_marker_ok += 1
+        if lang == 'en':
+            lowered = text.lower()
+            if any(m in lowered for m in EN_EMPATHY_MARKERS):
+                en_marker_ok += 1
     if yue_marker_ok == 5:
         verdicts.append(Verdict('gate3 yue markers 5/5', 'PASS', '>=2 distinct per turn'))
     else:
         verdicts.append(Verdict('gate3 yue markers 5/5', 'FAIL', f'{yue_marker_ok}/5'))
+    if en_marker_ok == 5:
+        verdicts.append(Verdict('gate3 en markers 5/5', 'PASS', 'spoken-empathy marker per turn'))
+    else:
+        verdicts.append(Verdict('gate3 en markers 5/5', 'FAIL', f'{en_marker_ok}/5'))
 
     # Dr-Zhou retrieval proof: the parenting-conflict zh turns must have hit
     # the library in the log lines appended during this run.

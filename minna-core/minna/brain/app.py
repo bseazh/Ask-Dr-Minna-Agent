@@ -491,8 +491,17 @@ async def chat(request: Request):
             # Spec 06 gate often trips on fresh output; give the model up to two
             # shaped retries (explicit empathy-opener + closing question) before
             # the gate below gives up to FALLBACK. Keeps the spoken turn alive.
-            retry_system=system+'\n【回答句式（必须严格遵守）】第一句必须以"我理解"或"这确实不容易"这类共情开头；'\
-                                     '中间只给方法的生活口语版本（不提书名和任何出处）；最后必须以一个问句结尾（用"？"）。'
+            # The shape instruction is written in the pinned reply language: a
+            # Chinese-only retry prompt steers en turns back into Mandarin
+            # (Wave 12 production regression — en questions answered in
+            # Chinese), so English gets its own wording.
+            if language == 'en':
+                retry_system=system+'\n[Reply shape (must follow strictly)] Start with a short empathic line such as "I hear you" or "That sounds really hard"; '\
+                                         'then give the everyday spoken version of one concrete action (no book titles, no sources); '\
+                                         'end with one gentle follow-up question (finish with "?"). Reply in English words only.'
+            else:
+                retry_system=system+'\n【回答句式（必须严格遵守）】第一句必须以"我理解"或"这确实不容易"这类共情开头；'\
+                                         '中间只给方法的生活口语版本（不提书名和任何出处）；最后必须以一个问句结尾（用"？"）。'
             for _ in range(2):
                 if style_check(answer, language)['passed']:
                     break
