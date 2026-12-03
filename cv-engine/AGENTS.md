@@ -23,9 +23,9 @@
 ### 语音栈（inference 插件制，`inference/plugins/`）
 | 文件 | 职责 |
 |---|---|
-| `tts/minimax_tts_plugin.py` | **现役主力**：MiniMax t2a_v2 REST 按句合成、16kHz PCM 直出、克隆音色 `minna_cn_clone02`、三语（显式 pin 优先/自动检测）、`trust_env=False` 防代理劫持 |
+| `tts/minimax_tts_plugin.py` | **现役主力**：MiniMax t2a_v2/bidi 流式合成、16kHz PCM 直出、双克隆音色 `minna_cn_clone03`（国/英）与 `minna_yue_clone01`（粤，按会话 language 路由）、`trust_env=False` 防代理劫持 |
 | `tts/qwen_tts_plugin.py` | 千问 TTS（DashScope WS，备用） |
-| `asr/qwen_asr_plugin.py` | 百炼 ASR；**VAD 断句参数在这**（`vad_silence_duration_ms`，现 2500ms） |
+| `asr/qwen_asr_plugin.py` | 百炼 ASR；**VAD 断句参数在这**（`vad_silence_duration_ms`，现 1200ms，Spec 17） |
 | `inference/services/tts_service.py` | gRPC TTS 服务：按 `provider` 路由到 `tts.<name>` 插件 |
 | `inference/server.py` | 插件注册；**`MINNA_VOICE_TEST` 白名单**（tts 允许 qwen+minimax） |
 

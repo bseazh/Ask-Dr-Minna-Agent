@@ -39,9 +39,11 @@ func (rm *RoomManager) APISecret() string {
 	return rm.apiSecret
 }
 
-// RoomName returns the standard room name for a session.
+// RoomName returns the standard room name for a session. The minna-voice-
+// prefix keeps Minna rooms from colliding with other projects sharing the
+// same LiveKit host (Spec 17 BE-2).
 func RoomName(sessionID string) string {
-	return "cyberverse-" + sessionID
+	return "minna-voice-" + sessionID
 }
 
 // CreateRoom creates a new LiveKit room for a session.

@@ -80,6 +80,14 @@ type Session struct {
 	CharacterID string `json:"character_id"`
 	// Language pins TTS synthesis language ("yue"/"en"); "" lets the TTS plugin auto-detect per sentence.
 	Language string `json:"language,omitempty"`
+	// StreamingMode pins the media transport for this session ("livekit"/"direct");
+	// "" falls back to the orchestrator's global streaming mode. L2 voice goes
+	// livekit, the Baidu Xiling L3 avatar stays on direct.
+	StreamingMode string `json:"streaming_mode,omitempty"`
+	// TTSVoice pins the MiniMax clone voice for the whole session
+	// (minna_cn_clone03 for zh-CN/en, minna_yue_clone01 for yue); "" lets the
+	// character/config default win.
+	TTSVoice string `json:"tts_voice,omitempty"`
 	// SpeakingStyle pins the TTS emotion override ("happy:70"/"none"); "" uses the character default.
 	SpeakingStyle string `json:"speaking_style,omitempty"`
 	// SpeechRate pins the TTS speaking rate override (MiniMax 0.5-2.0); 0 uses the character default.

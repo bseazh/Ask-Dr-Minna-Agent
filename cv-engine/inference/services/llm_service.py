@@ -57,7 +57,8 @@ class LLMGRPCService(llm_pb2_grpc.LLMServiceServicer):
         if has_images and not getattr(plugin, "supports_images", False):
             raise RuntimeError("Configured LLM plugin does not support image input")
 
-        async for chunk in plugin.generate_stream(messages):
+        language = request.config.language if request.config else ""
+        async for chunk in plugin.generate_stream(messages, language):
             yield llm_pb2.LLMChunk(
                 token=chunk.token,
                 accumulated_text=chunk.accumulated_text,

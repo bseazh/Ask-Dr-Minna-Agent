@@ -1,14 +1,20 @@
-"""Brain prompt assembly & Dr Minna style guardrails (Spec 06 Step 3, M8).
+"""Brain prompt assembly & Dr Minna style guardrails (Spec 06 Step 3, M8, Spec 17).
 
 Pure functions and constants only: no FastAPI, no network, no store access, so
 both the brain process and the offline report worker can import this module.
 
-The swarm controller owns ``minna/brain/app.py`` and wires two hooks from here:
+The swarm controller owns ``minna/brain/app.py`` and wires three hooks from here:
 
 1. ``build_return_context_block(plan_title)`` -- appended to the brain system
    prompt so a returning parent hears the finalised follow-up line (M8).
-2. ``style_check(answer)`` -- post-generation gate applied to the model answer
-   before it streams into the voice pipeline (Spec 06 rule 4).
+2. ``style_check(answer, language)`` -- post-generation gate applied to the model
+   answer before it streams into the voice pipeline (Spec 06 rule 4). The
+   ``language`` argument is Spec 17's trilingual pin (``zh-CN``/``yue``/``en``);
+   callers that omit it (report worker, eval scripts) keep the legacy Spec 06
+   budget so existing reports stay byte-compatible.
+3. ``build_language_block(language)`` -- per-language spoken-standard block
+   (Spec 17 BE-3: warm mandarin / authentic colloquial Cantonese / natural
+   spoken English).
 
 Redline traceability: ``BLACKLIST_PATTERN`` is copied verbatim from the Wave 0
 guard in ``minna/brain/app.py`` (the ``已报警|已经通知|保证治|一定有效|
@@ -25,16 +31,21 @@ from typing import Any
 from minna.shared.contracts import RETURN_GREETING_TEMPLATE
 
 __all__ = [
+    "AI_PHRASE_BLACKLIST",
     "BLACKLIST_PATTERN",
     "LABEL_WORDS",
     "MAX_ANSWER_HAN_CHARS",
+    "MAX_SPOKEN_EN_WORDS",
+    "MAX_SPOKEN_HAN_CHARS",
     "MEDICAL_TERMS",
     "OPENING_EMPATHY_WORDS",
     "RETURN_GREETING_TEMPLATE",
     "STYLE_RULES_PROMPT",
+    "build_language_block",
     "build_return_context_block",
     "build_style_rules_block",
     "count_han_chars",
+    "normalize_language",
     "style_check",
 ]
 
@@ -47,11 +58,16 @@ __all__ = [
 # 「今天你想接着聊上次的{plan_title}，还是有别的事更想先聊？」
 
 # Extra block the controller may append next to the brain SYSTEM prompt.
+# Spec 17: spoken budget tightened to the hard 130-char/75-word caps and the
+# AI-phrase blacklist made explicit.
 STYLE_RULES_PROMPT = (
-    "【表达风格】先共情肯定家长一句，再问一个具体的问题；"
-    "口语一般不超过150个汉字；不给孩子贴标签；"
+    "【表达风格】先用一句共情接住家长情绪，再给 1 个马上能做的小动作，"
+    "结尾用一句轻追问把话题交回家长；中文口语 60-110 个汉字、绝不超过 130 字，"
+    "英文 35-65 个词、绝不超过 75 词；不给孩子贴标签；"
     "不下医疗诊断、不建议用药或剂量；"
-    "不声称已报警或已通知任何人，不保证治疗效果，不自称医生或真人专家。"
+    "不声称已报警或已通知任何人，不保证治疗效果，不自称医生或真人专家；"
+    "绝不说「作为AI」「根据知识库」「参考资料」「以下几点」「综上所述」"
+    "「希望这能帮到你」这类机器腔，绝不出现 viking://、「出处」或任何书名资料名。"
 )
 
 
@@ -79,11 +95,74 @@ def build_style_rules_block() -> str:
 
 
 # ---------------------------------------------------------------------------
+# Spec 17 trilingual spoken standard (BE-3)
+# ---------------------------------------------------------------------------
+
+# Trilingual pin normalisation: X-Minna-Language header / body language field /
+# LLMConfig.language all funnel through here. Unknown or empty -> zh-CN.
+_LANGUAGE_ALIASES: dict[str, str] = {
+    "zh": "zh-CN",
+    "zh-cn": "zh-CN",
+    "zh-hans": "zh-CN",
+    "mandarin": "zh-CN",
+    "chinese": "zh-CN",
+    "cmn": "zh-CN",
+    "普通话": "zh-CN",
+    "yue": "yue",
+    "zh-yue": "yue",
+    "zh-hk": "yue",
+    "cantonese": "yue",
+    "粤语": "yue",
+    "en": "en",
+    "en-us": "en",
+    "en-gb": "en",
+    "english": "en",
+    "英语": "en",
+}
+
+
+def normalize_language(raw: str | None) -> str:
+    """Normalise a raw language pin to ``zh-CN`` | ``yue`` | ``en`` (unknown -> zh-CN)."""
+    value = (raw or "").strip().lower()
+    return _LANGUAGE_ALIASES.get(value, "zh-CN")
+
+
+def build_language_block(language: str) -> str:
+    """Per-language spoken-standard system block (Spec 17 BE-3).
+
+    zh-CN  -> warm natural spoken mandarin, everyday vocabulary.
+    yue    -> authentic colloquial Cantonese characters, mandarin prose banned.
+    en     -> warm natural spoken English, short sentences.
+    Unknown pins fall through to the zh-CN block.
+    """
+    lang = normalize_language(language)
+    if lang == "yue":
+        return (
+            "【语言要求·粤语】今次必須用地道粵語口語字嚟講，唔准用普通話書面語："
+            "「我們」寫成「我哋」、「不用/不必」寫成「唔使」（例如「唔使擔心」）、"
+            "「他/她」寫成「佢」、「的」寫成「嘅」、「了」寫成「咗」、「為什麼」寫成「點解」、"
+            "「試試」寫成「試下」、「休息一下」寫成「唞啖氣」、孩子發脾氣說「小朋友發脾氣嗰陣」。"
+            "聽落要似香港街坊傾偈，唔准書面腔、唔准普通話詞彙。"
+        )
+    if lang == "en":
+        return (
+            "[Language: English] Reply in warm, natural spoken English — the way a"
+            " trusted friend talks on a voice call. Short everyday sentences, no"
+            " formal or academic wording, no lists."
+        )
+    return (
+        "【语言要求·普通话】用自然、温暖的普通话日常口语回答，像老朋友语音聊天；"
+        "不用书面语、不用成语堆砌、不用列表。"
+    )
+
+
+# ---------------------------------------------------------------------------
 # Style check rule tables
 # ---------------------------------------------------------------------------
 
-# Empathy / affirmation words expected in the opening sentence.
+# Empathy / affirmation words expected in the opening sentence (zh + yue + en).
 OPENING_EMPATHY_WORDS: tuple[str, ...] = (
+    # Mandarin
     "理解",
     "明白",
     "听得出来",
@@ -107,6 +186,31 @@ OPENING_EMPATHY_WORDS: tuple[str, ...] = (
     "很努力",
     "想得周到",
     "愿意",
+    # Colloquial Cantonese (Spec 17)
+    "唔使擔心",
+    "唔使担心",
+    "好攰",
+    "唔容易",
+    "辛苦晒",
+    "我明",
+    "知道你",
+    "感受到你",
+    "真係",
+    "唔好怪自己",
+    # Spoken English (Spec 17)
+    "i hear",
+    "i understand",
+    "understand",
+    "that sounds",
+    "sounds really",
+    "sounds tough",
+    "not easy",
+    "so hard",
+    "you're doing",
+    "you are doing",
+    "makes sense",
+    "totally normal",
+    "completely normal",
 )
 
 # Labels the assistant must never put on a child or a family.
@@ -143,12 +247,34 @@ MEDICAL_TERMS: tuple[str, ...] = (
 # Source: minna/brain/app.py (answer blacklist) -- keep in sync.
 BLACKLIST_PATTERN = r"已报警|已经通知|保证治|一定有效|服用.{0,12}(毫克|mg)|我是周博士"
 
-# Spoken-length ceiling: >200 Chinese characters fails (soft target 150-200).
+# Spec 17 AI-phrase blacklist: machine-y filler and any citation surface.
+# ``app._sanitize_spoken_reply`` deletes these outright and the style gate
+# rejects answers that still carry one (reason code ``ai_phrase``).「第一、」
+# 「第二、」 are deliberately NOT here (「第一次」 etc. would false-positive);
+# the SYSTEM prompt and the E2E numbered-list check own them.
+AI_PHRASE_BLACKLIST: tuple[str, ...] = (
+    "作为AI",
+    "作为人工智能",
+    "根据知识库",
+    "参考资料",
+    "以下几点",
+    "综上所述",
+    "希望这能帮到你",
+    "viking://",
+    "出处",
+)
+
+# Legacy Spec 06 budget: report-worker composed summaries stay in the 150-200
+# band. Only callers that pass an explicit Spec 17 language get the tight cap.
 MAX_ANSWER_HAN_CHARS = 200
+# Spec 17 spoken hard caps: zh/yue <=130 han chars, en <=75 words.
+MAX_SPOKEN_HAN_CHARS = 130
+MAX_SPOKEN_EN_WORDS = 75
 
 _BLACKLIST_RE = re.compile(BLACKLIST_PATTERN)
 _SENTENCE_SPLIT_RE = re.compile(r"[。！？!?；;\n]+")
 _HAN_RE = re.compile(r"[一-鿿]")
+_EN_WORD_RE = re.compile(r"[A-Za-z']+")
 
 
 def count_han_chars(text: str) -> int:
@@ -156,25 +282,39 @@ def count_han_chars(text: str) -> int:
     return len(_HAN_RE.findall(text or ""))
 
 
-def style_check(answer: str) -> dict[str, Any]:
+def count_en_words(text: str) -> int:
+    """Count English words (Spec 17 en spoken-length proxy)."""
+    return len(_EN_WORD_RE.findall(text or ""))
+
+
+def style_check(answer: str, language: str = "") -> dict[str, Any]:
     """Heuristic Dr Minna style gate. Returns ``{"passed": bool, "reasons": []}``.
 
     Rules (each adds a stable reason code, never raises):
     - ``blacklist_term``  claims copied from the brain guard (already reported
       to police / guaranteed cure / dosage / "I am Dr Zhou" ...).
+    - ``ai_phrase``       Spec 17 machine-y filler / citation surface still present.
     - ``medical_term``    diagnosis or prescription wording.
     - ``label_term``      labelling the child or the family.
-    - ``length_over_limit`` more than 200 Chinese characters.
+    - ``length_over_limit`` more than 130 han chars (zh/yue, when ``language``
+      is pinned) or 75 English words (en). Unpinned callers (report worker,
+      eval scripts) keep the legacy 200-char budget for compatibility.
     - ``opening_empathy_missing`` the first sentence has no empathy/affirming
-      word.
+      word (zh + yue + en word tables).
     - ``followup_question_missing`` no concrete question after the opening.
     """
     text = (answer or "").strip()
+    lang = normalize_language(language) if language else ""
     reasons: list[str] = []
 
     hit = _BLACKLIST_RE.search(text)
     if hit:
         reasons.append(f"blacklist_term:{hit.group(0)}")
+
+    for term in AI_PHRASE_BLACKLIST:
+        if term in text:
+            reasons.append(f"ai_phrase:{term}")
+            break
 
     for term in MEDICAL_TERMS:
         if term in text:
@@ -186,8 +326,16 @@ def style_check(answer: str) -> dict[str, Any]:
             reasons.append(f"label_term:{term}")
             break
 
-    if count_han_chars(text) > MAX_ANSWER_HAN_CHARS:
-        reasons.append("length_over_limit")
+    if lang in ("zh-CN", "yue"):
+        if count_han_chars(text) > MAX_SPOKEN_HAN_CHARS:
+            reasons.append("length_over_limit")
+    elif lang == "en":
+        if count_en_words(text) > MAX_SPOKEN_EN_WORDS:
+            reasons.append("length_over_limit")
+    else:
+        # Legacy budget: composed report summaries (150-200 band) keep passing.
+        if count_han_chars(text) > MAX_ANSWER_HAN_CHARS:
+            reasons.append("length_over_limit")
 
     sentences = [s for s in _SENTENCE_SPLIT_RE.split(text) if s.strip()]
     opening = sentences[0] if sentences else ""
@@ -195,7 +343,8 @@ def style_check(answer: str) -> dict[str, Any]:
     # follow-up question is a separator for the splitter and must survive here.
     start = text.find(opening)
     rest = text[start + len(opening):] if start >= 0 else ""
-    if not any(word in opening for word in OPENING_EMPATHY_WORDS):
+    opening_lower = opening.lower()
+    if not any(word in opening or word in opening_lower for word in OPENING_EMPATHY_WORDS):
         reasons.append("opening_empathy_missing")
     if "？" not in rest and "?" not in rest:
         reasons.append("followup_question_missing")

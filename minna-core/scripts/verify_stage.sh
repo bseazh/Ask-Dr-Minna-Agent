@@ -113,14 +113,14 @@ else
   record "L2 红线2" "audit_logs 零原文实盘扫描（PG）" "WARN" "psql 不可达，跳过实盘扫描（pytest 断言兜底）"
 fi
 
-# 红线7: MiniMax 语速 1.0 / 克隆音色 minna_cn_clone02 定版锁定静态审计。
-if grep -qF 'voice: minna_cn_clone02' "${REPO_DIR}/cv-engine/config/cyberverse.yaml" \
+# 红线7 (Spec 17 更新): MiniMax 语速 1.0 / 克隆音色 minna_cn_clone03 定版锁定静态审计。
+if grep -qF 'voice: minna_cn_clone03' "${REPO_DIR}/cv-engine/config/cyberverse.yaml" \
   && grep -qF 'speech_rate: 1.0' "${REPO_DIR}/cv-engine/config/cyberverse.yaml" \
-  && grep -qF 'DEFAULT_MINIMAX_VOICE = "minna_cn_clone02"' "${REPO_DIR}/cv-engine/inference/plugins/tts/minimax_tts_plugin.py" \
+  && grep -qF 'DEFAULT_MINIMAX_VOICE = "minna_cn_clone03"' "${REPO_DIR}/cv-engine/inference/plugins/tts/minimax_tts_plugin.py" \
   && grep -qF 'self.speech_rate = 1.0' "${REPO_DIR}/cv-engine/inference/plugins/tts/minimax_tts_plugin.py"; then
-  record "L2 红线7" "MiniMax 语速 1.0 / 克隆音色 minna_cn_clone02 锁定审计" "PASS" "cyberverse.yaml + minimax_tts_plugin.py 定版值未动"
+  record "L2 红线7" "MiniMax 语速 1.0 / 克隆音色 minna_cn_clone03 锁定审计" "PASS" "cyberverse.yaml + minimax_tts_plugin.py 定版值未动"
 else
-  record "L2 红线7" "MiniMax 语速 1.0 / 克隆音色 minna_cn_clone02 锁定审计" "FAIL" "定版值被改动，禁止上线"
+  record "L2 红线7" "MiniMax 语速 1.0 / 克隆音色 minna_cn_clone03 锁定审计" "FAIL" "定版值被改动，禁止上线"
 fi
 
 # Wave4 门禁: PG 真库回归——撤回同意级联删除 + Token 吊销端到端 + 各域 pg_ 变体。

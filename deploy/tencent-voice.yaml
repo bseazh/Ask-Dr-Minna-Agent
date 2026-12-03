@@ -7,6 +7,9 @@ server:
   - https://call-minna.hehaizhao.site
 livekit:
   url: ${LIVEKIT_URL}
+  # Browser-facing SFU entry via Caddy (wss://.../livekit); the RoomManager and
+  # Bot still dial url (ws://127.0.0.1:7880) inside the host.
+  public_url: ${LIVEKIT_PUBLIC_URL}
   api_key: ${LIVEKIT_API_KEY}
   api_secret: ${LIVEKIT_API_SECRET}
 warmup:
@@ -22,11 +25,12 @@ inference:
     qwen:
       plugin_class: inference.plugins.asr.qwen_asr_plugin.QwenASRPlugin
       api_key: ${DASHSCOPE_API_KEY}
-      vad_silence_duration_ms: 2500
+      # Wave 12: 2500 -> 1200ms for real conversation rhythm (Spec 17 gate).
+      vad_silence_duration_ms: 1200
   tts:
-    # 2026-12-02 duplex 主链路回切 minimax: 产品定版音色 minna_cn_clone02
-    # (Spec 12 红线) + REST t2a_v2 线上实测全通。qwen realtime 修复后
-    # (speech_rate 非法字段/session.updated 确认) 保留注册, 作降级备选。
+    # Wave 12 (Spec 17): minimax bidi remains the only TTS transport. Voices are
+    # per-language clones routed by the session: minna_cn_clone03 (zh-CN/en),
+    # minna_yue_clone01 (yue). The plugin default below is the zh-CN/en voice.
     default: minimax
     qwen:
       plugin_class: inference.plugins.tts.qwen_tts_plugin.QwenTTSPlugin
@@ -41,7 +45,7 @@ inference:
       plugin_class: inference.plugins.tts.minimax_tts_plugin.MiniMaxTTSPlugin
       api_key: ${MINIMAX_API_KEY}
       model: speech-2.8-hd
-      voice: minna_cn_clone02
+      voice: minna_cn_clone03
       transport: bidi
       speech_rate: 1.0  # 2026-11-18 定版 1.0（勿随意改动）
       sample_rate: 16000
@@ -53,6 +57,7 @@ inference:
       base_url: http://127.0.0.1:18100/v1
       model: minna-test
 session:
+  # Wave 12: 8 concurrent sessions (matches the live 4C4G tuning, ac11cea).
   max_concurrent: 8
   idle_timeout_s: 300
   max_duration_s: 3600

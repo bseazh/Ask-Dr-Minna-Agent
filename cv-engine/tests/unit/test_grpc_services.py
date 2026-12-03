@@ -60,7 +60,8 @@ class MockLLMPlugin(LLMPlugin):
     async def shutdown(self):
         pass
 
-    async def generate_stream(self, messages):
+    async def generate_stream(self, messages, language=""):
+        self.last_language = language
         yield LLMResponseChunk(token="Hello", accumulated_text="Hello", is_sentence_end=False)
         yield LLMResponseChunk(token="!", accumulated_text="Hello!", is_sentence_end=True, is_final=True)
 

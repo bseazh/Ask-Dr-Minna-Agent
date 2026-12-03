@@ -38,6 +38,9 @@ BRAIN_BASE = os.environ.get("MINNA_BRAIN_API_BASE", "http://127.0.0.1:18100").rs
 
 class TextChatRequest(BaseModel):
     message: str
+    # Spec 17 BE-3: optional trilingual pin (zh-CN|yue|en). Empty falls back to
+    # zh-CN at the brain, keeping text and voice on one reply standard.
+    language: str | None = None
 
 
 class HealthResponse(BaseModel):
@@ -128,20 +131,28 @@ def create_app() -> FastAPI:
             raise HTTPException(status_code=503, detail={"code": "BRAIN_NOT_CONFIGURED"})
         if not req.message.strip():
             raise HTTPException(status_code=400, detail={"code": "EMPTY_MESSAGE"})
+        language = (req.language or "").strip()
 
         async def relay() -> AsyncIterator[bytes]:
             # Identity travels as a bare header (no PII beyond the internal user id)
             # so brain can fetch the M8 return-greeting for this parent.
+            # Spec 17 BE-3: language rides both the X-Minna-Language header and
+            # the body field so text chat matches the voice trilingual standard.
+            headers = {
+                "Authorization": f"Bearer {internal_token}",
+                "X-Parent-User-Id": actor.user_id,
+            }
+            payload = {"messages": [{"role": "user", "content": req.message[:2000]}]}
+            if language:
+                headers["X-Minna-Language"] = language
+                payload["language"] = language
             try:
                 async with httpx.AsyncClient(timeout=60, trust_env=False) as client:
                     async with client.stream(
                         "POST",
                         f"{BRAIN_BASE}/v1/chat/completions",
-                        headers={
-                            "Authorization": f"Bearer {internal_token}",
-                            "X-Parent-User-Id": actor.user_id,
-                        },
-                        json={"messages": [{"role": "user", "content": req.message[:2000]}]},
+                        headers=headers,
+                        json=payload,
                     ) as upstream:
                         async for chunk in upstream.aiter_bytes():
                             yield chunk

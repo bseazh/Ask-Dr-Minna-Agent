@@ -4,7 +4,7 @@
 
 面向家长（儿童心理咨询场景）的实时语音与数字人互动产品。在 CyberVerse 的媒体与语音能力上进行二次开发，让家长通过自然对话获得育儿支持。系统定位是辅导与支持，不替代医疗诊断。
 
-**当前定版（2026-11-18）：数字人 = 百度曦灵（怡宁形象，云渲染交互-2D），TTS = MiniMax 克隆音色 `minna_cn_clone02`（普通话/粤语/英语三语），ASR/LLM = 百炼 qwen，知识库 = OpenViking。** 讯飞、Vidu、火山、腾讯、阿里、DUIX、Kasamila 等通道已全部移出定版（源码归档于 `archive/`，见 `archive/index.md`）；已验证文字/语音双输入、三语切换、打断恢复、干净挂断；真人长通话与正式家长 UI 待验收。
+**当前定版（2026-12 Wave 12）：数字人 = 百度曦灵（怡宁形象，云渲染交互-2D），TTS = MiniMax 双克隆音色 `minna_cn_clone03`（普通话/英语）+ `minna_yue_clone01`（粤语），ASR/LLM = 百炼 qwen，知识库 = OpenViking。** 讯飞、Vidu、火山、腾讯、阿里、DUIX、Kasamila 等通道已全部移出定版（源码归档于 `archive/`，见 `archive/index.md`）；已验证文字/语音双输入、三语切换、打断恢复、干净挂断；真人长通话与正式家长 UI 待验收。
 
 ## 接入逻辑：一条链路讲清楚
 
@@ -73,7 +73,7 @@ flowchart LR
 | 推理 | Python（cv-engine/inference） | 插件制 ASR/LLM/TTS（gRPC 15051） |
 | ASR | 百炼 qwen3-asr-flash-realtime | server_vad，`vad_silence_duration_ms=2500`（防抢话） |
 | LLM | qwen-flash（经 Minna brain） | 通用问答+儿童心理场景安全栏；额度耗尽降级说话 |
-| TTS | MiniMax speech-2.8-hd | 克隆音色 `minna_cn_clone02`，≈0.15 元/分钟 |
+| TTS | MiniMax speech-2.8-hd | 双克隆音色 `minna_cn_clone03`（国/英）+ `minna_yue_clone01`（粤），≈0.15 元/分钟 |
 | 数字人 | 百度曦灵 | 音频驱动模式 |
 | 业务层（在建） | Python minna-core + PostgreSQL + OpenViking | S1-S5 期，见 docs/03 |
 | 验证 | Go test、pytest、vue-tsc、Playwright | 单元/协议/构建/浏览器生命周期 |

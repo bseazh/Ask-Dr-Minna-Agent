@@ -1678,7 +1678,15 @@ func (o *Orchestrator) SetupSession(ctx context.Context, session *Session, roomM
 
 	var peer mediapeer.MediaPeer
 
-	if o.streamingMode == "livekit" {
+	// Spec 17 BE-2: the session-level streaming mode wins; empty falls back to
+	// the orchestrator-wide mode. L2 voice pins "livekit" at session creation,
+	// so external-avatar (Baidu Xiling L3) and legacy sessions stay "direct".
+	streamingMode := strings.TrimSpace(session.StreamingMode)
+	if streamingMode == "" {
+		streamingMode = o.streamingMode
+	}
+
+	if streamingMode == "livekit" {
 		// LiveKit SFU mode
 		roomName := livekit.RoomName(session.ID)
 		if err := roomMgr.CreateRoom(ctx, roomName); err != nil {
@@ -1928,6 +1936,12 @@ func (o *Orchestrator) standardCharacterConfig(session *Session) (character.Comp
 	}
 	if language == "" {
 		language = strings.TrimSpace(session.Language)
+	}
+	// Spec 17 BE-2: the per-session clone voice (minna_cn_clone03 /
+	// minna_yue_clone01) overrides every character/config default so all
+	// synthesis in the session streams one locked voice.
+	if v := strings.TrimSpace(session.TTSVoice); v != "" {
+		voice = v
 	}
 	if style := strings.TrimSpace(session.SpeakingStyle); style != "" {
 		speakingStyle = style
@@ -2730,6 +2744,9 @@ func (o *Orchestrator) runStandardPipeline(ctx context.Context, session *Session
 	llmCh, llmErrCh := o.inference.GenerateLLMStream(ctx, sessionID, messages, inference.LLMConfig{
 		Temperature: 0.7,
 		Provider:    components.LLM,
+		// Spec 17 BE-2: forwarded to the Brain as X-Minna-Language so the
+		// trilingual reply standard is enforced at the Brain, not just hinted.
+		Language: language,
 	})
 
 	// 2. Collect the full LLM response, then feed it to TTS once.

@@ -360,7 +360,7 @@ func TestUpdatePreservesVoiceTypeAndSpeakingStyleOnPartialUpdate(t *testing.T) {
 		AvatarBackend: AvatarBackendBaiduXiling,
 		BaiduXiling:   &BaiduXiling{FigureID: "3546221"},
 		Components:    Components{LLM: "openai", ASR: "qwen", TTS: "minimax", TTSModel: "speech-2.8-hd"},
-		VoiceType:     "minna_cn_clone02",
+		VoiceType:     "minna_cn_clone03",
 		SpeakingStyle: "happy:50",
 	})
 	if err != nil {
@@ -372,7 +372,7 @@ func TestUpdatePreservesVoiceTypeAndSpeakingStyleOnPartialUpdate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if updated.VoiceType != "minna_cn_clone02" {
+	if updated.VoiceType != "minna_cn_clone03" {
 		t.Fatalf("voice_type reset to %q on style-only partial update", updated.VoiceType)
 	}
 	if updated.SpeakingStyle != "happy:70" {
@@ -390,7 +390,7 @@ func TestUpdatePreservesVoiceTypeAndSpeakingStyleOnPartialUpdate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if updated.VoiceType != "minna_cn_clone02" {
+	if updated.VoiceType != "minna_cn_clone03" {
 		t.Fatalf("voice_type reset to %q on components-only partial update", updated.VoiceType)
 	}
 	if updated.SpeakingStyle != "happy:70" {
@@ -537,7 +537,7 @@ func TestLegacyClone01VoiceMigratesToClone02(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.VoiceType != "minna_cn_clone02" {
+	if got.VoiceType != "minna_cn_clone03" {
 		t.Fatalf("expected clone01 remapped to clone02, got %q", got.VoiceType)
 	}
 	if got.Components.TTS != "minimax" {
@@ -553,7 +553,7 @@ func TestLegacyClone01VoiceMigratesToClone02(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if again.VoiceType != "minna_cn_clone02" {
+	if again.VoiceType != "minna_cn_clone03" {
 		t.Fatalf("migration not idempotent, got %q", again.VoiceType)
 	}
 }

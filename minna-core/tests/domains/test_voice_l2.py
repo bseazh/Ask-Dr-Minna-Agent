@@ -36,7 +36,7 @@ def _mock_brain(monkeypatch, replies: list[str] | None = None):
     calls: list[dict] = []
     queue = list(replies) if replies else None
 
-    async def fake_ask_brain(user_text, parent_user_id, session_id):
+    async def fake_ask_brain(user_text, parent_user_id, session_id, language=""):
         calls.append({"text": user_text, "parent": parent_user_id, "session": session_id})
         return queue.pop(0) if queue else BRAIN_SAMPLE
 
@@ -79,7 +79,7 @@ def test_voice_turn_full_pipeline_mocked(client, parent, voice_env, monkeypatch)
     asr_calls = _mock_asr(monkeypatch)
     brain_calls = _mock_brain(monkeypatch)
 
-    async def fake_tts(reply_text):
+    async def fake_tts(reply_text, language=None):
         return TTS_SAMPLE_BYTES
 
     monkeypatch.setattr(service, "synthesize_reply", fake_tts)
@@ -111,7 +111,7 @@ def test_voice_turn_client_text_skips_asr(client, parent, voice_env, monkeypatch
 
     monkeypatch.setattr(service, "asr_transcribe", fail_asr)
 
-    async def no_tts(reply_text):  # 未配 MiniMax key 的真实实现路径 → None
+    async def no_tts(reply_text, language=None):  # 未配 MiniMax key 的真实实现路径 → None
         return None
 
     monkeypatch.setattr(service, "synthesize_reply", no_tts)
@@ -129,7 +129,7 @@ def test_voice_turn_client_text_skips_asr(client, parent, voice_env, monkeypatch
 def test_voice_turn_reuses_existing_session(client, parent, voice_env, monkeypatch):
     _mock_brain(monkeypatch)
 
-    async def no_tts(reply_text):
+    async def no_tts(reply_text, language=None):
         return None
 
     monkeypatch.setattr(service, "synthesize_reply", no_tts)
@@ -179,7 +179,7 @@ def test_brain_not_configured_returns_503(client, parent, voice_env):
 def test_brain_unreachable_degrades_to_fixed_notice(client, parent, voice_env, monkeypatch):
     monkeypatch.setenv("BRAIN_INTERNAL_TOKEN", "tok")
 
-    async def down_brain(user_text, parent_user_id, session_id):
+    async def down_brain(user_text, parent_user_id, session_id, language=""):
         raise service.VoiceServiceError("BRAIN_UNAVAILABLE")
 
     monkeypatch.setattr(service, "ask_brain", down_brain)
@@ -202,7 +202,7 @@ def test_brain_unreachable_degrades_to_fixed_notice(client, parent, voice_env, m
 def test_l2_turn_and_finish_never_deduct_ledger(client, parent, voice_env, monkeypatch):
     _mock_brain(monkeypatch)
 
-    async def no_tts(reply_text):
+    async def no_tts(reply_text, language=None):
         return None
 
     monkeypatch.setattr(service, "synthesize_reply", no_tts)
@@ -236,7 +236,7 @@ def test_l2_turn_and_finish_never_deduct_ledger(client, parent, voice_env, monke
 def test_l3_mode_session_rejected_on_voice_turn(client, parent, voice_env, monkeypatch):
     _mock_brain(monkeypatch)
 
-    async def no_tts(reply_text):
+    async def no_tts(reply_text, language=None):
         return None
 
     monkeypatch.setattr(service, "synthesize_reply", no_tts)
@@ -257,7 +257,7 @@ def test_logs_never_contain_raw_text(client, parent, voice_env, monkeypatch, cap
     _mock_asr(monkeypatch)
     _mock_brain(monkeypatch)
 
-    async def fake_tts(reply_text):
+    async def fake_tts(reply_text, language=None):
         return TTS_SAMPLE_BYTES
 
     monkeypatch.setattr(service, "synthesize_reply", fake_tts)
@@ -451,7 +451,7 @@ def test_router_tts_fallback_logs_reason(client, parent, voice_env, monkeypatch,
     """凭据缺失与合成空两种降级都要带 reason 落 warning, 响应字段不变。"""
     _mock_brain(monkeypatch)
 
-    async def empty_tts(text):
+    async def empty_tts(text, language=None):
         return None
 
     monkeypatch.setattr(service, "synthesize_reply", empty_tts)

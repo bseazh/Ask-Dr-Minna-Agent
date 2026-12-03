@@ -32,7 +32,7 @@ import requests
 PROJECT = Path(__file__).resolve().parents[3]
 DEFAULT_ENV = PROJECT / "private-workspace" / "minimax.env"
 BASE_URL = "https://api.minimax.cn"
-DEFAULT_VOICE_ID = "minna_cn_clone02"
+DEFAULT_VOICE_ID = "minna_cn_clone03"
 DEFAULT_MODEL = "speech-2.8-hd"
 
 # Mirrors infra/config/minna-voice.yaml so the REST check matches production.

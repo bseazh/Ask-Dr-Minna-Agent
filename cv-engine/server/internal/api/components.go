@@ -138,7 +138,7 @@ func defaultTTSVoice(provider string) string {
 	case "openai":
 		return "nova"
 	case "minimax":
-		return "minna_cn_clone02"
+		return "minna_cn_clone03"
 	default:
 		return ""
 	}

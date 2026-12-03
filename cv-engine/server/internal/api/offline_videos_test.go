@@ -97,7 +97,7 @@ func TestLocalOfflineVideoTextFallsBackToDefaultTTS(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Provider != "minimax" || cfg.Voice != "minna_cn_clone02" {
+	if cfg.Provider != "minimax" || cfg.Voice != "minna_cn_clone03" {
 		t.Fatalf("expected product-final default minimax/clone02, got %+v", cfg)
 	}
 }

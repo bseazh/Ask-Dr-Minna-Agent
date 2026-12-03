@@ -26,7 +26,7 @@ class LiteLLMPlugin(LLMPlugin):
         self.api_base = config.params.get("api_base") or config.params.get("base_url")
 
     async def generate_stream(
-        self, messages: list[dict]
+        self, messages: list[dict], language: str = ""
     ) -> AsyncIterator[LLMResponseChunk]:
         import litellm
 
