@@ -34,6 +34,35 @@ const ruleNote = computed(() =>
   zh.value ? catalog.value?.billing_rule_note_zh || t('parent.home.minuteRule') : t('parent.home.minuteRule'),
 )
 
+// Wave 11: the seed ships every video twice (same category, two rows), so the
+// raw list painted eight duplicate-looking pairs. Aggregate by
+// video_category_order into exactly one entry card per category - icon +
+// label + "N micro-lessons" - mirroring the library rail logic.
+interface CategoryCard {
+  code: string
+  label: string
+  count: number
+}
+
+const videoCategories = computed<CategoryCard[]>(() => {
+  const items = catalog.value?.video_library ?? []
+  const order = catalog.value?.video_category_order ?? []
+  const seen = new Set<string>()
+  const cards: CategoryCard[] = []
+  for (const code of [...order, ...items.map(item => item.category_code)]) {
+    if (!code || seen.has(code)) continue
+    const sample = items.find(candidate => candidate.category_code === code)
+    if (!sample) continue
+    seen.add(code)
+    cards.push({
+      code,
+      label: sample.category_label_zh || code,
+      count: items.filter(item => item.category_code === code).length,
+    })
+  }
+  return cards
+})
+
 // Four linear trust micro-badges under the hero CTA.
 const TRUST_BADGES: { icon: string; labelKey: string }[] = [
   { icon: 'shield', labelKey: 'parent.home.trustPro' },
@@ -90,12 +119,6 @@ function categoryIconPaths(code: string): string[] {
 
 function itemTitle(item: CatalogItem): string {
   return zh.value ? item.title_zh || item.title_en : item.title_en || item.title_zh
-}
-
-function categoryLabel(item: CatalogItem): string {
-  // Backend ships Simplified-Chinese category labels only; they fall through
-  // for zh-TW/en until the catalog data grows localized labels.
-  return item.category_label_zh
 }
 
 async function load(): Promise<void> {
@@ -240,25 +263,26 @@ onMounted(() => {
         </div>
       </section>
 
-      <!-- Block 1: video library, eight categories in the fixed prototype order -->
+      <!-- Block 1: video library, one entry card per category (Wave 11 dedup) -->
       <section class="block">
         <h2 class="block-title library-title">{{ t('parent.home.videoLibTitle') }}</h2>
-        <p v-if="catalog.video_library.length === 0" class="empty-text">
+        <p v-if="videoCategories.length === 0" class="empty-text">
           {{ t('parent.home.videoEmpty') }}
         </p>
-        <nav v-else class="topic-grid" :aria-label="t('parent.home.videoLibTitle')">
+        <nav v-else class="topic-grid" :aria-label="t('parent.home.videoLibTitle')" data-testid="home-category-grid">
           <button
-            v-for="item in catalog.video_library"
-            :key="item.id"
+            v-for="category in videoCategories"
+            :key="category.code"
             type="button"
             class="topic-card"
-            @click="openLibrary(item.category_code)"
+            data-testid="home-category-card"
+            @click="openLibrary(category.code)"
           >
             <svg class="topic-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path v-for="(d, i) in categoryIconPaths(item.category_code)" :key="i" :d="d" />
+              <path v-for="(d, i) in categoryIconPaths(category.code)" :key="i" :d="d" />
             </svg>
-            <span class="topic-label">{{ categoryLabel(item) }}</span>
-            <span class="topic-duration">{{ formatDuration(item.duration_sec) }}</span>
+            <span class="topic-label">{{ category.label }}</span>
+            <span class="topic-duration">{{ t('parent.home.categoryCount', { n: category.count }) }}</span>
           </button>
         </nav>
       </section>
@@ -338,7 +362,7 @@ onMounted(() => {
           <ul v-else class="tool-list">
             <li v-for="(item, index) in catalog.toolbox" :key="item.id">
               <button type="button" class="tool-row" @click="openToolbox(item.id)">
-                <img class="tool-photo" :src="toolImage(index)" alt="" aria-hidden="true">
+                <img v-if="toolImage(index)" class="tool-photo" :src="toolImage(index)" alt="" aria-hidden="true">
                 <span class="tool-body">
                   <span class="tool-name">{{ itemTitle(item) }}</span>
                   <span class="tool-meta">
@@ -559,8 +583,8 @@ onMounted(() => {
 .listen-chip {
   display: inline-block;
   border: none;
-  border-radius: 14px;
-  padding: 10px 18px;
+  border-radius: 999px;
+  padding: 11px 20px;
   font-family: inherit;
   font-size: 13.5px;
   font-weight: 600;
@@ -721,6 +745,8 @@ onMounted(() => {
   margin-bottom: 12px;
 }
 
+/* Same pill height and radius as .listen-chip so the two actions of the
+   "for the tired you" block read as one family (Wave 11 polish). */
 .audio-play {
   display: inline-flex;
   align-items: center;
@@ -730,9 +756,9 @@ onMounted(() => {
   background: #2d6a4f;
   color: #fffdf5;
   font-family: inherit;
-  font-size: 14px;
+  font-size: 13.5px;
   font-weight: 600;
-  padding: 11px 22px 11px 14px;
+  padding: 11px 20px 11px 16px;
   cursor: pointer;
 }
 

@@ -127,7 +127,7 @@ onMounted(async () => {
   <main class="prep-page">
     <div class="prep-shell">
       <header class="prep-header">
-        <p class="prep-kicker">Ask Dr Minna · L3</p>
+        <p class="prep-kicker">Ask Dr Minna</p>
         <h1 class="prep-title">{{ t('parent.prep.title') }}</h1>
         <p class="prep-sub">{{ t('parent.prep.sub') }}</p>
         <p v-if="remainingText" class="prep-balance">{{ remainingText }}</p>

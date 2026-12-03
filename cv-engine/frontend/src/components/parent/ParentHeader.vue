@@ -24,6 +24,9 @@ const me = ref<ParentMe | null>(null)
 const balanceSeconds = ref<number | null>(null)
 const menuOpen = ref(false)
 const capsuleRef = ref<HTMLElement | null>(null)
+// Wave 11: collapsed nav panel for narrow screens (<900px), toggled by the
+// hamburger button that replaces the inline link row.
+const navOpen = ref(false)
 
 // Password-change sheet (kept tiny and warm; no red error frames).
 const passwordOpen = ref(false)
@@ -87,6 +90,12 @@ function toggleMenu(): void {
 
 function closeMenu(): void {
   menuOpen.value = false
+}
+
+/** Wave 11: mobile nav tap — collapse the panel, then navigate. */
+function goNav(path: string): void {
+  navOpen.value = false
+  void router.push(path)
 }
 
 function openPassword(): void {
@@ -160,6 +169,7 @@ function onOutsideClick(event: MouseEvent): void {
 function onKeydown(event: KeyboardEvent): void {
   if (event.key === 'Escape') {
     menuOpen.value = false
+    navOpen.value = false
     passwordOpen.value = false
     withdrawOpen.value = false
   }
@@ -204,6 +214,23 @@ onUnmounted(() => {
           </svg>
         </span>
         <span class="ph-brand-text">Ask Dr Minna</span>
+      </button>
+
+      <!-- Wave 11: narrow-screen hamburger; the inline link row hides <900px. -->
+      <button
+        type="button"
+        class="ph-burger"
+        :aria-expanded="navOpen"
+        :aria-label="t('parent.header.navAria')"
+        data-testid="ph-burger"
+        @click="navOpen = !navOpen"
+      >
+        <svg v-if="!navOpen" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+          <path d="M4.5 7h15M4.5 12h15M4.5 17h15" />
+        </svg>
+        <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+          <path d="m6.5 6.5 11 11m0-11-11 11" />
+        </svg>
       </button>
 
       <nav class="ph-nav" :aria-label="t('parent.header.navAria')">
@@ -267,6 +294,20 @@ onUnmounted(() => {
             <button type="button" class="ph-menu-item" role="menuitem" @click="openPassword">
               {{ t('parent.header.changePassword') }}
             </button>
+            <!-- Wave 11: language switching lives here too, so hiding the
+                 header pills on phone widths keeps the entry point. -->
+            <div class="ph-menu-langs" role="group" :aria-label="t('locale.switchLabel')">
+              <button
+                v-for="option in languageOptions"
+                :key="option.locale"
+                type="button"
+                class="ph-menu-lang"
+                :class="{ 'ph-menu-lang--active': locale === option.locale }"
+                @click="switchLocale(option.locale)"
+              >
+                {{ option.badge }}
+              </button>
+            </div>
             <button type="button" class="ph-menu-item" role="menuitem" @click="openWithdraw">
               {{ t('parent.header.withdrawConsent') }}
             </button>
@@ -277,6 +318,20 @@ onUnmounted(() => {
         </div>
       </div>
     </div>
+
+    <!-- Wave 11: collapsed nav panel under the bar on narrow screens. -->
+    <nav v-if="navOpen" class="ph-mobile-nav" :aria-label="t('parent.header.navAria')">
+      <button
+        v-for="item in NAV_ITEMS"
+        :key="item.path"
+        type="button"
+        class="ph-mobile-link"
+        :class="{ 'ph-mobile-link--active': isActive(item.path) }"
+        @click="goNav(item.path)"
+      >
+        {{ t(item.labelKey) }}
+      </button>
+    </nav>
 
     <!-- Password change sheet -->
     <div v-if="passwordOpen" class="ph-sheet-backdrop" @click.self="passwordOpen = false">
@@ -405,6 +460,30 @@ onUnmounted(() => {
   background: #1b4332;
   color: #f6f4ec;
   font-weight: 600;
+}
+
+/* Wave 11: hamburger — hidden on wide screens, the inline nav takes over. */
+.ph-burger {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border: 1px solid #d8d2bd;
+  border-radius: 10px;
+  background: #fffdf7;
+  color: #1b4332;
+  cursor: pointer;
+  flex: none;
+}
+
+.ph-burger svg {
+  width: 18px;
+  height: 18px;
+}
+
+.ph-mobile-nav {
+  display: none;
 }
 
 .ph-right {
@@ -570,6 +649,31 @@ onUnmounted(() => {
   background: rgba(27, 67, 50, 0.06);
 }
 
+/* Wave 11: in-menu language pills — the phone-width fallback entry. */
+.ph-menu-langs {
+  display: flex;
+  gap: 6px;
+  padding: 6px 12px 4px;
+}
+
+.ph-menu-lang {
+  border: 1px solid #d8d2bd;
+  border-radius: 999px;
+  background: #fffdf7;
+  font-family: inherit;
+  font-size: 12px;
+  color: #294d39;
+  padding: 4px 12px;
+  cursor: pointer;
+}
+
+.ph-menu-lang--active {
+  background: #1b4332;
+  border-color: #1b4332;
+  color: #f6f4ec;
+  font-weight: 600;
+}
+
 .ph-menu-item--signout {
   color: #8a5a3b;
   border-top: 1px solid #eee8d8;
@@ -687,9 +791,9 @@ onUnmounted(() => {
   color: #44584b;
 }
 
-/* Narrow screens: drop the middle nav (the pages carry their own navigation)
-   and shorten the account capsule so 375px stays single-row. */
-@media (max-width: 860px) {
+/* Narrow screens: the middle nav collapses into the hamburger panel and the
+   account capsule shortens so 375px stays single-row. */
+@media (max-width: 900px) {
   .ph-inner {
     gap: 10px;
     padding: 8px 12px;
@@ -698,6 +802,37 @@ onUnmounted(() => {
 
   .ph-nav {
     display: none;
+  }
+
+  .ph-burger {
+    display: inline-flex;
+  }
+
+  .ph-mobile-nav {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 10px 14px 12px;
+    border-top: 1px solid #e3ddc9;
+    background: #fbf9f0;
+  }
+
+  .ph-mobile-link {
+    border: 1px solid #d8d2bd;
+    border-radius: 999px;
+    background: #fffdf7;
+    font-family: inherit;
+    font-size: 13px;
+    color: #294d39;
+    padding: 8px 16px;
+    cursor: pointer;
+  }
+
+  .ph-mobile-link--active {
+    background: #1b4332;
+    border-color: #1b4332;
+    color: #f6f4ec;
+    font-weight: 600;
   }
 
   .ph-minutes-label {
@@ -713,26 +848,16 @@ onUnmounted(() => {
   }
 }
 
-/* Phone widths: keep one clean row — only the active language pill stays and
-   the brand text shrinks, so 375px never overflows horizontally. */
+/* Phone widths: keep one clean row — the header pills move into the account
+   menu (locale) and the brand text shrinks, so 375px never overflows even with
+   the Wave 11 hamburger in the row. */
 @media (max-width: 560px) {
   .ph-brand-text {
     font-size: 15px;
   }
 
   .ph-langs {
-    gap: 3px;
-    padding: 2px;
-  }
-
-  .ph-lang {
     display: none;
-    padding: 4px 8px;
-    font-size: 11px;
-  }
-
-  .ph-lang--active {
-    display: inline-flex;
   }
 
   .ph-minutes {

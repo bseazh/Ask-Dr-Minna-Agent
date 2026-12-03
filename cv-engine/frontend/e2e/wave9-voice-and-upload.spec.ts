@@ -54,12 +54,13 @@ test('voice page: free realtime badge, ASR log expanded with toggle, presets, ze
   await setParentToken(page, token)
   await page.goto('/parent/voice')
 
-  // 温润绿色免费徽章 + 面对面额度行（不写死具体秒数，结束前后对比即可）。
+  // 温润绿色免费徽章 + 面对面额度行（不写死具体数值，结束前后对比即可）。
+  // Wave 11 renames the line to month-scoped whole minutes.
   await expect(page.getByTestId('voice-free-badge')).toHaveText(
     '免费实时语音 · 不消耗每月 20 分钟面对面额度',
   )
   const balanceLine = page.locator('.voice-balance')
-  await expect(balanceLine).toHaveText(/面对面分钟剩余 \d+ 秒/, { timeout: 15_000 })
+  await expect(balanceLine).toHaveText(/本月面对面剩余约 \d+ 分钟/, { timeout: 15_000 })
   const balanceBefore = await balanceLine.textContent()
 
   // 实时状态条 + 声波球 + mic 就绪。
@@ -96,7 +97,9 @@ test('voice page: free realtime badge, ASR log expanded with toggle, presets, ze
   })
   const remaining = ((await ledger.json()) as { remaining_seconds: number }).remaining_seconds
   expect(remaining, 'ledger untouched by the realtime voice page').toBeGreaterThan(0)
-  expect(remaining.toString(), 'no seconds spent').toBe(
+  // The balance line reads whole minutes since Wave 11 — compare in the same
+  // unit instead of raw seconds.
+  expect(Math.ceil(remaining / 60).toString(), 'no seconds spent').toBe(
     (balanceBefore ?? '').replace(/\D+/g, ''),
   )
 

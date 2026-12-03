@@ -20,7 +20,11 @@ test('L2 voice page loads with the zero-balance notice', async ({ page, request 
 
   await expect(page.getByRole('heading', { name: '网页语音 · 免费' })).toBeVisible()
   await expect(page.getByText('免费的网页语音，不扣减面对面分钟。')).toBeVisible()
-  await expect(page.locator('.voice-balance')).toHaveText('面对面分钟剩余 0 秒', { timeout: 15_000 })
+  // Wave 11 renames the balance line to month-scoped minutes; a drained
+  // account still reads an explicit 0.
+  await expect(page.locator('.voice-balance')).toHaveText('本月面对面剩余约 0 分钟', {
+    timeout: 15_000,
+  })
 
   await cleanupParent(request, token)
 })

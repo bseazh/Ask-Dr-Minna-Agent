@@ -11,6 +11,10 @@ const { t } = useI18n()
 const router = useRouter()
 const route = useRoute()
 
+// Wave 11: the demo credentials hint and one-tap chips can be switched off
+// for the public release with VITE_SHOW_DEMO_HINTS=false — zero code changes.
+const showDemoHints = import.meta.env.VITE_SHOW_DEMO_HINTS !== 'false'
+
 const account = ref('')
 const password = ref('')
 const showPassword = ref(false)
@@ -91,7 +95,7 @@ async function quickFill(chipAccount: string, chipPassword: string): Promise<voi
               v-model="account"
               type="text"
               autocomplete="username"
-              placeholder="admin"
+              :placeholder="showDemoHints ? 'admin' : ''"
               class="field-input"
             >
           </label>
@@ -118,9 +122,9 @@ async function quickFill(chipAccount: string, chipPassword: string): Promise<voi
             {{ signingIn ? t('u.signingIn') : t('admin.login.signIn') }}
           </button>
 
-          <p class="dev-hint">{{ t('admin.login.devHint') }}</p>
+          <p v-if="showDemoHints" class="dev-hint">{{ t('admin.login.devHint') }}</p>
 
-          <div class="quick-fill">
+          <div v-if="showDemoHints" class="quick-fill">
             <p class="quick-mark">{{ t('admin.login.quickFillMark') }}</p>
             <div class="quick-chips">
               <button type="button" class="chip" @click="quickFill('admin', 'MinnaAdmin2026!')">
