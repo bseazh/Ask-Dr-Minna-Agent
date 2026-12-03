@@ -148,7 +148,10 @@ run_remote_script() { # run_remote_script <描述> <<'EOF' ... EOF
     return 0
   fi
   printf '%s\n' "$script" | "${SSH_BASE[@]}" 'bash -s' 2>&1 | tee -a "$LOG_FILE"
-  rc="${PIPESTATUS[0]}"
+  # PIPESTATUS 索引: [0]=printf, [1]=ssh, [2]=tee。此前误取 [0] (恒 0), 远端任何
+  # 失败 (脏工作区拒绝/迁移失败/探活 FAIL) 都不中止部署也不触发自动回滚 —
+  # Wave 12 Bug 3 复验时探活 11/12 却照常记 last-good 即此因。
+  rc="${PIPESTATUS[1]}"
   return "$rc"
 }
 
@@ -268,6 +271,17 @@ else
 fi"
 
 HEALTH_SNIPPET="cd $CODE_DIR
+# inference 的 Python 栈 (numpy/scipy/grpc) 在 4C4G 上加载慢, restart 后 :15051
+# 就绪晚于探活起跑 — Wave 12 复验部署曾因此误报 FAIL (探活与进程启动同秒)。
+# 探活前先等它监听, 最多 45s, 超时交由探活本身判定。
+for i in \$(seq 1 45); do
+  if ss -ltn 2>/dev/null | grep -q ':15051 '; then
+    echo \"[remote] inference :15051 listening (waited \${i}s)\"
+    break
+  fi
+  sleep 1
+  [ \"\$i\" = 45 ] && echo '[remote][WARN] inference :15051 45s 内未监听, 交由探活判定' >&2
+done
 echo \"[remote] health probe: $HEALTH_CMD (预算 ${HEALTH_BUDGET}s)\"
 if ! timeout $HEALTH_BUDGET bash -c '$HEALTH_CMD'; then
   echo '[remote][FAIL] 探活未通过 -> 触发自动回滚'
