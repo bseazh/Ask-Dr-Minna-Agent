@@ -118,6 +118,7 @@ export async function createSession(
   speakingStyle?: string,
   speechRate?: string,
   parentIdentity?: { userId: string; schoolId: string },
+  transport?: { audioOnly?: boolean; streamingMode?: string },
 ): Promise<CreateSessionResponse> {
   return request('/sessions', {
     method: 'POST',
@@ -130,6 +131,9 @@ export async function createSession(
       // Wave 3 (Spec 05-L3): parent identity drives the minna-core billing hooks.
       ...(parentIdentity?.userId ? { parent_user_id: parentIdentity.userId } : {}),
       ...(parentIdentity?.schoolId ? { parent_school_id: parentIdentity.schoolId } : {}),
+      // Wave 12 (Spec 17): the L2 voice page rides the LiveKit room transport.
+      ...(transport?.audioOnly ? { audio_only: true } : {}),
+      ...(transport?.streamingMode ? { streaming_mode: transport.streamingMode } : {}),
     }),
   })
 }

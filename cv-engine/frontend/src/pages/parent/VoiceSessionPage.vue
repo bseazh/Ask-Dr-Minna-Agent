@@ -1,29 +1,30 @@
 <script setup lang="ts">
-// L2 web-voice page (Spec 05 Step 2 / Spec 12 track 2 / Spec 15 track 2): a
-// free stage that never touches the face-to-face minute ledger. Flow on
-// entry: POST /sessions/admit {audio_only} -> recognised/typed parent turn
-// persisted via /sessions/{id}/messages -> /chat/text SSE -> doctor reply
-// persisted and spoken.
+// L2 web-voice page (Spec 05 Step 2 / Spec 17 Wave 12 FE-1): a free stage that
+// never touches the face-to-face minute ledger.
 //
-// Wave 9 engines, best first:
-//  1. "realtime" - full-duplex WebRTC + /ws/chat against the cv-engine pure
-//     audio session (local_image character, avatar_enabled false, never a
-//     Baidu room). Live ASR text streams in as draft -> final bubbles, the
-//     MiniMax clone voice plays through the remote track, and speaking while
-//     the doctor talks barges in. Created WITHOUT the parent identity so the
-//     minute-ledger hooks stay silent: the call is genuinely free.
-//  2. "vad"      - WeChat / weak-network fallback inside useRealtimeVoice:
-//     Web Audio volume threshold, 1.3 s silence auto-stops, the blob goes to
-//     /voice/session/turn (Bailian ASR -> brain -> MiniMax clone audio).
-//  3. "webspeech" - the legacy in-browser Web Speech API + speechSynthesis,
-//     used when neither engine endpoint is reachable.
-// Browsers with neither degrade to the typing input; a refused microphone
-// permission always surfaces the dedicated guidance block.
+// Wave 12 reshapes the whole voice stack: the ONLY engine is the LiveKit room.
+// The page admits the free business session, then rides useLiveKitVoice —
+// a cv-engine pure-audio session minted with `streaming_mode: 'livekit'`,
+// the parent mic published into the room, and the Dr Minna MiniMax clone
+// voice played back from the subscribed remote track. Subtitles and the
+// conversation state stream over /ws/chat/{sessionId}.
+//
+// Everything else is gone on purpose: no browser Web Speech API, no bare
+// WebRTC, no REST recording fallback. When the channel fails (refused mic,
+// dead room, dropped network) a gentle cream-green retry card explains what
+// happened and how to recover — the call NEVER degrades to a robotic
+// browser voice.
+//
+// Wave 12 FE-2 adds the three-language selector (普通话 / 粵語 / English):
+// free to switch before and after a call, strictly locked while a call is
+// live. The chosen language rides every backend call (session creation,
+// typed questions) and is stored so the text chat and avatar prep pages
+// stay on the same voice.
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import ParentHeader from '../../components/parent/ParentHeader.vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { useRealtimeVoice } from '../../composables/useRealtimeVoice'
+import { useLiveKitVoice, type LiveKitVoiceFailure } from '../../composables/useLiveKitVoice'
 import {
   admitSession,
   finishSession,
@@ -32,6 +33,12 @@ import {
   type ParentApiError,
   type SessionMessageRole,
 } from '../../services/sessions'
+import {
+  VOICE_LANGUAGES,
+  saveVoiceLanguage,
+  storedVoiceLanguage,
+  type VoiceLanguage,
+} from '../../constants/voiceLanguages'
 import {
   PARENT_PROMPT_PRESETS,
   presetQuestion,
@@ -47,74 +54,30 @@ interface Turn {
   content: string
 }
 
-// --- Minimal Web Speech API typings (not in lib.dom) -----------------------
-interface SpeechAlternative {
-  transcript: string
-}
-interface SpeechResult {
-  isFinal: boolean
-  0: SpeechAlternative
-  length: number
-}
-interface SpeechResultList {
-  length: number
-  [index: number]: SpeechResult
-}
-interface SpeechEvent {
-  resultIndex: number
-  results: SpeechResultList
-}
-interface SpeechRecognitionLike {
-  lang: string
-  continuous: boolean
-  interimResults: boolean
-  start(): void
-  stop(): void
-  abort(): void
-  onresult: ((event: SpeechEvent) => void) | null
-  onerror: ((event: { error?: string }) => void) | null
-  onend: (() => void) | null
-}
-type SpeechRecognitionCtor = new () => SpeechRecognitionLike
-
 const sessionId = ref('')
 const sessionReady = ref(false)
+const admitFailed = ref(false)
 const remainingSeconds = ref<number | null>(null)
 const ended = ref(false)
 const turns = ref<Turn[]>([])
 const draft = ref('')
-const listening = ref(false)
 const thinking = ref(false)
 const streaming = ref(false)
 /** Wave 9: live ASR text is shown BY DEFAULT; the toggle hides it. */
 const asrTextOn = ref(true)
-const speaking = ref(false)
-const voiceSupported = ref(true)
-const micDenied = ref(false)
-// Spec 16 M-D2: the amber mic note may only appear after the parent actually
-// taps the mic button; never on page load, and dismissible.
-const micAttempted = ref(false)
-const micNoteDismissed = ref(false)
 const errorMessage = ref('')
 const persistWarning = ref('')
-// Wave 8-B input guards: gentle notes for empty submits / over-long drafts
-// and for the accidental tap-and-release recording under 0.8 s.
+// Wave 8-B input guard: gentle note for empty submits / over-long drafts.
 const emptyNote = ref('')
-const shortRecording = ref('')
 
 const MAX_INPUT_CHARS = 500
 
-let recognition: SpeechRecognitionLike | null = null
-let finalTranscript = ''
 let turnId = 0
 // Wall-clock start of the voice stage, for the summary duration label.
 let voiceStartedAt = 0
 
-// --- Wave 9 realtime engine --------------------------------------------------
-const rt = useRealtimeVoice({
-  get initialSessionId() {
-    return sessionId.value
-  },
+// --- Wave 12 LiveKit engine ---------------------------------------------------
+const lk = useLiveKitVoice({
   onParentUtterance: text => {
     if (!text) return
     void persistTurn('parent', text)
@@ -124,31 +87,49 @@ const rt = useRealtimeVoice({
   },
 })
 
-const realtimeActive = computed(() => rt.phase.value !== 'idle')
-const asrDraft = computed(() => rt.draft.value)
-const micLevel = computed(() => rt.micLevel.value)
-// One gate covers every engine: the legacy Web Speech path and the realtime
-// engine's getUserMedia both land here, but only after a deliberate tap.
-const micNoteVisible = computed(
-  () => micAttempted.value && !micNoteDismissed.value && (micDenied.value || rt.micDenied.value),
-)
+const remoteAudioEl = ref<HTMLAudioElement | null>(null)
 
-/** Text bubbles: typed/SSE turns plus the realtime engine's transcript. */
+// --- Wave 12 three-language selector --------------------------------------------
+const language = ref<VoiceLanguage>(storedVoiceLanguage())
+
+/** Locked while a call is live (connecting / listening / thinking / speaking). */
+const languageLocked = computed(() => lk.active.value)
+
+const languageDescKey = computed(() => {
+  if (language.value === 'yue') return 'parent.voice.langDescYue'
+  if (language.value === 'en') return 'parent.voice.langDescEn'
+  return 'parent.voice.langDescZhCN'
+})
+
+function onPickLanguage(code: VoiceLanguage) {
+  // A live call pins the language server-side; the locked selector must not
+  // react at all, so the switch only ever happens from the unlocked state.
+  if (languageLocked.value || code === language.value) return
+  language.value = code
+  saveVoiceLanguage(code)
+}
+
+// --- transcript bubbles ---------------------------------------------------------
+
+/** Text bubbles: typed/SSE turns plus the LiveKit engine's transcript. */
 const logTurns = computed(() => {
   const typed = turns.value.map(turn => ({
     key: `typed-${turn.id}`,
     role: turn.role,
     content: turn.content,
   }))
-  const live = rt.turns.value
-    .filter(turn => turn.final && turn.text)
+  const live = lk.turns.value
+    .filter(turn => turn.text)
     .map(turn => ({
-      key: `rt-${turn.id}`,
+      key: `lk-${turn.id}`,
       role: turn.role === 'doctor' ? ('doctor' as const) : ('parent' as const),
       content: turn.text,
     }))
   return [...typed, ...live]
 })
+
+const asrDraft = computed(() => lk.draft.value)
+const micLevel = computed(() => lk.micLevel.value)
 
 const busy = computed(() => thinking.value || streaming.value)
 const overLimit = computed(() => draft.value.length > MAX_INPUT_CHARS)
@@ -170,18 +151,64 @@ const canSend = computed(
 )
 
 const statusLine = computed(() => {
-  if (!sessionReady.value) return errorMessage.value || t('parent.voice.preparing')
-  if (micNoteVisible.value) return t('parent.voice.denyTitle')
-  if (rt.phase.value === 'connecting') return t('parent.voice.rtConnecting')
-  if (rt.phase.value === 'thinking') return t('parent.voice.rtThinking')
-  if (rt.phase.value === 'speaking') return t('parent.voice.rtSpeaking')
-  if (realtimeActive.value) return t('parent.voice.rtListening')
-  if (listening.value) return t('parent.voice.listening')
+  if (!sessionReady.value && !admitFailed.value) return t('parent.voice.preparing')
+  if (lk.reconnecting.value) return t('parent.voice.reconnecting')
+  if (lk.phase.value === 'connecting') return t('parent.voice.rtConnecting')
+  if (lk.phase.value === 'thinking') return t('parent.voice.rtThinking')
+  if (lk.phase.value === 'speaking') return t('parent.voice.rtSpeaking')
+  if (lk.active.value) return t('parent.voice.rtListening')
   if (thinking.value) return t('parent.voice.thinking')
   if (streaming.value) return t('parent.voice.answering')
-  if (speaking.value) return t('parent.voice.speaking')
   return t('parent.voice.idleHint')
 })
+
+// --- retry card (the ONLY failure UX; never a silent downgrade) ------------------
+
+const retryFailure = computed<LiveKitVoiceFailure | ''>(() =>
+  lk.phase.value === 'error' ? lk.failure.value : '',
+)
+
+const retryCardVisible = computed(() => retryFailure.value !== '' || admitFailed.value)
+
+const retryIconKind = computed(() => {
+  if (admitFailed.value) return 'channel'
+  if (retryFailure.value === 'mic_denied') return 'mic'
+  if (retryFailure.value === 'network_lost') return 'network'
+  return 'channel'
+})
+
+const retryTitle = computed(() => {
+  if (admitFailed.value) return t('parent.voice.errChannelTitle')
+  switch (retryFailure.value) {
+    case 'mic_denied':
+      return t('parent.voice.errMicTitle')
+    case 'network_lost':
+      return t('parent.voice.errNetworkTitle')
+    case 'room_connect_failed':
+    case 'session_unavailable':
+    case 'internal':
+    default:
+      return t('parent.voice.errChannelTitle')
+  }
+})
+
+const retryCopy = computed(() => {
+  if (admitFailed.value) return errorMessage.value || t('parent.voice.errChannelCopy')
+  switch (retryFailure.value) {
+    case 'mic_denied':
+      return t('parent.voice.errMicCopy')
+    case 'network_lost':
+      return t('parent.voice.errNetworkCopy')
+    case 'room_connect_failed':
+      return t('parent.voice.errRoomCopy')
+    case 'session_unavailable':
+    case 'internal':
+    default:
+      return t('parent.voice.errChannelCopy')
+  }
+})
+
+const retryHint = computed(() => (retryFailure.value === 'mic_denied' ? t('parent.voice.errMicHint') : ''))
 
 function friendlyError(error: unknown): string {
   const apiError = error as ParentApiError
@@ -194,91 +221,44 @@ function friendlyError(error: unknown): string {
   return t('parent.voice.sendFailed')
 }
 
-// --- Web Speech fallback (legacy engine) ------------------------------------
-
-function resolveRecognition(): SpeechRecognitionLike | null {
-  const scope = window as unknown as {
-    SpeechRecognition?: SpeechRecognitionCtor
-    webkitSpeechRecognition?: SpeechRecognitionCtor
+async function admit() {
+  try {
+    const admitted = await admitSession('audio_only')
+    sessionId.value = admitted.session_id
+    remainingSeconds.value = admitted.remaining_seconds
+    voiceStartedAt = Date.now()
+    sessionReady.value = true
+    admitFailed.value = false
+    errorMessage.value = ''
+  } catch (error) {
+    errorMessage.value = friendlyError(error)
+    sessionReady.value = false
+    admitFailed.value = true
   }
-  const Ctor = scope.SpeechRecognition ?? scope.webkitSpeechRecognition
-  if (!Ctor) return null
-  const instance = new Ctor()
-  instance.lang = 'zh-CN'
-  instance.continuous = true
-  instance.interimResults = true
-  instance.onresult = (event: SpeechEvent) => {
-    let pending = ''
-    for (let i = event.resultIndex; i < event.results.length; i += 1) {
-      const result = event.results[i]
-      const text = result[0]?.transcript ?? ''
-      if (result.isFinal) finalTranscript += text
-      else pending += text
-    }
-    interim.value = (finalTranscript + pending).trim()
-  }
-  instance.onerror = (event: { error?: string }) => {
-    // Microphone permission refused -> keep the typing input as the fallback
-    // and surface a guidance block telling the parent where to unblock it.
-    if (event?.error === 'not-allowed' || event?.error === 'service-not-allowed') {
-      micDenied.value = true
-    }
-  }
-  instance.onend = () => {
-    listening.value = false
-    const captured = interim.value.trim()
-    finalTranscript = ''
-    interim.value = ''
-    if (captured) void submitUtterance(captured)
-  }
-  return instance
 }
 
-// `interim` feeds the legacy Web Speech engine only; the realtime engine owns
-// the shared asrDraft.
-const interim = ref('')
+// --- call controls ---------------------------------------------------------------
 
-function toggleListening() {
+async function startCall() {
   if (ended.value || !sessionReady.value) return
-  // Spec 16 M-D2: only a deliberate tap may arm the amber mic note.
-  micAttempted.value = true
-  micNoteDismissed.value = false
-  if (realtimeActive.value) {
-    rt.stop()
-    rt.rearm()
+  await lk.start(language.value)
+}
+
+/** Primary button during a live call: drop the room, keep the session page. */
+function stopCall() {
+  lk.stop()
+}
+
+/** Retry card button: re-admit the session or rejoin the room. */
+function onRetry() {
+  if (admitFailed.value) {
+    void admit()
     return
   }
-  // Wave 9: the primary button starts the realtime full-duplex call; a
-  // refused mic or a dead handshake flips micDenied / degraded inside rt.
-  void rt.start()
+  void startCall()
 }
 
-// --- Speech playback (legacy Web Speech + VAD reply audio) -------------------
-
-function speak(text: string) {
-  if (!text) return
-  if (!('speechSynthesis' in window)) return
-  window.speechSynthesis.cancel()
-  const utterance = new SpeechSynthesisUtterance(text)
-  utterance.lang = 'zh-CN'
-  utterance.rate = 1
-  utterance.onend = () => {
-    speaking.value = false
-  }
-  utterance.onerror = () => {
-    speaking.value = false
-  }
-  speaking.value = true
-  window.speechSynthesis.speak(utterance)
-}
-
-function stopSpeaking() {
-  rt.bargeIn()
-  if ('speechSynthesis' in window) window.speechSynthesis.cancel()
-  speaking.value = false
-}
-
-// --- Session flow ----------------------------------------------------------
+// --- typed input (pre-call: business text chat; in-call: engine text_input) ------
 
 async function persistTurn(role: SessionMessageRole, content: string) {
   if (!sessionId.value) return
@@ -293,6 +273,19 @@ async function persistTurn(role: SessionMessageRole, content: string) {
 async function submitUtterance(text: string) {
   const message = text.trim()
   if (!message || busy.value || ended.value || !sessionReady.value) return
+
+  // Inside a live call the typed line rides the engine WebSocket so the
+  // doctor answers out loud through the same MiniMax voice.
+  if (lk.active.value) {
+    turnId += 1
+    turns.value.push({ id: turnId, role: 'parent', content: message })
+    void persistTurn('parent', message)
+    lk.sendTextInput(message)
+    return
+  }
+
+  // Outside a call this is plain text chat against the same brain — text
+  // only, never a synthesised voice (Spec 17: no browser speech, ever).
   errorMessage.value = ''
   draft.value = ''
 
@@ -310,7 +303,7 @@ async function submitUtterance(text: string) {
       thinking.value = false
       streaming.value = true
       reply.content += delta
-    })
+    }, language.value)
   } catch (error) {
     errorMessage.value = friendlyError(error)
   } finally {
@@ -320,7 +313,6 @@ async function submitUtterance(text: string) {
     if (!answer) {
       turns.value = turns.value.filter(turn => turn.id !== reply.id)
     } else {
-      speak(answer)
       void persistTurn('doctor', answer)
     }
   }
@@ -340,22 +332,18 @@ function onSend() {
   void submitUtterance(text)
 }
 
-/** Preset chip: send the scenario question straight to the doctor. */
+/** Preset chip: ask the scenario question straight away. */
 function onPreset(question: string) {
-  shortRecording.value = ''
   emptyNote.value = ''
   void submitUtterance(question)
 }
 
 async function endSession() {
   if (!sessionId.value || ended.value) return
-  stopSpeaking()
-  if (realtimeActive.value) {
-    rt.stop()
-    rt.rearm()
-  }
-  if (listening.value && recognition) recognition.stop()
-  // Talk seconds shown on the summary; the L2 stage itself stays free.
+  // Full hangup: drop the LiveKit room (+ its engine session via the
+  // composable), close the business session at 0 billed seconds — the L2
+  // stage is genuinely free.
+  lk.stop()
   const durationSeconds = voiceStartedAt
     ? Math.max(0, Math.floor((Date.now() - voiceStartedAt) / 1000))
     : 0
@@ -378,24 +366,12 @@ async function endSession() {
 }
 
 onMounted(async () => {
-  recognition = resolveRecognition()
-  voiceSupported.value = recognition !== null
-  try {
-    const admitted = await admitSession('audio_only')
-    sessionId.value = admitted.session_id
-    remainingSeconds.value = admitted.remaining_seconds
-    voiceStartedAt = Date.now()
-    sessionReady.value = true
-  } catch (error) {
-    errorMessage.value = friendlyError(error)
-    sessionReady.value = false
-  }
+  lk.setRemoteAudioElement(remoteAudioEl.value)
+  await admit()
 })
 
 onUnmounted(() => {
-  if (realtimeActive.value) rt.stop()
-  if (listening.value && recognition) recognition.abort()
-  stopSpeaking()
+  lk.stop()
 })
 </script>
 
@@ -405,7 +381,7 @@ onUnmounted(() => {
     <div class="voice-shell">
       <header class="voice-header">
         <div class="voice-avatar-wrap">
-          <span class="voice-halo" :class="{ 'voice-halo--live': realtimeActive || listening }" aria-hidden="true">
+          <span class="voice-halo" :class="{ 'voice-halo--live': lk.active.value }" aria-hidden="true">
             <img class="voice-avatar" src="/images/dr-minna-chau.jpeg" alt="" role="img" :aria-label="t('parent.home.avatarAlt')">
           </span>
         </div>
@@ -419,67 +395,138 @@ onUnmounted(() => {
         </p>
       </header>
 
+      <!-- Wave 12 FE-2: three-language selector. Free before/after a call,
+           strictly locked (disabled + lock icon) while a call is live. -->
+      <section class="lang-card" data-testid="voice-lang-switcher">
+        <div class="lang-head">
+          <span class="lang-title">{{ t('parent.voice.langLabel') }}</span>
+          <span v-if="languageLocked" class="lang-lock" data-testid="voice-lang-locked">
+            <svg class="lang-lock-icon" viewBox="0 0 24 24" aria-hidden="true">
+              <rect x="5" y="10.5" width="14" height="9.5" rx="2.5" fill="#bfd8c6" stroke="#2f5243" stroke-width="1.6" />
+              <path d="M8 10.5V8a4 4 0 0 1 8 0v2.5" fill="none" stroke="#2f5243" stroke-width="1.8" stroke-linecap="round" />
+              <circle cx="12" cy="15.2" r="1.5" fill="#2f5243" />
+            </svg>
+            {{ t('parent.voice.langLocked') }}
+          </span>
+        </div>
+        <div class="lang-seg" role="radiogroup" :aria-label="t('parent.voice.langLabel')">
+          <button
+            v-for="opt in VOICE_LANGUAGES"
+            :key="opt.code"
+            type="button"
+            role="radio"
+            class="lang-seg-btn"
+            :class="{ 'lang-seg-btn--active': language === opt.code }"
+            :disabled="languageLocked"
+            :aria-checked="language === opt.code"
+            :data-testid="`voice-lang-option-${opt.code}`"
+            @click="onPickLanguage(opt.code)"
+          >
+            {{ opt.label }}
+          </button>
+        </div>
+        <p class="lang-desc" data-testid="voice-lang-desc">
+          {{ languageLocked ? t('parent.voice.langLocked') : t(languageDescKey) }}
+        </p>
+      </section>
+
       <section class="voice-stage" aria-live="polite">
-        <div class="wave" :class="{ 'wave-live': realtimeActive || listening }">
+        <div class="wave" :class="{ 'wave-live': lk.active.value }">
           <span
             v-for="bar in 5"
             :key="bar"
             class="wave-bar"
-            :style="realtimeActive ? { height: `${8 + micLevel * 46 * (bar % 2 ? 1 : 0.72)}px` } : undefined"
+            :style="lk.active.value ? { height: `${8 + micLevel * 46 * (bar % 2 ? 1 : 0.72)}px` } : undefined"
           />
         </div>
-        <p class="voice-status" :class="{ 'voice-status--breathing': thinking || rt.phase.value === 'thinking' }">
+        <p class="voice-status" :class="{ 'voice-status--breathing': thinking || lk.phase.value === 'thinking' }">
           {{ statusLine }}
         </p>
-        <p v-if="realtimeActive && rt.phase.value === 'speaking'" class="voice-barge-hint">
+        <p v-if="lk.active.value && lk.phase.value === 'speaking'" class="voice-barge-hint">
           {{ t('parent.voice.rtBargeHint') }}
+        </p>
+        <p v-if="lk.reconnecting.value" class="voice-hint voice-hint--warn" data-testid="voice-reconnecting">
+          {{ t('parent.voice.reconnecting') }}
+        </p>
+        <p v-if="lk.playbackBlocked.value" class="voice-hint voice-hint--warn" data-testid="voice-playback-blocked">
+          <button type="button" class="resume-link" @click="lk.resumePlayback()">
+            {{ t('parent.voice.resumeAudio') }}
+          </button>
         </p>
         <p v-if="asrTextOn && asrDraft" class="voice-interim voice-interim--draft">{{ asrDraft }}</p>
 
+        <!-- Dr Minna's clone voice plays through this element; visually hidden
+             but real (autoplay + playsinline for Safari / mobile). -->
+        <audio ref="remoteAudioEl" autoplay playsinline class="voice-remote-audio" data-testid="voice-audio" />
+
         <button
+          v-if="!lk.active.value"
           type="button"
           class="mic"
-          :class="{ 'mic-live': realtimeActive || listening }"
           :disabled="!sessionReady || ended"
           data-testid="voice-mic"
-          @click="toggleListening"
+          @click="startCall"
         >
-          {{
-            realtimeActive
-              ? t('parent.voice.stopRealtime')
-              : t('parent.voice.startRealtime')
-          }}
+          <svg class="mic-icon" viewBox="0 0 24 24" aria-hidden="true">
+            <rect x="9" y="3" width="6" height="11" rx="3" fill="#e7f2e4" stroke="#fffdf7" stroke-width="1.4" />
+            <path d="M5.5 11.5a6.5 6.5 0 0 0 13 0" fill="none" stroke="#fffdf7" stroke-width="1.8" stroke-linecap="round" />
+            <path d="M12 18v3" stroke="#fffdf7" stroke-width="1.8" stroke-linecap="round" />
+          </svg>
+          {{ t('parent.voice.startRealtime') }}
+        </button>
+        <button
+          v-else
+          type="button"
+          class="mic mic-live"
+          data-testid="voice-mic"
+          @click="stopCall"
+        >
+          <svg class="mic-icon" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M4 9.5c4.8-3.4 11.2-3.4 16 0" fill="none" stroke="#e7f2e4" stroke-width="1.8" stroke-linecap="round" />
+            <rect x="7.5" y="13" width="9" height="6" rx="2" fill="#e7f2e4" />
+          </svg>
+          {{ t('parent.voice.stopRealtime') }}
         </button>
 
-        <!-- Spec 16 M-D2: soft amber collapsible note UNDER the mic button,
-             only after a deliberate tap, typing/presets stay usable. -->
-        <div v-if="micNoteVisible" class="mic-note" role="note" data-testid="voice-mic-note">
-          <p class="mic-note-copy">{{ t('parent.voice.denyCopy') }}</p>
-          <p class="mic-note-hint">{{ t('parent.voice.denyHint') }}</p>
-          <button type="button" class="mic-note-dismiss" @click="micNoteDismissed = true">
-            {{ t('parent.voice.denyDismiss') }}
+        <!-- Wave 12: the ONLY failure UX. A gentle cream-green retry card with
+             real guidance — never a silent downgrade to a robotic voice. -->
+        <div v-if="retryCardVisible" class="retry-card" role="alert" data-testid="voice-retry-card">
+          <span class="retry-icon" aria-hidden="true">
+            <svg v-if="retryIconKind === 'mic'" viewBox="0 0 24 24">
+              <rect x="9" y="3" width="6" height="11" rx="3" fill="#bfd8c6" stroke="#2f5243" stroke-width="1.5" />
+              <path d="M5.5 11.5a6.5 6.5 0 0 0 13 0" fill="none" stroke="#2f5243" stroke-width="1.7" stroke-linecap="round" />
+              <path d="M4 4l16 16" stroke="#a4543f" stroke-width="1.7" stroke-linecap="round" />
+            </svg>
+            <svg v-else-if="retryIconKind === 'network'" viewBox="0 0 24 24">
+              <path d="M4 10.5a12 12 0 0 1 16 0" fill="none" stroke="#2f5243" stroke-width="1.7" stroke-linecap="round" />
+              <path d="M7 14a8 8 0 0 1 10 0" fill="none" stroke="#2f5243" stroke-width="1.7" stroke-linecap="round" />
+              <circle cx="12" cy="18" r="1.6" fill="#2f5243" />
+              <path d="M4 4l16 16" stroke="#a4543f" stroke-width="1.7" stroke-linecap="round" />
+            </svg>
+            <svg v-else viewBox="0 0 24 24">
+              <path d="M12 3.5 21 19.5H3Z" fill="#bfd8c6" stroke="#2f5243" stroke-width="1.5" stroke-linejoin="round" />
+              <path d="M12 9v4.2" stroke="#2f5243" stroke-width="1.7" stroke-linecap="round" />
+              <circle cx="12" cy="16.4" r="1.2" fill="#2f5243" />
+            </svg>
+          </span>
+          <p class="retry-title">{{ retryTitle }}</p>
+          <p class="retry-copy">{{ retryCopy }}</p>
+          <p v-if="retryHint" class="retry-hint">{{ retryHint }}</p>
+          <button type="button" class="retry-btn" data-testid="voice-retry-btn" @click="onRetry">
+            <svg class="retry-btn-icon" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M19 12a7 7 0 1 1-2.05-4.95" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+              <path d="M17.5 3.5v4h-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+            {{ t('parent.voice.retry') }}
           </button>
         </div>
-        <!-- TTS fallback notice: the reply is read by the device (soft amber,
-             auto-clears). Never silent: failed playback surfaces here too. -->
-        <p
-          v-else-if="rt.ttsNotice.value"
-          class="voice-hint voice-hint--tts"
-          role="status"
-          data-testid="voice-tts-notice"
-        >
-          {{ t('parent.voice.ttsFallbackNote') }}
-        </p>
-        <p v-else-if="rt.degradedNotice.value && realtimeActive" class="voice-hint">
-          {{ rt.degradedNotice.value === 'playback_blocked' ? t('parent.voice.rtPlaybackBlocked') : t('parent.voice.rtDegraded') }}
-        </p>
 
         <div class="mic-row">
           <button
             type="button"
             class="ghost"
-            :disabled="!realtimeActive || rt.phase.value !== 'speaking'"
-            @click="stopSpeaking"
+            :disabled="!lk.active.value || lk.phase.value !== 'speaking'"
+            @click="lk.bargeIn()"
           >
             {{ t('parent.voice.stopSpeaking') }}
           </button>
@@ -542,9 +589,10 @@ onUnmounted(() => {
         </template>
       </section>
 
-      <p v-if="shortRecording" class="voice-note">{{ shortRecording }}</p>
-      <p v-if="errorMessage" class="voice-error">{{ errorMessage }}</p>
       <p v-if="persistWarning" class="voice-hint">{{ persistWarning }}</p>
+      <!-- Typed-question failures (no active call): text-level hint only, the
+           cream-green retry card is reserved for the voice channel itself. -->
+      <p v-if="errorMessage && !retryCardVisible" class="voice-error">{{ errorMessage }}</p>
 
       <form class="voice-form" @submit.prevent="onSend">
         <div class="voice-input-col">
@@ -670,14 +718,6 @@ onUnmounted(() => {
   display: block;
 }
 
-.voice-kicker {
-  font-size: 11px;
-  letter-spacing: 0.18em;
-  text-transform: uppercase;
-  color: #7d8a80;
-  margin: 0;
-}
-
 .voice-title {
   font-size: 20px;
   font-weight: 700;
@@ -692,7 +732,7 @@ onUnmounted(() => {
   margin: 0;
 }
 
-/* Wave 9 free-call badge: the realtime stage never spends the 20-minute
+/* Wave 9 free-call badge: the LiveKit stage never spends the 20-minute
    face-to-face balance. */
 .voice-free-badge {
   display: inline-block;
@@ -706,76 +746,116 @@ onUnmounted(() => {
   padding: 5px 12px;
 }
 
-/* Spec 16 M-D2: soft amber collapsible mic note (no red alert block). */
-.mic-note {
-  margin: 12px 0 0;
-  border: 1px solid #e6cf9d;
-  border-radius: 12px;
-  background: #f9f1dd;
-  padding: 10px 12px;
-  text-align: left;
-}
-
-.mic-note-copy {
-  margin: 0;
-  font-size: 12.5px;
-  line-height: 1.6;
-  color: #7a5c22;
-}
-
-.mic-note-hint {
-  margin: 6px 0 0;
-  font-size: 11.5px;
-  line-height: 1.6;
-  color: #96793f;
-}
-
-.mic-note-dismiss {
-  margin-top: 8px;
-  border: none;
-  background: transparent;
-  padding: 0;
-  font-family: inherit;
-  font-size: 11.5px;
-  color: #8a6d3b;
-  text-decoration: underline;
-  text-underline-offset: 3px;
-  cursor: pointer;
-}
-
-/* Spec 16 M-D2: dual-state caption pill. */
-.asr-pill {
-  border: 1px solid #bfd8c6;
-  border-radius: 999px;
-  background: #e7f2e4;
-  color: #2f6b4c;
-  font-family: inherit;
-  font-size: 12px;
-  font-weight: 600;
-  padding: 8px 14px;
-  cursor: pointer;
-  white-space: nowrap;
-}
-
-.asr-pill[aria-pressed='false'] {
-  background: #fffdf7;
-  border-color: #d6ddcd;
-  color: #4d5b52;
-}
-
 .voice-balance {
   font-size: 11px;
   color: #93a096;
   margin: 6px 0 0;
 }
 
+/* Wave 12 FE-2: three-language selector card. */
+.lang-card {
+  margin-top: 14px;
+  border: 1px solid #e2dbc9;
+  border-radius: 16px;
+  background: #fffdf7;
+  padding: 12px 14px;
+}
+
+.lang-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.lang-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: #4d5b52;
+}
+
+.lang-lock {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10.5px;
+  color: #6b7a70;
+}
+
+.lang-lock-icon {
+  width: 13px;
+  height: 13px;
+  flex: none;
+}
+
+.lang-seg {
+  margin-top: 9px;
+  display: flex;
+  gap: 6px;
+}
+
+.lang-seg-btn {
+  flex: 1;
+  min-height: 38px;
+  border: 1px solid #d6ddcd;
+  border-radius: 12px;
+  background: #fffdf7;
+  color: #4d5b52;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.lang-seg-btn:hover:not(:disabled) {
+  border-color: #3f7a5e;
+  background: #eef4e6;
+}
+
+.lang-seg-btn--active {
+  border-color: #3f7a5e;
+  background: #e7f2e4;
+  color: #2f5243;
+}
+
+.lang-seg-btn:disabled {
+  cursor: not-allowed;
+  color: #93a096;
+  background: #f4f2e8;
+  border-color: #e2dbc9;
+}
+
+.lang-seg-btn--active:disabled {
+  color: #4d5b52;
+  background: #eef2e4;
+  border-color: #d6ddcd;
+}
+
+.lang-desc {
+  margin: 8px 0 0;
+  font-size: 11px;
+  line-height: 1.5;
+  color: #93a096;
+}
+
 .voice-stage {
-  margin-top: 16px;
+  margin-top: 14px;
   border: 1px solid #e2dbc9;
   border-radius: 16px;
   background: #fffdf7;
   padding: 18px 16px;
   text-align: center;
+}
+
+/* The clone-voice sink: rendered but never shown; autoplay + playsinline
+   keep Safari and mobile browsers playing within the tap gesture. */
+.voice-remote-audio {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
 }
 
 .wave {
@@ -846,6 +926,65 @@ onUnmounted(() => {
   margin: 6px 0 0;
   font-size: 11px;
   color: #2f6b4c;
+}
+
+/* Wave 12: cream-green retry card — the only failure UX on the page. */
+.retry-card {
+  margin: 14px 0 0;
+  border: 1px solid #bfd8c6;
+  border-radius: 14px;
+  background: #e7f2e4;
+  padding: 14px;
+  text-align: center;
+}
+
+.retry-icon svg {
+  width: 30px;
+  height: 30px;
+  display: block;
+  margin: 0 auto;
+}
+
+.retry-title {
+  margin: 8px 0 0;
+  font-size: 14px;
+  font-weight: 700;
+  color: #2f5243;
+}
+
+.retry-copy {
+  margin: 6px 0 0;
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: #44614f;
+}
+
+.retry-hint {
+  margin: 6px 0 0;
+  font-size: 11.5px;
+  line-height: 1.6;
+  color: #6b7a70;
+}
+
+.retry-btn {
+  margin-top: 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: none;
+  border-radius: 999px;
+  background: #3f7a5e;
+  color: #fffdf7;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  padding: 9px 18px;
+  cursor: pointer;
+}
+
+.retry-btn-icon {
+  width: 14px;
+  height: 14px;
 }
 
 .preset-rail {
@@ -932,19 +1071,55 @@ onUnmounted(() => {
   color: #93a096;
 }
 
-.voice-hint--tts {
+.voice-hint--warn {
   border: 1px solid #e6cf9d;
   border-radius: 999px;
   background: #f9f1dd;
   color: #7a5c22;
   padding: 6px 12px;
-  align-self: flex-start;
+}
+
+.resume-link {
+  border: none;
+  background: transparent;
+  padding: 0;
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  color: #7a5c22;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+/* Spec 16 M-D2: dual-state caption pill. */
+.asr-pill {
+  border: 1px solid #bfd8c6;
+  border-radius: 999px;
+  background: #e7f2e4;
+  color: #2f6b4c;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 8px 14px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.asr-pill[aria-pressed='false'] {
+  background: #fffdf7;
+  border-color: #d6ddcd;
+  color: #4d5b52;
 }
 
 .mic {
   margin-top: 14px;
   width: 100%;
   min-height: 48px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
   border: none;
   border-radius: 999px;
   background: #3f7a5e;
@@ -961,6 +1136,12 @@ onUnmounted(() => {
 
 .mic-live {
   background: #2f5243;
+}
+
+.mic-icon {
+  width: 18px;
+  height: 18px;
+  flex: none;
 }
 
 .mic-row {
@@ -985,14 +1166,6 @@ onUnmounted(() => {
   color: #b0bab2;
   border-color: #e2dbc9;
   cursor: not-allowed;
-}
-
-.switch {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12px;
-  color: #4d5b52;
 }
 
 .voice-log {
@@ -1123,12 +1296,5 @@ onUnmounted(() => {
   flex-direction: column;
   gap: 8px;
   align-items: center;
-}
-
-.voice-summary {
-  margin: 0;
-  font-size: 12px;
-  color: #2f5243;
-  text-align: center;
 }
 </style>

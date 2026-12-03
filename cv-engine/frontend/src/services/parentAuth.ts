@@ -232,12 +232,18 @@ export async function withdrawConsent(): Promise<ConsentWithdrawResponse> {
  * POST /chat/text and stream the SSE reply into `onDelta`.
  * The endpoint is owned by the platform track; a 404 surfaces as a thrown
  * ParentApiError so the page can render a friendly hint.
+ * Wave 12 (Spec 17): `language` ("zh-CN" | "yue" | "en") travels with the
+ * message so text chat follows the same three-language persona as voice.
  */
-export async function streamChatText(message: string, onDelta: (delta: string) => void): Promise<void> {
+export async function streamChatText(
+  message: string,
+  onDelta: (delta: string) => void,
+  language?: string,
+): Promise<void> {
   const res = await fetch(`${BUSINESS_API}/chat/text`, {
     method: 'POST',
     headers: authHeaders(),
-    body: JSON.stringify({ message }),
+    body: JSON.stringify({ message, ...(language ? { language } : {}) }),
   })
   if (!res.ok || !res.body) {
     const error = await parseError(res)

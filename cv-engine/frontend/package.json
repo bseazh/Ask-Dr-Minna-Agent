@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "node ./node_modules/vite/bin/vite.js",
     "build": "vue-tsc -b && node ./node_modules/vite/bin/vite.js build",
+    "type-check": "vue-tsc -b",
     "preview": "node ./node_modules/vite/bin/vite.js preview"
   },
   "dependencies": {

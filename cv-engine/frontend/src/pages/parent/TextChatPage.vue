@@ -14,6 +14,12 @@ import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import { streamChatText, type ParentApiError } from '../../services/parentAuth'
 import {
+  VOICE_LANGUAGES,
+  saveVoiceLanguage,
+  storedVoiceLanguage,
+  type VoiceLanguage,
+} from '../../constants/voiceLanguages'
+import {
   PARENT_PROMPT_PRESETS,
   presetQuestion,
   presetTitle,
@@ -22,6 +28,17 @@ import {
 const { t, locale } = useI18n()
 const route = useRoute()
 const router = useRouter()
+
+// Wave 12 (Spec 17 FE-2): the text chat follows the same three-language
+// choice as the voice page — it rides every /chat/text call so the replies
+// keep the same persona and language.
+const language = ref<VoiceLanguage>(storedVoiceLanguage())
+
+function pickLanguage(code: VoiceLanguage) {
+  if (code === language.value) return
+  language.value = code
+  saveVoiceLanguage(code)
+}
 
 interface ChatBubble {
   id: number
@@ -100,7 +117,7 @@ async function send(text: string) {
       streaming.value = true
       reply.content += delta
       scrollToBottom()
-    })
+    }, language.value)
   } catch (error) {
     errorMessage.value = friendlyError(error)
     if (!reply.content) {
@@ -145,6 +162,27 @@ onMounted(() => {
       <h1 class="chat-title">{{ t('parent.textChat.title') }}</h1>
       <p class="chat-sub">{{ t('parent.textChat.freeNote') }}</p>
     </header>
+
+    <!-- Wave 12 FE-2: the shared three-language choice; it rides every
+         /chat/text call. No lock here — text chat has no call to pin it. -->
+    <div class="chat-lang" data-testid="chat-lang-switcher">
+      <span class="chat-lang-label">{{ t('parent.voice.langLabel') }}</span>
+      <div class="chat-lang-pills" role="radiogroup" :aria-label="t('parent.voice.langLabel')">
+        <button
+          v-for="opt in VOICE_LANGUAGES"
+          :key="opt.code"
+          type="button"
+          role="radio"
+          class="chat-lang-pill"
+          :class="{ 'chat-lang-pill--active': language === opt.code }"
+          :aria-checked="language === opt.code"
+          :data-testid="`chat-lang-option-${opt.code}`"
+          @click="pickLanguage(opt.code)"
+        >
+          {{ opt.label }}
+        </button>
+      </div>
+    </div>
 
     <section ref="listEl" class="chat-log mt-4 flex-1 space-y-3 overflow-y-auto pr-1">
       <!-- Empty conversation: the eight preset scenario cards -->
@@ -278,6 +316,49 @@ onMounted(() => {
   font-size: 12px;
   line-height: 1.5;
   color: #6b7a70;
+}
+
+/* Wave 12 FE-2: compact three-language pill row. */
+.chat-lang {
+  margin-top: 10px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.chat-lang-label {
+  font-size: 11.5px;
+  color: #6b7a70;
+}
+
+.chat-lang-pills {
+  display: flex;
+  gap: 6px;
+}
+
+.chat-lang-pill {
+  border: 1px solid #d6ddcd;
+  border-radius: 999px;
+  background: #fffdf7;
+  color: #4d5b52;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 5px 12px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.chat-lang-pill:hover {
+  border-color: #3f7a5e;
+  background: #eef4e6;
+}
+
+.chat-lang-pill--active {
+  border-color: #3f7a5e;
+  background: #e7f2e4;
+  color: #2f5243;
 }
 
 .chat-empty-hint {

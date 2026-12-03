@@ -68,33 +68,10 @@ test('chaos A: offline degrades to the error state, reconnect recovers', async (
   await cleanupParent(request, token)
 })
 
-test('chaos B: refused microphone permission degrades the L2 voice page', async ({ page, request }) => {
+test('chaos B: refused microphone permission lands on the L2 retry card', async ({ page, request }) => {
   const pageErrors = collectPageErrors(page)
   const { token } = await createConsentedParent(request)
   await setParentToken(page, token)
-
-  // Chromium's Web Speech API cannot be permission-gated from Playwright, so
-  // stand in a recognizer whose start() is denied exactly like a refused mic.
-  await page.addInitScript(() => {
-    function Denied(this: unknown) {
-      const self = this as { onerror?: (e: { error?: string }) => void; onend?: () => void }
-      ;(self as { lang: string; continuous: boolean; interimResults: boolean }).lang = 'zh-CN'
-      ;(self as { continuous: boolean }).continuous = true
-      ;(self as { interimResults: boolean }).interimResults = true
-      self.onerror = null
-      self.onend = null
-    }
-    Denied.prototype.start = function start(this: { onerror?: (e: { error?: string }) => void; onend?: () => void }) {
-      setTimeout(() => {
-        this.onerror?.({ error: 'not-allowed' })
-        this.onend?.()
-      }, 30)
-    }
-    Denied.prototype.stop = function stop() {}
-    Denied.prototype.abort = function abort() {}
-    ;(window as unknown as Record<string, unknown>).SpeechRecognition = Denied
-    ;(window as unknown as Record<string, unknown>).webkitSpeechRecognition = Denied
-  })
 
   await page.goto('/parent/voice')
   await expect(page.getByRole('heading', { name: '网页语音 · 免费' })).toBeVisible()
@@ -103,12 +80,13 @@ test('chaos B: refused microphone permission degrades the L2 voice page', async 
   await expect(mic).toBeEnabled({ timeout: 20_000 })
   await mic.click()
 
-  // Dedicated guidance block instead of a dead button.
-  // Wave 10 M-D2: a soft amber folded note under the mic button instead of
-  // the old red deny block.
-  const deny = page.locator('.mic-note')
-  await expect(deny).toBeVisible()
-  await expect(deny.locator('.mic-note-copy')).toContainText('所以现在只能打字')
+  // Wave 12 (Spec 17): headless Chromium has no capture device, so
+  // getUserMedia refuses and the gentle cream-green retry card explains the
+  // fix — the page never degrades to a browser voice.
+  const retry = page.getByTestId('voice-retry-card')
+  await expect(retry).toBeVisible({ timeout: 15_000 })
+  await expect(retry).toContainText('暂时无法使用麦克风')
+  await expect(retry).toContainText('重新接听')
 
   // Graceful degradation: the typing input stays usable.
   const typing = page.locator('textarea')

@@ -17,6 +17,7 @@ import { getParentToken, handleParentApiFailure } from './parentAuth'
 import type { ParentApiError } from './parentAuth'
 import { createSession, deleteSession, getCharacters } from './api'
 import { buildSessionLaunchState, saveSessionLaunchState } from '../utils/sessionLaunchState'
+import { storedVoiceLanguage } from '../constants/voiceLanguages'
 
 const BUSINESS_API = '/business-api/api/v1'
 
@@ -209,7 +210,10 @@ export async function startEngineL3Call(returnPath: string): Promise<EngineL3Cal
   const characters = await getCharacters()
   const avatar = characters.find(c => c.avatar_backend === 'baidu_xiling')
   if (!avatar) throw new Error('Baidu Xiling avatar character missing')
-  const session = await createSession(avatar.id, 'standard', undefined, undefined, undefined, readParentIdentity() ?? undefined)
+  // Wave 12 (Spec 17 FE-2): the stored three-language choice pins the session
+  // language BEFORE the call starts, so brain prompts and TTS voice routing
+  // follow the same普通话/粵語/English selection as the voice page.
+  const session = await createSession(avatar.id, 'standard', storedVoiceLanguage(), undefined, undefined, readParentIdentity() ?? undefined)
   if (!session.baidu_xiling) {
     await deleteSession(session.session_id).catch(() => {})
     throw new Error('Avatar room unavailable')

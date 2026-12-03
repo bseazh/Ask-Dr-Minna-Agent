@@ -1,4 +1,4 @@
-import { chromium, expect, test, type Page } from '@playwright/test'
+import { expect, test, type Page } from '@playwright/test'
 import fs from 'node:fs'
 import path from 'node:path'
 import {
@@ -29,7 +29,6 @@ import {
 // Screenshots land in docs/reports/screenshots/ as w9_*.png.
 const OUT_DIR = path.resolve(new URL('.', import.meta.url).pathname, '../../../docs/reports/screenshots')
 const FIXTURE_DIR = path.resolve(new URL('.', import.meta.url).pathname, 'fixtures')
-const TTS_PROBE_WAV = path.resolve(FIXTURE_DIR, 'w10_tts_probe.wav')
 
 test.use({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 })
 
@@ -80,9 +79,10 @@ test('voice page: free realtime badge, ASR log expanded with toggle, presets, ze
   await expect(asrToggle).toHaveAttribute('aria-pressed', 'true')
 
   // Headless Chromium 没有麦克风：点「开始实时语音通话」走 getUserMedia 拒绝
-  // 路径，授权提示卡必须出现（真实浏览器里这里是 WebRTC 全双工通道）。
+  // 路径。Wave 12 (Spec 17) 起唯一引擎是 LiveKit，拒绝/失败一律落在奶油绿
+  // 重试卡片，绝不静默降级浏览器机械音（旧 .mic-note 提示已随降级路径删除）。
   await page.getByTestId('voice-mic').click()
-  await expect(page.locator('.mic-note')).toBeVisible({ timeout: 15_000 })
+  await expect(page.getByTestId('voice-retry-card')).toBeVisible({ timeout: 15_000 })
 
   // 8 个常见困扰快捷气泡仍可一键发送。
   await expect(page.locator('.rail-chip')).toHaveCount(8)
@@ -251,75 +251,9 @@ test('text chat: cream + deep-green skin, no dark grid, no internal L1 header', 
 })
 
 // ---------------------------------------------------------------------------
-// TTS fallback regression (client_tts_fallback contract): a degraded voice
-// turn must never come back silent — the reply text is read aloud by the
-// device and a soft notice says so. speechSynthesis has no engine under
-// headless Chromium (onend never fires), so the assertion is the notice UI,
-// not the actual audio.
-//
-// The fake mic needs chromium launch flags (--use-file-for-fake-audio-capture
-// looping w10_tts_probe.wav: 0.8s of tone, then silence past vadSilenceMs —
-// exactly what a real parent does when speaking). WebAudio-synthesised
-// streams are not an option: headless MediaRecorder silently fails to record
-// them. Because launchOptions cannot be scoped to one test, this case boots
-// its own browser so the rest of the file keeps its denied-mic behaviour.
+// Wave 12 (Spec 17): the VAD / REST recording fallback and its on-device TTS
+// notice are gone — the only engine is LiveKit and failures land on the
+// cream-green retry card (see 07-voice-page.spec.ts). The client_tts_fallback
+// regression that lived here guarded a contract that no longer exists, so the
+// case was removed together with the code path it protected.
 // ---------------------------------------------------------------------------
-
-test.describe('voice turn tts fallback', () => {
-  test('client_tts_fallback reply surfaces the on-device TTS notice', async ({ request }) => {
-    const { token } = await createConsentedParent(request)
-
-    const browser = await chromium.launch({
-      args: [
-        '--use-fake-ui-for-media-stream',
-        '--use-fake-device-for-media-stream',
-        `--use-file-for-fake-audio-capture=${TTS_PROBE_WAV}`,
-      ],
-    })
-    try {
-      const page = await browser.newPage({ locale: 'zh-CN' })
-      await setParentToken(page, token)
-
-      // The E2E box has no realtime engine to dial: kill RTCPeerConnection so
-      // the composable picks the VAD engine and the turn loop actually runs.
-      await page.addInitScript(() => {
-        ;(window as unknown as Record<string, unknown>).RTCPeerConnection = undefined
-      })
-
-      // Mock the current voice-turn contract: degraded synthesis, text only.
-      await page.route('**/api/v1/voice/session/turn', route =>
-        route.fulfill({
-          status: 200,
-          contentType: 'application/json',
-          body: JSON.stringify({
-            audio_b64: '',
-            tts_backend: 'client_tts_fallback',
-            reply_text: '测试兜底朗读',
-            parent_text: '你好',
-            session_id: 'e2e_tts_fallback',
-            remaining_seconds: 900,
-          }),
-        }),
-      )
-
-      // Same origin as baseURL in playwright.config.ts (manual launch bypasses
-      // the baseURL fixture).
-      await page.goto('http://127.0.0.1:5199/parent/voice')
-      await expect(page.getByTestId('voice-mic')).toBeEnabled({ timeout: 20_000 })
-      await page.getByTestId('voice-mic').click()
-
-      // VAD timeline: 0.8s loud tone starts capture, 1.3s into the silence the
-      // auto-stop submits the turn; the mocked response lands right after.
-      const notice = page.getByTestId('voice-tts-notice')
-      await expect(notice).toBeVisible({ timeout: 20_000 })
-      await expect(notice).toContainText('设备朗读')
-
-      // The reply text still reaches the transcript while the audio is absent.
-      await expect(page.getByText('测试兜底朗读').first()).toBeVisible({ timeout: 10_000 })
-    } finally {
-      await browser.close()
-    }
-
-    await cleanupParent(request, token)
-  })
-})
