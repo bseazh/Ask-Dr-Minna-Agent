@@ -146,9 +146,12 @@ def build_language_block(language: str) -> str:
         )
     if lang == "en":
         return (
-            "[Language: English] Reply in warm, natural spoken English — the way a"
-            " trusted friend talks on a voice call. Short everyday sentences, no"
-            " formal or academic wording, no lists."
+            "[Language: English] Reply ONLY in warm, natural spoken English —"
+            " the way a trusted friend talks on a voice call. Short everyday"
+            " sentences, no formal or academic wording, no lists. These"
+            " instructions are partly written in Chinese, but the reply itself"
+            " must be English words only: NEVER answer in Mandarin characters,"
+            " never mix Chinese sentences into the reply."
         )
     return (
         "【语言要求·普通话】用自然、温暖的普通话日常口语回答，像老朋友语音聊天；"
@@ -270,6 +273,10 @@ MAX_ANSWER_HAN_CHARS = 200
 # Spec 17 spoken hard caps: zh/yue <=130 han chars, en <=75 words.
 MAX_SPOKEN_HAN_CHARS = 130
 MAX_SPOKEN_EN_WORDS = 75
+# Wave 12 en pinning floor: a genuine spoken English reply always clears this
+# (budget is 35-65 words); fewer means the pin was lost and the gate must
+# reject the answer so the English fallback takes over.
+EN_MIN_SPOKEN_WORDS = 12
 
 _BLACKLIST_RE = re.compile(BLACKLIST_PATTERN)
 _SENTENCE_SPLIT_RE = re.compile(r"[。！？!?；;\n]+")
@@ -299,6 +306,9 @@ def style_check(answer: str, language: str = "") -> dict[str, Any]:
     - ``length_over_limit`` more than 130 han chars (zh/yue, when ``language``
       is pinned) or 75 English words (en). Unpinned callers (report worker,
       eval scripts) keep the legacy 200-char budget for compatibility.
+    - ``english_pin_violation`` (en pin only) the answer is Chinese prose or
+      too short to be a real spoken English reply — the Wave 12 production
+      regression guard; the caller falls back to the English spoken line.
     - ``opening_empathy_missing`` the first sentence has no empathy/affirming
       word (zh + yue + en word tables).
     - ``followup_question_missing`` no concrete question after the opening.
@@ -332,6 +342,14 @@ def style_check(answer: str, language: str = "") -> dict[str, Any]:
     elif lang == "en":
         if count_en_words(text) > MAX_SPOKEN_EN_WORDS:
             reasons.append("length_over_limit")
+        # Wave 12 regression guard: the zh empathy words above substring-match
+        # Chinese prose, so a pinned-English answer that came back written in
+        # Mandarin characters would otherwise pass this gate untouched.
+        # Chinese glyphs in an en reply are a language-pinning failure, not a
+        # style nuance, and a sub-spoken-budget word count means the pin was
+        # lost too — both must fall through to the spoken English fallback.
+        if count_han_chars(text) > 2 or count_en_words(text) < EN_MIN_SPOKEN_WORDS:
+            reasons.append("english_pin_violation")
     else:
         # Legacy budget: composed report summaries (150-200 band) keep passing.
         if count_han_chars(text) > MAX_ANSWER_HAN_CHARS:

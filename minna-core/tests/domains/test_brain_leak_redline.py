@@ -364,6 +364,48 @@ def test_parent_answer_respects_en_pin(monkeypatch, tmp_path):
     assert 'eye level' in text
 
 
+def test_en_pin_never_emits_chinese_prose(monkeypatch, tmp_path):
+    """Wave 12 production regression: an en-pinned turn must never land a
+    Chinese-prose answer. When the model (here: the fake endpoint) answers in
+    Mandarin anyway, the style gate rejects it and the spoken English fallback
+    keeps the turn alive — no 78-han-char Chinese reply can escape."""
+    _FakeOVSearchHandler.hits = [DR_HIT]
+    _FakeLLMHandler.answer = (
+        '我理解你的着急。孩子发脾气时先蹲下来和他平视，用平静简短的句子说出他的感受，'
+        '再给他一个可以做的选择，这样孩子会更容易冷静下来，你也不会被情绪带着走。'
+        '今晚你想先试哪一步？'
+    )
+    with _fake_server(_FakeOVSearchHandler) as ov_base, _fake_server(_FakeLLMHandler) as llm_base:
+        _point_selfhost_at(monkeypatch, ov_base, tmp_path)
+        monkeypatch.setenv('BRAIN_INTERNAL_TOKEN', 'test-token')
+        monkeypatch.setenv('DASHSCOPE_BASE_URL', llm_base)
+        monkeypatch.setenv('DASHSCOPE_API_KEY', 'test-key')
+        res = _post_chat(headers_extra={'X-Minna-Language': 'en'})
+    text = _sse_text(res)
+    assert len(brain_mod._HAN_RE.findall(text)) == 0
+    assert len(re.findall(r"[A-Za-z']+", text)) >= 10
+    assert text.startswith("I don't have enough")
+
+
+def test_en_pin_via_body_language_field(monkeypatch, tmp_path):
+    """The body ``language`` field must pin the reply language the same way the
+    X-Minna-Language header does (Spec 17 BE-3: header wins, body is fallback)."""
+    _FakeOVSearchHandler.hits = [DR_HIT]
+    _FakeLLMHandler.answer = (
+        "I hear how hard the tantrums have been. Try naming his feeling in one "
+        'short phrase, then offer two simple choices. Which one feels right to try?'
+    )
+    with _fake_server(_FakeOVSearchHandler) as ov_base, _fake_server(_FakeLLMHandler) as llm_base:
+        _point_selfhost_at(monkeypatch, ov_base, tmp_path)
+        monkeypatch.setenv('BRAIN_INTERNAL_TOKEN', 'test-token')
+        monkeypatch.setenv('DASHSCOPE_BASE_URL', llm_base)
+        monkeypatch.setenv('DASHSCOPE_API_KEY', 'test-key')
+        res = _post_chat(language='en')
+    text = _sse_text(res)
+    assert text.startswith('I hear')
+    assert len(brain_mod._HAN_RE.findall(text)) == 0
+
+
 def test_normalize_language_aliases():
     assert brain_mod.normalize_language('zh-CN') == 'zh-CN'
     assert brain_mod.normalize_language('') == 'zh-CN'
