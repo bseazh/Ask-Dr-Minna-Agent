@@ -1687,10 +1687,21 @@ func (o *Orchestrator) SetupSession(ctx context.Context, session *Session, roomM
 	}
 
 	if streamingMode == "livekit" {
-		// LiveKit SFU mode
+		// LiveKit SFU mode: pass session_id + language via room metadata for voice-agent.
 		roomName := livekit.RoomName(session.ID)
-		if err := roomMgr.CreateRoom(ctx, roomName); err != nil {
+		roomMetaBytes, _ := json.Marshal(map[string]string{
+			"session_id": session.ID,
+			"language":   session.Language,
+		})
+		if err := roomMgr.CreateRoomWithMetadata(ctx, roomName, string(roomMetaBytes)); err != nil {
 			return nil, warnings, err
+		}
+
+		// Standard+livekit self-built Go voice pipeline is retired in favor of
+		// the Python livekit-agents voice-agent worker.
+		if session.Mode == ModeStandard {
+			session.SetState(StateConnected)
+			return nil, warnings, nil
 		}
 
 		bot := livekit.NewBot(

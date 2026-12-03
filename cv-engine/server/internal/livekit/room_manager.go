@@ -48,10 +48,17 @@ func RoomName(sessionID string) string {
 
 // CreateRoom creates a new LiveKit room for a session.
 func (rm *RoomManager) CreateRoom(ctx context.Context, roomName string) error {
+	return rm.CreateRoomWithMetadata(ctx, roomName, "")
+}
+
+// CreateRoomWithMetadata creates a new LiveKit room with optional JSON metadata
+// (used to pass session_id and language to the Python voice-agent worker).
+func (rm *RoomManager) CreateRoomWithMetadata(ctx context.Context, roomName, metadata string) error {
 	_, err := rm.client.CreateRoom(ctx, &lkproto.CreateRoomRequest{
 		Name:            roomName,
 		EmptyTimeout:    300, // 5 minutes
 		MaxParticipants: 4,
+		Metadata:        metadata,
 	})
 	if err != nil {
 		return fmt.Errorf("failed to create room %s: %w", roomName, err)

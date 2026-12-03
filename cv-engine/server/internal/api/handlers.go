@@ -567,12 +567,17 @@ func (r *Router) handleCreateSession(w http.ResponseWriter, req *http.Request) {
 			// Generate LiveKit token only in livekit mode.
 			if streamingMode == "livekit" && r.roomMgr != nil && r.cfg != nil {
 				roomName := livekit.RoomName(sessionID)
-				token, err := livekit.GenerateToken(
+				metaBytes, _ := json.Marshal(map[string]string{
+					"session_id": sessionID,
+					"language":   session.Language,
+				})
+				token, err := livekit.GenerateTokenWithMetadata(
 					r.cfg.LiveKit.APIKey,
 					r.cfg.LiveKit.APISecret,
 					roomName,
 					"user-"+sessionID,
 					true,
+					string(metaBytes),
 				)
 				if err != nil {
 					log.Printf("Failed to generate LiveKit token: %v", err)
@@ -594,7 +599,7 @@ func (r *Router) handleCreateSession(w http.ResponseWriter, req *http.Request) {
 			resp.Warnings = append(resp.Warnings, warnings...)
 			if err != nil {
 				log.Printf("Failed to setup session %s: %v", sessionID, err)
-			} else {
+			} else if peer != nil {
 				// Both omni and standard sessions consume mic audio. The
 				// orchestrator dispatches to the correct pipeline by session mode.
 				go func() {
@@ -768,7 +773,9 @@ func (r *Router) handleWebSocket(w http.ResponseWriter, req *http.Request) {
 		func(sessionID string, msg ws.WSMessage) {
 			switch msg.Type {
 			case "text_input":
-				if r.orch != nil && msg.Text != "" {
+				if r.agentHub != nil && r.agentHub.HasAgent(sessionID) && msg.Text != "" {
+					r.agentHub.SendJSON(sessionID, msg)
+				} else if r.orch != nil && msg.Text != "" {
 					go func() {
 						// Detach from request context to avoid cancelling an in-flight text turn.
 						if err := r.orch.HandleTextInput(context.Background(), sessionID, msg.Text); err != nil {
@@ -777,13 +784,17 @@ func (r *Router) handleWebSocket(w http.ResponseWriter, req *http.Request) {
 					}()
 				}
 			case "interrupt":
-				if r.orch != nil {
+				if r.agentHub != nil && r.agentHub.HasAgent(sessionID) {
+					r.agentHub.SendJSON(sessionID, msg)
+				} else if r.orch != nil {
 					if err := r.orch.Interrupt(sessionID); err != nil {
 						log.Printf("Failed to interrupt session %s: %v", sessionID, err)
 					}
 				}
 			case "client_media_ready":
-				if r.orch != nil {
+				if r.agentHub != nil && r.agentHub.HasAgent(sessionID) {
+					r.agentHub.SendJSON(sessionID, msg)
+				} else if r.orch != nil {
 					go func() {
 						log.Printf("client_media_ready received for session %s", sessionID)
 						if err := r.orch.HandleClientMediaReady(context.Background(), sessionID); err != nil {
@@ -848,4 +859,19 @@ func (r *Router) inferenceHealthError(ctx context.Context) error {
 		return errInferenceUnavailable
 	}
 	return r.orch.HealthCheck(ctx)
+}
+
+func (r *Router) handleAgentWebSocket(w http.ResponseWriter, req *http.Request) {
+	id := req.PathValue("id")
+	if id == "" {
+		http.Error(w, "missing session id", http.StatusBadRequest)
+		return
+	}
+	if expected := strings.TrimSpace(os.Getenv("MINNA_INTERNAL_TOKEN")); expected != "" {
+		if req.Header.Get("X-Minna-Internal-Token") != expected {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+	}
+	r.agentHub.ServeAgentWS(r.wsHub, id, w, req)
 }

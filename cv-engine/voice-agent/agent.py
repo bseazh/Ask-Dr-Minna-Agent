@@ -1,0 +1,353 @@
+"""Minna LiveKit voice-agent worker (livekit-agents framework).
+
+Replaces the legacy Go+gRPC standard+livekit self-built voice pipeline:
+- Silero VAD prewarmed once per worker process (0ms cold-start)
+- Dynamic endpointing aligned with Spec 17 1200ms silence boundary
+- Native VAD barge-in interruption (<=500ms stop-loss)
+- QwenStreamingSTT (DashScope streaming ASR with VAD-end flush)
+- Minna Brain LLM (/v1/chat/completions with X-Minna-Language header)
+- MinimaxTTS (t2a_v2_bidi WS, speech-2.8-hd, dual clone voice routing)
+- Bidirectional WS bridge to Go server /ws/agent/{session_id} for frontend
+  zero-change compatibility (transcript, avatar_status, error, interrupt,
+  text_input, client_media_ready).
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import os
+from pathlib import Path
+
+from dotenv import load_dotenv
+from livekit.agents import (
+    Agent,
+    AgentServer,
+    AgentSession,
+    JobContext,
+    TurnHandlingOptions,
+    cli,
+)
+from livekit.plugins import openai, silero
+
+from minimax_tts import MinimaxTTS, normalize_language, route_voice_id
+from preflight import preflight_enabled
+from qwen_streaming_stt import QwenStreamingSTT
+from ws_bridge import ServerWSBridge, map_agent_state_to_avatar_status
+
+ROOT = Path(__file__).resolve().parent
+load_dotenv(ROOT / ".env")
+
+logger = logging.getLogger("minna-voice-agent")
+
+ROOM_PREFIX = "minna-voice-"
+
+# Spec 17 silence boundary: 1200ms (1.2s)
+DEFAULT_ENDPOINT_MIN_S = 0.6
+DEFAULT_ENDPOINT_MAX_S = 1.2
+DEFAULT_VAD_SILENCE_S = 0.65
+DEFAULT_INTERRUPTION_MIN_S = 0.40
+
+GREETINGS = {
+    "zh-CN": "你好呀，我是周博士。今天孩子有什么让你操心的事，跟我说说吧。",
+    "yue": "你好呀，我係周博士。今日小朋友有冇咩令你擔心嘅事，同我講下啦。",
+    "en": "Hi there, I am Dr. Minna. What is on your mind about your child today?",
+}
+
+
+def parse_json_metadata(raw: str | None) -> dict:
+    if not raw:
+        return {}
+    try:
+        parsed = json.loads(raw)
+        return parsed if isinstance(parsed, dict) else {}
+    except (TypeError, ValueError):
+        return {}
+
+
+def extract_session_meta(
+    room_name: str,
+    room_metadata: str | None = None,
+    participant_metadata: str | None = None,
+) -> dict[str, str]:
+    """Extract session_id and normalized language from room/participant metadata."""
+    room_meta = parse_json_metadata(room_metadata)
+    part_meta = parse_json_metadata(participant_metadata)
+
+    session_id = (
+        str(room_meta.get("session_id") or "").strip()
+        or str(part_meta.get("session_id") or "").strip()
+    )
+    if not session_id:
+        if room_name.startswith(ROOM_PREFIX):
+            session_id = room_name[len(ROOM_PREFIX):]
+        else:
+            session_id = room_name
+
+    raw_lang = (
+        room_meta.get("language")
+        or part_meta.get("language")
+        or os.getenv("MINNA_DEFAULT_LANGUAGE", "zh-CN")
+    )
+    language = normalize_language(str(raw_lang))
+    voice_id = route_voice_id(language)
+    return {
+        "session_id": session_id,
+        "language": language,
+        "voice_id": voice_id,
+    }
+
+
+def _env_float(name: str, default: float) -> float:
+    try:
+        return float(os.getenv(name, str(default)))
+    except ValueError:
+        return default
+
+
+def build_turn_handling() -> TurnHandlingOptions:
+    """TurnHandlingOptions aligned with Spec 17 (1200ms silence, native barge-in)."""
+    min_delay = _env_float("MINNA_ENDPOINT_MIN_S", DEFAULT_ENDPOINT_MIN_S)
+    max_delay = _env_float("MINNA_ENDPOINT_MAX_S", DEFAULT_ENDPOINT_MAX_S)
+    interruption_min = _env_float("MINNA_INTERRUPTION_MIN_S", DEFAULT_INTERRUPTION_MIN_S)
+    return TurnHandlingOptions(
+        turn_detection="vad",
+        endpointing={
+            "mode": "dynamic",
+            "min_delay": min_delay,
+            "max_delay": max_delay,
+            "alpha": 0.9,
+        },
+        interruption={
+            "enabled": True,
+            "mode": "vad",
+            "min_duration": interruption_min,
+            "min_words": 0,
+            "false_interruption_timeout": 1.2,
+            "resume_false_interruption": True,
+            "discard_audio_if_uninterruptible": True,
+        },
+        preemptive_generation={
+            "enabled": preflight_enabled(),
+            "preemptive_tts": False,
+            "max_retries": 2,
+            "max_speech_duration": 10.0,
+        },
+    )
+
+
+class _BrainLLMStream(openai.LLMStream):
+    def _parse_choice(self, id, choice, *args, **kwargs):
+        return super()._parse_choice(id or "brain-chunk", choice, *args, **kwargs)
+
+
+class _BrainLLM(openai.LLM):
+    def chat(self, *args, **kwargs):
+        stream = super().chat(*args, **kwargs)
+        stream.__class__ = _BrainLLMStream
+        return stream
+
+
+def build_brain_llm(language: str, session_id: str) -> openai.LLM:
+    """Create OpenAI-compatible LLM client pointing to Minna Brain /v1/chat/completions."""
+    base_url = os.getenv("MINNA_BRAIN_BASE_URL", "http://127.0.0.1:18100/v1").rstrip("/")
+    if not base_url.endswith("/v1"):
+        base_url = f"{base_url}/v1"
+    api_key = (
+        os.getenv("BRAIN_INTERNAL_TOKEN")
+        or os.getenv("MINNA_BRAIN_API_KEY")
+        or "minna-local"
+    )
+    model = os.getenv("MINNA_BRAIN_MODEL", "minna-brain")
+    headers = {
+        "X-Minna-Language": language,
+        "X-Minna-Session-ID": session_id,
+    }
+    internal_token = os.getenv("BRAIN_INTERNAL_TOKEN", "")
+    if internal_token:
+        headers["X-Minna-Internal-Token"] = internal_token
+    return _BrainLLM(
+        base_url=base_url,
+        api_key=api_key,
+        model=model,
+        extra_headers=headers,
+    )
+
+
+class MinnaVoiceAssistant(Agent):
+    """Thin Agent wrapper; persona, retrieval, and language pinning live in Minna Brain."""
+
+    def __init__(self, language: str, on_assistant_chunk=None) -> None:
+        super().__init__(
+            instructions=(
+                "You are Dr. Minna in a live voice call. "
+                "Follow the backend Brain response directly without markdown, "
+                "numbered lists, citations, or emojis."
+            )
+        )
+        self.language = language
+        self._on_assistant_chunk = on_assistant_chunk
+
+    async def llm_node(self, chat_ctx, tools, model_settings):
+        buf = ""
+        async for chunk in Agent.default.llm_node(self, chat_ctx, tools, model_settings):
+            text = ""
+            if isinstance(chunk, str):
+                text = chunk
+            else:
+                delta = getattr(chunk, "delta", None)
+                if delta is not None:
+                    text = getattr(delta, "content", None) or ""
+            if text and self._on_assistant_chunk is not None:
+                buf += text
+                if any(ch in buf for ch in ("。", "！", "？", "!", "?", chr(10))) or len(buf) >= 24:
+                    self._on_assistant_chunk(buf, False)
+                    buf = ""
+            yield chunk
+        if buf and self._on_assistant_chunk is not None:
+            self._on_assistant_chunk(buf, True)
+
+
+def _load_silero_vad(silence_s: float = DEFAULT_VAD_SILENCE_S):
+    return silero.VAD.load(
+        min_speech_duration=0.08,
+        min_silence_duration=silence_s,
+        prefix_padding_duration=0.3,
+        activation_threshold=0.5,
+        deactivation_threshold=0.35,
+    )
+
+
+def prewarm(proc) -> None:
+    """Pre-load Silero VAD ONNX model once per worker process (0ms cold-start)."""
+    vad_silence = _env_float("MINNA_VAD_SILENCE_S", DEFAULT_VAD_SILENCE_S)
+    proc.userdata["vad"] = _load_silero_vad(vad_silence)
+
+
+server = AgentServer(
+    setup_fnc=prewarm,
+    num_idle_processes=int(os.getenv("LIVEKIT_AGENT_IDLE_PROCESSES", "1")),
+)
+
+
+@server.rtc_session()
+async def minna_voice(ctx: JobContext) -> None:
+    await ctx.connect()
+    room_name = ctx.room.name
+    ctx.log_context_fields = {"room": room_name}
+
+    if not room_name.startswith(ROOM_PREFIX):
+        logger.info("ignoring non-minna room: %s", room_name)
+        return
+
+    participant_meta = None
+    if not parse_json_metadata(ctx.room.metadata).get("language"):
+        try:
+            participant = await asyncio.wait_for(ctx.wait_for_participant(), timeout=5.0)
+            participant_meta = getattr(participant, "metadata", None)
+        except asyncio.TimeoutError:
+            participant_meta = None
+
+    meta = extract_session_meta(room_name, ctx.room.metadata, participant_meta)
+    session_id = meta["session_id"]
+    language = meta["language"]
+    voice_id = meta["voice_id"]
+    logger.info(
+        "minna_voice session=%s language=%s voice_id=%s",
+        session_id,
+        language,
+        voice_id,
+    )
+
+    speech_to_text = QwenStreamingSTT()
+    synthesis = MinimaxTTS(language=language, voice_id=voice_id)
+    llm = build_brain_llm(language=language, session_id=session_id)
+    vad = (
+        ctx.proc.userdata.get("vad")
+        if hasattr(ctx, "proc") and isinstance(getattr(ctx.proc, "userdata", None), dict)
+        else None
+    ) or _load_silero_vad(_env_float("MINNA_VAD_SILENCE_S", DEFAULT_VAD_SILENCE_S))
+
+    ctx.add_shutdown_callback(synthesis.aclose)
+
+    session = AgentSession(
+        stt=speech_to_text,
+        llm=llm,
+        tts=synthesis,
+        vad=vad,
+        transcription_timeout=4.0,
+        aec_warmup_duration=1.0,
+        turn_handling=build_turn_handling(),
+    )
+
+    greeting_sent = False
+
+    async def handle_client_event(event: dict) -> None:
+        nonlocal greeting_sent
+        evt_type = str(event.get("type") or "")
+        logger.info("client_event received type=%s session=%s", evt_type, session_id)
+        if evt_type == "interrupt":
+            logger.info("client interrupt received session=%s", session_id)
+            try:
+                session.interrupt()
+            except Exception as exc:
+                logger.warning("session.interrupt failed: %s", type(exc).__name__)
+            bridge.send_avatar_status("idle")
+        elif evt_type == "text_input":
+            text = str(event.get("text") or "").strip()
+            if not text:
+                return
+            bridge.send_transcript("user", text, True)
+            bridge.send_avatar_status("processing")
+            session.generate_reply(user_input=text, allow_interruptions=True)
+        elif evt_type == "client_media_ready":
+            if greeting_sent:
+                return
+            greeting_sent = True
+            greeting = GREETINGS.get(language, GREETINGS["zh-CN"])
+            bridge.send_avatar_status("speaking")
+            bridge.send_transcript("assistant", greeting, True)
+            await session.say(greeting, allow_interruptions=True)
+
+    bridge = ServerWSBridge(session_id, on_client_event=handle_client_event)
+    await bridge.start()
+    ctx.add_shutdown_callback(bridge.aclose)
+
+    @session.on("user_state_changed")
+    def _on_user_state_changed(event) -> None:
+        new_state = getattr(event, "new_state", "")
+        if new_state in ("speaking", "listening"):
+            speech_to_text.set_user_speaking(new_state == "speaking")
+
+    @session.on("user_input_transcribed")
+    def _on_user_input_transcribed(event) -> None:
+        text = str(getattr(event, "transcript", "") or "").strip()
+        is_final = bool(getattr(event, "is_final", False))
+        if text:
+            bridge.send_transcript("user", text, is_final)
+
+    @session.on("conversation_item_added")
+    def _on_conversation_item_added(event) -> None:
+        item = getattr(event, "item", None)
+        if item is None:
+            return
+        role = getattr(item, "role", None)
+        text = str(getattr(item, "text_content", "") or "").strip()
+        if not text:
+            return
+        if role == "assistant":
+            # Streamed in real time via MinnaVoiceAssistant.llm_node; keep idle sync only.
+            pass
+
+    @session.on("agent_state_changed")
+    def _on_agent_state_changed(event) -> None:
+        new_state = str(getattr(event, "new_state", "") or "")
+        bridge.send_avatar_status(map_agent_state_to_avatar_status(new_state))
+
+    assistant = MinnaVoiceAssistant(language=language, on_assistant_chunk=lambda t, f: bridge.send_transcript("assistant", t, f))
+    await session.start(agent=assistant, room=ctx.room)
+
+
+if __name__ == "__main__":
+    logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"))
+    cli.run_app(server)
