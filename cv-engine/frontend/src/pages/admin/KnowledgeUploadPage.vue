@@ -4,6 +4,7 @@
 // live retrieval tester. Replaces the old max-w-4xl bare-form page.
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
+import FileTypeIcon, { type FileTypeIconKind } from '../../components/admin/FileTypeIcon.vue'
 import {
   fetchWhitelist,
   getAdminToken,
@@ -55,7 +56,11 @@ const pendingVersions = computed(() =>
 const kpis = computed(() => [
   { label: t('admin.knowledge.kpiAssets'), value: books.value.length + versions.value.length, tone: 'green' },
   { label: t('admin.knowledge.kpiPending'), value: pendingVersions.value, tone: 'amber' },
-  { label: t('admin.knowledge.kpiWhitelist'), value: whitelistCount.value, tone: 'blue' },
+  // Wave 11: the 18 seeded OpenViking core books are whitelisted by
+  // construction, so this KPI is the core shelf plus admin-published
+  // additions — not the bare API count that can read 0 while the shelf is
+  // fully live.
+  { label: t('admin.knowledge.kpiWhitelist'), value: books.value.length + whitelistCount.value, tone: 'blue' },
 ])
 
 const canSubmit = computed(() =>
@@ -77,7 +82,7 @@ async function refreshShelf(): Promise<void> {
     ])
     books.value = ovBooks
     versions.value = allVersions.versions
-    whitelistCount.value = whitelist.count
+    whitelistCount.value = Number(whitelist.count) || 0
   } catch (error) {
     shelfError.value = t('admin.knowledge.errShelf', { msg: (error as AdminApiError).message })
   } finally {
@@ -205,6 +210,34 @@ function publishTone(status: string): string {
   return status === 'published' ? 'green' : status === 'pending_review' ? 'amber' : 'red'
 }
 
+// Wave 11: enum statuses render as proper localized pills, never raw English.
+const STATUS_KEYS: Record<string, string> = {
+  ready: 'admin.status.ready',
+  parsed: 'admin.status.parsed',
+  parsing: 'admin.status.parsing',
+  transcribing: 'admin.status.transcribing',
+  failed: 'admin.status.failed',
+  published: 'admin.status.published',
+  unpublished: 'admin.status.unpublished',
+  pending_review: 'admin.status.pendingReview',
+  rejected: 'admin.status.rejected',
+}
+
+function statusLabel(status: string): string {
+  const key = STATUS_KEYS[status]
+  return key ? t(key) : status
+}
+
+// Wave 11: shelf rows carry the same two-tone glyph as the intake forms.
+function assetIconKind(assetType: string): FileTypeIconKind {
+  const asset = assetType.toLowerCase()
+  if (asset.includes('mp4') || asset.includes('video')) return 'video'
+  if (asset.includes('mp3') || asset.includes('wav') || asset.includes('audio')) return 'audio'
+  if (asset.includes('pdf')) return 'pdf'
+  if (asset.includes('tool')) return 'tool'
+  return 'doc'
+}
+
 function excerpt(item: OvBook): string {
   return item.abstract.length > 90 ? `${item.abstract.slice(0, 90)}…` : item.abstract
 }
@@ -239,16 +272,14 @@ function excerpt(item: OvBook): string {
           @dragleave="onDragLeave"
           @drop="onDrop"
         >
-          <svg class="dropzone-icon" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-            <path d="M24 30V14m0 0-7 7m7-7 7 7" stroke-linecap="round" stroke-linejoin="round" />
-            <path d="M10 30v6a4 4 0 0 0 4 4h20a4 4 0 0 0 4-4v-6" stroke-linecap="round" />
-          </svg>
+          <FileTypeIcon kind="doc" class="dropzone-file-icon" />
           <p class="dropzone-hint">{{ t('admin.knowledge.dropzoneHint') }}</p>
           <p class="dropzone-sub">{{ t('admin.knowledge.dropzoneFormats') }}</p>
           <input ref="fileInput" type="file" class="visually-hidden-input" tabindex="-1" @change="onFileChange" />
         </div>
 
         <p v-if="pickedFile" class="picked-file">
+          <FileTypeIcon :filename="pickedFile.name" />
           <span class="picked-name">{{ pickedFile.name }}</span>
           <span class="picked-size">{{ (pickedFile.size / 1024 / 1024).toFixed(2) }} MB</span>
           <button type="button" class="chip-button" @click.stop="clearFile">{{ t('admin.knowledge.removeFile') }}</button>
@@ -298,8 +329,8 @@ function excerpt(item: OvBook): string {
 
         <p v-if="uploadResult" class="ok-line">
           {{ t('admin.upload.versionCreated') }}: {{ uploadResult.version_id }} ·
-          {{ t('admin.upload.parseShort') }} {{ uploadResult.parse_status }} ·
-          {{ t('admin.upload.publishShort') }} {{ uploadResult.publish_status }}
+          {{ t('admin.upload.parseShort') }} {{ statusLabel(uploadResult.parse_status) }} ·
+          {{ t('admin.upload.publishShort') }} {{ statusLabel(uploadResult.publish_status) }}
         </p>
       </section>
 
@@ -371,8 +402,13 @@ function excerpt(item: OvBook): string {
           <tbody>
             <tr v-for="book in books" :key="book.uri">
               <td>
-                <span class="row-title">{{ book.title }}</span>
-                <span class="row-sub">{{ excerpt(book) }}</span>
+                <span class="row-file">
+                  <FileTypeIcon kind="pdf" class="shelf-icon" />
+                  <span class="row-copy">
+                    <span class="row-title">{{ book.title }}</span>
+                    <span class="row-sub">{{ excerpt(book) }}</span>
+                  </span>
+                </span>
               </td>
               <td><span class="badge">PDF</span></td>
               <td class="muted-cell">{{ t('admin.knowledge.bookLicense') }}</td>
@@ -390,13 +426,18 @@ function excerpt(item: OvBook): string {
             </tr>
             <tr v-for="row in versions" :key="row.version_id">
               <td>
-                <span class="row-title">{{ row.title || row.version_id }}</span>
-                <span class="row-sub cv-mono">{{ row.version_id }} · v{{ row.version_no ?? 1 }}</span>
+                <span class="row-file">
+                  <FileTypeIcon :kind="assetIconKind(row.asset_type)" class="shelf-icon" />
+                  <span class="row-copy">
+                    <span class="row-title">{{ row.title || row.version_id }}</span>
+                    <span class="row-sub cv-mono">{{ row.version_id }} · v{{ row.version_no ?? 1 }}</span>
+                  </span>
+                </span>
               </td>
               <td><span class="badge">{{ typeBadge(row.asset_type) }}</span></td>
               <td class="muted-cell">{{ row.license_source || '—' }}</td>
-              <td><span class="tag" :class="`tag--${parseTone(row.parse_status)}`">{{ row.parse_status }}</span></td>
-              <td><span class="tag" :class="`tag--${publishTone(row.publish_status)}`">{{ row.publish_status }}</span></td>
+              <td><span class="tag" :class="`tag--${parseTone(row.parse_status)}`">{{ statusLabel(row.parse_status) }}</span></td>
+              <td><span class="tag" :class="`tag--${publishTone(row.publish_status)}`">{{ statusLabel(row.publish_status) }}</span></td>
               <td>
                 <router-link class="chip-button" to="/admin/review">{{ t('admin.knowledge.gotoReview') }}</router-link>
               </td>
@@ -513,10 +554,10 @@ function excerpt(item: OvBook): string {
   outline: none;
 }
 
-.dropzone-icon {
-  width: 34px;
-  height: 34px;
-  color: #2d6a4f;
+/* Wave 11: the two-tone file glyph replaces the old line-art upload arrow. */
+.dropzone-file-icon {
+  --fti-size: 56px;
+  margin-top: 2px;
 }
 
 .dropzone-hint {
@@ -742,11 +783,28 @@ function excerpt(item: OvBook): string {
   color: #7d8b80;
 }
 
+/* Wave 11: narrow workbenches scroll the shelf sideways instead of squeezing
+   the action buttons. */
 .table-wrap {
   margin-top: 10px;
   border: 1px solid #e2e8dd;
   border-radius: 14px;
-  overflow: hidden;
+  overflow-x: auto;
+}
+
+.row-file {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.shelf-icon {
+  --fti-size: 36px;
+}
+
+.row-copy {
+  min-width: 0;
 }
 
 .row-title {
@@ -819,6 +877,8 @@ function excerpt(item: OvBook): string {
   color: #3d5d49;
   text-decoration: none;
   cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .chip-button:hover {

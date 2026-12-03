@@ -152,6 +152,15 @@ const logTurns = computed(() => {
 
 const busy = computed(() => thinking.value || streaming.value)
 const overLimit = computed(() => draft.value.length > MAX_INPUT_CHARS)
+// Balance reads as whole minutes ("约 N 分钟"), not raw seconds. An exhausted
+// account must still read 0 — no Math.max floor hiding the drained state.
+const remainingMinutesLabel = computed(() =>
+  remainingSeconds.value === null
+    ? null
+    : remainingSeconds.value <= 0
+      ? 0
+      : Math.ceil(remainingSeconds.value / 60),
+)
 const canSend = computed(
   () =>
     draft.value.trim().length > 0
@@ -405,8 +414,8 @@ onUnmounted(() => {
         <p class="voice-free-badge" data-testid="voice-free-badge">
           {{ t('parent.voice.rtFreeBadge') }}
         </p>
-        <p v-if="remainingSeconds !== null" class="voice-balance">
-          {{ t('parent.voice.balanceSec', { n: remainingSeconds }) }}
+        <p v-if="remainingMinutesLabel !== null" class="voice-balance">
+          {{ t('parent.voice.balanceMin', { n: remainingMinutesLabel }) }}
         </p>
       </header>
 
@@ -563,6 +572,8 @@ onUnmounted(() => {
         </button>
       </form>
 
+      <!-- The end button stays mounted even before the first turn: hiding it
+           would trap a parent who never starts talking (Wave 11 review). -->
       <footer class="voice-footer">
         <button type="button" class="ghost" :disabled="ended || !sessionReady" @click="endSession">
           {{ ended ? t('parent.voice.ended') : t('parent.voice.endSession') }}

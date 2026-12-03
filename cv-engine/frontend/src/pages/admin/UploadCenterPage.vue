@@ -4,8 +4,9 @@
 // calm audio and the printable toolbox. Every upload reports the real
 // XMLHttpRequest byte progress (no fake setInterval), and the live shelf below
 // reads the unified admin catalog endpoint as soon as worker-be lands it.
-import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
+import FileTypeIcon, { type FileTypeIconKind } from '../../components/admin/FileTypeIcon.vue'
 import {
   fetchAdminCatalogItems,
   fetchCatalogPlayUrl,
@@ -159,6 +160,8 @@ const probeQuery = ref('')
 const probeSearching = ref(false)
 const probeResult = ref<TestSearchResult | null>(null)
 const probeError = ref('')
+const probeBoxEl = ref<HTMLElement | null>(null)
+const probeInputEl = ref<HTMLInputElement | null>(null)
 
 // --- video tab state ---
 const videoCategories = VIDEO_CATEGORIES.map(code => ({
@@ -800,6 +803,11 @@ async function probeRow(row: ShelfRow): Promise<void> {
   probeError.value = ''
   probeQuery.value = t('admin.uploadCenter.kb.probePreset', { title: row.title })
   await runProbe()
+  // Wave 11: the shelf sits far above/below the probe panel — bring the
+  // result into view and put the caret back in the query box.
+  await nextTick()
+  probeBoxEl.value?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  probeInputEl.value?.focus({ preventScroll: true })
 }
 
 async function unpublishRow(row: ShelfRow): Promise<void> {
@@ -828,6 +836,46 @@ function publishTone(status: string): string {
   return status === 'published' ? 'green' : status === 'pending_review' ? 'amber' : 'red'
 }
 
+// Wave 11: enum statuses render as proper localized pills, never raw English.
+const STATUS_KEYS: Record<string, string> = {
+  ready: 'admin.status.ready',
+  parsed: 'admin.status.parsed',
+  parsing: 'admin.status.parsing',
+  transcribing: 'admin.status.transcribing',
+  failed: 'admin.status.failed',
+  published: 'admin.status.published',
+  unpublished: 'admin.status.unpublished',
+  pending_review: 'admin.status.pendingReview',
+  rejected: 'admin.status.rejected',
+}
+
+function statusLabel(status: string): string {
+  const key = STATUS_KEYS[status]
+  return key ? t(key) : status
+}
+
+// Wave 11: every lane shows the same two-tone file glyph as the intake forms.
+function tabIconKind(key: TabKey): FileTypeIconKind {
+  if (key === 'knowledge') return 'doc'
+  if (key === 'toolbox') return 'tool'
+  return key
+}
+
+function shelfIconKind(row: ShelfRow): FileTypeIconKind {
+  if (row.kind === 'catalog') {
+    if (row.section === 'video_library') return 'video'
+    if (row.section === 'audio_calm') return 'audio'
+    if (row.section === 'toolbox') return 'tool'
+    return 'doc'
+  }
+  const asset = (row.knowledge?.asset_type ?? '').toLowerCase()
+  if (asset.includes('mp4') || asset.includes('video')) return 'video'
+  if (asset.includes('mp3') || asset.includes('wav') || asset.includes('audio')) return 'audio'
+  if (asset.includes('pdf')) return 'pdf'
+  if (asset) return 'doc'
+  return 'tool'
+}
+
 function sectionTone(section: string): string {
   if (section === 'video_library') return 'blue'
   if (section === 'audio_calm') return 'amber'
@@ -852,11 +900,16 @@ function sectionTone(section: string): string {
         :aria-selected="activeTab === tab.key"
         @click="activeTab = tab.key"
       >
-        <span class="tab-name">{{ t(`admin.uploadCenter.tab_${tab.key}`) }}</span>
-        <span class="tab-badge">
-          {{ badgesLoading ? '…' : t('admin.uploadCenter.tabLiveCount', { n: counts[tab.key] }) }}
+        <FileTypeIcon :kind="tabIconKind(tab.key)" class="tab-icon" />
+        <span class="tab-copy">
+          <span class="tab-head">
+            <span class="tab-name">{{ t(`admin.uploadCenter.tab_${tab.key}`) }}</span>
+            <span class="tab-badge">
+              {{ badgesLoading ? '…' : t('admin.uploadCenter.tabLiveCount', { n: counts[tab.key] }) }}
+            </span>
+          </span>
+          <span class="tab-sub">{{ t(`admin.uploadCenter.tab_${tab.key}_sub`) }}</span>
         </span>
-        <span class="tab-sub">{{ t(`admin.uploadCenter.tab_${tab.key}_sub`) }}</span>
       </button>
     </section>
 
@@ -879,16 +932,14 @@ function sectionTone(section: string): string {
             @dragleave="kbDragging = false"
             @drop="onKbDrop"
           >
-            <svg class="dropzone-icon" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-              <path d="M24 30V14m0 0-7 7m7-7 7 7" stroke-linecap="round" stroke-linejoin="round" />
-              <path d="M10 30v6a4 4 0 0 0 4 4h20a4 4 0 0 0 4-4v-6" stroke-linecap="round" />
-            </svg>
+            <FileTypeIcon kind="doc" class="dropzone-file-icon" />
             <p class="dropzone-hint">{{ t('admin.uploadCenter.kb.dropzoneHint') }}</p>
             <p class="dropzone-sub">{{ t('admin.uploadCenter.kb.dropzoneFormats') }}</p>
             <input ref="kbFileInput" type="file" class="visually-hidden-input" tabindex="-1" @change="onKbFileChange" />
           </div>
 
           <p v-if="kbFile" class="picked-file">
+            <FileTypeIcon :filename="kbFile.name" />
             <span class="picked-name">{{ kbFile.name }}</span>
             <span v-if="kbMeta.kind" class="picked-meta">{{ kbMeta.kind }}</span>
             <span v-if="kbMeta.duration" class="picked-meta">{{ t('admin.uploadCenter.kb.metaDuration', { d: kbMeta.duration }) }}</span>
@@ -1032,51 +1083,55 @@ function sectionTone(section: string): string {
                 {{ t('admin.uploadCenter.kb.gotoReview') }}
               </router-link>
             </div>
-
-            <div v-if="probeOpen" class="probe-box">
-              <p class="probe-title">{{ t('admin.uploadCenter.kb.probeTitle') }}</p>
-              <div class="search-row">
-                <input
-                  v-model="probeQuery"
-                  type="text"
-                  class="field-input"
-                  :placeholder="t('admin.knowledge.searchPlaceholder')"
-                  :data-testid="'upload-center-probe-input'"
-                  @keydown.enter="runProbe"
-                />
-                <button
-                  type="button"
-                  class="primary-button search-button"
-                  :disabled="probeSearching || !probeQuery.trim()"
-                  :data-testid="'upload-center-probe-run'"
-                  @click="runProbe"
-                >
-                  {{ probeSearching ? t('admin.knowledge.searching') : t('admin.knowledge.searchAction') }}
-                </button>
-              </div>
-              <p v-if="probeError" class="warn-line">{{ probeError }}</p>
-              <template v-if="probeResult">
-                <p class="search-meta">
-                  {{ t('admin.knowledge.searchBackend') }} <strong>{{ probeResult.backend }}</strong>
-                  · {{ t('admin.knowledge.searchLatency', { ms: probeResult.latency_ms }) }}
-                  · {{ t('admin.knowledge.searchHits', { n: probeResult.count }) }}
-                </p>
-                <p v-if="probeResult.hits.length === 0" class="muted-line">{{ t('admin.knowledge.searchEmpty') }}</p>
-                <ul v-else class="hit-list">
-                  <li v-for="(hit, index) in probeResult.hits" :key="`${hit.uri}-${index}`" class="hit-card">
-                    <div class="hit-top">
-                      <span class="hit-title">{{ hit.title }}</span>
-                      <span class="tag" :class="isWhitelisted(hit.uri, hit.in_whitelist) ? 'tag--green' : 'tag--red'">
-                        {{ isWhitelisted(hit.uri, hit.in_whitelist) ? t('admin.knowledge.inWhitelist') : t('admin.knowledge.notInWhitelist') }}
-                      </span>
-                    </div>
-                    <p class="hit-snippet">{{ hit.snippet }}</p>
-                    <p class="hit-uri">{{ hit.uri }}</p>
-                  </li>
-                </ul>
-              </template>
-            </div>
           </template>
+
+          <!-- Wave 11: the probe panel lives outside the upload-result block so
+               shelf "试检索" works on a fresh session too (before, the box was
+               gated on kbPreview and the click silently did nothing). -->
+          <div v-if="probeOpen" ref="probeBoxEl" class="probe-box">
+            <p class="probe-title">{{ t('admin.uploadCenter.kb.probeTitle') }}</p>
+            <div class="search-row">
+              <input
+                ref="probeInputEl"
+                v-model="probeQuery"
+                type="text"
+                class="field-input"
+                :placeholder="t('admin.knowledge.searchPlaceholder')"
+                :data-testid="'upload-center-probe-input'"
+                @keydown.enter="runProbe"
+              />
+              <button
+                type="button"
+                class="primary-button search-button"
+                :disabled="probeSearching || !probeQuery.trim()"
+                :data-testid="'upload-center-probe-run'"
+                @click="runProbe"
+              >
+                {{ probeSearching ? t('admin.knowledge.searching') : t('admin.knowledge.searchAction') }}
+              </button>
+            </div>
+            <p v-if="probeError" class="warn-line">{{ probeError }}</p>
+            <template v-if="probeResult">
+              <p class="search-meta">
+                {{ t('admin.knowledge.searchBackend') }} <strong>{{ probeResult.backend }}</strong>
+                · {{ t('admin.knowledge.searchLatency', { ms: probeResult.latency_ms }) }}
+                · {{ t('admin.knowledge.searchHits', { n: probeResult.count }) }}
+              </p>
+              <p v-if="probeResult.hits.length === 0" class="muted-line">{{ t('admin.knowledge.searchEmpty') }}</p>
+              <ul v-else class="hit-list">
+                <li v-for="(hit, index) in probeResult.hits" :key="`${hit.uri}-${index}`" class="hit-card">
+                  <div class="hit-top">
+                    <span class="hit-title">{{ hit.title }}</span>
+                    <span class="tag" :class="isWhitelisted(hit.uri, hit.in_whitelist) ? 'tag--green' : 'tag--red'">
+                      {{ isWhitelisted(hit.uri, hit.in_whitelist) ? t('admin.knowledge.inWhitelist') : t('admin.knowledge.notInWhitelist') }}
+                    </span>
+                  </div>
+                  <p class="hit-snippet">{{ hit.snippet }}</p>
+                  <p class="hit-uri">{{ hit.uri }}</p>
+                </li>
+              </ul>
+            </template>
+          </div>
         </div>
       </div>
     </section>
@@ -1100,16 +1155,14 @@ function sectionTone(section: string): string {
             @dragleave="videoDragging = false"
             @drop="onVideoDrop"
           >
-            <svg class="dropzone-icon" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-              <rect x="8" y="12" width="32" height="24" rx="4" />
-              <path d="m21 20 8 4-8 4v-8Z" stroke-linejoin="round" />
-            </svg>
+            <FileTypeIcon kind="video" class="dropzone-file-icon" />
             <p class="dropzone-hint">{{ t('admin.uploadCenter.video.dropzoneHint') }}</p>
             <p class="dropzone-sub">{{ t('admin.videos.dropzoneFormats') }}</p>
             <input ref="videoFileInput" type="file" accept=".mp4,.mov,.webm,.m4v,video/mp4" class="visually-hidden-input" tabindex="-1" @change="onVideoFileChange" />
           </div>
 
           <p v-if="videoFile" class="picked-file">
+            <FileTypeIcon :filename="videoFile.name" />
             <span class="picked-name">{{ videoFile.name }}</span>
             <span class="picked-size">{{ mb(videoFile.size) }} MB</span>
             <button type="button" class="chip-button" @click.stop="clearVideoFile">{{ t('admin.knowledge.removeFile') }}</button>
@@ -1177,16 +1230,14 @@ function sectionTone(section: string): string {
             @dragleave="audioDragging = false"
             @drop="onAudioDrop"
           >
-            <svg class="dropzone-icon" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-              <path d="M10 32V18h5v14h-5Zm11 4V14h6v22h-6Zm11-6v-8h5v8h-5Z" stroke-linejoin="round" />
-              <path d="M6 24a18 18 0 0 1 36 0" stroke-linecap="round" opacity="0.4" />
-            </svg>
+            <FileTypeIcon kind="audio" class="dropzone-file-icon" />
             <p class="dropzone-hint">{{ t('admin.uploadCenter.audio.dropzoneHint') }}</p>
             <p class="dropzone-sub">{{ t('admin.uploadCenter.audio.dropzoneFormats') }}</p>
             <input ref="audioFileInput" type="file" accept=".mp3,.wav,.m4a,.aac,.ogg,audio/mpeg" class="visually-hidden-input" tabindex="-1" @change="onAudioFileChange" />
           </div>
 
           <p v-if="audioFile" class="picked-file">
+            <FileTypeIcon :filename="audioFile.name" />
             <span class="picked-name">{{ audioFile.name }}</span>
             <span class="picked-size">{{ mb(audioFile.size) }} MB</span>
             <button type="button" class="chip-button" @click.stop="clearAudioFile">{{ t('admin.knowledge.removeFile') }}</button>
@@ -1244,6 +1295,7 @@ function sectionTone(section: string): string {
             @dragleave="toolDragging = ''"
             @drop="onToolPrintableDrop"
           >
+            <FileTypeIcon kind="pdf" class="dropzone-file-icon dropzone-file-icon--sm" />
             <p class="dropzone-hint">{{ t('admin.uploadCenter.toolbox.printableHint') }}</p>
             <p class="dropzone-sub">{{ t('admin.uploadCenter.toolbox.printableFormats') }}</p>
             <input ref="toolPrintableInput" type="file" accept=".pdf,.png,.jpg,.jpeg,application/pdf" class="visually-hidden-input" tabindex="-1" @change="onToolPrintableChange" />
@@ -1260,17 +1312,20 @@ function sectionTone(section: string): string {
             @dragleave="toolDragging = ''"
             @drop="onToolDemoDrop"
           >
+            <FileTypeIcon kind="video" class="dropzone-file-icon dropzone-file-icon--sm" />
             <p class="dropzone-hint">{{ t('admin.uploadCenter.toolbox.demoHint') }}</p>
             <p class="dropzone-sub">{{ t('admin.uploadCenter.toolbox.demoFormats') }}</p>
             <input ref="toolDemoInput" type="file" accept=".mp4,.mov,.webm,video/mp4" class="visually-hidden-input" tabindex="-1" @change="onToolDemoChange" />
           </div>
 
           <p v-if="toolPrintable" class="picked-file">
+            <FileTypeIcon :filename="toolPrintable.name" />
             <span class="picked-name">{{ toolPrintable.name }}</span>
             <span class="picked-size">{{ mb(toolPrintable.size) }} MB</span>
             <button type="button" class="chip-button" @click.stop="clearToolPrintable">{{ t('admin.knowledge.removeFile') }}</button>
           </p>
           <p v-if="toolDemo" class="picked-file">
+            <FileTypeIcon :filename="toolDemo.name" />
             <span class="picked-name">{{ toolDemo.name }}</span>
             <span class="picked-size">{{ mb(toolDemo.size) }} MB</span>
             <button type="button" class="chip-button" @click.stop="clearToolDemo">{{ t('admin.knowledge.removeFile') }}</button>
@@ -1348,8 +1403,13 @@ function sectionTone(section: string): string {
           <tbody>
             <tr v-for="row in shelfRows" :key="`${row.kind}-${row.id}`">
               <td>
-                <span class="row-title">{{ row.title }}</span>
-                <span class="row-sub cv-mono">{{ row.id }}</span>
+                <span class="row-file">
+                  <FileTypeIcon :kind="shelfIconKind(row)" class="shelf-icon" />
+                  <span class="row-copy">
+                    <span class="row-title">{{ row.title }}</span>
+                    <span class="row-sub cv-mono">{{ row.id }}</span>
+                  </span>
+                </span>
               </td>
               <td>
                 <span v-if="row.kind === 'catalog'" class="tag" :class="`tag--${sectionTone(row.section)}`">
@@ -1359,10 +1419,10 @@ function sectionTone(section: string): string {
               </td>
               <td>
                 <span v-if="row.kind === 'knowledge'" class="tag" :class="`tag--${parseTone(row.knowledge!.parse_status)}`">
-                  {{ row.knowledge!.parse_status }}
+                  {{ statusLabel(row.knowledge!.parse_status) }}
                 </span>
                 <span class="tag" :class="row.kind === 'knowledge' ? `tag--${publishTone(row.knowledge!.publish_status)}` : 'tag--green'">
-                  {{ row.kind === 'knowledge' ? row.knowledge!.publish_status : t('admin.videos.published') }}
+                  {{ row.kind === 'knowledge' ? statusLabel(row.knowledge!.publish_status) : t('admin.videos.published') }}
                 </span>
               </td>
               <td class="actions-cell">
@@ -1445,19 +1505,36 @@ function sectionTone(section: string): string {
 }
 
 .tab-card {
-  display: grid;
-  gap: 6px;
-  justify-items: start;
+  display: flex;
+  align-items: center;
+  gap: 12px;
   border: 1px solid #dfe5d9;
   border-radius: 16px;
   background: #fffdf5;
-  padding: 14px 18px 12px;
+  padding: 14px 16px 12px;
   text-align: left;
   font-family: inherit;
   cursor: pointer;
   position: relative;
   overflow: hidden;
   transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.tab-icon {
+  --fti-size: 40px;
+}
+
+.tab-copy {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.tab-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 
 .tab-card::before {
@@ -1569,10 +1646,14 @@ function sectionTone(section: string): string {
   padding: 16px 14px;
 }
 
-.dropzone-icon {
-  width: 34px;
-  height: 34px;
-  color: #1b4332;
+/* Wave 11: the two-tone file glyph replaces the old line-art upload arrow. */
+.dropzone-file-icon {
+  --fti-size: 56px;
+  margin-top: 2px;
+}
+
+.dropzone-file-icon--sm {
+  --fti-size: 40px;
 }
 
 .dropzone-hint {
@@ -2131,11 +2212,28 @@ function sectionTone(section: string): string {
   min-width: 130px;
 }
 
+/* Wave 11: narrow workbenches scroll the shelf sideways instead of squeezing
+   the action buttons into vertical text stacks. */
 .table-wrap {
   margin-top: 10px;
   border: 1px solid #e2e8dd;
   border-radius: 14px;
-  overflow: hidden;
+  overflow-x: auto;
+}
+
+.row-file {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.shelf-icon {
+  --fti-size: 36px;
+}
+
+.row-copy {
+  min-width: 0;
 }
 
 .row-title {
@@ -2157,6 +2255,8 @@ function sectionTone(section: string): string {
 
 .actions-cell .chip-button {
   margin-right: 8px;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .tag {

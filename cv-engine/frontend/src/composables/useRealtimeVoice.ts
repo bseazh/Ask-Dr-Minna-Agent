@@ -70,6 +70,18 @@ const DEFAULTS: Required<Omit<RealtimeVoiceOptions, 'onDoctorReply' | 'onParentU
 const BARGE_IN_THRESHOLD = 0.075
 const BARGE_IN_CONFIRM_FRAMES = 4
 
+/** Remote-track RMS above this counts as a real TTS audio frame. */
+const REMOTE_AUDIO_ENERGY_THRESHOLD = 0.012
+
+/**
+ * Wave 11 media watchdog: MiniMax sometimes reports `avatar_status: speaking`
+ * while its TTS pipeline stalls, so the parent would stare at a "speaking"
+ * orb forever. While the realtime engine claims to be speaking we watch the
+ * remote audio frames; no frame for this long means the status is fake and
+ * the call hands over to the VAD engine instead of dead-waiting.
+ */
+const SPEAKING_WATCHDOG_MS = 9_000
+
 export function useRealtimeVoice(options: RealtimeVoiceOptions = {}) {
   const opts = { ...DEFAULTS, ...options }
 
@@ -106,6 +118,16 @@ export function useRealtimeVoice(options: RealtimeVoiceOptions = {}) {
   let meterRaf = 0
   let levelBuf: Uint8Array<ArrayBuffer> | null = null
 
+  // --- fake-speaking watchdog (remote TTS frame metering) ----------------------
+  let remoteAudioCtx: AudioContext | null = null
+  let remoteAnalyser: AnalyserNode | null = null
+  let remoteLevelBuf: Uint8Array<ArrayBuffer> | null = null
+  let remoteWatchRaf = 0
+  let speakingWatchdog: ReturnType<typeof setTimeout> | null = null
+  /** False when the browser cannot meter the remote stream: fail open, never
+      downgrade on a guess. */
+  let remoteWatchable = false
+
   // --- VAD fallback loop ------------------------------------------------------
   let vadRecorder: MediaRecorder | null = null
   let vadChunks: Blob[] = []
@@ -116,6 +138,13 @@ export function useRealtimeVoice(options: RealtimeVoiceOptions = {}) {
 
   function setStatus(next: RealtimePhase): void {
     phase.value = next
+    // Wave 11: while the realtime engine claims "speaking", watch for actually
+    // flowing TTS audio; every other phase stops the stall countdown.
+    if (next === 'speaking' && engine.value === 'realtime') {
+      armSpeakingWatchdog()
+    } else {
+      clearSpeakingWatchdog()
+    }
   }
 
   function pushTurn(role: 'parent' | 'doctor', text: string, final: boolean): number {
@@ -222,6 +251,77 @@ export function useRealtimeVoice(options: RealtimeVoiceOptions = {}) {
     audioCtx = null
     levelBuf = null
     micLevel.value = 0
+  }
+
+  // --- fake-speaking watchdog ---------------------------------------------------
+
+  /** Meter the remote TTS track so a stalled "speaking" status can be detected.
+      Metering failure flips `remoteWatchable` off: the watchdog stays disarmed
+      (fail open) rather than risking a downgrade during real speech. */
+  function watchRemoteAudio(stream: MediaStream): void {
+    stopRemoteWatch()
+    const Ctor = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
+    if (!Ctor) return
+    try {
+      remoteAudioCtx = new Ctor()
+      const source = remoteAudioCtx.createMediaStreamSource(stream)
+      remoteAnalyser = remoteAudioCtx.createAnalyser()
+      remoteAnalyser.fftSize = 512
+      remoteAnalyser.smoothingTimeConstant = 0.4
+      source.connect(remoteAnalyser)
+      remoteLevelBuf = new Uint8Array(remoteAnalyser.fftSize)
+      remoteWatchable = true
+      const tick = () => {
+        if (!remoteAnalyser || !remoteLevelBuf) return
+        remoteAnalyser.getByteTimeDomainData(remoteLevelBuf)
+        let sum = 0
+        for (let i = 0; i < remoteLevelBuf.length; i += 1) {
+          const v = (remoteLevelBuf[i] - 128) / 128
+          sum += v * v
+        }
+        const rms = Math.sqrt(sum / remoteLevelBuf.length)
+        if (rms > REMOTE_AUDIO_ENERGY_THRESHOLD && phase.value === 'speaking') {
+          // Real TTS audio is flowing: keep pushing the deadline forward.
+          armSpeakingWatchdog()
+        }
+        remoteWatchRaf = requestAnimationFrame(tick)
+      }
+      remoteWatchRaf = requestAnimationFrame(tick)
+    } catch {
+      stopRemoteWatch()
+    }
+  }
+
+  function armSpeakingWatchdog(): void {
+    if (!remoteWatchable) return
+    if (speakingWatchdog) clearTimeout(speakingWatchdog)
+    speakingWatchdog = setTimeout(() => {
+      speakingWatchdog = null
+      if (phase.value === 'speaking' && engine.value === 'realtime') {
+        // No audio frame within the window while "speaking": the status is
+        // fake — hand the call to the VAD engine instead of dead-waiting.
+        downgradeToVad('stale_speaking')
+      }
+    }, SPEAKING_WATCHDOG_MS)
+  }
+
+  function clearSpeakingWatchdog(): void {
+    if (speakingWatchdog) {
+      clearTimeout(speakingWatchdog)
+      speakingWatchdog = null
+    }
+  }
+
+  function stopRemoteWatch(): void {
+    if (remoteWatchRaf) cancelAnimationFrame(remoteWatchRaf)
+    remoteWatchRaf = 0
+    remoteAnalyser?.disconnect()
+    remoteAnalyser = null
+    if (remoteAudioCtx && remoteAudioCtx.state !== 'closed') void remoteAudioCtx.close()
+    remoteAudioCtx = null
+    remoteLevelBuf = null
+    clearSpeakingWatchdog()
+    remoteWatchable = false
   }
 
   /** Level-driven behaviours: barge-in (realtime) and VAD windows (fallback). */
@@ -371,7 +471,11 @@ export function useRealtimeVoice(options: RealtimeVoiceOptions = {}) {
         remoteAudio = new Audio()
         remoteAudio.autoplay = true
       }
-      remoteAudio.srcObject = new MediaStream([event.track])
+      const remoteStream = new MediaStream([event.track])
+      remoteAudio.srcObject = remoteStream
+      // Wave 11: meter this same stream so a stalled fake "speaking" status
+      // can be detected and the call downgraded instead of hanging.
+      watchRemoteAudio(remoteStream)
       // Autoplay policy or decode failure: surface it instead of swallowing.
       remoteAudio.play().catch(() => {
         if (!disposed) degradedNotice.value = 'playback_blocked'
@@ -489,6 +593,8 @@ export function useRealtimeVoice(options: RealtimeVoiceOptions = {}) {
 
   function cleanupRealtimeHandles(): void {
     clearConnectTimer()
+    // Wave 11: the remote-track watchdog belongs to the realtime engine only.
+    stopRemoteWatch()
     if (ws) {
       ws.onclose = null
       ws.onerror = null

@@ -100,8 +100,10 @@ function itemSummary(item: CatalogItem | null): string {
   return summary || ''
 }
 
+// Covers arrive as root-relative media paths; toMediaUrl adds the
+// /business-api proxy prefix so the poster never 404s on the public site.
 function itemCover(item: CatalogItem | null): string {
-  return item?.cover_url || ''
+  return toMediaUrl(item?.cover_url ?? null)
 }
 
 async function load(): Promise<void> {

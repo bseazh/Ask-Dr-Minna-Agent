@@ -46,6 +46,24 @@ const decisionLabel = (decision: string): string => {
   return key ? t(key) : decision
 }
 
+// Wave 11: pipeline statuses render as localized pills, never raw English enums.
+const STATUS_KEYS: Record<string, string> = {
+  ready: 'admin.status.ready',
+  parsed: 'admin.status.parsed',
+  parsing: 'admin.status.parsing',
+  transcribing: 'admin.status.transcribing',
+  failed: 'admin.status.failed',
+  published: 'admin.status.published',
+  unpublished: 'admin.status.unpublished',
+  pending_review: 'admin.status.pendingReview',
+  rejected: 'admin.status.rejected',
+}
+
+const statusLabel = (status: string): string => {
+  const key = STATUS_KEYS[status]
+  return key ? t(key) : status
+}
+
 onMounted(async () => {
   if (getAdminToken()) {
     await refreshQueue()
@@ -150,7 +168,7 @@ async function decide(decision: Decision) {
               >
                 <span class="pending-title">{{ row.title || row.version_id }}</span>
                 <span class="pending-meta">
-                  {{ row.asset_type }} · {{ row.parse_status }} · {{ row.uploader_id.slice(0, 10) }}
+                  {{ row.asset_type }} · {{ statusLabel(row.parse_status) }} · {{ row.uploader_id.slice(0, 10) }}
                 </span>
               </button>
             </li>
@@ -176,11 +194,11 @@ async function decide(decision: Decision) {
             <dl class="preview-meta">
               <div class="meta-row">
                 <dt>{{ t('admin.review.publishStatus') }}</dt>
-                <dd><span class="tag" :class="preview.publish_status === 'published' ? 'tag--green' : 'tag--amber'">{{ preview.publish_status }}</span></dd>
+                <dd><span class="tag" :class="preview.publish_status === 'published' ? 'tag--green' : 'tag--amber'">{{ statusLabel(preview.publish_status) }}</span></dd>
               </div>
               <div class="meta-row">
                 <dt>{{ t('admin.review.parseStatus') }}</dt>
-                <dd>{{ preview.parse_status }}</dd>
+                <dd>{{ statusLabel(preview.parse_status) }}</dd>
               </div>
               <div class="meta-row">
                 <dt>{{ t('admin.review.licenseSource') }}</dt>

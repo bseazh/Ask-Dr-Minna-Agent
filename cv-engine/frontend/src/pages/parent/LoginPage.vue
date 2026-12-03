@@ -26,6 +26,14 @@ const { t } = useI18n()
 const router = useRouter()
 const route = useRoute()
 
+// Wave 11: demo-account passwords, quick-fill chips and the 123456 OTP hint
+// disappear from the public release by setting VITE_SHOW_DEMO_HINTS=false —
+// no code change needed before going live.
+const showDemoHints = import.meta.env.VITE_SHOW_DEMO_HINTS !== 'false'
+
+// Disclaimer sheet: the footer line is clickable and opens the full copy.
+const disclaimerOpen = ref(false)
+
 type LoginMode = 'password' | 'register' | 'otp'
 const mode = ref<LoginMode>('password')
 
@@ -357,11 +365,11 @@ async function onOtpLogin() {
             v-model="account"
             type="text"
             inputmode="tel"
-            :placeholder="t('parent.login.accountPlaceholder')"
+            :placeholder="showDemoHints ? t('parent.login.accountPlaceholder') : t('parent.login.accountPlaceholderPlain')"
             autocomplete="username"
             class="field-input"
           >
-          <span class="field-hint">{{ t('parent.login.accountHint') }}</span>
+          <span class="field-hint">{{ showDemoHints ? t('parent.login.accountHint') : t('parent.login.accountHintPlain') }}</span>
         </label>
 
         <label class="field">
@@ -466,11 +474,12 @@ async function onOtpLogin() {
               type="text"
               inputmode="numeric"
               maxlength="6"
-              placeholder="123456"
+              :placeholder="showDemoHints ? '123456' : '······'"
               autocomplete="one-time-code"
               class="field-input"
             >
             <button
+              v-if="showDemoHints"
               type="button"
               class="send-code"
               @click="regOtp = '123456'"
@@ -478,7 +487,7 @@ async function onOtpLogin() {
               {{ t('parent.login.otpFill') }}
             </button>
           </div>
-          <span class="dev-badge">{{ t('parent.login.otpBadge') }}</span>
+          <span v-if="showDemoHints" class="dev-badge">{{ t('parent.login.otpBadge') }}</span>
         </label>
 
         <p v-if="infoMessage" class="info-line">{{ infoMessage }}</p>
@@ -524,7 +533,7 @@ async function onOtpLogin() {
               type="text"
               inputmode="numeric"
               maxlength="6"
-              placeholder="123456"
+              :placeholder="showDemoHints ? '123456' : '······'"
               autocomplete="one-time-code"
               class="field-input"
             >
@@ -537,7 +546,7 @@ async function onOtpLogin() {
               {{ resendIn > 0 ? `${resendIn}s` : t('parent.login.sendCode') }}
             </button>
           </div>
-          <span class="dev-badge">{{ t('parent.login.otpBadge') }}</span>
+          <span v-if="showDemoHints" class="dev-badge">{{ t('parent.login.otpBadge') }}</span>
         </label>
 
         <p v-if="infoMessage" class="info-line">{{ infoMessage }}</p>
@@ -548,8 +557,8 @@ async function onOtpLogin() {
         </button>
       </form>
 
-      <!-- Demo-account quick fill + staff entry -->
-      <div class="quick-fill">
+      <!-- Demo-account quick fill + staff entry (hidden on the public release) -->
+      <div v-if="showDemoHints" class="quick-fill">
         <p class="quick-mark">{{ t('parent.login.quickFillMark') }}</p>
         <div class="quick-chips">
           <button type="button" class="chip" @click="quickFill('parent', DEMO_PASSWORD)">
@@ -566,7 +575,22 @@ async function onOtpLogin() {
         </div>
       </div>
 
-      <p class="disclaimer-footer">{{ t('parent.login.disclaimerFooter') }}</p>
+      <p class="disclaimer-footer">
+        <button type="button" class="disclaimer-trigger" @click="disclaimerOpen = true">
+          {{ t('parent.login.disclaimerFooter') }}
+        </button>
+      </p>
+
+      <!-- Disclaimer & privacy sheet (Wave 11: the footer line opens it) -->
+      <div v-if="disclaimerOpen" class="sheet-backdrop" @click.self="disclaimerOpen = false">
+        <div class="disclaimer-sheet" role="dialog" aria-modal="true" :aria-label="t('parent.login.disclaimerTitle')">
+          <p class="disclaimer-sheet-title">{{ t('parent.login.disclaimerTitle') }}</p>
+          <p class="disclaimer-sheet-body">{{ t('parent.login.disclaimerBody') }}</p>
+          <button type="button" class="submit-button" @click="disclaimerOpen = false">
+            {{ t('u.close') }}
+          </button>
+        </div>
+      </div>
     </section>
   </main>
 </template>
@@ -855,5 +879,56 @@ async function onOtpLogin() {
   font-size: 11px;
   line-height: 1.6;
   color: #7d8b80;
+}
+
+.disclaimer-trigger {
+  border: none;
+  background: transparent;
+  padding: 0;
+  font-family: inherit;
+  font-size: 11px;
+  color: #7d8b80;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.disclaimer-trigger:hover {
+  color: #3d5d49;
+}
+
+.sheet-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  background: rgba(27, 43, 34, 0.32);
+  display: grid;
+  place-items: center;
+  padding: 20px;
+}
+
+.disclaimer-sheet {
+  width: 100%;
+  max-width: 380px;
+  border: 1px solid #dfe5d9;
+  border-radius: 18px;
+  background: #fffdf5;
+  padding: 20px 18px;
+  box-shadow: 0 24px 60px rgba(27, 67, 50, 0.24);
+  box-sizing: border-box;
+}
+
+.disclaimer-sheet-title {
+  margin: 0 0 10px;
+  font-size: 15px;
+  font-weight: 700;
+  color: #294d39;
+}
+
+.disclaimer-sheet-body {
+  margin: 0 0 14px;
+  font-size: 12.5px;
+  line-height: 1.8;
+  color: #445c4e;
 }
 </style>

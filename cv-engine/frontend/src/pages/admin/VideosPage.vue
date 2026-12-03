@@ -4,6 +4,7 @@
 // player over the 15-minute signed link.
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
+import FileTypeIcon from '../../components/admin/FileTypeIcon.vue'
 import {
   CATEGORY_LABELS_ZH,
   VIDEO_CATEGORIES,
@@ -187,16 +188,14 @@ function durationLabel(seconds: number): string {
         @dragleave="onDragLeave"
         @drop="onDrop"
       >
-        <svg class="dropzone-icon" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-          <rect x="8" y="12" width="32" height="24" rx="4" />
-          <path d="m21 20 8 4-8 4v-8Z" stroke-linejoin="round" />
-        </svg>
+        <FileTypeIcon kind="video" class="dropzone-file-icon" />
         <p class="dropzone-hint">{{ t('admin.videos.dropzoneHint') }}</p>
         <p class="dropzone-sub">{{ t('admin.videos.dropzoneFormats') }}</p>
         <input ref="fileInput" type="file" accept=".mp4,.mov,.webm,.m4v,video/mp4" class="visually-hidden-input" tabindex="-1" @change="onFileChange" />
       </div>
 
       <p v-if="pickedFile" class="picked-file">
+        <FileTypeIcon :filename="pickedFile.name" />
         <span class="picked-name">{{ pickedFile.name }}</span>
         <span class="picked-size">{{ (pickedFile.size / 1024 / 1024).toFixed(1) }} MB</span>
         <button type="button" class="chip-button" @click="clearFile">{{ t('admin.knowledge.removeFile') }}</button>
@@ -259,7 +258,15 @@ function durationLabel(seconds: number): string {
           </thead>
           <tbody>
             <tr v-for="item in videos" :key="item.id">
-              <td><span class="row-title">{{ item.title_zh || item.title_en }}</span><span class="row-sub cv-mono">{{ item.id }}</span></td>
+              <td>
+                <span class="row-file">
+                  <FileTypeIcon kind="video" class="shelf-icon" />
+                  <span class="row-copy">
+                    <span class="row-title">{{ item.title_zh || item.title_en }}</span>
+                    <span class="row-sub cv-mono">{{ item.id }}</span>
+                  </span>
+                </span>
+              </td>
               <td>{{ item.category_label_zh || CATEGORY_LABELS_ZH[item.category_code] || item.category_code }}</td>
               <td class="muted-cell cv-mono">{{ durationLabel(item.duration_sec) }}</td>
               <td><span class="tag tag--green">{{ t('admin.videos.published') }}</span></td>
@@ -373,10 +380,10 @@ function durationLabel(seconds: number): string {
   outline: none;
 }
 
-.dropzone-icon {
-  width: 34px;
-  height: 34px;
-  color: #2d6a4f;
+/* Wave 11: the two-tone file glyph replaces the old line-art upload arrow. */
+.dropzone-file-icon {
+  --fti-size: 56px;
+  margin-top: 2px;
 }
 
 .dropzone-hint {
@@ -530,11 +537,28 @@ function durationLabel(seconds: number): string {
   color: #7d8b80;
 }
 
+/* Wave 11: narrow workbenches scroll the shelf sideways instead of squeezing
+   the action buttons. */
 .table-wrap {
   margin-top: 10px;
   border: 1px solid #e2e8dd;
   border-radius: 14px;
-  overflow: hidden;
+  overflow-x: auto;
+}
+
+.row-file {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.shelf-icon {
+  --fti-size: 36px;
+}
+
+.row-copy {
+  min-width: 0;
 }
 
 .row-title {
@@ -577,6 +601,8 @@ function durationLabel(seconds: number): string {
   font-family: inherit;
   color: #3d5d49;
   cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .chip-button:hover {

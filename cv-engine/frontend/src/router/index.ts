@@ -1,6 +1,7 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import { loadLaunchWorkspaceMode } from '../utils/launchModePreference'
 import { getParentToken } from '../services/parentAuth'
+import { translate } from '../i18n'
 import { installWave1Guards } from './guards'
 import LaunchConfigPage from '../pages/LaunchConfigPage.vue'
 import OfflineVideoPage from '../pages/OfflineVideoPage.vue'
@@ -257,6 +258,31 @@ const PARENT_CATALOG_ROUTES = new Set([
   '/parent/emergency',
   '/parent/billing',
 ])
+
+// Wave 11: the browser tab follows the route — the bare "frontend" build
+// artifact never shows again. Admin pages reuse their workbenchTitle meta;
+// parent pages map by path; everything else keeps the brand line.
+const DEFAULT_TITLE = 'Ask Dr Minna · 育儿支持'
+
+const ROUTE_TITLES: Record<string, string> = {
+  '/login': 'parent.login.title',
+  '/parent': 'parent.header.navHome',
+  '/parent/chat': 'parent.textChat.title',
+  '/parent/library': 'parent.library.title',
+  '/parent/audio': 'parent.audio.title',
+  '/parent/toolbox': 'parent.toolbox.title',
+  '/parent/voice': 'parent.voice.title',
+  '/parent/call-prep': 'parent.prep.title',
+}
+
+router.afterEach(to => {
+  // Translate exactly once: workbenchTitle carries an i18n key, ROUTE_TITLES a
+  // key too — re-translating the already-localized string just warns in intlify.
+  const section =
+    (typeof to.meta.workbenchTitle === 'string' ? translate(to.meta.workbenchTitle) : '')
+    || (ROUTE_TITLES[to.path] ? translate(ROUTE_TITLES[to.path]) : '')
+  document.title = section ? `${section} · ${DEFAULT_TITLE}` : DEFAULT_TITLE
+})
 
 router.beforeEach(to => {
   // Dynamic call route: guard by prefix since the session id is part of the path.

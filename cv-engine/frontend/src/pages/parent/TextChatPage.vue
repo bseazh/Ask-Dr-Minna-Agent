@@ -153,30 +153,27 @@ onMounted(() => {
           {{ t('parent.textChat.emptyHint') }}
         </p>
         <div class="preset-grid">
-          <div
-            v-for="preset in PARENT_PROMPT_PRESETS"
-            :key="preset.id"
-            class="preset-card"
-            role="button"
-            tabindex="0"
-            :aria-label="presetTitle(preset, locale)"
-            @click="fillPreset(presetQuestion(preset, locale))"
-            @keydown.enter.prevent="fillPreset(presetQuestion(preset, locale))"
-          >
-            <span class="preset-title">{{ presetTitle(preset, locale) }}</span>
-            <span
+          <!-- Wave 11: card + corner arrow are two real, non-nested buttons
+               (a role="button" inside a role="button" breaks a11y tooling). -->
+          <div v-for="preset in PARENT_PROMPT_PRESETS" :key="preset.id" class="preset-card">
+            <button
+              type="button"
+              class="preset-fill"
+              @click="fillPreset(presetQuestion(preset, locale))"
+            >
+              <span class="preset-title">{{ presetTitle(preset, locale) }}</span>
+            </button>
+            <button
+              type="button"
               class="preset-send"
-              role="button"
-              tabindex="0"
               :title="t('parent.prompts.directSend')"
               :aria-label="t('parent.prompts.directSend')"
-              @click.stop="send(presetQuestion(preset, locale))"
-              @keydown.enter.stop.prevent="send(presetQuestion(preset, locale))"
+              @click="send(presetQuestion(preset, locale))"
             >
               <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
                 <path d="M8.5 5.5 18 12l-9.5 6.5Z" />
               </svg>
-            </span>
+            </button>
           </div>
         </div>
       </div>
@@ -219,7 +216,7 @@ onMounted(() => {
       </div>
     </div>
 
-    <form class="chat-form mt-3 flex items-end gap-2 pt-3" @submit.prevent="onSend">
+    <form class="chat-form mt-2 flex items-end gap-2 pt-3" @submit.prevent="onSend">
       <div class="flex-1">
         <textarea
           ref="inputEl"
@@ -335,7 +332,11 @@ onMounted(() => {
   border-color: #4d8168;
 }
 
+/* Wave 11: a fixed compact pill — no stretching, no wrapped label, so the
+   first screen never shows a hollow gap around the send button. */
 .chat-send {
+  flex: none;
+  align-self: flex-end;
   border: none;
   border-radius: 999px;
   background: #3f7a5e;
@@ -345,6 +346,10 @@ onMounted(() => {
   font-family: inherit;
   padding: 12px 18px;
   cursor: pointer;
+  white-space: nowrap;
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .chat-send:disabled {
@@ -371,20 +376,29 @@ onMounted(() => {
 
 .preset-card {
   position: relative;
-  display: flex;
-  align-items: center;
   min-height: 56px;
   border: 1px solid #e2dbc9;
   border-radius: 14px;
   background: #fffdf7;
-  padding: 8px 26px 8px 10px;
-  text-align: left;
-  cursor: pointer;
   transition: border-color 0.15s ease;
 }
 
 .preset-card:hover {
   border-color: #3f7a5e;
+}
+
+/* The fill button owns the whole card surface (no nested interactive roles). */
+.preset-fill {
+  width: 100%;
+  height: 100%;
+  box-sizing: border-box;
+  border: none;
+  background: transparent;
+  padding: 8px 26px 8px 10px;
+  border-radius: 14px;
+  text-align: left;
+  font-family: inherit;
+  cursor: pointer;
 }
 
 .preset-title {
