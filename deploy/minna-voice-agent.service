@@ -1,0 +1,28 @@
+[Unit]
+Description=Minna LiveKit Voice Agent (livekit-agents + Qwen STT + Brain LLM + MiniMax bidi TTS)
+After=network-online.target persona-livekit.service minna-tencent@brain.service minna-tencent@engine.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ubuntu
+WorkingDirectory=/home/ubuntu/Project/Ask-Dr-Minna-Agent-code/cv-engine/voice-agent
+EnvironmentFile=-/etc/minna/env
+EnvironmentFile=-/home/ubuntu/Project/Ask-Dr-Minna-Agent-private/livekit.env
+EnvironmentFile=-/home/ubuntu/Project/Ask-Dr-Minna-Agent-private/bailian.env
+EnvironmentFile=-/home/ubuntu/Project/Ask-Dr-Minna-Agent-private/minimax.env
+Environment=LIVEKIT_AGENT_PORT=8082
+Environment=MINNA_BRAIN_BASE_URL=http://127.0.0.1:18100/v1
+Environment=MINNA_SERVER_WS_URL=ws://127.0.0.1:18080
+Environment=NO_PROXY=localhost,127.0.0.1,::1
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/home/ubuntu/Project/Ask-Dr-Minna-Agent-code/cv-engine/voice-agent/.venv/bin/python /home/ubuntu/Project/Ask-Dr-Minna-Agent-code/cv-engine/voice-agent/agent.py start
+Restart=on-failure
+RestartSec=5
+KillMode=control-group
+TimeoutStopSec=20
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

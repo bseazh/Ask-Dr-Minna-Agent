@@ -227,6 +227,7 @@ def prewarm(proc) -> None:
 server = AgentServer(
     setup_fnc=prewarm,
     num_idle_processes=int(os.getenv("LIVEKIT_AGENT_IDLE_PROCESSES", "1")),
+    port=int(os.getenv("LIVEKIT_AGENT_PORT", "8082")),
 )
 
 

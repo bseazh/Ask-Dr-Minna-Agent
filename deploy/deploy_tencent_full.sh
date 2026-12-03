@@ -85,7 +85,7 @@ REPO_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 CODE_DIR="${MINNA_REMOTE_CODE_DIR:-/home/ubuntu/Project/Ask-Dr-Minna-Agent-code}"
 PRIVATE_DIR="${MINNA_REMOTE_PRIVATE_DIR:-/home/ubuntu/Project/Ask-Dr-Minna-Agent-private}"
 VENV_DIR="${MINNA_VENV:-$CODE_DIR/cv-engine/.venv}"
-SERVICES="${MINNA_SERVICES:-minna-api minna-worker minna-tencent@brain minna-tencent@engine minna-tencent@inference}"
+SERVICES="${MINNA_SERVICES:-minna-api minna-worker minna-tencent@brain minna-tencent@engine minna-tencent@inference minna-voice-agent}"
 API_PORT="${MINNA_API_PORT:-18110}"
 HEALTH_CMD="${MINNA_HEALTH_CMD:-deploy/health_watchdog.sh --json}"
 HEALTH_BUDGET="${MINNA_HEALTH_TIMEOUT:-120}"
@@ -208,6 +208,17 @@ if [ -f $CODE_DIR/deploy/requirements-engine.txt ]; then
 else
   echo '[remote][WARN] deploy/requirements-engine.txt 不存在, 跳过 engine 依赖 (旧 bundle?)'
 fi
+if [ -f $CODE_DIR/cv-engine/voice-agent/requirements.txt ]; then
+  if [ ! -x $CODE_DIR/cv-engine/voice-agent/.venv/bin/python ]; then
+    python3 -m venv $CODE_DIR/cv-engine/voice-agent/.venv
+  fi
+  $CODE_DIR/cv-engine/voice-agent/.venv/bin/python -m pip install --quiet -i https://mirrors.aliyun.com/pypi/simple/ -r $CODE_DIR/cv-engine/voice-agent/requirements.txt
+  echo '[remote] voice-agent venv ready'
+fi
+if [ -d $CODE_DIR/cv-engine/server ]; then
+  ( cd $CODE_DIR/cv-engine/server && go build -o ../bin/cyberverse-server ./cmd/cyberverse-server )
+  echo '[remote] cyberverse-server rebuilt'
+fi
 $VENV_DIR/bin/python -c 'import fastapi, uvicorn, alembic, sqlalchemy; print(\"[remote] deps ok: fastapi\", fastapi.__version__)'"
 
 # Python-only pb2 regen, run on the REMOTE (Wave 12 Bug 3: inference/generated/
@@ -236,7 +247,12 @@ done
 $VENV_DIR/bin/python -c 'from inference.generated import llm_pb2, llm_pb2_grpc; c = llm_pb2.LLMConfig(language=\"zh\"); assert c.language == \"zh\"; print(\"[remote] proto self-check ok: llm_pb2/llm_pb2_grpc import clean, LLMConfig.language present\")'
 echo '[remote] proto regen complete'"
 
-RESTART_SNIPPET="for svc in $SERVICES; do
+RESTART_SNIPPET="if [ -f $CODE_DIR/deploy/minna-voice-agent.service ]; then
+  sudo cp $CODE_DIR/deploy/minna-voice-agent.service /etc/systemd/system/minna-voice-agent.service
+  sudo systemctl daemon-reload
+  sudo systemctl enable minna-voice-agent >/dev/null 2>&1 || true
+fi
+for svc in $SERVICES; do
   echo \"[remote] systemctl restart \$svc\"
   sudo systemctl restart \"\$svc\"
 done
