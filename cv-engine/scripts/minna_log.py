@@ -39,6 +39,11 @@ RULES = [
  ('CosyVoice task failed', 'tts_failed'),
  ('Qwen TTS decode failed', 'tts_failed'),
  ('CosyVoice decode failed', 'tts_failed'),
+ # Audio-only PCM publish (std / voice / assistant speech drain loops).
+ # Precise markers, not the python_log_error wide net: the stage and the
+ # consecutive-failure count make postmortems of a dead peer possible.
+ ('audio-only publish failed', 'audio_publish_failed'),
+ ('audio publish circuit-open', 'audio_publish_circuit_open'),
  ('LLM stream error', 'llm_failed'),
  ('HTTP Request: POST http://127.0.0.1:18100/', 'brain_response'),
  ('connection state: connected', 'media_connected'),
@@ -65,7 +70,7 @@ def normalize(service, line):
         else:
             return None
     result = {'timestamp':datetime.now(timezone.utc).isoformat(), 'service':service,
-              'level':'error' if any(x in event for x in ('failed','error','reset','limited')) else 'info', 'event':event}
+              'level':'error' if any(x in event for x in ('failed','error','reset','limited','circuit_open')) else 'info', 'event':event}
     match = re.search(r'(?:session[= ]|session_id=|session_id[\'\"]: [\'\"]?)([0-9a-f]{8}-[0-9a-f-]{27,28})\b', line)
     if match: result['session_id'] = match.group(1)
     for code in ('401','403','429','500','502','503'):
@@ -91,6 +96,11 @@ def normalize(service, line):
             if name in line.lower(): result['provider']=name;break
         provider_status=re.search(r'\berror[\'\"]?[:= ] ?(\d{1,8})\b',line)
         if provider_status: result['provider_status_code']=int(provider_status.group(1))
+    if event in {'audio_publish_failed','audio_publish_circuit_open'}:
+        stage=re.search(r'\b(std|voice|assistant) audio(?:-only publish| publish)',line)
+        if stage: result['stage']=stage.group(1)
+        streak=re.search(r'\bconsecutive(?:_failures)?=(\d{1,4})\b',line)
+        if streak: result['consecutive']=int(streak.group(1))
     if event == 'python_log_error':
         # Logger name only, e.g. asyncio / inference.plugins.tts.qwen_tts_plugin.
         # Logging-formats without a name (uvicorn "ERROR:    msg") carry none.

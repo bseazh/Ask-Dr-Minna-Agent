@@ -109,3 +109,20 @@ def test_python_log_error_keeps_component_only():
     # existing allowlisted markers win over the generic ERROR: catch
     minimax=module.normalize('inference','ERROR:root:MiniMax TTS error 2042: no permission')
     assert minimax['event']=='tts_failed' and minimax['provider_status_code']==2042
+
+
+def test_audio_publish_failures_get_precise_marker_and_stage():
+    """Wave11: the three audio-only publish logs must land on their own
+    audio_publish_* events (never unclassified_error) with stage + streak."""
+    std=module.normalize('engine','std audio-only publish failed session=22f0b196-9f56-442e-823f-c0dd7c0d9211 consecutive=1: rpc error: connection closed')
+    assert std['event']=='audio_publish_failed' and std['stage']=='std'
+    assert std['consecutive']==1 and std['level']=='error'
+    assert std['session_id']=='22f0b196-9f56-442e-823f-c0dd7c0d9211'
+    voice=module.normalize('engine','voice audio-only publish failed session=22f0b196-9f56-442e-823f-c0dd7c0d9211 consecutive=2: peer gone')
+    assert voice['event']=='audio_publish_failed' and voice['stage']=='voice'
+    trip=module.normalize('engine','assistant audio publish circuit-open session=22f0b196-9f56-442e-823f-c0dd7c0d9211 consecutive_failures=3: connection closed')
+    assert trip['event']=='audio_publish_circuit_open' and trip['stage']=='assistant'
+    assert trip['consecutive']==3 and trip['level']=='error'
+    for record in (std,voice,trip):
+        encoded=json.dumps(record)
+        assert 'connection closed' not in encoded and 'peer gone' not in encoded and 'rpc error' not in encoded

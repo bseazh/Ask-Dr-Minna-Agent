@@ -2850,6 +2850,7 @@ func (o *Orchestrator) runStandardPipeline(ctx context.Context, session *Session
 		sendMinnaAudio, finishMinnaAudio := o.beginMinnaAudioTap(ctx, sessionID, turnSeq)
 		defer finishMinnaAudio()
 		speakingBroadcasted := false
+		var pubBreaker audioPublishBreaker
 		for ttsAudioCh != nil || ttsErrCh != nil {
 			select {
 			case <-ctx.Done():
@@ -2870,10 +2871,8 @@ func (o *Orchestrator) runStandardPipeline(ctx context.Context, session *Session
 					session.SetState(StateSpeaking)
 					o.broadcastStatus(sessionID, "speaking")
 				}
-				if peer := lookupStdPeer(); peer != nil {
-					if err := peer.PublishAudioFrame(pcm, sampleRate); err != nil {
-						log.Printf("std audio-only publish failed session=%s: %v", sessionID, err)
-					}
+				if peer := lookupStdPeer(); peer != nil && !pubBreaker.publish(o, sessionID, "std", peer, pcm, sampleRate) {
+					return
 				}
 			case err, ok := <-ttsErrCh:
 				if !ok {
@@ -3247,6 +3246,9 @@ func (o *Orchestrator) runVoiceLLMPipelineWithConfig(
 		defer o.mu.RUnlock()
 		return o.peers[sessionID]
 	}
+
+	// Audio-only publish circuit breaker for this voice pipeline (Wave11).
+	var voicePubBreaker audioPublishBreaker
 
 	reservePendingTurn := func() uint64 {
 		if pendingTurnSeq == 0 {
@@ -4090,10 +4092,10 @@ func (o *Orchestrator) runVoiceLLMPipelineWithConfig(
 							session.SetState(StateSpeaking)
 							o.broadcastStatusTurn(sessionID, "speaking", currentTurn.seq)
 						}
-						if peer := lookupPeer(); peer != nil {
-							if err := peer.PublishAudioFrame(pcm, pcmSampleRate); err != nil {
-								log.Printf("voice audio-only publish failed session=%s turn=%d: %v", sessionID, currentTurn.seq, err)
-							}
+						if peer := lookupPeer(); peer != nil && !voicePubBreaker.publish(o, sessionID, "voice", peer, pcm, pcmSampleRate) {
+							// Circuit open: the peer is gone — stop this pipeline
+							// instead of draining the remaining voice output.
+							return
 						}
 					}
 				} else {
@@ -4398,6 +4400,34 @@ func (o *Orchestrator) broadcastStatusTurn(sessionID, status string, turnSeq uin
 	o.broadcastJSON(sessionID, payload)
 }
 
+// audioPublishBreaker trips after consecutive PublishAudioFrame failures so a
+// dead peer connection ends the audio drain loop instead of retrying every
+// remaining TTS frame against a publish that can never succeed (Wave11).
+type audioPublishBreaker struct {
+	consecutive int
+}
+
+const audioPublishTripThreshold = 3
+
+// publish sends one PCM frame; when the consecutive-failure threshold is hit
+// it broadcasts the error once and reports false so the caller stops its loop.
+func (b *audioPublishBreaker) publish(o *Orchestrator, sessionID, label string, peer mediapeer.MediaPeer, pcm []byte, sampleRate int) bool {
+	err := peer.PublishAudioFrame(pcm, sampleRate)
+	if err == nil {
+		b.consecutive = 0
+		return true
+	}
+	b.consecutive++
+	if b.consecutive < audioPublishTripThreshold {
+		log.Printf("%s audio-only publish failed session=%s consecutive=%d: %v", label, sessionID, b.consecutive, err)
+		return true
+	}
+	// Circuit open: one structured line + one error broadcast, then stop.
+	log.Printf("%s audio publish circuit-open session=%s consecutive_failures=%d: %v", label, sessionID, b.consecutive, err)
+	o.broadcastError(sessionID, "Audio connection failed")
+	return false
+}
+
 // broadcastError sends an error message to all WebSocket clients.
 func (o *Orchestrator) broadcastError(sessionID, message string) {
 	o.broadcastJSON(sessionID, map[string]string{
@@ -4514,6 +4544,7 @@ func (o *Orchestrator) runAssistantSpeechPipeline(ctx context.Context, session *
 		sendMinnaAudio, finishMinnaAudio := o.beginMinnaAudioTap(ctx, sessionID, turnSeq)
 		defer finishMinnaAudio()
 		speakingBroadcasted := false
+		var speechPubBreaker audioPublishBreaker
 		for ttsAudioCh != nil || ttsErrCh != nil {
 			select {
 			case <-ctx.Done():
@@ -4533,10 +4564,8 @@ func (o *Orchestrator) runAssistantSpeechPipeline(ctx context.Context, session *
 					session.SetState(StateSpeaking)
 					o.broadcastStatusTurn(sessionID, "speaking", turnSeq)
 				}
-				if peer := lookupPeer(); peer != nil {
-					if err := peer.PublishAudioFrame(pcm, sampleRate); err != nil {
-						log.Printf("assistant speech audio-only publish failed session=%s: %v", sessionID, err)
-					}
+				if peer := lookupPeer(); peer != nil && !speechPubBreaker.publish(o, sessionID, "assistant", peer, pcm, sampleRate) {
+					return
 				}
 			case err, ok := <-ttsErrCh:
 				if !ok {

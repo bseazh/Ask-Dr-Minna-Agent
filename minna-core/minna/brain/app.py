@@ -19,7 +19,8 @@ SYSTEM = ('你是Ask Dr Minna的AI助手Minna。当前未加载已审核的医�
           '不索要个人资料，不声称已通知人员或报警，不自称真人医生。输出纯口语，一般不超过150个汉字。')
 KNOWLEDGE_INSTRUCTION = ('回答时优先使用下方【知识库参考】中的育儿资料（来自已审核的育儿书籍），'
                          '结合参考内容用口语作答；参考内容没有覆盖的部分可以用通用常识补充，但不要编造书中没有的说法。'
-                         '参考条目带有(出处: viking://...)时，回答里要自然地点出方法来自哪本书（出处目录名就是书名代号），不要读出URI本身。')
+                         '参考条目里的(出处: viking://...)是内部路径：绝对不要读出、复述或在回答里出现URI、路径或英文目录代号；'
+                         '来源书名会由系统统一附在回答末尾，正文里只需自然说明方法来自书里的做法。')
 FALLBACK = '现有资料还没有覆盖这个问题。我可以先听你说，但不能作诊断或治疗建议。'
 DEGRADED = '语音服务这会儿有点忙，请稍后再试一次。'
 EMERGENCY = '我们先停下来。如果眼前有人可能受伤，请立即联系当地紧急服务或身边能帮忙的人，不要等待AI回应。'
@@ -38,6 +39,49 @@ OV_SELFHOST_BASE = os.environ.get('OPENVIKING_SELFHOST_API_BASE', '').rstrip('/'
 _whitelist_cache: dict = {'uris': None, 'ts': 0.0}
 WHITELIST_TTL_SECONDS = 15.0  # delisting must take effect well inside the 60s SLA
 
+# E2E verification probes (Wave9 re-verify / Wave10 upload checks) once landed
+# in the self-host space; a parent-facing context must never absorb them.
+_TEST_PROBE_MARKERS = ('probe_', '探针', '复验')
+
+BOOKS_ROOT = 'viking://resources/parenting-books/'
+# Friendly Chinese titles for the 18 core parenting books ingested on :1933
+# (the OpenViking manifest titles are English/verbose). Parents must never
+# hear an English slug, so this builtin table is authoritative and any
+# OPENVIKING_BOOKS_MANIFEST only contributes unknown extra slugs.
+BOOK_TITLES_ZH: dict[str, str] = {
+    'dr-minna-library-xian-lian-xin-zai-jiao-lu': '《先连心，再教路》',
+    'no-drama-discipline': '《平息戏剧化管教》',
+    'how-to-talk-so-kids-will-listen': '《如何说孩子才会听》',
+    'the-explosive-child-6e': '《易怒的孩子》',
+    'the-whole-brain-child': '《全脑教养法》',
+    'boundaries-with-teens': '《为青少年立界限》',
+    'iy-control-upsetting-thoughts': '《掌控烦躁念头》',
+    'iy-regulate-emotion': '《帮孩子学会调节情绪》',
+    'iy-ignore': '《刻意忽视法》',
+    'iy-limit-setting': '《给孩子立界限》',
+    'iy-natural-logical-consequences': '《自然与逻辑后果》',
+    'iy-problem-solving-between-adults': '《大人之间先解决问题》',
+    'iy-friendship-skills': '《教孩子交朋友》',
+    'iy-teaching-problem-solve': '《教孩子学会解决问题》',
+    'iy-time-out-from-stress-anger': '《压力与愤怒中的冷静法》',
+    'iy-time-out-to-calm-down': '《冷静角：平静下来》',
+    'iy-tangible-rewards': '《实物奖励法》',
+    'iy-working-with-teachers': '《与老师协同育儿》',
+}
+
+# Post-generation redline: whatever the LLM echoed back, no internal path or
+# kebab-case slug may survive into the spoken answer.
+_VIKING_CITE_RE = re.compile(
+    r'[(（]\s*(?:出处|来源)\s*[:：]\s*viking://[^\s()（）]*\s*[)）]'  # parenthesised citation
+    r'|(?:出处|来源)\s*[:：]\s*viking://[^\s()（）]*'                # bare citation prefix
+    r'|viking://[^\s()（）]*'                                       # raw path fallback
+)
+_SLUG_TOKEN_RE = re.compile(
+    # "iy-*" book slugs (any length) plus generic 3+-segment kebab tokens;
+    # 2-segment tokens like "time-out" are real parenting vocabulary.
+    r'(?<![A-Za-z0-9-])(?:iy-[a-z0-9]+(?:-[a-z0-9]+)*|[a-z0-9]+(?:-[a-z0-9]+){2,})(?![A-Za-z0-9-])'
+)
+
 
 def _log_latency(entry: dict):
     """Append one JSONL line per retrieval so knowledge latency can be graphed later."""
@@ -46,6 +90,21 @@ def _log_latency(entry: dict):
             f.write(json.dumps(entry, ensure_ascii=False) + '\n')
     except OSError:
         pass
+
+
+def _is_test_probe(uri: str, text: str) -> bool:
+    """True when a retrieval hit is an E2E verification probe (uri or snippet)."""
+    hay = uri.lower() + ' ' + text.lower()
+    return any(marker in hay for marker in _TEST_PROBE_MARKERS)
+
+
+def _strip_internal_leaks(text: str) -> str:
+    """Parent-facing redline: strip any viking:// citation (with or without
+    parentheses) plus bare kebab-case slug tokens from the spoken answer."""
+    text = _VIKING_CITE_RE.sub('', text)
+    text = _SLUG_TOKEN_RE.sub('', text)
+    text = re.sub(r' {2,}', ' ', text)
+    return re.sub(r' +([，。！？；、：])', r'\1', text).strip()
 
 
 async def _published_whitelist() -> set[str]:
@@ -109,6 +168,9 @@ async def retrieve_context(query: str) -> tuple[str, int]:
             if uri.endswith('.abstract.md') or uri.endswith('.overview.md'):
                 continue
             if 'generation failed' in text or 'not ready' in text:
+                continue
+            # E2E probe uploads must never reach a parent-facing context.
+            if _is_test_probe(uri, text):
                 continue
             # M1: keep the viking:// URI (book directory) inline so answers can
             # cite which book the method came from.
@@ -245,33 +307,42 @@ async def _report_internal_alert(parent_user_id: str, session_id: str) -> None:
         pass
 
 def _book_title_map() -> dict[str, str]:
-    """M1: optional slug->book-title map for spoken source citations.
+    """slug->friendly Chinese title map for spoken source citations.
 
-    Point OPENVIKING_BOOKS_MANIFEST at the ingest manifest JSON; anything
-    failing here degrades to bare URI citations, never breaks the answer.
+    The builtin 18-book table (BOOK_TITLES_ZH) is authoritative; an optional
+    OPENVIKING_BOOKS_MANIFEST only contributes slugs the table does not cover.
+    Anything failing here still leaves the builtin titles usable.
     """
     cached = _book_title_map._cache
     if cached is not None:
         return cached
+    manifest: dict[str, str] = {}
     try:
         path = os.environ.get('OPENVIKING_BOOKS_MANIFEST', '')
         books = json.load(open(path, encoding='utf-8')) if path else []
-        cached = {b['slug']: b['title'] for b in books if b.get('slug') and b.get('title')}
+        manifest = {b['slug']: b['title'] for b in books if b.get('slug') and b.get('title')}
     except Exception:
-        cached = {}
-    _book_title_map._cache = cached
-    return cached
+        manifest = {}
+    _book_title_map._cache = {**manifest, **BOOK_TITLES_ZH}
+    return _book_title_map._cache
 
 
 _book_title_map._cache = None
 
 
 def _source_titles(context: str) -> list[str]:
-    """Top book titles cited in a knowledge context block (max 2, deduped)."""
+    """Top friendly book titles cited in a knowledge context block (max 2).
+
+    Slugs without a known title are dropped entirely: an English slug must
+    never reach the spoken answer, even when no manifest is configured.
+    """
     slugs = re.findall(r'出处: viking://resources/parenting-books/([^/)\s]+)', context)
     titles: list[str] = []
     for slug in dict.fromkeys(slugs):
-        titles.append(_book_title_map().get(slug, slug))
+        title = _book_title_map().get(slug)
+        if not title:
+            continue
+        titles.append(title)
         if len(titles) >= 2:
             break
     return titles
@@ -338,6 +409,9 @@ async def chat(request: Request):
             # Dr-Zhou style gate (Spec 06): empathy-first, one follow-up question,
             # spoken length, no labels, no diagnosis. Only gates fresh LLM output.
             if not style_check(answer)['passed']: answer=FALLBACK
+        # Parent-facing redline: no viking:// path or internal slug may reach the
+        # spoken answer, whatever the LLM echoed back from the context block.
+        answer=_strip_internal_leaks(answer)
         answer=answer[:200]
         # M1: cite the real book titles behind the retrieved methods (spoken-safe).
         if sources and answer not in (FALLBACK, DEGRADED):

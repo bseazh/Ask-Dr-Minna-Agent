@@ -204,14 +204,21 @@ def test_source_titles_map_slug_to_manifest_book(monkeypatch):
         '- 先連心，再教路 ... (出处: viking://resources/parenting-books/dr-minna-library-xian-lian-xin-zai-jiao-lu/Dr-Minna-Library/y.md)'
     )
     titles = brain_mod._source_titles(context)
-    assert titles == ['Incredible Years: Time-out to Calm Down',
-                      '先連心再教路（Dr Minna Library v0.2）']
+    # Wave11: the builtin friendly Chinese table is authoritative — the verbose
+    # manifest titles never reach the spoken reference tail.
+    assert titles == ['《冷静角：平静下来》', '《先连心，再教路》']
 
 
-def test_source_titles_dedupes_and_caps_at_two():
+def test_source_titles_dedupes_and_caps_at_two(monkeypatch):
     context = '\n'.join(
         f'- chunk {i} (出处: viking://resources/parenting-books/iy-ignore/page{i}.md)' for i in range(5))
-    assert brain_mod._source_titles(context) == ['iy-ignore']
+    assert brain_mod._source_titles(context) == ['《刻意忽视法》']
+
+
+def test_source_titles_drop_unmapped_slug():
+    """An English slug must never fall through to the spoken tail (Wave11)."""
+    context = '- chunk (出处: viking://resources/parenting-books/totally-unknown-book/x.md)'
+    assert brain_mod._source_titles(context) == []
 
 
 # ---------------------------------------------------------------------------
