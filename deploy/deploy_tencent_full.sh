@@ -46,7 +46,8 @@
 #   MINNA_REMOTE_CODE_DIR  远端代码目录, 默认 /home/ubuntu/Project/Ask-Dr-Minna-Agent-code
 #   MINNA_REMOTE_PRIVATE_DIR 远端私有凭据目录, 默认 .../Ask-Dr-Minna-Agent-private
 #   MINNA_VENV             远端 venv 路径, 默认 <CODE>/cv-engine/.venv
-#   MINNA_SERVICES         要重启的 systemd 服务列表, 默认 "minna-api minna-worker"
+#   MINNA_SERVICES         要重启的 systemd 服务列表, 默认含 minna-tencent@* 模板单元
+#                          (brain/engine/inference 代码热加载不存在, 漏重启 = 新代码不上线)
 #   MINNA_HEALTH_CMD       远端探活命令, 默认 "deploy/health_watchdog.sh --json"
 #   MINNA_HEALTH_TIMEOUT   探活整体预算秒数, 默认 120
 #   MINNA_STATIC_ROOT      远端前端静态根目录, 默认 /srv/minna-test
@@ -77,7 +78,7 @@ REPO_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 CODE_DIR="${MINNA_REMOTE_CODE_DIR:-/home/ubuntu/Project/Ask-Dr-Minna-Agent-code}"
 PRIVATE_DIR="${MINNA_REMOTE_PRIVATE_DIR:-/home/ubuntu/Project/Ask-Dr-Minna-Agent-private}"
 VENV_DIR="${MINNA_VENV:-$CODE_DIR/cv-engine/.venv}"
-SERVICES="${MINNA_SERVICES:-minna-api minna-worker}"
+SERVICES="${MINNA_SERVICES:-minna-api minna-worker minna-tencent@brain minna-tencent@engine minna-tencent@inference}"
 API_PORT="${MINNA_API_PORT:-18110}"
 HEALTH_CMD="${MINNA_HEALTH_CMD:-deploy/health_watchdog.sh --json}"
 HEALTH_BUDGET="${MINNA_HEALTH_TIMEOUT:-120}"
