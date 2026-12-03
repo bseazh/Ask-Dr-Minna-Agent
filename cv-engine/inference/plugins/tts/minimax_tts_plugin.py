@@ -2,6 +2,7 @@ import asyncio
 import json
 import logging
 import os
+import time
 from math import gcd
 from typing import AsyncIterator
 
@@ -16,7 +17,9 @@ logger = logging.getLogger(__name__)
 DEFAULT_MINIMAX_TTS_URL = "https://api.minimax.cn/v1/t2a_v2"
 DEFAULT_MINIMAX_BIDI_WS_URL = "wss://api.minimax.cn/ws/v1/t2a_v2_bidi"
 DEFAULT_MINIMAX_MODEL = "speech-2.8-hd"
-DEFAULT_MINIMAX_VOICE = "minna_cn_clone02"
+# Spec 17: product-final zh-CN/en clone voice (Cantonese routes to
+# minna_yue_clone01 via the session-level TTS voice pin).
+DEFAULT_MINIMAX_VOICE = "minna_cn_clone03"
 
 # Emotion tags accepted by t2a_v2 voice_setting (verified on cloned voices).
 _MINIMAX_EMOTIONS = {"happy", "sad", "angry", "fearful", "disgusted", "surprised", "neutral"}
@@ -171,10 +174,27 @@ class MiniMaxTTSPlugin(TTSPlugin):
             else:
                 logger.warning("Unknown MiniMax emotion in speaking_style: %s", style)
 
+        started_at = time.monotonic()
+        first_chunk_logged = False
+
+        def _log_first_chunk() -> None:
+            # Safety log: voice id + time-to-first-audio only. Never the
+            # synthesized text, never the api key (Spec 17 BE-2).
+            nonlocal first_chunk_logged
+            first_chunk_logged = True
+            logger.info(
+                "minimax_tts voice_id=%s transport=%s first_chunk_ms=%d",
+                voice,
+                self.transport,
+                int((time.monotonic() - started_at) * 1000),
+            )
+
         if self.transport == "bidi":
             async for audio in self._synthesize_bidi_stream(
                 text_stream, model, voice, pinned_boost, emotion, emotion_intensity, speed
             ):
+                if not first_chunk_logged:
+                    _log_first_chunk()
                 yield audio
             return
 
@@ -230,16 +250,23 @@ class MiniMaxTTSPlugin(TTSPlugin):
                     )
                 audio_hex = body.get("data", {}).get("audio") or ""
                 if not audio_hex:
-                    logger.warning("MiniMax TTS returned empty audio for: %s", text[:50])
+                    # Safety: log segment length only, never the text itself.
+                    logger.warning(
+                        "MiniMax TTS returned empty audio (text_len=%d)", len(text)
+                    )
                     continue
 
                 pcm = bytes.fromhex(audio_hex)
                 audio = np.frombuffer(pcm, dtype=np.int16).astype(np.float32) / 32768.0
                 for chunk in rechunker.feed(audio):
+                    if chunk is not None and not first_chunk_logged:
+                        _log_first_chunk()
                     yield chunk
 
         final_chunk = rechunker.flush()
         if final_chunk:
+            if not first_chunk_logged:
+                _log_first_chunk()
             yield final_chunk
 
     async def _synthesize_bidi_stream(

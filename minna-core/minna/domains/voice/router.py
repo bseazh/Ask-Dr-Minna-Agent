@@ -13,7 +13,8 @@ minna-core 内部路径即本路由):
 reply_audio: {available, mime, data_base64, fallback},
 remaining_seconds, asr_backend, tts_backend, degraded, session_created}``
   - ``transcript`` = ASR 识别文字 (text 直传时即原文本, Wave 9 T1.2);
-  - ``audio_base64`` = MiniMax ``minna_cn_clone02`` (speed=1.0) 合成 mp3, 顶层平铺;
+  - ``audio_base64`` = MiniMax 周博士克隆音色 (Spec 17: 粤 ``minna_yue_clone01`` /
+    国英 ``minna_cn_clone03``, speed=1.0) 合成 mp3, 顶层平铺;
   - ``reply_audio.available=false, fallback="client_tts"`` → 前端降级 Web Speech;
   - ``degraded=true`` → brain 不可达, ``reply_text`` 为固定服务提示 (非模型输出)。
 
@@ -43,6 +44,16 @@ from minna.shared.store import StateStore, new_id, utc_now_iso
 logger = logging.getLogger("minna.voice")
 
 router = APIRouter(tags=["domain:voice"])
+
+
+def _normalize_turn_language(language: str | None) -> str:
+    """Spec 17 三语入参归一 (zh-CN|yue|en 及别名); 未知/缺省回落 zh-CN。"""
+    value = (language or "").strip().lower()
+    if value in ("yue", "zh-yue", "cantonese"):
+        return "yue"
+    if value in ("en", "en-us", "english"):
+        return "en"
+    return "zh-CN"
 
 MAX_AUDIO_BYTES = 10 * 1024 * 1024
 # 诊断事件码仅含上传文件名扩展名形态, 不含文件内容与转写文本 (日志零原文红线)。
@@ -139,6 +150,7 @@ async def voice_session_turn(
     audio: UploadFile | None = File(default=None),
     text: str | None = Form(default=None),
     session_id: str | None = Form(default=None),
+    language: str | None = Form(default=None),
     actor: ActorContext = Depends(require_consented_parent),
     store: StateStore = Depends(get_store),
 ) -> dict:
@@ -164,6 +176,7 @@ async def voice_session_turn(
         )
 
     sid, session_created = _ensure_l2_session(session_id, actor, store)
+    turn_language = _normalize_turn_language(language)
 
     # --- ASR: 客户端直传 text 优先 (显式兜底), 否则 DashScope; 缺凭据/失败 → 报错 ---
     asr_backend = "client_text"
@@ -182,7 +195,7 @@ async def voice_session_turn(
     # --- Brain (红线: 唯一回复来源); 不可达 → 固定服务提示, 不产生任何模型文本 ---
     degraded = False
     try:
-        reply_text = await service.ask_brain(user_text, actor.user_id, sid)
+        reply_text = await service.ask_brain(user_text, actor.user_id, sid, turn_language)
     except service.VoiceServiceError as exc:
         if exc.code == "BRAIN_NOT_CONFIGURED":
             raise HTTPException(status_code=503, detail={"code": "BRAIN_NOT_CONFIGURED"}) from None
@@ -194,7 +207,7 @@ async def voice_session_turn(
     audio_b64 = ""
     reply_audio_bytes = b""
     if not degraded:
-        reply_audio_bytes = await service.synthesize_reply(reply_text) or b""
+        reply_audio_bytes = await service.synthesize_reply(reply_text, turn_language) or b""
         if reply_audio_bytes:
             audio_b64 = base64.b64encode(reply_audio_bytes).decode("ascii")
         else:

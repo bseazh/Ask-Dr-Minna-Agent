@@ -10,6 +10,10 @@ class LLMPlugin(CyberVersePlugin):
 
     @abstractmethod
     async def generate_stream(
-        self, messages: list[dict]
+        self, messages: list[dict], language: str = ""
     ) -> AsyncIterator[LLMResponseChunk]:
-        ...
+        """Stream an LLM completion.
+
+        ``language`` is the session-pinned reply language ("zh"/"yue"/"en");
+        plugins that proxy a language-aware backend forward it (Spec 17 BE-2).
+        """

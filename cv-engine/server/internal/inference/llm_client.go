@@ -45,6 +45,7 @@ func (c *Client) GenerateLLMStream(ctx context.Context, sessionID string, messag
 				Temperature: config.Temperature,
 				MaxTokens:   config.MaxTokens,
 				Provider:    config.Provider,
+				Language:    config.Language,
 			},
 		})
 		if err != nil {

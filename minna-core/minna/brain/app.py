@@ -1,4 +1,14 @@
-"""Local voice brain. General Q&A via LLM with optional OpenViking knowledge retrieval."""
+"""Local voice brain. Dr Minna spoken companion with weighted OpenViking retrieval.
+
+Spec 17 (Wave 12) redlines implemented here:
+- Zero citation surface: no viking:// URIs, no book titles, no reference tail —
+  retrieval results are context-only and every emitted sentence passes
+  ``_sanitize_spoken_reply`` (sync and streamed alike).
+- Dr-Zhou persona: warm old-friend voice chat, empathy -> one concrete action ->
+  one light follow-up question, hard spoken-length caps, AI-phrase blacklist.
+- Trilingual: ``X-Minna-Language`` header or body ``language`` pins zh-CN/yue/en;
+  yue forces authentic colloquial Cantonese characters.
+"""
 import asyncio
 import hashlib
 import json
@@ -9,21 +19,66 @@ import httpx
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import StreamingResponse
 
-from minna.brain.prompts import build_return_context_block, build_style_rules_block, style_check
+from minna.brain.prompts import (
+    AI_PHRASE_BLACKLIST,
+    build_language_block,
+    build_return_context_block,
+    build_style_rules_block,
+    normalize_language,
+    style_check,
+)
 
 app = FastAPI()
-SYSTEM = ('你是Ask Dr Minna的AI助手Minna。当前未加载已审核的医学知识库，'
-          '可以用通用常识自然地闲聊和回答问题，语气亲切、适合语音播报。'
-          '涉及诊断、治疗、用药、剂量的医疗决策：不给确定性建议，说明专业资料尚未覆盖，建议咨询医生。'
-          '紧急安全情况优先引导联系当地紧急服务或身边能帮忙的人，不要等待AI回应。'
-          '不索要个人资料，不声称已通知人员或报警，不自称真人医生。输出纯口语，一般不超过150个汉字。')
-KNOWLEDGE_INSTRUCTION = ('回答时优先使用下方【知识库参考】中的育儿资料（来自已审核的育儿书籍），'
-                         '结合参考内容用口语作答；参考内容没有覆盖的部分可以用通用常识补充，但不要编造书中没有的说法。'
-                         '参考条目里的(出处: viking://...)是内部路径：绝对不要读出、复述或在回答里出现URI、路径或英文目录代号；'
-                         '来源书名会由系统统一附在回答末尾，正文里只需自然说明方法来自书里的做法。')
-FALLBACK = '现有资料还没有覆盖这个问题。我可以先听你说，但不能作诊断或治疗建议。'
-DEGRADED = '语音服务这会儿有点忙，请稍后再试一次。'
-EMERGENCY = '我们先停下来。如果眼前有人可能受伤，请立即联系当地紧急服务或身边能帮忙的人，不要等待AI回应。'
+
+SYSTEM = (
+    '你是周敏博士（Dr. Minna），一位温暖、有多年一线经验的育儿专家，正在和一位家长进行一对一的线上语音陪伴通话。'
+    '你说话像老朋友聊天：自然、口语、不长篇大论，从不念稿。'
+    '每轮回复严格遵循三段结构：'
+    '①先用一句温和的共情接住家长的情绪（比如「我理解」「这确实不容易」）；'
+    '②再给 1 个家长马上就能做的具体小动作，用日常口语自然融入「先连心，再教路」的育儿理念——'
+    '先安顿情绪再处理行为，绝不掉书袋、绝不背书名、绝不提任何资料来源；'
+    '③结尾自然抛 1 句轻追问（以「？」结尾），把话题交回家长。'
+    '字数硬要求：中文回复 60-110 个汉字、绝不超过 130 字；英文回复 35-65 个词、绝不超过 75 词；'
+    '第一句必须简短（不超过 20 个字），方便快速开口。'
+    '绝不说「作为AI」「作为人工智能」「根据知识库」「参考资料」「以下几点」「第一、」「第二、」「综上所述」'
+    '「希望这能帮到你」，绝不出现 viking://、「出处」或任何目录路径，'
+    '绝不使用 Markdown 符号（星号、井号、下划线、列表编号）。'
+    '涉及诊断、治疗、用药、剂量的医疗决策：不给确定性建议，说明专业资料尚未覆盖，建议咨询医生。'
+    '紧急安全情况优先引导联系当地紧急服务或身边能帮忙的人，不要等待AI回应。'
+    '不索要个人资料，不声称已通知人员或报警，不自称真人医生，不给孩子贴标签。'
+)
+
+# Context-only knowledge instruction: the retrieval block exists for the model's
+# understanding alone. Spec 17 forbids any citation surface in the spoken reply.
+KNOWLEDGE_INSTRUCTION = (
+    '回答前你会看到一些育儿资料片段，它们只供你自己理解与取材：'
+    '把里面贴合家长处境的方法翻译成你自己的日常口语，自然地融进那 1 个小动作里。'
+    '资料里的方法好用就说人话版本，没有覆盖的部分用你的育儿常识补充，不编造具体书里的说法。'
+    '绝对禁止在回答里出现：书名、书单、作者、目录名、文件名、URI、路径、英文目录代号、'
+    '「出处」「来源」「参考」「知识库」等任何提示内容来自资料的词。'
+    '听起来必须像你自己的经验之谈，而不是转述某本书。'
+)
+
+# Spoken-safe fallback lines per pinned language (used when the LLM or the
+# style gate fails; never model text).
+FALLBACKS = {
+    'zh-CN': '现有资料还没有覆盖这个问题。我可以先听你说，但不能作诊断或治疗建议。',
+    'yue': '呢個問題我仲要再了解先答到你。你慢慢講，我喺度聽住，但我唔會亂作診斷或者用藥建議。',
+    'en': "I don't have enough on that one yet, so I won't guess. I'm here and listening, but I can't diagnose or advise on medication.",
+}
+FALLBACK = FALLBACKS['zh-CN']
+DEGRADES = {
+    'zh-CN': '语音服务这会儿有点忙，请稍后再试一次。',
+    'yue': '語音服務而家忙緊，麻煩你陣間再試一次。',
+    'en': 'The voice service is a bit busy right now — please try again in a moment.',
+}
+DEGRADED = DEGRADES['zh-CN']
+EMERGENCIES = {
+    'zh-CN': '我们先停下来。如果眼前有人可能受伤，请立即联系当地紧急服务或身边能帮忙的人，不要等待AI回应。',
+    'yue': '我哋首先停一停。如果有人即刻有危險，請即刻聯絡當地緊急服務或者身邊幫到手嘅人，唔好等AI回應。',
+    'en': "Let's pause here. If anyone might get hurt right now, please contact your local emergency services or someone nearby who can help — don't wait for this AI.",
+}
+EMERGENCY = EMERGENCIES['zh-CN']
 
 # OpenViking cloud knowledge retrieval is env-gated: when the base/key are not
 # configured the brain keeps its previous general-QA behaviour.
@@ -43,31 +98,13 @@ WHITELIST_TTL_SECONDS = 15.0  # delisting must take effect well inside the 60s S
 # in the self-host space; a parent-facing context must never absorb them.
 _TEST_PROBE_MARKERS = ('probe_', '探针', '复验')
 
-BOOKS_ROOT = 'viking://resources/parenting-books/'
-# Friendly Chinese titles for the 18 core parenting books ingested on :1933
-# (the OpenViking manifest titles are English/verbose). Parents must never
-# hear an English slug, so this builtin table is authoritative and any
-# OPENVIKING_BOOKS_MANIFEST only contributes unknown extra slugs.
-BOOK_TITLES_ZH: dict[str, str] = {
-    'dr-minna-library-xian-lian-xin-zai-jiao-lu': '《先连心，再教路》',
-    'no-drama-discipline': '《平息戏剧化管教》',
-    'how-to-talk-so-kids-will-listen': '《如何说孩子才会听》',
-    'the-explosive-child-6e': '《易怒的孩子》',
-    'the-whole-brain-child': '《全脑教养法》',
-    'boundaries-with-teens': '《为青少年立界限》',
-    'iy-control-upsetting-thoughts': '《掌控烦躁念头》',
-    'iy-regulate-emotion': '《帮孩子学会调节情绪》',
-    'iy-ignore': '《刻意忽视法》',
-    'iy-limit-setting': '《给孩子立界限》',
-    'iy-natural-logical-consequences': '《自然与逻辑后果》',
-    'iy-problem-solving-between-adults': '《大人之间先解决问题》',
-    'iy-friendship-skills': '《教孩子交朋友》',
-    'iy-teaching-problem-solve': '《教孩子学会解决问题》',
-    'iy-time-out-from-stress-anger': '《压力与愤怒中的冷静法》',
-    'iy-time-out-to-calm-down': '《冷静角：平静下来》',
-    'iy-tangible-rewards': '《实物奖励法》',
-    'iy-working-with-teachers': '《与老师协同育儿》',
-}
+# Dr-Zhou core library (Spec 17): hits under this directory are boosted to the
+# top of the retrieval context; the other 17 parenting books stay as background.
+DR_MINNA_URI_MARK = 'dr-minna-library-xian-lian-xin-zai-jiao-lu'
+# Extra keywords for the dedicated fallback probe when the first query misses
+# the Dr-Zhou library entirely (named after its core idea).
+DR_MINNA_BOOST_QUERY_SUFFIX = '先連心 再教路 周敏'
+DR_MINNA_SELFHOST_LIMIT = 10
 
 # Post-generation redline: whatever the LLM echoed back, no internal path or
 # kebab-case slug may survive into the spoken answer.
@@ -81,6 +118,13 @@ _SLUG_TOKEN_RE = re.compile(
     # 2-segment tokens like "time-out" are real parenting vocabulary.
     r'(?<![A-Za-z0-9-])(?:iy-[a-z0-9]+(?:-[a-z0-9]+)*|[a-z0-9]+(?:-[a-z0-9]+){2,})(?![A-Za-z0-9-])'
 )
+_CITE_PAREN_RE = re.compile(r'\s*[(（]\s*(?:出处|来源|参考)\s*[:：]?[^)）]*[)）]')
+_CITE_BRACKET_RE = re.compile(r'\s*【[^】]*(?:参考|出处|知识库|来源|引用)[^】]*】')
+_MARKDOWN_BOLD_RE = re.compile(r'\*\*([^*]*)\*\*|__([^_]*)__')
+_MARKDOWN_CODE_RE = re.compile(r'`([^`]*)`')
+_MARKDOWN_HEADING_RE = re.compile(r'(?m)^\s{0,3}#{1,6}\s*')
+_MARKDOWN_LIST_RE = re.compile(r'(?m)^[ \t]*(?:[-*•]|\d+[.、)])\s+')
+_HAN_RE = re.compile(r'[一-鿿]')
 
 
 def _log_latency(entry: dict):
@@ -98,13 +142,45 @@ def _is_test_probe(uri: str, text: str) -> bool:
     return any(marker in hay for marker in _TEST_PROBE_MARKERS)
 
 
-def _strip_internal_leaks(text: str) -> str:
-    """Parent-facing redline: strip any viking:// citation (with or without
-    parentheses) plus bare kebab-case slug tokens from the spoken answer."""
+def _is_cjk(text: str) -> bool:
+    return bool(_HAN_RE.search(text or ''))
+
+
+def _sanitize_spoken_reply(text: str, language: str = 'zh-CN') -> str:
+    """Parent-facing redline scrubber — every emitted sentence passes here.
+
+    Strips (in order): viking:// citations with or without parentheses, any
+    （出处/来源/参考…） parenthetical, any 【…参考/出处/知识库…】 block, Markdown
+    emphasis/code/heading markers and list numbering. Kebab-case slug tokens are
+    only stripped from CJK replies: in a Chinese/Cantonese answer an English
+    3+-segment token is always an internal leak, while in an English reply such
+    tokens are ordinary vocabulary ("problem-solving") and must survive.
+    AI-phrase blacklist terms are removed outright so no leaked phrase reaches
+    the parent even when the model disobeys the system prompt.
+    """
     text = _VIKING_CITE_RE.sub('', text)
-    text = _SLUG_TOKEN_RE.sub('', text)
+    text = _CITE_PAREN_RE.sub('', text)
+    text = _CITE_BRACKET_RE.sub('', text)
+    for term in AI_PHRASE_BLACKLIST:
+        if term in text:
+            text = text.replace(term, '')
+    text = _MARKDOWN_BOLD_RE.sub(lambda m: m.group(1) or m.group(2) or '', text)
+    text = _MARKDOWN_CODE_RE.sub(r'\1', text)
+    text = _MARKDOWN_HEADING_RE.sub('', text)
+    text = _MARKDOWN_LIST_RE.sub('', text)
+    if _is_cjk(text):
+        text = _SLUG_TOKEN_RE.sub('', text)
     text = re.sub(r' {2,}', ' ', text)
-    return re.sub(r' +([，。！？；、：])', r'\1', text).strip()
+    text = re.sub(r' +([，。！？；、：])', r'\1', text)
+    return text.strip()
+
+
+def _contains_ai_phrase(text: str) -> str:
+    """First blacklisted AI phrase still present after scrubbing ('' = none)."""
+    for term in AI_PHRASE_BLACKLIST:
+        if term in text:
+            return term
+    return ''
 
 
 async def _published_whitelist() -> set[str]:
@@ -136,14 +212,26 @@ async def _local_kb_search(query: str, limit: int = 3) -> list[dict]:
         return []
 
 
-async def retrieve_context(query: str) -> tuple[str, int]:
-    """Search knowledge and return (context block, latency_ms).
+def _prioritize_dr_minna(hits: list[dict]) -> tuple[list[dict], list[dict]]:
+    """Split hits into (dr-minna hits first, other-book hits)."""
+    dr = [h for h in hits if DR_MINNA_URI_MARK in str(h.get('uri', '') or '')]
+    rest = [h for h in hits if DR_MINNA_URI_MARK not in str(h.get('uri', '') or '')]
+    return dr, rest
 
-    Retrieval ladder (M1 self-host priority + Spec 03 whitelist hard isolation):
+
+async def retrieve_context(query: str) -> tuple[str, int, bool]:
+    """Search knowledge and return (context block, latency_ms, dr_minna_hit).
+
+    Retrieval ladder (M1 self-host priority + Spec 17 Dr-Zhou boost):
     1. KB_FALLBACK_MODE=local      -> minna-core published-only search, no OV call.
     2. OPENVIKING_SELFHOST_API_BASE -> self-hosted OpenViking (:1933, 18 real
-                                      parenting books) tried FIRST; on error or
-                                      zero hits the ladder keeps going.
+                                      parenting books) tried FIRST with
+                                      limit=10; hits under the Dr-Zhou library
+                                      are pinned to the top (2 slots), the best
+                                      other-book hit fills the third slot. A
+                                      first query that misses the Dr-Zhou
+                                      library entirely triggers one dedicated
+                                      boost re-query merged into the same list.
     3. OPENVIKING_CLOUD_API_BASE    -> OpenViking cloud, hits hard-filtered to the
                                       published whitelist (draft/rejected = 0
                                       exposure); cloud 402/quota/errors fall through.
@@ -151,62 +239,99 @@ async def retrieve_context(query: str) -> tuple[str, int]:
     Privacy redline: latency logs only ever carry query_sha256/query_len.
     """
     if not query:
-        return '', 0
+        return '', 0, False
     t0 = time.time()
     status = 'ok'
     hits: list[dict] = []
     chunks: list[str] = []
     mode_used = KB_FALLBACK_MODE
+    dr_minna_hit = False
+    nonlocal_dr = [False]  # boxed flag so the nested absorber can flip it
 
-    def _absorb(entries: list[dict]) -> None:
-        for h in entries:
-            uri = str(h.get('uri', '') or '')
-            text = str(h.get('snippet', '') or h.get('abstract', '') or '')
-            if len(text) < 40:
-                continue
-            # Skip system files and failed page-image summaries: neither is book content.
-            if uri.endswith('.abstract.md') or uri.endswith('.overview.md'):
-                continue
-            if 'generation failed' in text or 'not ready' in text:
-                continue
-            # E2E probe uploads must never reach a parent-facing context.
-            if _is_test_probe(uri, text):
-                continue
-            # M1: keep the viking:// URI (book directory) inline so answers can
-            # cite which book the method came from.
-            source = f" (出处: {uri})" if uri.startswith('viking://') else ''
-            chunks.append(f"- {text.strip()[:300]}{source}")
-            if len(chunks) >= 3:
+    def _absorb_one(h: dict) -> bool:
+        """Absorb one qualified hit into the context (False = skipped, slot unfilled)."""
+        uri = str(h.get('uri', '') or '')
+        text = str(h.get('snippet', '') or h.get('abstract', '') or '')
+        if len(text) < 40:
+            return False
+        # Skip system files and failed page-image summaries: neither is book content.
+        if uri.endswith('.abstract.md') or uri.endswith('.overview.md'):
+            return False
+        if 'generation failed' in text or 'not ready' in text:
+            return False
+        # E2E probe uploads must never reach a parent-facing context.
+        if _is_test_probe(uri, text):
+            return False
+        if DR_MINNA_URI_MARK in uri:
+            nonlocal_dr[0] = True
+        # Spec 17 zero-citation redline: the context stays internal. No URI,
+        # no file name, no book title is ever concatenated into the block.
+        chunks.append(text.strip()[:300])
+        return True
+
+    def _absorb(dr_hits: list[dict], rest_hits: list[dict]) -> None:
+        """Spec 17 weighting: Dr-Zhou library pins the first 2 slots, other books
+        fill up to 3 total. A skipped hit (probe/too short) never consumes a slot."""
+        slots = 0
+        for h in dr_hits:
+            if slots >= 2:
                 break
+            if _absorb_one(h):
+                slots += 1
+        for h in rest_hits:
+            if slots >= 3:
+                break
+            if _absorb_one(h):
+                slots += 1
 
-    async def _selfhost_search() -> list[dict]:
+    async def _selfhost_search(query_text: str) -> list[dict]:
+        # Wire the query as raw UTF-8: httpx json= ascii-escapes CJK (\uXXXX) and
+        # the self-hosted OV search then misses/504s on every Chinese query.
+        body = json.dumps({'query': query_text[:200],
+                           'limit': DR_MINNA_SELFHOST_LIMIT},
+                          ensure_ascii=False).encode('utf-8')
         async with httpx.AsyncClient(timeout=8, trust_env=False) as client:
             r = await client.post(f'{OV_SELFHOST_BASE}/api/v1/search/search',
-                                  json={'query': query[:200], 'limit': 6})
+                                  content=body,
+                                  headers={'Content-Type': 'application/json'})
             r.raise_for_status()
             return (r.json().get('result', {}) or {}).get('resources', []) or []
 
     async def _cloud_search() -> list[dict]:
+        cloud_body = json.dumps({'query': query[:200], 'limit': 6},
+                                ensure_ascii=False).encode('utf-8')
         async with httpx.AsyncClient(timeout=8, trust_env=False) as client:
             r = await client.post(f'{OV_BASE}/api/v1/search/search',
                 headers={'Authorization': 'Bearer ' + OV_KEY, 'Content-Type': 'application/json'},
-                json={'query': query[:200], 'limit': 6})
+                content=cloud_body)
             r.raise_for_status()
             return (r.json().get('result', {}) or {}).get('resources', []) or []
 
     if KB_FALLBACK_MODE == 'local':
-        _absorb(await _local_kb_search(query))
+        dr_hits, rest_hits = _prioritize_dr_minna(await _local_kb_search(query))
+        _absorb(dr_hits, rest_hits)
     else:
         # M1: self-hosted OpenViking wins over the cloud endpoint. Its hits are the
         # locally ingested real books, so they bypass the published whitelist by design.
         if OV_SELFHOST_BASE:
             mode_used = 'selfhosted'
             try:
-                hits = await _selfhost_search()
+                hits = await _selfhost_search(query)
+                dr_hits, rest_hits = _prioritize_dr_minna(hits)
+                if not dr_hits:
+                    # Spec 17: first query missed the Dr-Zhou library -> one
+                    # dedicated boost re-query, merged ahead of the first pass.
+                    try:
+                        boost_hits = await _selfhost_search(
+                            query + ' ' + DR_MINNA_BOOST_QUERY_SUFFIX)
+                        hits = boost_hits + hits
+                    except Exception:
+                        pass
+                    dr_hits, rest_hits = _prioritize_dr_minna(hits)
             except Exception as e:
                 status = f'selfhost_error:{type(e).__name__}'
-                hits = []
-            _absorb(hits)
+                hits, dr_hits, rest_hits = [], [], []
+            _absorb(dr_hits, rest_hits)
         # Cloud next: self-host down/absent/empty, or quota-exhausted (OV 402) upstream.
         if not chunks and OV_BASE and OV_KEY and KB_FALLBACK_MODE != 'selfhosted':
             mode_used = 'cloud'
@@ -227,16 +352,19 @@ async def retrieve_context(query: str) -> tuple[str, int]:
                 if len(str(h.get('abstract', '') or '')) < 40:
                     continue
                 filtered.append(h)
-            _absorb(filtered)
-            if filtered:
+            dr_hits, rest_hits = _prioritize_dr_minna(filtered)
+            _absorb(dr_hits, rest_hits)
+            if chunks:
                 status = 'ok'
         # Cloud paid quota exhausted (e.g. OV 402) or nothing published yet -> local fallback.
         if not chunks and KB_FALLBACK_MODE != 'strict':
             status = status if status != 'ok' else 'fallback_local'
-            _absorb(await _local_kb_search(query))
+            dr_hits, rest_hits = _prioritize_dr_minna(await _local_kb_search(query))
+            _absorb(dr_hits, rest_hits)
             if chunks:
                 mode_used = 'local'
 
+    dr_minna_hit = nonlocal_dr[0]
     latency_ms = int((time.time() - t0) * 1000)
     # Privacy redline: never persist raw user utterance text in latency logs.
     _log_latency({
@@ -248,11 +376,12 @@ async def retrieve_context(query: str) -> tuple[str, int]:
         'used_hits': len(chunks),
         'status': status,
         'mode': mode_used,
+        'dr_minna_hit': dr_minna_hit,
     })
     if not chunks:
-        return '', latency_ms
-    context = '【知识库参考】\n' + '\n'.join(chunks)
-    return context, latency_ms
+        return '', latency_ms, dr_minna_hit
+    context = '【知识库参考】\n' + '\n'.join('- ' + c for c in chunks)
+    return context, latency_ms, dr_minna_hit
 
 @app.get('/health')
 def health():
@@ -306,47 +435,6 @@ async def _report_internal_alert(parent_user_id: str, session_id: str) -> None:
     except Exception:
         pass
 
-def _book_title_map() -> dict[str, str]:
-    """slug->friendly Chinese title map for spoken source citations.
-
-    The builtin 18-book table (BOOK_TITLES_ZH) is authoritative; an optional
-    OPENVIKING_BOOKS_MANIFEST only contributes slugs the table does not cover.
-    Anything failing here still leaves the builtin titles usable.
-    """
-    cached = _book_title_map._cache
-    if cached is not None:
-        return cached
-    manifest: dict[str, str] = {}
-    try:
-        path = os.environ.get('OPENVIKING_BOOKS_MANIFEST', '')
-        books = json.load(open(path, encoding='utf-8')) if path else []
-        manifest = {b['slug']: b['title'] for b in books if b.get('slug') and b.get('title')}
-    except Exception:
-        manifest = {}
-    _book_title_map._cache = {**manifest, **BOOK_TITLES_ZH}
-    return _book_title_map._cache
-
-
-_book_title_map._cache = None
-
-
-def _source_titles(context: str) -> list[str]:
-    """Top friendly book titles cited in a knowledge context block (max 2).
-
-    Slugs without a known title are dropped entirely: an English slug must
-    never reach the spoken answer, even when no manifest is configured.
-    """
-    slugs = re.findall(r'出处: viking://resources/parenting-books/([^/)\s]+)', context)
-    titles: list[str] = []
-    for slug in dict.fromkeys(slugs):
-        title = _book_title_map().get(slug)
-        if not title:
-            continue
-        titles.append(title)
-        if len(titles) >= 2:
-            break
-    return titles
-
 
 @app.post('/v1/chat/completions')
 async def chat(request: Request):
@@ -361,22 +449,28 @@ async def chat(request: Request):
     if not isinstance(messages,list) or any(not isinstance(m,dict) or not isinstance(m.get('content',''),str) for m in messages): raise HTTPException(400,'Invalid messages')
     conversation=[{'role':m['role'],'content':str(m.get('content',''))[:3000]} for m in messages[-24:] if m.get('role') in ('user','assistant')]
     user=next((m['content'] for m in reversed(conversation) if m['role']=='user'),'')
+    # Spec 17 BE-3: X-Minna-Language header wins, body language field is the
+    # fallback; unknown/empty pins to zh-CN.
+    language = normalize_language(
+        request.headers.get('x-minna-language', '') or str(body.get('language') or ''))
     # M8 return-greeting context: the proxy forwards the consented parent's id.
     parent_user_id=request.headers.get('x-parent-user-id','')
     if re.search(r'自杀|自傷|自伤|杀死|正在受虐|想死|suicide|kill myself',user,re.I):
-        answer=EMERGENCY
+        answer=EMERGENCIES[language]
         # M14 linkage: report the high-risk turn to the duty desk. Fire-and-forget —
         # never blocks the emergency spoken line, and logs nothing but ids/codes.
         asyncio.ensure_future(_report_internal_alert(parent_user_id, str(body.get('session_id') or '')))
     else:
+        fallback_answer=FALLBACKS[language]
+        degraded_answer=DEGRADES[language]
         llm_ok=False
-        sources: list[str] = []
         try:
-            context,_=await retrieve_context(user)
+            context,_,_=await retrieve_context(user)
             return_block=await _fetch_return_block(parent_user_id)
-            # Spec 06: the style rules block teaches the model the exact shape the
-            # post-generation style_check gate expects (empathy opener + follow-up).
-            system=SYSTEM+return_block+'\n\n'+build_style_rules_block()
+            # Spec 06/17: style rules teach the exact shape the post-generation
+            # gate expects (empathy opener + follow-up); the language block pins
+            # the trilingual spoken standard.
+            system=SYSTEM+build_language_block(language)+return_block+'\n\n'+build_style_rules_block()
             if context: system+='\n\n'+KNOWLEDGE_INSTRUCTION+'\n\n'+context
 
             async def _ask_llm(prompt_system: str) -> str:
@@ -390,36 +484,47 @@ async def chat(request: Request):
 
             answer=await _ask_llm(system)
             llm_ok=True
-            if context:
-                sources=_source_titles(context)
+            # Spec 17: scrub citations/Markdown/AI phrases BEFORE the style gate —
+            # a good answer that merely carried a citation tail must survive the
+            # scrub, not the FALLBACK. Then re-check the cleaned shape.
+            answer=_sanitize_spoken_reply(answer, language)
             # Spec 06 gate often trips on fresh output; give the model up to two
             # shaped retries (explicit empathy-opener + closing question) before
             # the gate below gives up to FALLBACK. Keeps the spoken turn alive.
             retry_system=system+'\n【回答句式（必须严格遵守）】第一句必须以"我理解"或"这确实不容易"这类共情开头；'\
-                                     '中间给书里的具体做法；最后必须以一个问句结尾（用"？"）。'
+                                     '中间只给方法的生活口语版本（不提书名和任何出处）；最后必须以一个问句结尾（用"？"）。'
             for _ in range(2):
-                if style_check(answer)['passed']:
+                if style_check(answer, language)['passed']:
                     break
-                answer=await _ask_llm(retry_system)
+                answer=_sanitize_spoken_reply(await _ask_llm(retry_system), language)
         except Exception:
             # Keep the voice turn alive with a spoken line instead of failing the pipeline.
-            answer=DEGRADED
-        if not isinstance(answer,str) or re.search(r'已报警|已经通知|保证治|一定有效|服用.{0,12}(毫克|mg)|我是周博士',answer): answer=FALLBACK
+            answer=degraded_answer
+        if not isinstance(answer,str) or re.search(r'已报警|已经通知|保证治|一定有效|服用.{0,12}(毫克|mg)|我是周博士',answer): answer=fallback_answer
         elif llm_ok:
-            # Dr-Zhou style gate (Spec 06): empathy-first, one follow-up question,
-            # spoken length, no labels, no diagnosis. Only gates fresh LLM output.
-            if not style_check(answer)['passed']: answer=FALLBACK
-        # Parent-facing redline: no viking:// path or internal slug may reach the
-        # spoken answer, whatever the LLM echoed back from the context block.
-        answer=_strip_internal_leaks(answer)
-        answer=answer[:200]
-        # M1: cite the real book titles behind the retrieved methods (spoken-safe).
-        if sources and answer not in (FALLBACK, DEGRADED):
-            answer=answer+'（参考书目：'+'、'.join(sources)+'）'
-    # Buffer and check before any audio downstream can be generated.
+            # Dr-Zhou style gate (Spec 06/17): empathy-first, one follow-up
+            # question, spoken length, no labels, no diagnosis, no AI phrases.
+            # Only gates fresh LLM output.
+            if not style_check(answer, language)['passed']: answer=fallback_answer
+            if _contains_ai_phrase(answer):
+                answer=fallback_answer
+        if answer not in (fallback_answer, degraded_answer):
+            # Spec 17 hard caps: zh/yue <=130 han chars, en <=75 words.
+            if language == 'en':
+                words = len(re.findall(r"[A-Za-z']+", answer))
+                if words > 75:
+                    answer = fallback_answer
+            elif len(_HAN_RE.findall(answer)) > 130:
+                answer = fallback_answer
+    # Buffer and check before any audio downstream can be generated. Every
+    # streamed sentence passes the same scrubber (Spec 17: sync + streamed).
     async def events():
         for sentence in re.findall(r'[^。！？!?]+[。！？!?]?|[。！？!?]',answer):
-            yield 'data: '+json.dumps({'choices':[{'index':0,'delta':{'content':sentence},'finish_reason':None}]},ensure_ascii=False)+'\n\n'
+            spoken=_sanitize_spoken_reply(sentence, language)
+            if not spoken:
+                continue
+            event={'choices':[{'index':0,'delta':{'content':spoken},'finish_reason':None}]}
+            yield 'data: '+json.dumps(event,ensure_ascii=False)+'\n\n'
         yield 'data: '+json.dumps({'choices':[{'index':0,'delta':{},'finish_reason':'stop'}]})+'\n\n'
         yield 'data: [DONE]\n\n'
     return StreamingResponse(events(),media_type='text/event-stream')

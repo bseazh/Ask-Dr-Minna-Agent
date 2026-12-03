@@ -272,14 +272,14 @@ func migrateLegacyQwenTTS(c *Character) {
 	}
 }
 
-// migrateLegacyClone01Voice remaps the cloned voice created on the MiniMax
-// account that was rotated out on 2026-11-18 to the re-created voice on the
-// current account (ops finding: clone01 cards get base_resp 2042 — no
-// permission — on every synthesis, so sessions fall back to the robotic
-// client voice). Same clone persona, idempotent in-memory migration.
+// migrateLegacyClone01Voice remaps cloned voices from the retired MiniMax
+// accounts/eras (clone01: rotated out 2026-11-18, base_resp 2042; clone02:
+// superseded by the Spec 17 re-clone on the new-key account) to the
+// product-final minna_cn_clone03. Same clone persona, idempotent migration.
 func migrateLegacyClone01Voice(c *Character) {
-	if strings.TrimSpace(c.VoiceType) == "minna_cn_clone01" {
-		c.VoiceType = "minna_cn_clone02"
+	switch strings.TrimSpace(c.VoiceType) {
+	case "minna_cn_clone01", "minna_cn_clone02":
+		c.VoiceType = "minna_cn_clone03"
 	}
 }
 

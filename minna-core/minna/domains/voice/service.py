@@ -26,7 +26,8 @@
   ``qwen2-audio-asr`` 模型 (404 model_not_found) - 2026-12-02 腾讯云端实测。
 - TTS: MiniMax ``t2a_v2`` (``MINIMAX_API_KEY`` / ``MINIMAX_GROUP_ID`` / 可选
   ``MINIMAX_TTS_BASE_URL``、``MINIMAX_TTS_MODEL``, 键名以服务器 /etc/minna/env 为准),
-  ``voice_id`` 固定周博士克隆音色常量 ``minna_cn_clone02``, ``speed`` 锁定 1.0 常量。
+  ``voice_id`` 按会话语言路由周博士克隆音色常量 (``minna_cn_clone03`` 国/英,
+  ``minna_yue_clone01`` 粤), ``speed`` 锁定 1.0 常量。
 """
 from __future__ import annotations
 
@@ -43,8 +44,14 @@ import httpx
 logger = logging.getLogger("minna.voice")
 
 # --- 红线常量: 锁定项一律模块常量, 不留环境变量口子 ------------------------------
-CLONE_VOICE_ID = "minna_cn_clone02"
+CLONE_VOICE_ID = "minna_cn_clone03"
+CLONE_VOICE_ID_YUE = "minna_yue_clone01"
 VOICE_SPEED = 1.0
+
+
+def voice_id_for_language(language: str | None) -> str:
+    """Spec 17 双克隆音色路由: 粤语走 minna_yue_clone01, 其余走 minna_cn_clone03."""
+    return CLONE_VOICE_ID_YUE if (language or "").strip().lower() == "yue" else CLONE_VOICE_ID
 
 # brain 不可用时的固定服务提示 (与 L1 /api/v1/chat/text 的 BRAIN_UNAVAILABLE 文案一致)。
 # 这是硬编码话术, 不是任何模型的输出 — 「必经 brain」红线在 brain 离线时的唯一出口。
@@ -152,29 +159,37 @@ def brain_credentials_present() -> bool:
     return bool(os.environ.get("BRAIN_INTERNAL_TOKEN", "").strip())
 
 
-async def ask_brain(user_text: str, parent_user_id: str, session_id: str) -> str:
+async def ask_brain(
+    user_text: str, parent_user_id: str, session_id: str, language: str = ""
+) -> str:
     """转发用户话术给 brain 并拼接 SSE 回复; 失败抛 :class:`VoiceServiceError`。
 
     红线 1: router 的回复文本只能来自这里。brain 的风格门禁/知识白名单/紧急话术
     拦截都在 brain 内完成, 本函数不做任何内容加工 (仅限长截断与 SSE 解析)。
+    ``language`` 透传给 brain (Spec 17: 与语音同一三语标准)。
     """
     internal_token = os.environ.get("BRAIN_INTERNAL_TOKEN", "").strip()
     if not internal_token:
         raise VoiceServiceError("BRAIN_NOT_CONFIGURED")
     brain_base = os.environ.get("MINNA_BRAIN_API_BASE", "http://127.0.0.1:18100").rstrip("/")
     t0 = time.time()
+    headers = {
+        "Authorization": f"Bearer {internal_token}",
+        "X-Parent-User-Id": parent_user_id,
+    }
+    payload = {
+        "messages": [{"role": "user", "content": user_text[:2000]}],
+        "session_id": session_id,
+    }
+    if language.strip():
+        headers["X-Minna-Language"] = language.strip()
+        payload["language"] = language.strip()
     try:
         async with httpx.AsyncClient(timeout=BRAIN_TIMEOUT_SECONDS, trust_env=False) as client:
             response = await client.post(
                 f"{brain_base}/v1/chat/completions",
-                headers={
-                    "Authorization": f"Bearer {internal_token}",
-                    "X-Parent-User-Id": parent_user_id,
-                },
-                json={
-                    "messages": [{"role": "user", "content": user_text[:2000]}],
-                    "session_id": session_id,
-                },
+                headers=headers,
+                json=payload,
             )
             response.raise_for_status()
             body = response.text
@@ -224,7 +239,7 @@ def tts_credentials_present() -> bool:
     return bool(os.environ.get("MINIMAX_API_KEY", "").strip())
 
 
-def _warn_upstream(event: str, *, status: int | None, body: str, chars: int, ms: int) -> None:
+def _warn_upstream(event: str, *, status: int | None, body: str, chars: int, ms: int, voice_id: str = "") -> None:
     """TTS 上游故障的结构化 warning 出口 (ops 排障用, Spec 16 复核)。
 
     ``body`` 是 MiniMax 的 JSON 回执片段 (base_resp 错误信息 / audio hex 前缀),
@@ -238,19 +253,20 @@ def _warn_upstream(event: str, *, status: int | None, body: str, chars: int, ms:
         body[:200],
         chars,
         ms,
-        CLONE_VOICE_ID,
+        voice_id or CLONE_VOICE_ID,
     )
 
 
-async def synthesize_reply(reply_text: str) -> bytes | None:
+async def synthesize_reply(reply_text: str, language: str | None = None) -> bytes | None:
     """Synthesize the doctor reply; ``None`` = 本地兜底 (前端 Web Speech), 不抛异常。
 
-    voice_id/speed 走模块常量 (红线: 克隆音色 + 语速 1.0 锁定)。
+    voice_id 按会话语言走克隆音色常量 (Spec 17), speed 锁定 1.0。
     失败/空返回路径全部经 :func:`_warn_upstream` 落结构化 warning, 不再无声吞掉。
     """
+    voice_id = voice_id_for_language(language)
     if not tts_credentials_present():
         logger.warning(
-            "tts.skip_no_credentials chars=%d voice=%s", len(reply_text), CLONE_VOICE_ID
+            "tts.skip_no_credentials chars=%d voice=%s", len(reply_text), voice_id
         )
         return None
     base_url = os.environ.get("MINIMAX_TTS_BASE_URL", DEFAULT_TTS_BASE_URL).rstrip("/")
@@ -260,7 +276,7 @@ async def synthesize_reply(reply_text: str) -> bytes | None:
         "model": os.environ.get("MINIMAX_TTS_MODEL", "speech-01-turbo"),
         "text": reply_text,
         "voice_setting": {
-            "voice_id": CLONE_VOICE_ID,
+            "voice_id": voice_id,
             "speed": VOICE_SPEED,
             "vol": 1.0,
             "pitch": 0,
@@ -287,6 +303,7 @@ async def synthesize_reply(reply_text: str) -> bytes | None:
             body=exc.response.text,
             chars=len(reply_text),
             ms=int((time.time() - t0) * 1000),
+            voice_id=voice_id,
         )
         return None
     except (httpx.HTTPError, TypeError, ValueError):
@@ -296,6 +313,7 @@ async def synthesize_reply(reply_text: str) -> bytes | None:
             body="",
             chars=len(reply_text),
             ms=int((time.time() - t0) * 1000),
+            voice_id=voice_id,
         )
         return None
     # MiniMax 业务错误返回 HTTP 200 + base_resp.status_code != 0 (无 data 字段),
@@ -311,6 +329,7 @@ async def synthesize_reply(reply_text: str) -> bytes | None:
             body=json.dumps(biz) if biz else "" if body is None else str(body),
             chars=len(reply_text),
             ms=int((time.time() - t0) * 1000),
+            voice_id=voice_id,
         )
         return None
     audio_bytes = bytes.fromhex(re.sub(r"\s", "", audio_hex))
@@ -321,6 +340,7 @@ async def synthesize_reply(reply_text: str) -> bytes | None:
             body=audio_hex,
             chars=len(reply_text),
             ms=int((time.time() - t0) * 1000),
+            voice_id=voice_id,
         )
         return None
     _safe_log(

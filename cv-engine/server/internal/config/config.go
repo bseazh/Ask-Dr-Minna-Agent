@@ -55,8 +55,24 @@ type ServerConfig struct {
 
 type LiveKitConfig struct {
 	URL       string `yaml:"url"`
+	// PublicURL is the browser-facing SFU entry (e.g. wss://host/livekit via
+	// Caddy). Empty falls back to URL. The RoomManager and Bot always dial URL
+	// (intra-host ws://127.0.0.1:7880) regardless of PublicURL.
+	PublicURL string `yaml:"public_url"`
 	APIKey    string `yaml:"api_key"`
 	APISecret string `yaml:"api_secret"`
+}
+
+// PublicWebRTCURL returns the LiveKit URL handed to browsers: PublicURL when
+// configured, otherwise the internal URL.
+func (c *Config) PublicWebRTCURL() string {
+	if c == nil {
+		return ""
+	}
+	if u := strings.TrimSpace(c.LiveKit.PublicURL); u != "" {
+		return u
+	}
+	return c.LiveKit.URL
 }
 
 type SessionConfig struct {
@@ -279,6 +295,11 @@ func Load(path string) (*Config, error) {
 	// Inference gRPC address: env var takes precedence
 	if addr := os.Getenv("GRPC_INFERENCE_ADDR"); addr != "" {
 		cfg.Inference.Addr = addr
+	}
+	// LiveKit public URL: env var takes precedence over the yaml value
+	// (deploy units may inject it without editing the template).
+	if v := strings.TrimSpace(os.Getenv("LIVEKIT_PUBLIC_URL")); v != "" {
+		cfg.LiveKit.PublicURL = v
 	}
 	if cfg.Inference.Addr == "" {
 		cfg.Inference.Addr = fmt.Sprintf("localhost:%d", cfg.Server.GRPCPort)

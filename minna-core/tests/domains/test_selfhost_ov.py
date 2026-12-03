@@ -112,13 +112,16 @@ def test_acceptance_question_hits_book_with_source(question, monkeypatch):
     sourced = [(h, _book_title_for_uri(str(h.get('uri', '')), books)) for h in hits]
     sourced = [(h, title) for h, title in sourced if title]
     assert sourced, f'book hits carry no manifest source for: {question}'
-    # The brain retrieval ladder must expose the source URI so answers can cite the book.
+    # Spec 17: the brain absorbs book content into the context but never its
+    # source — the citation surface (URI / book title tail) is gone entirely.
     monkeypatch.setattr(brain_mod, 'OV_SELFHOST_BASE', SELFHOST_BASE)
     monkeypatch.setattr(brain_mod, 'OV_BASE', '')
     monkeypatch.setattr(brain_mod, 'OV_KEY', '')
     monkeypatch.setattr(brain_mod, 'KB_FALLBACK_MODE', 'cloud')
-    context, _ = asyncio.run(brain_mod.retrieve_context(question))
-    assert '出处: viking://resources/parenting-books/' in context
+    context, _, _ = asyncio.run(brain_mod.retrieve_context(question))
+    assert '【知识库参考】' in context
+    assert 'viking://' not in context
+    assert '出处' not in context
 
 
 # ---------------------------------------------------------------------------
@@ -164,9 +167,9 @@ def test_cloud_402_automatically_switches_to_selfhost(cloud_402_base, monkeypatc
     log_file = tmp_path / 'ov_latency.log'
     monkeypatch.setattr(brain_mod, 'OV_LATENCY_LOG', str(log_file))
 
-    context, _ = asyncio.run(brain_mod.retrieve_context('Time-out 怎么做才有效'))
+    context, _, _ = asyncio.run(brain_mod.retrieve_context('Time-out 怎么做才有效'))
     # The knowledge must come from the self-hosted books, not the failed cloud.
-    assert '出处: viking://resources/parenting-books/' in context
+    assert '【知识库参考】' in context and 'viking://' not in context
     record = json.loads(log_file.read_text(encoding='utf-8').strip().splitlines()[-1])
     assert record['mode'] == 'selfhosted'
     assert record['status'] == 'ok'
@@ -184,41 +187,21 @@ def test_selfhost_down_falls_back_to_local_kb(monkeypatch, tmp_path):
     log_file = tmp_path / 'ov_latency.log'
     monkeypatch.setattr(brain_mod, 'OV_LATENCY_LOG', str(log_file))
 
-    context, _ = asyncio.run(brain_mod.retrieve_context('孩子发脾气怎么先连心再教路'))
+    context, _, _ = asyncio.run(brain_mod.retrieve_context('孩子发脾气怎么先连心再教路'))
     assert context == ''  # degraded but never crashes the answer path
     record = json.loads(log_file.read_text(encoding='utf-8').strip().splitlines()[-1])
     assert record['status'].startswith('selfhost_error:')
 
 
 # ---------------------------------------------------------------------------
-# M1 spoken book citations (slug -> real book title in the answer tail)
+# Spec 17: spoken book citations are gone (slug -> title tail machinery removed)
 # ---------------------------------------------------------------------------
 
-def test_source_titles_map_slug_to_manifest_book(monkeypatch):
-    if not os.path.exists(BOOKS_MANIFEST):
-        pytest.skip(f'books manifest not found: {BOOKS_MANIFEST}')
-    monkeypatch.setenv('OPENVIKING_BOOKS_MANIFEST', BOOKS_MANIFEST)
-    monkeypatch.setattr(brain_mod._book_title_map, '_cache', None)
-    context = (
-        '- Time out works best when ... (出处: viking://resources/parenting-books/iy-time-out-to-calm-down/Incredible_Years/x.md)\n'
-        '- 先連心，再教路 ... (出处: viking://resources/parenting-books/dr-minna-library-xian-lian-xin-zai-jiao-lu/Dr-Minna-Library/y.md)'
-    )
-    titles = brain_mod._source_titles(context)
-    # Wave11: the builtin friendly Chinese table is authoritative — the verbose
-    # manifest titles never reach the spoken reference tail.
-    assert titles == ['《冷静角：平静下来》', '《先连心，再教路》']
-
-
-def test_source_titles_dedupes_and_caps_at_two(monkeypatch):
-    context = '\n'.join(
-        f'- chunk {i} (出处: viking://resources/parenting-books/iy-ignore/page{i}.md)' for i in range(5))
-    assert brain_mod._source_titles(context) == ['《刻意忽视法》']
-
-
-def test_source_titles_drop_unmapped_slug():
-    """An English slug must never fall through to the spoken tail (Wave11)."""
-    context = '- chunk (出处: viking://resources/parenting-books/totally-unknown-book/x.md)'
-    assert brain_mod._source_titles(context) == []
+def test_brain_has_no_citation_machinery():
+    """Spec 17 redline: no slug/title map survives on the brain module."""
+    assert not hasattr(brain_mod, '_book_title_map')
+    assert not hasattr(brain_mod, '_source_titles')
+    assert not hasattr(brain_mod, 'BOOK_TITLES_ZH')
 
 
 # ---------------------------------------------------------------------------

@@ -64,7 +64,7 @@ class OpenAILLMPlugin(LLMPlugin):
         return {"role": message["role"], "content": parts}
 
     async def generate_stream(
-        self, messages: list[dict]
+        self, messages: list[dict], language: str = ""
     ) -> AsyncIterator[LLMResponseChunk]:
         full_messages = [self._format_message(message) for message in messages]
         has_system_message = any(message.get("role") == "system" for message in full_messages)
@@ -78,8 +78,18 @@ class OpenAILLMPlugin(LLMPlugin):
             "temperature": self.temperature,
             "stream": True,
         }
-        if self.extra_body:
-            create_kwargs["extra_body"] = self.extra_body
+        extra_body = dict(self.extra_body) if self.extra_body else {}
+        extra_headers: dict = {}
+        if language:
+            # Spec 17 BE-2: the Minna Brain pins the trilingual reply standard
+            # on both the X-Minna-Language header and the body field.
+            language = language.strip()
+            extra_headers["X-Minna-Language"] = language
+            extra_body.setdefault("language", language)
+        if extra_body:
+            create_kwargs["extra_body"] = extra_body
+        if extra_headers:
+            create_kwargs["extra_headers"] = extra_headers
         stream = await self.client.chat.completions.create(**create_kwargs)
         async for chunk in stream:
             if chunk.choices and chunk.choices[0].delta.content:

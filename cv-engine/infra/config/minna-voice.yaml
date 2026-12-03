@@ -6,6 +6,8 @@ server:
   - http://127.0.0.1:15173
 livekit:
   url: ${LIVEKIT_URL}
+  # Browser-facing SFU entry (Caddy /livekit/* proxy); falls back to url when unset.
+  public_url: ${LIVEKIT_PUBLIC_URL}
   api_key: ${LIVEKIT_API_KEY}
   api_secret: ${LIVEKIT_API_SECRET}
 warmup:
@@ -21,10 +23,11 @@ inference:
     qwen:
       plugin_class: inference.plugins.asr.qwen_asr_plugin.QwenASRPlugin
       api_key: ${DASHSCOPE_API_KEY}
-      vad_silence_duration_ms: 2500
+      vad_silence_duration_ms: 1200  # Spec 17: faster turn-taking for voice chat
   tts:
-    # Keep parity with deploy/tencent-voice.yaml: minimax clone02 is the
-    # production voice; qwen realtime stays registered as the fallback.
+    # Keep parity with deploy/tencent-voice.yaml: MiniMax speech-2.8-hd with
+    # the dual clone voices (minna_cn_clone03 default; yue routed per session);
+    # qwen realtime stays registered as the fallback.
     default: minimax
     qwen:
       plugin_class: inference.plugins.tts.qwen_tts_plugin.QwenTTSPlugin
@@ -37,7 +40,7 @@ inference:
       plugin_class: inference.plugins.tts.minimax_tts_plugin.MiniMaxTTSPlugin
       api_key: ${MINIMAX_API_KEY}
       model: speech-2.8-hd
-      voice: minna_cn_clone02
+      voice: minna_cn_clone03
       transport: bidi
       speech_rate: 1.0  # 2026-11-18 定版 1.0（勿随意改动）
       sample_rate: 16000
