@@ -433,11 +433,13 @@ export function useLiveKitVoice(options: LiveKitVoiceOptions = {}) {
       return false
     }
 
-    // Publish the captured mic track into the room (full-duplex: the server
-    // VAD hears the parent and can barge the doctor in naturally).
+    // Publish the captured mic track into the room with explicit Microphone
+    // source: livekit-agents RoomIO ignores audio tracks whose source is UNKNOWN.
     try {
       for (const track of localStream.getAudioTracks()) {
-        await nextRoom.localParticipant.publishTrack(track)
+        await nextRoom.localParticipant.publishTrack(track, {
+          source: Track.Source.Microphone,
+        })
       }
     } catch {
       failWith('room_connect_failed')
