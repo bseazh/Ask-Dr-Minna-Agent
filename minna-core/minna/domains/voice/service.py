@@ -236,10 +236,14 @@ async def summarize_session_report(
     if language.strip():
         headers["X-Minna-Language"] = language.strip()
     lines = [line[:2000] for line in transcript_lines[:200] if line.strip()]
-    user_content = f"通话时长（秒）：{duration_seconds}\n\n通话记录：\n" + "\n".join(lines)
+    # brain /v1/chat/completions 只保留 user/assistant 两种角色（system 被丢弃），
+    # 格式指令必须并进 user 消息本体才能约束输出三段式。
+    user_content = (
+        REPORT_SYSTEM_PROMPT
+        + f"\n\n通话时长（秒）：{duration_seconds}\n\n通话记录：\n" + "\n".join(lines)
+    )
     payload = {
         "messages": [
-            {"role": "system", "content": REPORT_SYSTEM_PROMPT},
             {"role": "user", "content": user_content[:12000]},
         ],
         "session_id": session_id,
