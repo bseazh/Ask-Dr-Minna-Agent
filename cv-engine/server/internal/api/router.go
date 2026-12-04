@@ -18,6 +18,7 @@ type Router struct {
 	sessionMgr *orchestrator.SessionManager
 	orch       *orchestrator.Orchestrator
 	wsHub      *ws.Hub
+	agentHub   *ws.AgentHub
 	roomMgr    *livekit.RoomManager
 	taskSvc    *agenttask.Service
 	cfg        *config.Config
@@ -44,6 +45,7 @@ func NewRouter(
 		sessionMgr: sessionMgr,
 		orch:       orch,
 		wsHub:      wsHub,
+		agentHub:   ws.NewAgentHub(),
 		roomMgr:    roomMgr,
 		cfg:        cfg,
 		charStore:  charStore,
@@ -87,6 +89,7 @@ func (r *Router) registerRoutes() {
 	r.mux.HandleFunc("POST /api/v1/internal/tasks/{task_id}/artifacts", r.handleInternalTaskArtifact)
 	r.mux.HandleFunc("POST /api/v1/internal/characters/{id}/knowledge/search", r.handleInternalKnowledgeSearch)
 	r.mux.HandleFunc("GET /ws/chat/{id}", r.handleWebSocket)
+	r.mux.HandleFunc("GET /ws/agent/{id}", r.handleAgentWebSocket)
 
 	// Character CRUD
 	r.mux.HandleFunc("GET /api/v1/characters", r.handleListCharacters)

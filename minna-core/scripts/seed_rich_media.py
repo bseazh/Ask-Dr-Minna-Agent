@@ -9,7 +9,7 @@ assets:
    CJK title, category tag, three takeaway cards and a ``Dr Minna 育儿微课``
    corner badge. Never a plain colour block.
 2. **Voiceover MP3** — the Zhou-Doctor cloned voice via MiniMax ``t2a_v2``
-   (``minna_cn_clone02``, ``speed=1.0``) narrating the lesson script. Generated
+   (``minna_cn_clone03``, ``speed=1.0``) narrating the lesson script. Generated
    files are idempotently cached: an existing non-empty MP3 is never re-billed.
    Without ``MINIMAX_API_KEY`` a warm soft-tone audio bed is synthesised locally
    instead (honest fallback, clearly counted in the seed stats).
@@ -592,7 +592,7 @@ def build_cover_png(
 # Voiceover: MiniMax cloned voice, warm local bed as the honest fallback
 # ---------------------------------------------------------------------------
 
-CLONE_VOICE_ID = "minna_cn_clone02"  # Zhou-Doctor cloned voice, Spec 12 locked
+CLONE_VOICE_ID = "minna_cn_clone03"  # Zhou-Doctor cloned voice, Spec 17 re-clone
 VOICE_SPEED = 1.0  # locked, same contract as domains/voice/service.py
 CHARS_PER_SECOND = 4.3  # zh narration @ speed 1.0 incl. punctuation pauses
 

@@ -1,10 +1,17 @@
-"""Wave11 track-1 redlines: nothing internal ever reaches a parent answer.
+"""Spec 17 (Wave 12) brain redlines + Wave11 probe-isolation carryover.
 
-Covers the three leak channels observed in production:
-(a) E2E verification probes (Wave9 re-verify / Wave10 uploads) absorbed into
-    the knowledge context;
-(b) viking:// citations echoed back by the LLM into the spoken answer;
-(c) English book slugs (missing manifest) in the reference tail or body.
+Covers the parent-facing surface contracts:
+(a) E2E verification probes (Wave9 re-verify / Wave10 uploads) are never
+    absorbed into the knowledge context;
+(b) the spoken answer carries zero citation surface: no viking:// path, no
+    （出处…） parenthetical, no 【…参考…】 block, no book tail, no English
+    slug, no Markdown, no AI-phrase filler — sync answer and streamed
+    sentences alike pass ``_sanitize_spoken_reply``;
+(c) the Dr-Zhou library (dr-minna-library-xian-lian-xin-zai-jiao-lu) is
+    boosted to the top of the retrieval context, with a dedicated boost
+    re-query when the first pass misses it;
+(d) trilingual pins (X-Minna-Language / body language) select the spoken
+    standard, with colloquial Cantonese characters enforced.
 
 The fake self-host OpenViking and fake DashScope endpoints here are local
 HTTPServers so no real service is needed.
@@ -52,6 +59,32 @@ class _FakeOVSearchHandler(BaseHTTPRequestHandler):
         pass
 
 
+class _FakeOVQueryRouter(_FakeOVSearchHandler):
+    """Fake :1933 that answers differently per query — for the boost re-query.
+
+    ``routes`` maps a substring to a hit list; the first matching route wins,
+    ``default_hits`` covers the rest. Every received query is recorded.
+    """
+
+    routes: dict = {}
+    default_hits: list = []
+    received: list = []
+
+    def do_POST(self):  # noqa: N802 - http.server API
+        length = int(self.headers.get('Content-Length') or 0)
+        raw = self.rfile.read(length) if length else b''
+        if self.path == '/api/v1/search/search':
+            query = json.loads(raw or b'{}').get('query', '')
+            type(self).received.append(query)
+            for marker, hits in type(self).routes.items():
+                if marker in query:
+                    self._json(200, {'result': {'resources': hits}})
+                    return
+            self._json(200, {'result': {'resources': type(self).default_hits}})
+        else:
+            self._json(404, {'error': 'not found'})
+
+
 class _FakeLLMHandler(BaseHTTPRequestHandler):
     """Fake DashScope chat endpoint echoing one canned answer."""
 
@@ -97,6 +130,14 @@ def _sse_text(res) -> str:
     )
 
 
+def _post_chat(auth: str = 'test-token', headers_extra: dict | None = None, **payload):
+    headers = {'Authorization': f'Bearer {auth}', **(headers_extra or {})}
+    return TestClient(brain_mod.app).post(
+        '/v1/chat/completions',
+        headers=headers,
+        json={'messages': [{'role': 'user', 'content': '孩子发脾气怎么办'}], **payload})
+
+
 # ---------------------------------------------------------------------------
 # (a) probe hits never reach the knowledge context
 # ---------------------------------------------------------------------------
@@ -118,10 +159,13 @@ def test_retrieve_context_drops_probe_hits(monkeypatch, tmp_path):
     _FakeOVSearchHandler.hits = [PROBE_HIT, BOOK_HIT]
     with _fake_server(_FakeOVSearchHandler) as base:
         _point_selfhost_at(monkeypatch, base, tmp_path)
-        context, _ = asyncio.run(brain_mod.retrieve_context('孩子捣乱怎么办'))
+        context, _, _ = asyncio.run(brain_mod.retrieve_context('孩子捣乱怎么办'))
     assert 'probe_wave10_check' not in context
     assert '探针' not in context
-    assert 'iy-ignore' in context  # the real book hit survives
+    assert 'deliberately ignore' in context  # the real book hit survives
+    # Spec 17: the context block stays internal — zero citation surface.
+    assert 'viking://' not in context
+    assert 'iy-ignore' not in context
 
 
 def test_retrieve_context_probe_in_uri_only_is_dropped(monkeypatch, tmp_path):
@@ -132,42 +176,42 @@ def test_retrieve_context_probe_in_uri_only_is_dropped(monkeypatch, tmp_path):
     }]
     with _fake_server(_FakeOVSearchHandler) as base:
         _point_selfhost_at(monkeypatch, base, tmp_path)
-        context, _ = asyncio.run(brain_mod.retrieve_context('孩子发脾气'))
+        context, _, _ = asyncio.run(brain_mod.retrieve_context('孩子发脾气'))
     assert context == ''
 
 
 # ---------------------------------------------------------------------------
-# (b)+(c) the spoken answer carries no viking:// path and no English slug
+# (b) the spoken answer carries zero citation surface
 # ---------------------------------------------------------------------------
 
-def test_parent_answer_strips_viking_and_slugs(monkeypatch, tmp_path):
+def test_parent_answer_strips_viking_slugs_and_book_tail(monkeypatch, tmp_path):
     _FakeOVSearchHandler.hits = [
         dict(BOOK_HIT, uri=BOOK_HIT['uri'].replace('iy-ignore', 'iy-time-out-to-calm-down'))]
     _FakeLLMHandler.answer = (
-        '我理解你的着急。可以试试冷静角的做法 (出处: viking://resources/parenting-books/'
-        'iy-time-out-to-calm-down/a/Ignore_1.md)，也可以借鉴 no-drama-discipline 的思路。'
-        '你愿意今天试一次吗？'
+        '我理解你的着急。先蹲下来和孩子平视，再小声说出你的要求，孩子反而更容易听进去。'
+        '今晚你会先试哪一步？ (出处: viking://resources/parenting-books/'
+        'iy-time-out-to-calm-down/a/Ignore_1.md)'
     )
     with _fake_server(_FakeOVSearchHandler) as ov_base, _fake_server(_FakeLLMHandler) as llm_base:
         _point_selfhost_at(monkeypatch, ov_base, tmp_path)
         monkeypatch.setenv('BRAIN_INTERNAL_TOKEN', 'test-token')
         monkeypatch.setenv('DASHSCOPE_BASE_URL', llm_base)
         monkeypatch.setenv('DASHSCOPE_API_KEY', 'test-key')
-        res = TestClient(brain_mod.app).post(
-            '/v1/chat/completions',
-            headers={'Authorization': 'Bearer test-token'},
-            json={'messages': [{'role': 'user', 'content': '孩子发脾气怎么办'}]})
+        res = _post_chat()
     assert res.status_code == 200
     text = _sse_text(res)
+    # Zero citation surface, no matter what the model echoed back.
     assert 'viking://' not in text
     assert 'iy-time-out-to-calm-down' not in text
-    assert 'no-drama-discipline' not in text
     assert '出处' not in text
-    # The friendly Chinese title tail is appended from the context sources.
-    assert '《冷静角：平静下来》' in text
+    assert '参考书目' not in text
+    # Spec 17: the reference tail is gone entirely — the answer ends on the
+    # model's own follow-up question, never on a book title.
+    assert '《冷静角：平静下来》' not in text
+    assert text.rstrip().endswith('？')
 
 
-def test_unknown_slug_is_dropped_from_reference_tail(monkeypatch, tmp_path):
+def test_unknown_slug_is_dropped_from_body(monkeypatch, tmp_path):
     _FakeOVSearchHandler.hits = [{
         'uri': 'viking://resources/parenting-books/some-unmapped-slug/a/page1.md',
         'abstract': 'A real chunk of parenting advice long enough to pass the '
@@ -179,37 +223,220 @@ def test_unknown_slug_is_dropped_from_reference_tail(monkeypatch, tmp_path):
         monkeypatch.setenv('BRAIN_INTERNAL_TOKEN', 'test-token')
         monkeypatch.setenv('DASHSCOPE_BASE_URL', llm_base)
         monkeypatch.setenv('DASHSCOPE_API_KEY', 'test-key')
-        res = TestClient(brain_mod.app).post(
-            '/v1/chat/completions',
-            headers={'Authorization': 'Bearer test-token'},
-            json={'messages': [{'role': 'user', 'content': '孩子不理人怎么办'}]})
+        res = _post_chat()
     text = _sse_text(res)
     assert 'some-unmapped-slug' not in text
-    assert '参考书目' not in text  # nothing friendly to cite -> no tail at all
+    assert '参考书目' not in text
+
+
+def test_ai_phrase_and_markdown_are_scrubbed(monkeypatch, tmp_path):
+    """Spec 17: machine-y filler and Markdown never reach the parent. An answer
+    that is unfixable even after scrubbing (no empathy, no follow-up) lands on
+    the spoken fallback instead."""
+    _FakeOVSearchHandler.hits = [BOOK_HIT]
+    _FakeLLMHandler.answer = (
+        '**作为AI** 根据知识库，综上所述，这些建议希望这能帮到你。\n'
+        '1. 参考资料：多陪孩子；\n'
+        '2. 【知识库参考】就够了。'
+    )
+    with _fake_server(_FakeOVSearchHandler) as ov_base, _fake_server(_FakeLLMHandler) as llm_base:
+        _point_selfhost_at(monkeypatch, ov_base, tmp_path)
+        monkeypatch.setenv('BRAIN_INTERNAL_TOKEN', 'test-token')
+        monkeypatch.setenv('DASHSCOPE_BASE_URL', llm_base)
+        monkeypatch.setenv('DASHSCOPE_API_KEY', 'test-key')
+        res = _post_chat()
+    text = _sse_text(res)
+    for forbidden in ('作为AI', '根据知识库', '参考资料', '综上所述', '希望这能帮到你',
+                      '**', '`', '1.', '#'):
+        assert forbidden not in text, forbidden
+    # The style gate rejected the unfixable answer -> spoken fallback line.
+    assert text.startswith('现有资料还没有覆盖这个问题')
 
 
 # ---------------------------------------------------------------------------
-# unit shapes of the redline helpers
+# (c) Dr-Zhou library weighting + dedicated boost re-query
 # ---------------------------------------------------------------------------
 
-def test_strip_internal_leaks_shapes():
-    strip = brain_mod._strip_internal_leaks
-    assert strip('方法很好 (出处: viking://resources/parenting-books/iy-ignore/x.md)。') == '方法很好。'
-    assert strip('试试 viking://resources/parenting-books/iy-ignore/x.md 这个方法。') == '试试 这个方法。'
-    assert strip('参考 iy-ignore 的做法。') == '参考 的做法。'
-    assert strip('试试 time-out 冷静法。') == '试试 time-out 冷静法。'  # real vocabulary, not a slug
-    assert strip('我理解你的感受。你愿意试试吗？') == '我理解你的感受。你愿意试试吗？'
+DR_URI = 'viking://resources/parenting-books/dr-minna-library-xian-lian-xin-zai-jiao-lu/core.md'
+DR_HIT = {
+    'uri': DR_URI,
+    'abstract': '先連心，再教路：孩子情緒爆發時，家長先接住情緒，再處理行為；'
+                '蹲下來平視，用一句簡短溫和的話說出孩子的感受。',
+}
+OTHER_HIT = {
+    'uri': 'viking://resources/parenting-books/iy-ignore/a/Ignore_1.md',
+    'abstract': 'Ignore method: when a child seeks attention with annoying but '
+                'not dangerous behaviour, deliberately ignore the behaviour '
+                'while staying calm and keep praising the opposite behaviour.',
+}
 
 
-def test_all_18_core_books_have_friendly_chinese_titles():
-    assert len(brain_mod.BOOK_TITLES_ZH) == 18
-    for slug, title in brain_mod.BOOK_TITLES_ZH.items():
-        assert re.fullmatch(r'《[^》]+》', title), slug
-        assert not re.search(r'[A-Za-z]', title), slug
-    # Full coverage against the real ingest manifest when it is available.
-    manifest_path = os.environ.get(
-        'OPENVIKING_BOOKS_MANIFEST', '/Users/haizhao/project/minna/OV/books_manifest.json')
-    if os.path.exists(manifest_path):
-        books = json.load(open(manifest_path, encoding='utf-8'))
-        missing = {b['slug'] for b in books} - set(brain_mod.BOOK_TITLES_ZH)
-        assert not missing, f'slugs missing a friendly title: {sorted(missing)}'
+def test_dr_minna_hits_are_pinned_to_top(monkeypatch, tmp_path):
+    """Dr-Zhou library hits win the first two context slots over other books."""
+    _FakeOVSearchHandler.hits = [OTHER_HIT, DR_HIT, DR_HIT]
+    with _fake_server(_FakeOVSearchHandler) as base:
+        _point_selfhost_at(monkeypatch, base, tmp_path)
+        context, _, dr_hit = asyncio.run(brain_mod.retrieve_context('孩子发脾气怎么先连心再教路'))
+    assert dr_hit is True
+    # The two Dr-Zhou chunks come first; the other book fills the third slot.
+    chunks = [line[2:] for line in context.splitlines() if line.startswith('- ')]
+    assert len(chunks) == 3
+    assert '先連心，再教路' in chunks[0]
+    assert '先連心，再教路' in chunks[1]
+    assert 'deliberately ignore' in chunks[2]
+    # Latency log proves the boost for the E2E gate.
+    record = json.loads((tmp_path / 'ov_latency.log').read_text(encoding='utf-8').splitlines()[-1])
+    assert record['dr_minna_hit'] is True
+
+
+def test_first_query_miss_triggers_one_boost_requery(monkeypatch, tmp_path):
+    """A first pass without any Dr-Zhou hit fires the dedicated boost query once."""
+    _FakeOVQueryRouter.routes = {brain_mod.DR_MINNA_BOOST_QUERY_SUFFIX[:3]: [DR_HIT]}
+    _FakeOVQueryRouter.default_hits = [OTHER_HIT]
+    _FakeOVQueryRouter.received = []
+    with _fake_server(_FakeOVQueryRouter) as base:
+        _point_selfhost_at(monkeypatch, base, tmp_path)
+        context, _, dr_hit = asyncio.run(brain_mod.retrieve_context('孩子发脾气怎么办'))
+    assert dr_hit is True
+    assert '先連心' in context
+    # First query + exactly one boost re-query, merged into the same pass.
+    assert len(_FakeOVQueryRouter.received) == 2
+    assert '先連心' in _FakeOVQueryRouter.received[1]
+
+
+def test_selfhost_limit_is_ten(monkeypatch, tmp_path):
+    """Spec 17: the self-host search asks for limit=10 (wider recall)."""
+    seen_limits: list = []
+
+    class LimitRecorder(_FakeOVSearchHandler):
+        def do_POST(self):  # noqa: N802 - http.server API
+            length = int(self.headers.get('Content-Length') or 0)
+            raw = self.rfile.read(length) if length else b''
+            seen_limits.append(json.loads(raw or b'{}').get('limit'))
+            self._json(200, {'result': {'resources': []}})
+
+    with _fake_server(LimitRecorder) as base:
+        _point_selfhost_at(monkeypatch, base, tmp_path)
+        context, _, _ = asyncio.run(brain_mod.retrieve_context('孩子发脾气'))
+    # Both the first pass and the Spec 17 boost re-query use the wide recall.
+    assert len(seen_limits) == 2
+    assert set(seen_limits) == {brain_mod.DR_MINNA_SELFHOST_LIMIT}
+    assert context == ''
+
+
+# ---------------------------------------------------------------------------
+# (d) trilingual pins + sanitiser unit shapes
+# ---------------------------------------------------------------------------
+
+def test_parent_answer_respects_yue_pin(monkeypatch, tmp_path):
+    _FakeOVSearchHandler.hits = [DR_HIT]
+    _FakeLLMHandler.answer = (
+        '唔使擔心，小朋友發脾氣嗰陣好正常。你先唞啖氣，再蹲低同佢平視，'
+        '用簡短一句話講出佢嘅感受。今晚我哋想試下邊一步？'
+    )
+    with _fake_server(_FakeOVSearchHandler) as ov_base, _fake_server(_FakeLLMHandler) as llm_base:
+        _point_selfhost_at(monkeypatch, ov_base, tmp_path)
+        monkeypatch.setenv('BRAIN_INTERNAL_TOKEN', 'test-token')
+        monkeypatch.setenv('DASHSCOPE_BASE_URL', llm_base)
+        monkeypatch.setenv('DASHSCOPE_API_KEY', 'test-key')
+        res = _post_chat(headers_extra={'X-Minna-Language': 'yue'})
+    text = _sse_text(res)
+    for marker in ('唔使擔心', '嗰陣', '唞啖氣', '佢', '嘅', '試下', '我哋'):
+        assert marker in text, marker
+
+
+def test_parent_answer_respects_en_pin(monkeypatch, tmp_path):
+    _FakeOVSearchHandler.hits = [DR_HIT]
+    _FakeLLMHandler.answer = (
+        "I hear how exhausting tonight feels. Try kneeling to your child's eye "
+        'level and give one short, calm instruction. Which step will you try first?'
+    )
+    with _fake_server(_FakeOVSearchHandler) as ov_base, _fake_server(_FakeLLMHandler) as llm_base:
+        _point_selfhost_at(monkeypatch, ov_base, tmp_path)
+        monkeypatch.setenv('BRAIN_INTERNAL_TOKEN', 'test-token')
+        monkeypatch.setenv('DASHSCOPE_BASE_URL', llm_base)
+        monkeypatch.setenv('DASHSCOPE_API_KEY', 'test-key')
+        res = _post_chat(headers_extra={'X-Minna-Language': 'en'})
+    text = _sse_text(res)
+    assert text.startswith('I hear')
+    assert text.rstrip().endswith('?')
+    # English kebab vocabulary must survive the slug scrubber (CJK-only rule).
+    assert 'eye level' in text
+
+
+def test_en_pin_never_emits_chinese_prose(monkeypatch, tmp_path):
+    """Wave 12 production regression: an en-pinned turn must never land a
+    Chinese-prose answer. When the model (here: the fake endpoint) answers in
+    Mandarin anyway, the style gate rejects it and the spoken English fallback
+    keeps the turn alive — no 78-han-char Chinese reply can escape."""
+    _FakeOVSearchHandler.hits = [DR_HIT]
+    _FakeLLMHandler.answer = (
+        '我理解你的着急。孩子发脾气时先蹲下来和他平视，用平静简短的句子说出他的感受，'
+        '再给他一个可以做的选择，这样孩子会更容易冷静下来，你也不会被情绪带着走。'
+        '今晚你想先试哪一步？'
+    )
+    with _fake_server(_FakeOVSearchHandler) as ov_base, _fake_server(_FakeLLMHandler) as llm_base:
+        _point_selfhost_at(monkeypatch, ov_base, tmp_path)
+        monkeypatch.setenv('BRAIN_INTERNAL_TOKEN', 'test-token')
+        monkeypatch.setenv('DASHSCOPE_BASE_URL', llm_base)
+        monkeypatch.setenv('DASHSCOPE_API_KEY', 'test-key')
+        res = _post_chat(headers_extra={'X-Minna-Language': 'en'})
+    text = _sse_text(res)
+    assert len(brain_mod._HAN_RE.findall(text)) == 0
+    assert len(re.findall(r"[A-Za-z']+", text)) >= 10
+    assert text.startswith("I don't have enough")
+
+
+def test_en_pin_via_body_language_field(monkeypatch, tmp_path):
+    """The body ``language`` field must pin the reply language the same way the
+    X-Minna-Language header does (Spec 17 BE-3: header wins, body is fallback)."""
+    _FakeOVSearchHandler.hits = [DR_HIT]
+    _FakeLLMHandler.answer = (
+        "I hear how hard the tantrums have been. Try naming his feeling in one "
+        'short phrase, then offer two simple choices. Which one feels right to try?'
+    )
+    with _fake_server(_FakeOVSearchHandler) as ov_base, _fake_server(_FakeLLMHandler) as llm_base:
+        _point_selfhost_at(monkeypatch, ov_base, tmp_path)
+        monkeypatch.setenv('BRAIN_INTERNAL_TOKEN', 'test-token')
+        monkeypatch.setenv('DASHSCOPE_BASE_URL', llm_base)
+        monkeypatch.setenv('DASHSCOPE_API_KEY', 'test-key')
+        res = _post_chat(language='en')
+    text = _sse_text(res)
+    assert text.startswith('I hear')
+    assert len(brain_mod._HAN_RE.findall(text)) == 0
+
+
+def test_normalize_language_aliases():
+    assert brain_mod.normalize_language('zh-CN') == 'zh-CN'
+    assert brain_mod.normalize_language('') == 'zh-CN'
+    assert brain_mod.normalize_language('unknown-xyz') == 'zh-CN'
+    assert brain_mod.normalize_language('yue') == 'yue'
+    assert brain_mod.normalize_language('Cantonese') == 'yue'
+    assert brain_mod.normalize_language('en-US') == 'en'
+
+
+def test_sanitize_spoken_reply_shapes():
+    scrub = brain_mod._sanitize_spoken_reply
+    assert scrub('方法很好 (出处: viking://resources/parenting-books/iy-ignore/x.md)。') == '方法很好。'
+    assert scrub('试试 viking://resources/parenting-books/iy-ignore/x.md 这个方法。') == '试试 这个方法。'
+    assert scrub('参考 iy-ignore 的做法。') == '参考 的做法。'
+    assert scrub('试试 time-out 冷静法。') == '试试 time-out 冷静法。'  # real vocabulary, not a slug
+    assert scrub('我理解你的感受。你愿意试试吗？') == '我理解你的感受。你愿意试试吗？'
+    # Markdown / list / bracketed-reference scrubbing (Spec 17).
+    assert scrub('**先共情**，再教路。') == '先共情，再教路。'
+    assert scrub('# 标题\n- 列表项\n1. 编号项') == '标题\n列表项\n编号项'
+    assert scrub('先接住情绪。【参考资料：《冷静角》】再蹲下来。') == '先接住情绪。再蹲下来。'
+    assert scrub('（出处：某书第 3 章）先接住情绪。') == '先接住情绪。'
+    # AI-phrase blacklist is deleted outright.
+    assert scrub('作为AI，我理解你的感受。') == '，我理解你的感受。'
+    # English replies keep their kebab vocabulary (CJK-only slug rule).
+    assert scrub('Use problem-solving steps together.', 'en') == 'Use problem-solving steps together.'
+
+
+def test_no_reference_tail_machinery_survives():
+    """Spec 17: the Wave11 citation tables are gone from the brain module."""
+    assert not hasattr(brain_mod, 'BOOK_TITLES_ZH')
+    assert not hasattr(brain_mod, '_book_title_map')
+    assert not hasattr(brain_mod, '_source_titles')
+    source = open(brain_mod.__file__, encoding='utf-8').read()
+    assert '参考书目' not in source

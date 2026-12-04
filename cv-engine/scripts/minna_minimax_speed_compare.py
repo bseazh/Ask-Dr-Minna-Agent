@@ -30,7 +30,7 @@ DEFAULT_TEXT = (
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--voice-id", default="minna_cn_clone02")
+    parser.add_argument("--voice-id", default="minna_cn_clone03")
     parser.add_argument("--model", default="speech-2.8-hd")
     parser.add_argument("--text", default=DEFAULT_TEXT)
     parser.add_argument("--speeds", default="1.0,1.1,1.2",

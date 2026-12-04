@@ -5,6 +5,9 @@
 # brain worker crashed on missing imports. deploy_tencent_full.sh installs
 # this file right after minna-core/requirements.txt in the do_deps stage.
 grpcio            # cv-engine inference gRPC server (:15051)
+grpcio-tools      # deploy-time pb2 regen: inference/generated/*_pb2*.py is git-ignored,
+                  # so deploy_tencent_full.sh (do_proto stage) rebuilds stubs from
+                  # cv-engine/proto on every release and rollback (Wave 12 Bug 3)
 protobuf          # gRPC stubs runtime
 numpy             # inference preprocessing
 scipy             # qwen TTS resample_poly (numpy interpolation is the fallback)

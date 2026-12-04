@@ -620,10 +620,10 @@ def test_voice_turn_returns_transcript_and_audio_base64(client, monkeypatch):
     async def fake_asr(audio_bytes, filename, content_type):
         return "孩子不肯睡觉怎么办？"
 
-    async def fake_brain(user_text, parent_user_id, session_id):
+    async def fake_brain(user_text, parent_user_id, session_id, language=""):
         return "睡前先固定流程，提前十分钟调暗灯光。"
 
-    async def fake_tts(reply_text):
+    async def fake_tts(reply_text, language=None):
         return b"ID3FAKEMP3"
 
     monkeypatch.setattr(voice_service, "asr_transcribe", fake_asr)

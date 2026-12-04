@@ -39,6 +39,12 @@ if ov_file.exists():
         line=line.strip()
         if line and not line.startswith('#') and '=' in line:
             key,value=line.split('=',1);env[key]=value
+livekit_file=PRIVATE/'livekit.env'
+if livekit_file.exists():
+    for line in livekit_file.read_text().splitlines():
+        line=line.strip()
+        if line and not line.startswith('#') and '=' in line:
+            key,value=line.split('=',1);env[key]=value
 env['OV_LATENCY_LOG']=str(RUN/'logs'/'ov_knowledge_latency.log')
 env['MINNA_VOICE_TEST']='true'
 # Legacy name: despite "FLOWACT", this gates the voice-only audio tap in

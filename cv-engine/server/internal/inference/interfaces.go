@@ -29,6 +29,9 @@ type LLMConfig struct {
 	Temperature float32
 	MaxTokens   int32
 	Provider    string
+	// Language pins the reply language ("zh"/"yue"/"en"); forwarded to the
+	// Brain as the X-Minna-Language header (Spec 17 BE-2). Empty = auto.
+	Language string
 }
 
 type TTSConfig struct {

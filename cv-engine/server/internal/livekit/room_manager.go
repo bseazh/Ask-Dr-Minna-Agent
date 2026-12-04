@@ -39,17 +39,26 @@ func (rm *RoomManager) APISecret() string {
 	return rm.apiSecret
 }
 
-// RoomName returns the standard room name for a session.
+// RoomName returns the standard room name for a session. The minna-voice-
+// prefix keeps Minna rooms from colliding with other projects sharing the
+// same LiveKit host (Spec 17 BE-2).
 func RoomName(sessionID string) string {
-	return "cyberverse-" + sessionID
+	return "minna-voice-" + sessionID
 }
 
 // CreateRoom creates a new LiveKit room for a session.
 func (rm *RoomManager) CreateRoom(ctx context.Context, roomName string) error {
+	return rm.CreateRoomWithMetadata(ctx, roomName, "")
+}
+
+// CreateRoomWithMetadata creates a new LiveKit room with optional JSON metadata
+// (used to pass session_id and language to the Python voice-agent worker).
+func (rm *RoomManager) CreateRoomWithMetadata(ctx context.Context, roomName, metadata string) error {
 	_, err := rm.client.CreateRoom(ctx, &lkproto.CreateRoomRequest{
 		Name:            roomName,
 		EmptyTimeout:    300, // 5 minutes
 		MaxParticipants: 4,
+		Metadata:        metadata,
 	})
 	if err != nil {
 		return fmt.Errorf("failed to create room %s: %w", roomName, err)

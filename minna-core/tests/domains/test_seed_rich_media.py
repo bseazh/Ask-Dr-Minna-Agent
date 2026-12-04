@@ -181,8 +181,8 @@ def test_lesson_scripts_match_wording_contract():
         assert len(points) == 3
 
 
-def test_voiceover_uses_clone02_contract_and_caches_without_rebilling(seed_module, monkeypatch):
-    """Spec 16 M-C1 #3: MiniMax payload locks minna_cn_clone02 + speed 1.0, and a
+def test_voiceover_uses_clone_voice_contract_and_caches_without_rebilling(seed_module, monkeypatch):
+    """Spec 16 M-C1 #3 + Spec 17: MiniMax payload locks the clone voice + speed 1.0, and a
     cached narration file is never re-billed (a second call would explode)."""
     import httpx
 
@@ -211,7 +211,7 @@ def test_voiceover_uses_clone02_contract_and_caches_without_rebilling(seed_modul
     payload = calls[0]["payload"]
     assert calls[0]["auth"] == "Bearer sk-test"
     assert "?GroupId=grp-1" in calls[0]["url"]
-    assert payload["voice_setting"]["voice_id"] == seed_module.CLONE_VOICE_ID == "minna_cn_clone02"
+    assert payload["voice_setting"]["voice_id"] == seed_module.CLONE_VOICE_ID == "minna_cn_clone03"
     assert payload["voice_setting"]["speed"] == seed_module.VOICE_SPEED == 1.0
     assert payload["audio_setting"]["format"] == "mp3"
 

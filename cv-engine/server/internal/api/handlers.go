@@ -30,9 +30,13 @@ type CreateSessionRequest struct {
 	// idle-video work and the avatar-model capability check, and reports
 	// avatar_enabled=false back so the parent funnel stays free of avatar costs.
 	AvatarEnabled *bool `json:"avatar_enabled,omitempty"`
-	// Language pins TTS synthesis language for the whole session ("yue"/"en"/"zh").
-	// Empty lets the TTS plugin auto-detect per reply.
+	// Language pins TTS synthesis language for the whole session.
+	// Accepted: "zh-CN" (default) | "yue" | "en" (plus legacy zh/en aliases).
 	Language string `json:"language,omitempty"`
+	// StreamingMode pins the media transport: "livekit" (Spec 17 L2 voice) or
+	// "direct" (legacy P2P WebRTC / avatar pipelines). When audio_only=true and
+	// this is unset the session defaults to "livekit".
+	StreamingMode string `json:"streaming_mode,omitempty"`
 	// SpeakingStyle pins the TTS emotion for the whole session, e.g. "happy",
 	// "happy:70" or "none" (clears). Empty falls back to the character default.
 	SpeakingStyle string `json:"speaking_style,omitempty"`
@@ -58,11 +62,16 @@ type CreateSessionResponse struct {
 	Anam          *anamSessionConfig        `json:"anam,omitempty"`
 	LiveKitURL    string                    `json:"livekit_url,omitempty"`
 	Token         string                    `json:"livekit_token,omitempty"`
-	IdleVideoURL  string                    `json:"idle_video_url,omitempty"`
-	IdleVideoURLs []string                  `json:"idle_video_urls,omitempty"`
-	IdleImageURL  string                    `json:"idle_image_url,omitempty"`
-	Warnings      []string                  `json:"warnings,omitempty"`
-	VisualInput   *VisualInputResponse      `json:"visual_input,omitempty"`
+	// Language echoes the session-pinned language ("zh-CN"/"yue"/"en").
+	Language string `json:"language,omitempty"`
+	// TTSVoice is the MiniMax clone voice routed for this session's language
+	// (minna_cn_clone03 for zh-CN/en, minna_yue_clone01 for yue).
+	TTSVoice      string               `json:"tts_voice,omitempty"`
+	IdleVideoURL  string               `json:"idle_video_url,omitempty"`
+	IdleVideoURLs []string             `json:"idle_video_urls,omitempty"`
+	IdleImageURL  string               `json:"idle_image_url,omitempty"`
+	Warnings      []string             `json:"warnings,omitempty"`
+	VisualInput   *VisualInputResponse `json:"visual_input,omitempty"`
 }
 
 // anamSessionConfig tells the browser this session renders via the Anam
@@ -117,6 +126,47 @@ func normalizeSessionLanguage(lang string) string {
 	default:
 		return ""
 	}
+}
+
+// Spec 17 BE-2: canonical trilingual picks for the parent funnel.
+const (
+	sessionLanguageDefault = "zh-CN"
+	sessionLanguageYue     = "yue"
+	sessionLanguageEn      = "en"
+
+	voiceCloneCN = "minna_cn_clone03"
+	voiceCloneYU = "minna_yue_clone01"
+
+	streamingModeLiveKit = "livekit"
+	streamingModeDirect  = "direct"
+)
+
+// normalizeStreamingMode validates the per-session media transport override.
+// Accepted: "" (unset -> pipeline default; audio_only pins livekit), "livekit",
+// "direct". Anything else is rejected so typos fail loudly.
+func normalizeStreamingMode(mode string, audioOnly bool) (string, error) {
+	mode = strings.ToLower(strings.TrimSpace(mode))
+	switch mode {
+	case "":
+		if audioOnly {
+			return streamingModeLiveKit, nil
+		}
+		return "", nil
+	case streamingModeLiveKit, streamingModeDirect:
+		return mode, nil
+	default:
+		return "", fmt.Errorf("streaming_mode must be \"livekit\" or \"direct\", got %q", mode)
+	}
+}
+
+// ttsVoiceForLanguage routes the session language to the product-final clone
+// voice (Spec 17): Cantonese gets its own clone, Mandarin and English share
+// the zh-CN clone.
+func ttsVoiceForLanguage(language string) string {
+	if normalizeSessionLanguage(language) == "yue" {
+		return voiceCloneYU
+	}
+	return voiceCloneCN
 }
 
 // normalizeSpeakingStyle validates the per-session TTS emotion override.
@@ -290,6 +340,20 @@ func (r *Router) handleCreateSession(w http.ResponseWriter, req *http.Request) {
 		writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: rateErr.Error()})
 		return
 	}
+	// Spec 17 BE-2: validate the transport override before any session is
+	// created so a bad payload cannot leave an orphan session behind.
+	audioOnly := body.AvatarEnabled != nil && !*body.AvatarEnabled
+	sessionStreamingMode, streamErr := normalizeStreamingMode(body.StreamingMode, audioOnly)
+	if streamErr != nil {
+		writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: streamErr.Error()})
+		return
+	}
+	// The parent funnel always runs a pinned language: empty means zh-CN, and
+	// unknown tags fall back to zh-CN instead of a silent auto-detect.
+	sessionLanguage := strings.TrimSpace(body.Language)
+	if normalizeSessionLanguage(sessionLanguage) == "" {
+		sessionLanguage = sessionLanguageDefault
+	}
 
 	ownerID := ""
 	if isKanshanCharacter(body.CharacterID) {
@@ -328,8 +392,6 @@ func (r *Router) handleCreateSession(w http.ResponseWriter, req *http.Request) {
 	// Spec 15 T1.2: the pure-voice funnel (avatar_enabled=false + local_image)
 	// must always be admissible — it never touches avatar runtimes, so the
 	// avatar-model capability check does not apply.
-	audioOnly := body.AvatarEnabled != nil && !*body.AvatarEnabled
-
 	if r.orch != nil && body.CharacterID != "" && r.orch.AvatarEnabled() && !isExternalAvatarCharacter && !audioOnly {
 		activeModel, err := r.activeAvatarModel(req.Context())
 		if err != nil {
@@ -355,9 +417,15 @@ func (r *Router) handleCreateSession(w http.ResponseWriter, req *http.Request) {
 	if ownerID != "" {
 		session.SetOwnerID(ownerID)
 	}
-	if lang := normalizeSessionLanguage(body.Language); lang != "" {
+	if lang := normalizeSessionLanguage(sessionLanguage); lang != "" {
 		session.Language = lang
 	}
+	if sessionStreamingMode != "" {
+		session.StreamingMode = sessionStreamingMode
+	}
+	// Spec 17 BE-2: pin the clone voice per session language so every TTS
+	// synthesis in this session (voice/text/avatar funnels) locks one voice.
+	session.TTSVoice = ttsVoiceForLanguage(sessionLanguage)
 	if sessionStyle != "" {
 		session.SpeakingStyle = sessionStyle
 	}
@@ -388,9 +456,12 @@ func (r *Router) handleCreateSession(w http.ResponseWriter, req *http.Request) {
 	}
 
 	resp := CreateSessionResponse{
-		SessionID:    sessionID,
-		Mode:         modeString(mode),
-		IdleStrategy: config.AvatarIdleStrategyCachedVideo,
+		SessionID:     sessionID,
+		Mode:          modeString(mode),
+		IdleStrategy:  config.AvatarIdleStrategyCachedVideo,
+		Language:      sessionLanguage,
+		TTSVoice:      session.TTSVoice,
+		StreamingMode: sessionStreamingMode,
 	}
 	if r.orch != nil {
 		resp.IdleStrategy = r.orch.AvatarIdleStrategy()
@@ -484,7 +555,10 @@ func (r *Router) handleCreateSession(w http.ResponseWriter, req *http.Request) {
 
 	// Set up media peer (DirectPeer or LiveKit Bot) if orchestrator is available
 	if r.orch != nil {
-		streamingMode := r.orch.StreamingMode()
+		streamingMode := sessionStreamingMode
+		if streamingMode == "" {
+			streamingMode = r.orch.StreamingMode()
+		}
 		resp.StreamingMode = streamingMode
 		// Pure-voice sessions report the truth: no avatar runtime is attached.
 		resp.AvatarEnabled = !audioOnly && r.orch.AvatarEnabled()
@@ -493,17 +567,24 @@ func (r *Router) handleCreateSession(w http.ResponseWriter, req *http.Request) {
 			// Generate LiveKit token only in livekit mode.
 			if streamingMode == "livekit" && r.roomMgr != nil && r.cfg != nil {
 				roomName := livekit.RoomName(sessionID)
-				token, err := livekit.GenerateToken(
+				metaBytes, _ := json.Marshal(map[string]string{
+					"session_id": sessionID,
+					"language":   session.Language,
+				})
+				token, err := livekit.GenerateTokenWithMetadata(
 					r.cfg.LiveKit.APIKey,
 					r.cfg.LiveKit.APISecret,
 					roomName,
 					"user-"+sessionID,
 					true,
+					string(metaBytes),
 				)
 				if err != nil {
 					log.Printf("Failed to generate LiveKit token: %v", err)
 				} else {
-					resp.LiveKitURL = r.cfg.LiveKit.URL
+					// Browsers dial the public Caddy entry; the RoomManager and
+					// Bot stay on the intra-host URL.
+					resp.LiveKitURL = r.cfg.PublicWebRTCURL()
 					resp.Token = token
 				}
 			}
@@ -518,7 +599,7 @@ func (r *Router) handleCreateSession(w http.ResponseWriter, req *http.Request) {
 			resp.Warnings = append(resp.Warnings, warnings...)
 			if err != nil {
 				log.Printf("Failed to setup session %s: %v", sessionID, err)
-			} else {
+			} else if peer != nil {
 				// Both omni and standard sessions consume mic audio. The
 				// orchestrator dispatches to the correct pipeline by session mode.
 				go func() {
@@ -692,7 +773,9 @@ func (r *Router) handleWebSocket(w http.ResponseWriter, req *http.Request) {
 		func(sessionID string, msg ws.WSMessage) {
 			switch msg.Type {
 			case "text_input":
-				if r.orch != nil && msg.Text != "" {
+				if r.agentHub != nil && r.agentHub.HasAgent(sessionID) && msg.Text != "" {
+					r.agentHub.SendJSON(sessionID, msg)
+				} else if r.orch != nil && msg.Text != "" {
 					go func() {
 						// Detach from request context to avoid cancelling an in-flight text turn.
 						if err := r.orch.HandleTextInput(context.Background(), sessionID, msg.Text); err != nil {
@@ -701,13 +784,17 @@ func (r *Router) handleWebSocket(w http.ResponseWriter, req *http.Request) {
 					}()
 				}
 			case "interrupt":
-				if r.orch != nil {
+				if r.agentHub != nil && r.agentHub.HasAgent(sessionID) {
+					r.agentHub.SendJSON(sessionID, msg)
+				} else if r.orch != nil {
 					if err := r.orch.Interrupt(sessionID); err != nil {
 						log.Printf("Failed to interrupt session %s: %v", sessionID, err)
 					}
 				}
 			case "client_media_ready":
-				if r.orch != nil {
+				if r.agentHub != nil && r.agentHub.HasAgent(sessionID) {
+					r.agentHub.SendJSON(sessionID, msg)
+				} else if r.orch != nil {
 					go func() {
 						log.Printf("client_media_ready received for session %s", sessionID)
 						if err := r.orch.HandleClientMediaReady(context.Background(), sessionID); err != nil {
@@ -772,4 +859,19 @@ func (r *Router) inferenceHealthError(ctx context.Context) error {
 		return errInferenceUnavailable
 	}
 	return r.orch.HealthCheck(ctx)
+}
+
+func (r *Router) handleAgentWebSocket(w http.ResponseWriter, req *http.Request) {
+	id := req.PathValue("id")
+	if id == "" {
+		http.Error(w, "missing session id", http.StatusBadRequest)
+		return
+	}
+	if expected := strings.TrimSpace(os.Getenv("MINNA_INTERNAL_TOKEN")); expected != "" {
+		if req.Header.Get("X-Minna-Internal-Token") != expected {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+	}
+	r.agentHub.ServeAgentWS(r.wsHub, id, w, req)
 }

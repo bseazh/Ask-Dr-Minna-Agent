@@ -17,6 +17,7 @@ import { useChat, type BaiduXilingAudioEvent } from '../../composables/useChat'
 import { useDirectWebRTC } from '../../composables/useDirectWebRTC'
 import { deleteSession } from '../../services/api'
 import { getParentToken } from '../../services/parentAuth'
+import { VOICE_LANGUAGES, storedVoiceLanguage } from '../../constants/voiceLanguages'
 import {
   finishL3Call,
   getMyLedger,
@@ -38,6 +39,13 @@ const route = useRoute()
 const { t } = useI18n()
 
 const sessionId = computed(() => route.params.id as string)
+
+// Wave 12 (Spec 17 FE-2): read-only proof of the language pinned before the
+// call (the prep page stored it; the session itself was minted with it).
+const languageLabel = computed(() => {
+  const code = storedVoiceLanguage()
+  return VOICE_LANGUAGES.find(opt => opt.code === code)?.label ?? code
+})
 const launchState = ref<SessionLaunchState | null>(null)
 const launchMissing = ref(false)
 
@@ -565,6 +573,9 @@ onUnmounted(() => {
           {{ t(STATUS_KEY[statusPill]) }}
         </span>
         <span v-if="statusPill === 'welcome'" class="welcome-note">{{ t('parent.avatarCall.welcomeNote') }}</span>
+        <!-- Wave 12 (Spec 17 FE-2): the language was pinned BEFORE the call on
+             the prep page; this chip is read-only proof of which voice speaks. -->
+        <span class="call-lang-chip" data-testid="avatar-call-language">{{ languageLabel }}</span>
         <span class="minutes-badge" data-testid="avatar-call-minutes">
           {{ t('parent.avatarCall.minutesLeft') }}
           <strong>{{ remainingBadge }}</strong>
@@ -780,6 +791,20 @@ onUnmounted(() => {
   gap: 10px;
   flex-wrap: wrap;
   margin-bottom: 12px;
+}
+
+/* Wave 12: read-only language chip (pinned on the prep page before minting). */
+.call-lang-chip {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid #bfd8c6;
+  border-radius: 999px;
+  background: #e7f2e4;
+  color: #2f6b4c;
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 5px 12px;
+  white-space: nowrap;
 }
 
 .status-pill {

@@ -22,6 +22,13 @@
 #                   → dist/ 打包 scp → 远端原子同步 /srv/minna-test
 #                   (严禁在 4C4G 远端跑 npm run build! SKIP_FRONTEND_BUILD=1 跳过;
 #                    回滚只回代码, 静态产物不随 --rollback 回退)
+#   2.6 proto     : 远端 venv grpcio-tools 再生成 cv-engine/inference/generated Python pb2
+#                   (该目录 git-ignored, git bundle 不携带生成物; 漏再生成 = 新 proto 字段
+#                    在生产 AttributeError, Wave 12 Bug 3 教训: LLMConfig.language=5)。
+#                   与 cv-engine/scripts/generate_proto.sh 的 Python 段同参 (protoc 旗标 +
+#                   import 改写) + 契约自检; Go 段不在服务器执行 — 服务器无 pinned protoc
+#                   5.29.3, 生产不构建 Go, server/internal/pb 完全不受影响。
+#                   回滚后同样再生成, 保证 pb2 与回滚后代码的 proto 精确同步。
 #   3. migrate    : 远端 `sudo bash -c 'source /etc/minna/env && alembic upgrade head'`
 #                   (URL 由 MINNA_DATABASE_URL 注入, 见 minna-core/alembic/env.py)
 #   4. services   : systemd 重启 minna-api + minna-worker (deploy/minna-*.service),
@@ -67,7 +74,7 @@ while [ $# -gt 0 ]; do
     --rollback) MODE="rollback" ;;
     --skip-health) SKIP_HEALTH=1 ;;
     --yes|-y) ASSUME_YES=1 ;;
-    --help|-h) sed -n '2,57p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --help|-h) sed -n '2,64p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown option: $1 (see --help)" >&2; exit 2 ;;
   esac
   shift
@@ -78,7 +85,7 @@ REPO_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 CODE_DIR="${MINNA_REMOTE_CODE_DIR:-/home/ubuntu/Project/Ask-Dr-Minna-Agent-code}"
 PRIVATE_DIR="${MINNA_REMOTE_PRIVATE_DIR:-/home/ubuntu/Project/Ask-Dr-Minna-Agent-private}"
 VENV_DIR="${MINNA_VENV:-$CODE_DIR/cv-engine/.venv}"
-SERVICES="${MINNA_SERVICES:-minna-api minna-worker minna-tencent@brain minna-tencent@engine minna-tencent@inference}"
+SERVICES="${MINNA_SERVICES:-minna-api minna-worker minna-tencent@brain minna-tencent@engine minna-tencent@inference minna-voice-agent}"
 API_PORT="${MINNA_API_PORT:-18110}"
 HEALTH_CMD="${MINNA_HEALTH_CMD:-deploy/health_watchdog.sh --json}"
 HEALTH_BUDGET="${MINNA_HEALTH_TIMEOUT:-120}"
@@ -141,7 +148,10 @@ run_remote_script() { # run_remote_script <描述> <<'EOF' ... EOF
     return 0
   fi
   printf '%s\n' "$script" | "${SSH_BASE[@]}" 'bash -s' 2>&1 | tee -a "$LOG_FILE"
-  rc="${PIPESTATUS[0]}"
+  # PIPESTATUS 索引: [0]=printf, [1]=ssh, [2]=tee。此前误取 [0] (恒 0), 远端任何
+  # 失败 (脏工作区拒绝/迁移失败/探活 FAIL) 都不中止部署也不触发自动回滚 —
+  # Wave 12 Bug 3 复验时探活 11/12 却照常记 last-good 即此因。
+  rc="${PIPESTATUS[1]}"
   return "$rc"
 }
 
@@ -198,9 +208,51 @@ if [ -f $CODE_DIR/deploy/requirements-engine.txt ]; then
 else
   echo '[remote][WARN] deploy/requirements-engine.txt 不存在, 跳过 engine 依赖 (旧 bundle?)'
 fi
+if [ -f $CODE_DIR/cv-engine/voice-agent/requirements.txt ]; then
+  if [ ! -x $CODE_DIR/cv-engine/voice-agent/.venv/bin/python ]; then
+    python3 -m venv $CODE_DIR/cv-engine/voice-agent/.venv
+  fi
+  $CODE_DIR/cv-engine/voice-agent/.venv/bin/python -m pip install --quiet -i https://mirrors.aliyun.com/pypi/simple/ -r $CODE_DIR/cv-engine/voice-agent/requirements.txt
+  echo '[remote] voice-agent venv ready'
+fi
+if [ -d $CODE_DIR/cv-engine/server ]; then
+  ( cd $CODE_DIR/cv-engine/server && go build -o ../bin/cyberverse-server ./cmd/cyberverse-server )
+  echo '[remote] cyberverse-server rebuilt'
+fi
 $VENV_DIR/bin/python -c 'import fastapi, uvicorn, alembic, sqlalchemy; print(\"[remote] deps ok: fastapi\", fastapi.__version__)'"
 
-RESTART_SNIPPET="for svc in $SERVICES; do
+# Python-only pb2 regen, run on the REMOTE (Wave 12 Bug 3: inference/generated/
+# *_pb2*.py is git-ignored, so the bundle sync never ships generated stubs and the
+# server kept a stale llm_pb2.py without LLMConfig.language=5 -> AttributeError in
+# llm_service.py killed the prod voice LLM). Mirrors the Python half of
+# cv-engine/scripts/generate_proto.sh (identical protoc flags + import rewrite);
+# that script cannot run as-is here: its Go half hard-fails without the pinned
+# protoc 5.29.3, and prod builds no Go binary, so server/internal/pb is untouched.
+# grpcio-tools is installed into the SAME venv as the protobuf runtime
+# (deploy/requirements-engine.txt), keeping gencode/runtime versions matched by
+# construction. Idempotent: protoc overwrites in place; safe on every deploy and
+# after --rollback (regenerates from the rolled-back proto, so stubs always match
+# the checked-out code). Contract self-check fails the deploy before any restart.
+PROTO_SNIPPET="cd $CODE_DIR/cv-engine
+mkdir -p inference/generated
+echo '[remote] proto regen (Python only): grpc_tools.protoc -> inference/generated'
+$VENV_DIR/bin/python -m grpc_tools.protoc \
+  -I proto \
+  --python_out=inference/generated \
+  --grpc_python_out=inference/generated \
+  proto/*.proto
+for f in inference/generated/*_pb2_grpc.py inference/generated/*_pb2.py; do
+  sed -i 's/^import \([a-z_]*\)_pb2/from inference.generated import \1_pb2/' \"\$f\"
+done
+$VENV_DIR/bin/python -c 'from inference.generated import llm_pb2, llm_pb2_grpc; c = llm_pb2.LLMConfig(language=\"zh\"); assert c.language == \"zh\"; print(\"[remote] proto self-check ok: llm_pb2/llm_pb2_grpc import clean, LLMConfig.language present\")'
+echo '[remote] proto regen complete'"
+
+RESTART_SNIPPET="if [ -f $CODE_DIR/deploy/minna-voice-agent.service ]; then
+  sudo cp $CODE_DIR/deploy/minna-voice-agent.service /etc/systemd/system/minna-voice-agent.service
+  sudo systemctl daemon-reload
+  sudo systemctl enable minna-voice-agent >/dev/null 2>&1 || true
+fi
+for svc in $SERVICES; do
   echo \"[remote] systemctl restart \$svc\"
   sudo systemctl restart \"\$svc\"
 done
@@ -235,6 +287,17 @@ else
 fi"
 
 HEALTH_SNIPPET="cd $CODE_DIR
+# inference 的 Python 栈 (numpy/scipy/grpc) 在 4C4G 上加载慢, restart 后 :15051
+# 就绪晚于探活起跑 — Wave 12 复验部署曾因此误报 FAIL (探活与进程启动同秒)。
+# 探活前先等它监听, 最多 45s, 超时交由探活本身判定。
+for i in \$(seq 1 45); do
+  if ss -ltn 2>/dev/null | grep -q ':15051 '; then
+    echo \"[remote] inference :15051 listening (waited \${i}s)\"
+    break
+  fi
+  sleep 1
+  [ \"\$i\" = 45 ] && echo '[remote][WARN] inference :15051 45s 内未监听, 交由探活判定' >&2
+done
 echo \"[remote] health probe: $HEALTH_CMD (预算 ${HEALTH_BUDGET}s)\"
 if ! timeout $HEALTH_BUDGET bash -c '$HEALTH_CMD'; then
   echo '[remote][FAIL] 探活未通过 -> 触发自动回滚'
@@ -282,6 +345,18 @@ do_deps() {
   run_remote_script "远端 venv + pip install" <<EOF
 set -eu
 $DEPS_SNIPPET
+EOF
+}
+
+do_proto() {
+  # Wave 12 Bug 3: pb2 stubs are git-ignored, so they must be rebuilt from the
+  # freshly synced proto BEFORE any service restart reads them. Runs after deps
+  # (needs grpcio-tools in the venv), before services/migrate; a failed
+  # self-check aborts the deploy before anything is restarted.
+  plan "2.6/5 proto · 远端再生成 Python pb2 (inference/generated, 生成物不随 bundle 同步)"
+  run_remote_script "远端 pb2 再生成 + 契约自检 (Python 段, 不动 Go)" <<EOF
+set -eu
+$PROTO_SNIPPET
 EOF
 }
 
@@ -346,6 +421,7 @@ EOF
 do_deploy() {
   do_sync
   do_deps
+  do_proto
   do_frontend
   do_migrate
   do_services
@@ -384,6 +460,9 @@ anchor=\$(cat $HISTORY_DIR/previous-release.ref 2>/dev/null) || { echo '[remote]
 echo "[remote] git reset --hard \$anchor"
 git reset --hard "\$anchor"
 $DEPS_SNIPPET
+# Rollback is code-only (git reset), but pb2 stubs live OUTSIDE git (ignored):
+# regenerate them from the rolled-back proto or stub/code pairing drifts.
+$PROTO_SNIPPET
 $RESTART_SNIPPET
 if $HEALTH_CMD; then
   echo "\$(date -u +%Y-%m-%dT%H:%M:%SZ) \$(git rev-parse --short HEAD) rolled-back ($trigger)" >> $HISTORY_DIR/history.log
@@ -404,6 +483,9 @@ test -z "\$(git status --porcelain)" || { echo '[remote][FAIL] 远端工作区�
 echo "[remote] 回滚 ($trigger): git reset --hard \$anchor"
 git reset --hard "\$anchor"
 $DEPS_SNIPPET
+# Rollback is code-only (git reset), but pb2 stubs live OUTSIDE git (ignored):
+# regenerate them from the rolled-back proto or stub/code pairing drifts.
+$PROTO_SNIPPET
 $RESTART_SNIPPET
 if $HEALTH_CMD; then
   echo "\$(date -u +%Y-%m-%dT%H:%M:%SZ) \$(git rev-parse --short HEAD) rolled-back ($trigger)" >> $HISTORY_DIR/history.log

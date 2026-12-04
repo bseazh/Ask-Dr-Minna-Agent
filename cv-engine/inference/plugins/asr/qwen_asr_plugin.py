@@ -15,6 +15,21 @@ logger = logging.getLogger(__name__)
 _SEND_EOF = "eof"
 _SEND_ROLLOVER = "rollover"
 
+# Spec 17 BE-2: session-pinned language hint -> Qwen transcription language.
+# Unmapped/empty values keep the provider's auto-detect.
+_ASR_LANGUAGE_ALIASES = {
+    "zh": "zh",
+    "zh-cn": "zh",
+    "zh-yue": "yue",
+    "yue": "yue",
+    "cantonese": "yue",
+    "en": "en",
+    "en-us": "en",
+    "english": "en",
+    "chinese": "zh",
+    "mandarin": "zh",
+}
+
 
 def _connection_closed_error_type(websockets_module: Any) -> type[BaseException]:
     exceptions = getattr(websockets_module, "exceptions", None)
@@ -79,9 +94,15 @@ class QwenASRPlugin(ASRPlugin):
         connection_closed_error = _connection_closed_error_type(websockets)
         language = (request_config.language if request_config else "") or self.language
         session_id = (request_config.session_id if request_config else "") or ""
+        # Spec 17 BE-2: normalize the session language hint (zh/yue/en) so the
+        # recognizer biases Mandarin/Cantonese/English instead of guessing.
+        pinned_language = _ASR_LANGUAGE_ALIASES.get(
+            language.strip().lower(), ""
+        )
+        language = pinned_language or language
         transcription_params: dict[str, Any] = {}
-        if language and language != "auto":
-            transcription_params["language"] = language
+        if pinned_language:
+            transcription_params["language"] = pinned_language
 
         audio_queue: asyncio.Queue[bytes | None] = asyncio.Queue(
             maxsize=max(self.audio_queue_maxsize, 1)

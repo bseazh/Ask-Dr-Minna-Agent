@@ -82,7 +82,7 @@ func newTestRouterWithTTSConfig(t *testing.T, inf *fakeInferenceService) *Router
       voice: Maia
     minimax:
       plugin_class: inference.plugins.tts.minimax_tts_plugin.MiniMaxTTSPlugin
-      voice: minna_cn_clone02
+      voice: minna_cn_clone03
 `
 	if err := os.WriteFile(configPath, []byte(yamlBody), 0644); err != nil {
 		t.Fatal(err)

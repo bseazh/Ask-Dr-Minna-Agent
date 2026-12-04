@@ -26,6 +26,9 @@ message LLMConfig {
   float temperature = 2;
   int32 max_tokens = 3;
   string provider = 4;
+  // Session-pinned reply language ("zh"/"yue"/"en"); forwarded to the Brain
+  // as X-Minna-Language so text and voice share one trilingual standard.
+  string language = 5;
 }
 
 message LLMChunk {
