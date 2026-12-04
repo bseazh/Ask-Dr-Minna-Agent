@@ -1,12 +1,10 @@
 package api
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log"
 	"net/http"
 	"os"
@@ -721,161 +719,6 @@ func (r *Router) handleSendMessage(w http.ResponseWriter, req *http.Request) {
 	}
 
 	writeJSON(w, http.StatusAccepted, map[string]string{"status": "queued"})
-}
-
-// SessionReportTurn is one transcript line the client accumulated in memory
-// during the voice call (parent = the human, doctor/assistant = Dr Minna).
-type SessionReportTurn struct {
-	Role string `json:"role"`
-	Text string `json:"text"`
-}
-
-// SessionReportRequest carries the in-memory transcript so the report can be
-// generated without any server-side message storage (refresh-safe by design:
-// the parent keeps their own transcript, nothing persists).
-type SessionReportRequest struct {
-	Language        string              `json:"language,omitempty"`
-	DurationSeconds int                 `json:"duration_seconds,omitempty"`
-	Transcript      []SessionReportTurn `json:"transcript"`
-}
-
-// SessionReportResponse returns the Dr-Zhou styled summary text.
-type SessionReportResponse struct {
-	Report string `json:"report"`
-}
-
-// handleSessionReport POSTs the client transcript to the Minna Brain
-// (/v1/chat/completions) and returns a short structured summary card:
-// core concern + 2-3 actionable suggestions + one communication line.
-// The Brain keeps the Dr-Zhou persona, de-AI phrasing, and language pinning
-// (X-Minna-Language) — none of that is duplicated here.
-func (r *Router) handleSessionReport(w http.ResponseWriter, req *http.Request) {
-	id := req.PathValue("id")
-	session, err := r.sessionMgr.Get(id)
-	if err != nil {
-		writeJSON(w, http.StatusNotFound, ErrorResponse{Error: err.Error()})
-		return
-	}
-	if !r.authorizeKanshanSessionAccess(w, req, session) {
-		return
-	}
-
-	var body SessionReportRequest
-	if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
-		writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: "invalid JSON: " + err.Error()})
-		return
-	}
-	if len(body.Transcript) < 2 {
-		writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: "transcript needs at least 2 turns"})
-		return
-	}
-
-	brainBase := strings.TrimSpace(os.Getenv("MINNA_BRAIN_BASE_URL"))
-	if brainBase == "" {
-		brainBase = "http://127.0.0.1:18100"
-	}
-	brainBase = strings.TrimSuffix(brainBase, "/")
-	if !strings.HasSuffix(brainBase, "/v1") {
-		brainBase += "/v1"
-	}
-
-	// Transcript JSON goes in as one user message; the report prompt lives in
-	// the system message. Text length is capped client-side too, but the
-	// server cap keeps a runaway client from pushing 10MB into the Brain.
-	var sb strings.Builder
-	for i, turn := range body.Transcript {
-		if i >= 200 {
-			break
-		}
-		text := strings.TrimSpace(turn.Text)
-		if text == "" {
-			continue
-		}
-		if len(text) > 2000 {
-			text = text[:2000]
-		}
-		role := "assistant"
-		if turn.Role == "parent" || turn.Role == "user" {
-			role = "parent"
-		}
-		sb.WriteString(role)
-		sb.WriteString(": ")
-		sb.WriteString(text)
-		sb.WriteString("\n")
-	}
-	if strings.Count(sb.String(), "\n") < 2 {
-		writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: "transcript needs at least 2 non-empty turns"})
-		return
-	}
-
-	language := strings.TrimSpace(body.Language)
-	if language == "" {
-		language = strings.TrimSpace(session.Language)
-	}
-
-	systemPrompt := "你叫周博士。基于下面这次与家长的语音通话记录，输出一份给家长本人阅读的简短小结。" +
-		"严格按以下三段输出，不要 Markdown 标题，不要引用知识库出处，不要表情，不要复述对话原文：" +
-		"第一行以「核心困扰：」开头，用一句话概括家长本次最担心的问题；" +
-		"然后 2-3 条具体可执行的建议，每条一行，以「- 」开头；" +
-		"最后一行以「沟通话术：」开头，给家长一句下次可以直接对孩子说的口语化、温柔的话（15 字以内）。"
-
-	chatReq := map[string]any{
-		"model": os.Getenv("MINNA_BRAIN_MODEL"),
-		"messages": []map[string]string{
-			{"role": "system", "content": systemPrompt},
-			{"role": "user", "content": "通话时长（秒）：" + strconv.Itoa(body.DurationSeconds) + "\n\n通话记录：\n" + sb.String()},
-		},
-		"stream": false,
-	}
-	if chatReq["model"] == "" {
-		chatReq["model"] = "minna-brain"
-	}
-	payload, err := json.Marshal(chatReq)
-	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, ErrorResponse{Error: "failed to build report request"})
-		return
-	}
-
-	apiReq, err := http.NewRequestWithContext(req.Context(), http.MethodPost, brainBase+"/chat/completions", bytes.NewReader(payload))
-	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, ErrorResponse{Error: "failed to build report request"})
-		return
-	}
-	apiReq.Header.Set("Content-Type", "application/json")
-	apiReq.Header.Set("X-Minna-Language", language)
-	if token := strings.TrimSpace(os.Getenv("BRAIN_INTERNAL_TOKEN")); token != "" {
-		apiReq.Header.Set("Authorization", "Bearer "+token)
-	}
-
-	client := &http.Client{Timeout: 60 * time.Second}
-	resp, err := client.Do(apiReq)
-	if err != nil {
-		log.Printf("report: brain request failed for session %s: %v", id, err)
-		writeJSON(w, http.StatusBadGateway, ErrorResponse{Error: "brain_unavailable"})
-		return
-	}
-	defer resp.Body.Close()
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if err != nil || resp.StatusCode != http.StatusOK {
-		log.Printf("report: brain returned %d for session %s (err=%v)", resp.StatusCode, id, err)
-		writeJSON(w, http.StatusBadGateway, ErrorResponse{Error: "brain_unavailable"})
-		return
-	}
-
-	var chatResp struct {
-		Choices []struct {
-			Message struct {
-				Content string `json:"content"`
-			} `json:"message"`
-		} `json:"choices"`
-	}
-	if err := json.Unmarshal(respBody, &chatResp); err != nil || len(chatResp.Choices) == 0 {
-		log.Printf("report: unexpected brain response for session %s: %v", id, err)
-		writeJSON(w, http.StatusBadGateway, ErrorResponse{Error: "brain_bad_response"})
-		return
-	}
-
-	writeJSON(w, http.StatusOK, SessionReportResponse{Report: strings.TrimSpace(chatResp.Choices[0].Message.Content)})
 }
 
 func (r *Router) handleListSessions(w http.ResponseWriter, req *http.Request) {

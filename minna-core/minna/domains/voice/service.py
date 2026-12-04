@@ -204,6 +204,68 @@ async def ask_brain(
     return reply
 
 
+# Wave 13: 通话小结报告的系统提示词 — 与 ask_brain 同一条「必经 Brain」红线。
+# 输出固定三段（核心困扰 / 建议 / 沟通话术），前端按小节渲染小结卡。
+REPORT_SYSTEM_PROMPT = (
+    "你叫周博士。基于下面这次与家长的语音通话记录，输出一份给家长本人阅读的简短小结。"
+    "严格按以下三段输出，不要 Markdown 标题，不要引用知识库出处，不要表情，不要复述对话原文："
+    "第一行以「核心困扰：」开头，用一句话概括家长本次最担心的问题；"
+    "然后 2-3 条具体可执行的建议，每条一行，以「- 」开头；"
+    "最后一行以「沟通话术：」开头，给家长一句下次可以直接对孩子说的口语化、温柔的话（15 字以内）。"
+)
+
+
+async def summarize_session_report(
+    transcript_lines: list[str],
+    language: str = "",
+    session_id: str = "",
+    duration_seconds: int = 0,
+) -> str:
+    """把内存中的通话记录转写成三段式小结; 必经 Brain, 失败抛 VoiceServiceError。
+
+    红线与 :func:`ask_brain` 一致: 本函数不做任何内容加工 (仅限长截断与 SSE 解析),
+    周博士人设/去 AI 味/三语钉扎全部由 brain 承担 (``X-Minna-Language`` 透传)。
+    日志零原文: 只打事件码与字符数, 严禁出现记录文本。
+    """
+    internal_token = os.environ.get("BRAIN_INTERNAL_TOKEN", "").strip()
+    if not internal_token:
+        raise VoiceServiceError("BRAIN_NOT_CONFIGURED")
+    brain_base = os.environ.get("MINNA_BRAIN_API_BASE", "http://127.0.0.1:18100").rstrip("/")
+    t0 = time.time()
+    headers = {"Authorization": f"Bearer {internal_token}"}
+    if language.strip():
+        headers["X-Minna-Language"] = language.strip()
+    lines = [line[:2000] for line in transcript_lines[:200] if line.strip()]
+    user_content = f"通话时长（秒）：{duration_seconds}\n\n通话记录：\n" + "\n".join(lines)
+    payload = {
+        "messages": [
+            {"role": "system", "content": REPORT_SYSTEM_PROMPT},
+            {"role": "user", "content": user_content[:12000]},
+        ],
+        "session_id": session_id,
+    }
+    if language.strip():
+        payload["language"] = language.strip()
+    try:
+        async with httpx.AsyncClient(timeout=BRAIN_TIMEOUT_SECONDS, trust_env=False) as client:
+            response = await client.post(
+                f"{brain_base}/v1/chat/completions",
+                headers=headers,
+                json=payload,
+            )
+            response.raise_for_status()
+            body = response.text
+    except httpx.HTTPError:
+        _safe_log("report.brain_unreachable", ms=int((time.time() - t0) * 1000))
+        raise VoiceServiceError("BRAIN_UNAVAILABLE") from None
+    report = _collect_sse_reply(body)
+    if report is None:
+        _safe_log("report.brain_bad_stream", ms=int((time.time() - t0) * 1000))
+        raise VoiceServiceError("BRAIN_UNAVAILABLE")
+    _safe_log("report.brain_ok", chars=len(report), ms=int((time.time() - t0) * 1000))
+    return report
+
+
 def _collect_sse_reply(sse_body: str) -> str | None:
     """拼接 brain SSE 流里的 delta.content; 无任何 delta 或流被错误终止时返回 None。
 
