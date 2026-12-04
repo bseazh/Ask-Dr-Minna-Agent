@@ -303,35 +303,38 @@ const copiedReport = ref(false)
 let reportTranscript: { language: string; duration_seconds: number; transcript: SessionReportTurnPayload[] } | null = null
 
 /**
- * The Brain returns three labeled sections (核心困扰 / - suggestions /
- * 沟通话术). Parse them for the card; any structural surprise falls back to
- * the raw text via the `reportRaw` escape hatch below.
+ * The Brain returns three labeled sections (核心困扰 / 建议 / 沟通话术).
+ * Brain 的口语风格门禁可能把换行压成一行、并把标签转成繁体（粵語会话），
+ * 所以解析同时兼容：繁简标签、行首与行内、建议用分号分隔或 - bullet。
+ * Any structural surprise falls back to the raw text escape hatch.
  */
-const reportConcern = computed(() => {
-  const match = reportText.value.match(/^核心困扰[：:]\s*(.+)$/m)
-  return match?.[1]?.trim() ?? ''
-})
+const REPORT_LABEL_RE = {
+  concern: /核心困[擾扰][：:]\s*([\s\S]*?)(?=(?:核心困[擾扰]|建[议議]|[溝沟]通[话話]術|沟通话术)[：:]|$)/,
+  suggestions: /建[议議][：:]\s*([\s\S]*?)(?=(?:核心困[擾扰]|建[议議]|[溝沟]通[话話]術|沟通话术)[：:]|$)/,
+  script: /(?:[溝沟]通[话話]術|沟通话术)[：:]\s*([\s\S]+)$/,
+} as const
+
+const reportConcern = computed(() =>
+  reportText.value.match(REPORT_LABEL_RE.concern)?.[1]?.trim().replace(/^[。．.]+/, '') ?? '',
+)
 
 const reportSuggestions = computed(() => {
-  const bulletLines = reportText.value
+  const raw = reportText.value.match(REPORT_LABEL_RE.suggestions)?.[1]?.trim() ?? ''
+  if (!raw) return []
+  const bullets = raw
     .split('\n')
     .filter(line => /^\s*[-·•]\s+/.test(line))
     .map(line => line.replace(/^\s*[-·•]\s+/, '').trim())
-  if (bulletLines.length) return bulletLines
-  // Brain 的口语风格门禁禁用项目符号：建议可能压成「建议：a；b；c」单行，
-  // 按分号拆开展示（与 brain 侧 REPORT_SYSTEM_PROMPT 的单行契约对齐）。
-  const inline = reportText.value.match(/^建议[：:]\s*(.+)$/m)
-  if (!inline) return []
-  return inline[1]
-    .split(/[；;]/)
+  if (bullets.length) return bullets
+  return raw
+    .split(/[；;\n]+/)
     .map(part => part.trim())
     .filter(Boolean)
 })
 
-const reportScript = computed(() => {
-  const match = reportText.value.match(/^沟通话术[：:]\s*(.+)$/m)
-  return match?.[1]?.trim() ?? ''
-})
+const reportScript = computed(() =>
+  reportText.value.match(REPORT_LABEL_RE.script)?.[1]?.trim() ?? '',
+)
 
 type SessionReportTurnPayload = { role: 'parent' | 'doctor'; text: string }
 
