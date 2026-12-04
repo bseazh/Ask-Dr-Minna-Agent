@@ -196,10 +196,13 @@ test('audio page auto-expands the ?item= recording and guides after it ends', as
   await expect(guide.locator('.guide-button', { hasText: '返回首页' })).toBeVisible()
 })
 
-test('ending the free voice session lands on call-summary with opt-in unticked', async ({
+test('ending the free voice session with no turns stays on the page (footer guarded)', async ({
   page,
   request,
 }) => {
+  // Wave 13: hangup now renders an in-page report card instead of the
+  // call-summary route. With fewer than 2 transcript turns the footer button
+  // stays disabled — the page never shows an empty summary.
   const { token } = await createConsentedParent(request)
   await setParentToken(page, token)
 
@@ -207,14 +210,7 @@ test('ending the free voice session lands on call-summary with opt-in unticked',
   const mic = page.locator('button.mic')
   await expect(mic).toBeEnabled({ timeout: 20_000 })
 
-  await page.locator('.voice-footer button').first().click()
-  await page.waitForURL(/\/parent\/call-summary\?/, { timeout: 20_000 })
-
-  const query = new URL(page.url()).searchParams
-  expect(query.get('session_id'), 'summary carries the session id').toBeTruthy()
-  expect(query.get('duration_seconds'), 'summary carries the duration').toBeTruthy()
-
-  const optin = page.locator('#plan-optin')
-  await expect(optin).toBeVisible({ timeout: 20_000 })
-  expect(await optin.isChecked(), 'plan opt-in defaults to unticked').toBeFalsy()
+  const footerBtn = page.locator('.voice-footer button').first()
+  await expect(footerBtn).toBeDisabled()
+  expect(page.url()).toContain('/parent/voice')
 })

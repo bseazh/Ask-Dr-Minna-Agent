@@ -465,6 +465,12 @@ export function useLiveKitVoice(options: LiveKitVoiceOptions = {}) {
     wsSend({ type: 'text_input', text })
   }
 
+  /** Drop every accumulated subtitle turn + draft (post-report restart). */
+  function clearTranscript(): void {
+    turns.value = []
+    draft.value = ''
+  }
+
   function teardownHandles(): void {
     clearConnectTimer()
     if (ws) {
@@ -543,6 +549,7 @@ export function useLiveKitVoice(options: LiveKitVoiceOptions = {}) {
     rearm,
     bargeIn,
     sendTextInput,
+    clearTranscript,
     setRemoteAudioElement,
     resumePlayback,
   }

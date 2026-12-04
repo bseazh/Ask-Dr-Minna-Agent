@@ -114,6 +114,32 @@ export function tickSession(sessionId: string, elapsedSeconds: number): Promise<
   return request<SessionTickResponse>(`/sessions/${sessionId}/tick?elapsed_seconds=${elapsedSeconds}`)
 }
 
+/** In-memory transcript turn sent with the report request (no server-side storage). */
+export interface SessionReportTurn {
+  role: 'parent' | 'doctor'
+  text: string
+}
+
+export interface SessionReportResponse {
+  report: string
+}
+
+/**
+ * POST /sessions/{id}/report — the page posts the transcript it accumulated
+ * in memory and the Brain returns the short Dr-Zhou summary card
+ * (core concern + 2-3 suggestions + one communication line).
+ */
+export function generateSessionReport(
+  sessionId: string,
+  payload: {
+    language?: string
+    duration_seconds?: number
+    transcript: SessionReportTurn[]
+  },
+): Promise<SessionReportResponse> {
+  return request<SessionReportResponse>(`/sessions/${sessionId}/report`, payload)
+}
+
 /** POST /sessions/{id}/finish — hangup; L1/L2 stay free, L3 deducts once. */
 export function finishSession(
   sessionId: string,

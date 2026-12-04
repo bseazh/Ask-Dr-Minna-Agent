@@ -9,25 +9,25 @@
 // voice played back from the subscribed remote track. Subtitles and the
 // conversation state stream over /ws/chat/{sessionId}.
 //
-// Everything else is gone on purpose: no browser Web Speech API, no bare
-// WebRTC, no REST recording fallback. When the channel fails (refused mic,
-// dead room, dropped network) a gentle cream-green retry card explains what
-// happened and how to recover — the call NEVER degrades to a robotic
-// browser voice.
-//
-// Wave 12 FE-2 adds the three-language selector (普通话 / 粵語 / English):
-// free to switch before and after a call, strictly locked while a call is
-// live. The chosen language rides every backend call (session creation,
-// typed questions) and is stored so the text chat and avatar prep pages
-// stay on the same voice.
+// Wave 13 UX reshape (this file):
+//   entry  → pick a language, tap a preset chip to START the call with that
+//            question (presets vanish the moment a call/report takes over),
+//            or tap the big mic to start with a blank slate.
+//   call   → immersive stage: PC = left rail (avatar / status / controls)
+//            + right transcript column; mobile = single column with the
+//            transcript in the middle. No preset chips during a call.
+//   report → on hangup the in-memory transcript goes to the Brain via
+//            POST /sessions/{id}/report and renders as a small card
+//            (core concern + suggestions + one communication line) with
+//            copy / retry / re-chat. Nothing is persisted server-side.
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import ParentHeader from '../../components/parent/ParentHeader.vue'
-import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useLiveKitVoice, type LiveKitVoiceFailure } from '../../composables/useLiveKitVoice'
 import {
   admitSession,
   finishSession,
+  generateSessionReport,
   parseChatSSE,
   sendSessionMessage,
   type ParentApiError,
@@ -46,7 +46,6 @@ import {
 } from '../../constants/parentPromptPresets'
 
 const { t, locale } = useI18n()
-const router = useRouter()
 
 interface Turn {
   id: number
@@ -162,6 +161,20 @@ const statusLine = computed(() => {
   return t('parent.voice.idleHint')
 })
 
+// --- Wave 13 view state machine ---------------------------------------------------
+
+/** A call is live (or being established / reconnected). */
+const callActive = computed(
+  () => lk.active.value || lk.phase.value === 'connecting' || lk.reconnecting.value,
+)
+
+/** Which top-level view the page renders: entry stage / live call / report. */
+const viewState = computed<'entry' | 'call' | 'report'>(() => {
+  if (reportVisible.value) return 'report'
+  if (callActive.value) return 'call'
+  return 'entry'
+})
+
 // --- retry card (the ONLY failure UX; never a silent downgrade) ------------------
 
 const retryFailure = computed<LiveKitVoiceFailure | ''>(() =>
@@ -240,13 +253,155 @@ async function admit() {
 // --- call controls ---------------------------------------------------------------
 
 async function startCall() {
-  if (ended.value || !sessionReady.value) return
+  if (ended.value || reportVisible.value || !sessionReady.value) return
   await lk.start(language.value)
 }
 
-/** Primary button during a live call: drop the room, keep the session page. */
-function stopCall() {
+/**
+ * Preset chip in the entry stage: start the call AND open with that question
+ * right away. The chips disappear the moment the call goes live (Wave 13).
+ */
+async function startCallWithQuestion(question: string) {
+  if (ended.value || reportVisible.value || callActive.value || !sessionReady.value) return
+  emptyNote.value = ''
+  // Room first: a failed start (mic refused / dead room) must leave the
+  // entry stage clean — the retry card explains, no stranded question bubble.
+  const ok = await lk.start(language.value)
+  if (!ok) return
+  turnId += 1
+  turns.value.push({ id: turnId, role: 'parent', content: question })
+  void persistTurn('parent', question)
+  // The room + subtitle socket are up; the doctor greets, then answers the
+  // preset question out loud through the same clone voice.
+  lk.sendTextInput(question)
+}
+
+/** Primary in-call button: hang up and show the summary report card. */
+async function hangupAndReport() {
+  if (reportVisible.value) return
   lk.stop()
+  const durationSeconds = voiceStartedAt
+    ? Math.max(0, Math.floor((Date.now() - voiceStartedAt) / 1000))
+    : 0
+  try {
+    const result = await finishSession(sessionId.value, 0)
+    remainingSeconds.value = result.remaining_seconds
+  } catch {
+    // finish is best-effort; the report card is the next stop either way.
+  }
+  ended.value = true
+  await showReport(durationSeconds)
+}
+
+// --- Wave 13 report card -----------------------------------------------------------
+
+const reportVisible = ref(false)
+const reportLoading = ref(false)
+const reportFailed = ref(false)
+const reportText = ref('')
+const copiedReport = ref(false)
+let reportTranscript: { language: string; duration_seconds: number; transcript: SessionReportTurnPayload[] } | null = null
+
+/**
+ * The Brain returns three labeled sections (核心困扰 / - suggestions /
+ * 沟通话术). Parse them for the card; any structural surprise falls back to
+ * the raw text via the `reportRaw` escape hatch below.
+ */
+const reportConcern = computed(() => {
+  const match = reportText.value.match(/^核心困扰[：:]\s*(.+)$/m)
+  return match?.[1]?.trim() ?? ''
+})
+
+const reportSuggestions = computed(() =>
+  reportText.value
+    .split('\n')
+    .filter(line => /^\s*[-·•]\s+/.test(line))
+    .map(line => line.replace(/^\s*[-·•]\s+/, '').trim()),
+)
+
+const reportScript = computed(() => {
+  const match = reportText.value.match(/^沟通话术[：:]\s*(.+)$/m)
+  return match?.[1]?.trim() ?? ''
+})
+
+type SessionReportTurnPayload = { role: 'parent' | 'doctor'; text: string }
+
+function buildReportPayload(durationSeconds: number) {
+  return {
+    language: language.value,
+    duration_seconds: durationSeconds,
+    transcript: logTurns.value
+      .filter(turn => turn.content.trim())
+      .map(turn => ({
+        role: turn.role === 'doctor' ? ('doctor' as const) : ('parent' as const),
+        text: turn.content.trim().slice(0, 2000),
+      })),
+  }
+}
+
+async function showReport(durationSeconds: number) {
+  const payload = buildReportPayload(durationSeconds)
+  // Fewer than 2 real turns has nothing to summarise — end quietly instead
+  // of showing a card that would say nothing.
+  if (payload.transcript.length < 2) return
+  reportTranscript = payload
+  reportVisible.value = true
+  reportLoading.value = true
+  reportFailed.value = false
+  try {
+    const res = await generateSessionReport(sessionId.value, payload)
+    reportText.value = res.report
+  } catch {
+    reportFailed.value = true
+  } finally {
+    reportLoading.value = false
+  }
+}
+
+async function retryReport() {
+  if (!reportTranscript) return
+  reportLoading.value = true
+  reportFailed.value = false
+  try {
+    const res = await generateSessionReport(sessionId.value, reportTranscript)
+    reportText.value = res.report
+  } catch {
+    reportFailed.value = true
+  } finally {
+    reportLoading.value = false
+  }
+}
+
+async function copyReport() {
+  if (!reportText.value) return
+  try {
+    await navigator.clipboard.writeText(reportText.value)
+    copiedReport.value = true
+    setTimeout(() => {
+      copiedReport.value = false
+    }, 1600)
+  } catch {
+    // Clipboard denied (e.g. HTTP context): leave the button silent, the
+    // text stays selectable in the card.
+  }
+}
+
+/** Report card action: wipe this session's transcript and start fresh. */
+async function restartChat() {
+  lk.clearTranscript()
+  turns.value = []
+  draft.value = ''
+  emptyNote.value = ''
+  errorMessage.value = ''
+  persistWarning.value = ''
+  ended.value = false
+  reportVisible.value = false
+  reportLoading.value = false
+  reportFailed.value = false
+  reportText.value = ''
+  reportTranscript = null
+  sessionReady.value = false
+  await admit()
 }
 
 /** Retry card button: re-admit the session or rejoin the room. */
@@ -272,7 +427,7 @@ async function persistTurn(role: SessionMessageRole, content: string) {
 
 async function submitUtterance(text: string) {
   const message = text.trim()
-  if (!message || busy.value || ended.value || !sessionReady.value) return
+  if (!message || busy.value || ended.value || reportVisible.value || !sessionReady.value) return
 
   // Inside a live call the typed line rides the engine WebSocket so the
   // doctor answers out loud through the same MiniMax voice.
@@ -332,39 +487,6 @@ function onSend() {
   void submitUtterance(text)
 }
 
-/** Preset chip: ask the scenario question straight away. */
-function onPreset(question: string) {
-  emptyNote.value = ''
-  void submitUtterance(question)
-}
-
-async function endSession() {
-  if (!sessionId.value || ended.value) return
-  // Full hangup: drop the LiveKit room (+ its engine session via the
-  // composable), close the business session at 0 billed seconds — the L2
-  // stage is genuinely free.
-  lk.stop()
-  const durationSeconds = voiceStartedAt
-    ? Math.max(0, Math.floor((Date.now() - voiceStartedAt) / 1000))
-    : 0
-  try {
-    const result = await finishSession(sessionId.value, 0)
-    remainingSeconds.value = result.remaining_seconds
-  } catch {
-    // finish is best-effort; the summary page is the next stop either way.
-  }
-  ended.value = true
-  // Spec 12: the parent chooses the plan opt-in on the call summary page
-  // (default unticked) — nothing is saved without their explicit choice.
-  void router.push({
-    path: '/parent/call-summary',
-    query: {
-      session_id: sessionId.value,
-      duration_seconds: String(durationSeconds),
-    },
-  })
-}
-
 onMounted(async () => {
   lk.setRemoteAudioElement(remoteAudioEl.value)
   await admit()
@@ -377,256 +499,396 @@ onUnmounted(() => {
 
 <template>
   <ParentHeader />
-  <main class="voice-page">
+  <main class="voice-page" :class="`voice-page--${viewState}`">
     <div class="voice-shell">
-      <header class="voice-header">
-        <div class="voice-avatar-wrap">
-          <span class="voice-halo" :class="{ 'voice-halo--live': lk.active.value }" aria-hidden="true">
-            <img class="voice-avatar" src="/images/dr-minna-chau.jpeg" alt="" role="img" :aria-label="t('parent.home.avatarAlt')">
-          </span>
-        </div>
-        <h1 class="voice-title">{{ t('parent.voice.title') }}</h1>
-        <p class="voice-sub">{{ t('parent.voice.freeSub') }}</p>
-        <p class="voice-free-badge" data-testid="voice-free-badge">
-          {{ t('parent.voice.rtFreeBadge') }}
-        </p>
-        <p v-if="remainingMinutesLabel !== null" class="voice-balance">
-          {{ t('parent.voice.balanceMin', { n: remainingMinutesLabel }) }}
-        </p>
-      </header>
+      <!-- The clone-voice sink lives at the page root so it stays mounted in
+           every view state; autoplay + playsinline for Safari / mobile. -->
+      <audio ref="remoteAudioEl" autoplay playsinline class="voice-remote-audio" data-testid="voice-audio" />
 
-      <!-- Wave 12 FE-2: three-language selector. Free before/after a call,
-           strictly locked (disabled + lock icon) while a call is live. -->
-      <section class="lang-card" data-testid="voice-lang-switcher">
-        <div class="lang-head">
-          <span class="lang-title">{{ t('parent.voice.langLabel') }}</span>
-          <span v-if="languageLocked" class="lang-lock" data-testid="voice-lang-locked">
-            <svg class="lang-lock-icon" viewBox="0 0 24 24" aria-hidden="true">
-              <rect x="5" y="10.5" width="14" height="9.5" rx="2.5" fill="#bfd8c6" stroke="#2f5243" stroke-width="1.6" />
-              <path d="M8 10.5V8a4 4 0 0 1 8 0v2.5" fill="none" stroke="#2f5243" stroke-width="1.8" stroke-linecap="round" />
-              <circle cx="12" cy="15.2" r="1.5" fill="#2f5243" />
+      <!-- ============================== REPORT ============================== -->
+      <section v-if="viewState === 'report'" class="report-card" data-testid="voice-report-card" aria-live="polite">
+        <header class="report-head">
+          <span class="report-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24">
+              <path d="M6 3.5h9.5L19 7v13.5H6Z" fill="#e7f2e4" stroke="#2f5243" stroke-width="1.5" stroke-linejoin="round" />
+              <path d="M9 11h7M9 14.5h7M9 18h4" stroke="#2f5243" stroke-width="1.5" stroke-linecap="round" />
             </svg>
-            {{ t('parent.voice.langLocked') }}
           </span>
+          <h2 class="report-title">{{ t('parent.voice.reportTitle') }}</h2>
+        </header>
+
+        <div v-if="reportLoading" class="report-loading">
+          <span class="report-loading-dot" />
+          <span class="report-loading-dot" />
+          <span class="report-loading-dot" />
+          <p>{{ t('parent.voice.reportLoading') }}</p>
         </div>
-        <div class="lang-seg" role="radiogroup" :aria-label="t('parent.voice.langLabel')">
+
+        <template v-else-if="!reportFailed && reportText">
+          <template v-if="reportConcern || reportSuggestions.length || reportScript">
+            <p v-if="reportConcern" class="report-section report-concern">
+              <span class="report-label">{{ t('parent.voice.reportConcern') }}</span>{{ reportConcern }}
+            </p>
+            <ul v-if="reportSuggestions.length" class="report-list">
+              <li v-for="(line, idx) in reportSuggestions" :key="idx">{{ line }}</li>
+            </ul>
+            <p v-if="reportScript" class="report-section report-script">
+              <span class="report-label">{{ t('parent.voice.reportScript') }}</span>{{ reportScript }}
+            </p>
+          </template>
+          <p v-else class="report-section">{{ reportText }}</p>
+        </template>
+
+        <p v-else-if="reportFailed" class="report-fail" data-testid="voice-report-failed">
+          {{ t('parent.voice.reportFailed') }}
+          <button type="button" class="report-btn report-btn--secondary" @click="retryReport">
+            {{ t('parent.voice.reportRetry') }}
+          </button>
+        </p>
+
+        <div v-if="!reportLoading && (reportText || reportFailed)" class="report-actions">
           <button
-            v-for="opt in VOICE_LANGUAGES"
-            :key="opt.code"
+            v-if="reportText"
             type="button"
-            role="radio"
-            class="lang-seg-btn"
-            :class="{ 'lang-seg-btn--active': language === opt.code }"
-            :disabled="languageLocked"
-            :aria-checked="language === opt.code"
-            :data-testid="`voice-lang-option-${opt.code}`"
-            @click="onPickLanguage(opt.code)"
+            class="report-btn report-btn--secondary"
+            data-testid="voice-report-copy"
+            @click="copyReport"
           >
-            {{ opt.label }}
+            {{ copiedReport ? t('parent.voice.reportCopied') : t('parent.voice.reportCopy') }}
           </button>
-        </div>
-        <p class="lang-desc" data-testid="voice-lang-desc">
-          {{ languageLocked ? t('parent.voice.langLocked') : t(languageDescKey) }}
-        </p>
-      </section>
-
-      <section class="voice-stage" aria-live="polite">
-        <div class="wave" :class="{ 'wave-live': lk.active.value }">
-          <span
-            v-for="bar in 5"
-            :key="bar"
-            class="wave-bar"
-            :style="lk.active.value ? { height: `${8 + micLevel * 46 * (bar % 2 ? 1 : 0.72)}px` } : undefined"
-          />
-        </div>
-        <p class="voice-status" :class="{ 'voice-status--breathing': thinking || lk.phase.value === 'thinking' }">
-          {{ statusLine }}
-        </p>
-        <p v-if="lk.active.value && lk.phase.value === 'speaking'" class="voice-barge-hint">
-          {{ t('parent.voice.rtBargeHint') }}
-        </p>
-        <p v-if="lk.reconnecting.value" class="voice-hint voice-hint--warn" data-testid="voice-reconnecting">
-          {{ t('parent.voice.reconnecting') }}
-        </p>
-        <p v-if="lk.playbackBlocked.value" class="voice-hint voice-hint--warn" data-testid="voice-playback-blocked">
-          <button type="button" class="resume-link" @click="lk.resumePlayback()">
-            {{ t('parent.voice.resumeAudio') }}
-          </button>
-        </p>
-        <p v-if="asrTextOn && asrDraft" class="voice-interim voice-interim--draft">{{ asrDraft }}</p>
-
-        <!-- Dr Minna's clone voice plays through this element; visually hidden
-             but real (autoplay + playsinline for Safari / mobile). -->
-        <audio ref="remoteAudioEl" autoplay playsinline class="voice-remote-audio" data-testid="voice-audio" />
-
-        <button
-          v-if="!lk.active.value"
-          type="button"
-          class="mic"
-          :disabled="!sessionReady || ended"
-          data-testid="voice-mic"
-          @click="startCall"
-        >
-          <svg class="mic-icon" viewBox="0 0 24 24" aria-hidden="true">
-            <rect x="9" y="3" width="6" height="11" rx="3" fill="#e7f2e4" stroke="#fffdf7" stroke-width="1.4" />
-            <path d="M5.5 11.5a6.5 6.5 0 0 0 13 0" fill="none" stroke="#fffdf7" stroke-width="1.8" stroke-linecap="round" />
-            <path d="M12 18v3" stroke="#fffdf7" stroke-width="1.8" stroke-linecap="round" />
-          </svg>
-          {{ t('parent.voice.startRealtime') }}
-        </button>
-        <button
-          v-else
-          type="button"
-          class="mic mic-live"
-          data-testid="voice-mic"
-          @click="stopCall"
-        >
-          <svg class="mic-icon" viewBox="0 0 24 24" aria-hidden="true">
-            <path d="M4 9.5c4.8-3.4 11.2-3.4 16 0" fill="none" stroke="#e7f2e4" stroke-width="1.8" stroke-linecap="round" />
-            <rect x="7.5" y="13" width="9" height="6" rx="2" fill="#e7f2e4" />
-          </svg>
-          {{ t('parent.voice.stopRealtime') }}
-        </button>
-
-        <!-- Wave 12: the ONLY failure UX. A gentle cream-green retry card with
-             real guidance — never a silent downgrade to a robotic voice. -->
-        <div v-if="retryCardVisible" class="retry-card" role="alert" data-testid="voice-retry-card">
-          <span class="retry-icon" aria-hidden="true">
-            <svg v-if="retryIconKind === 'mic'" viewBox="0 0 24 24">
-              <rect x="9" y="3" width="6" height="11" rx="3" fill="#bfd8c6" stroke="#2f5243" stroke-width="1.5" />
-              <path d="M5.5 11.5a6.5 6.5 0 0 0 13 0" fill="none" stroke="#2f5243" stroke-width="1.7" stroke-linecap="round" />
-              <path d="M4 4l16 16" stroke="#a4543f" stroke-width="1.7" stroke-linecap="round" />
-            </svg>
-            <svg v-else-if="retryIconKind === 'network'" viewBox="0 0 24 24">
-              <path d="M4 10.5a12 12 0 0 1 16 0" fill="none" stroke="#2f5243" stroke-width="1.7" stroke-linecap="round" />
-              <path d="M7 14a8 8 0 0 1 10 0" fill="none" stroke="#2f5243" stroke-width="1.7" stroke-linecap="round" />
-              <circle cx="12" cy="18" r="1.6" fill="#2f5243" />
-              <path d="M4 4l16 16" stroke="#a4543f" stroke-width="1.7" stroke-linecap="round" />
-            </svg>
-            <svg v-else viewBox="0 0 24 24">
-              <path d="M12 3.5 21 19.5H3Z" fill="#bfd8c6" stroke="#2f5243" stroke-width="1.5" stroke-linejoin="round" />
-              <path d="M12 9v4.2" stroke="#2f5243" stroke-width="1.7" stroke-linecap="round" />
-              <circle cx="12" cy="16.4" r="1.2" fill="#2f5243" />
-            </svg>
-          </span>
-          <p class="retry-title">{{ retryTitle }}</p>
-          <p class="retry-copy">{{ retryCopy }}</p>
-          <p v-if="retryHint" class="retry-hint">{{ retryHint }}</p>
-          <button type="button" class="retry-btn" data-testid="voice-retry-btn" @click="onRetry">
-            <svg class="retry-btn-icon" viewBox="0 0 24 24" aria-hidden="true">
+          <button type="button" class="report-btn" data-testid="voice-report-restart" @click="restartChat">
+            <svg class="report-btn-icon" viewBox="0 0 24 24" aria-hidden="true">
               <path d="M19 12a7 7 0 1 1-2.05-4.95" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
               <path d="M17.5 3.5v4h-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
             </svg>
-            {{ t('parent.voice.retry') }}
-          </button>
-        </div>
-
-        <div class="mic-row">
-          <button
-            type="button"
-            class="ghost"
-            :disabled="!lk.active.value || lk.phase.value !== 'speaking'"
-            @click="lk.bargeIn()"
-          >
-            {{ t('parent.voice.stopSpeaking') }}
-          </button>
-          <!-- Spec 16 M-D2: dual-state pill replaces the confusing checkbox. -->
-          <button
-            type="button"
-            class="asr-pill"
-            data-testid="voice-asr-toggle"
-            :aria-pressed="asrTextOn"
-            @click="asrTextOn = !asrTextOn"
-          >
-            {{ asrTextOn ? t('parent.voice.asrHide') : t('parent.voice.asrShow') }}
-          </button>
-        </div>
-        <p v-if="!asrTextOn" class="voice-hint">
-          {{ t('parent.voice.asrHiddenHint') }}
-        </p>
-      </section>
-
-      <section class="preset-rail" :aria-label="t('parent.prompts.voiceBarTitle')">
-        <p class="rail-title">{{ t('parent.prompts.voiceBarTitle') }}</p>
-        <div class="rail-wrap">
-          <button
-            v-for="preset in PARENT_PROMPT_PRESETS"
-            :key="preset.id"
-            type="button"
-            class="rail-chip"
-            :disabled="!sessionReady || ended || busy"
-            @click="onPreset(presetQuestion(preset, locale))"
-          >
-            {{ presetTitle(preset, locale) }}
+            {{ t('parent.voice.reportRestart') }}
           </button>
         </div>
       </section>
 
-      <section class="voice-log" :class="{ 'voice-log--dimmed': !asrTextOn }">
-        <p v-if="logTurns.length === 0 && !asrDraft" class="voice-empty">
-          {{ t('parent.voice.emptyHint') }}
-        </p>
-        <p v-if="asrTextOn && asrDraft" class="bubble bubble-parent bubble-draft">{{ asrDraft }}</p>
-        <template v-for="turn in logTurns" :key="turn.key">
-          <p
-            v-if="turn.role === 'parent' && turn.content && turn.content.trim()"
-            class="bubble bubble-parent"
-          >{{ turn.content }}</p>
-          <template v-else-if="turn.role === 'doctor'">
-            <!-- Spec 16 M-D2: no empty oval placeholders; a clear thinking
-                 bubble while the answer streams in. -->
-            <p
-              v-if="asrTextOn && turn.content && turn.content.trim()"
-              class="bubble bubble-doctor"
-            >{{ turn.content }}</p>
-            <p v-else-if="asrTextOn && busy && !turn.content.trim()" class="bubble bubble-doctor bubble-thinking">
-              {{ t('parent.voice.thinkingBubble') }}
+      <!-- =============================== CALL =============================== -->
+      <template v-else-if="viewState === 'call'">
+        <div class="call-layout">
+          <aside class="call-left">
+            <div class="voice-avatar-wrap">
+              <span class="voice-halo voice-halo--live" aria-hidden="true">
+                <img class="voice-avatar" src="/images/dr-minna-chau.jpeg" alt="" role="img" :aria-label="t('parent.home.avatarAlt')">
+              </span>
+            </div>
+            <div class="wave wave-live">
+              <span
+                v-for="bar in 5"
+                :key="bar"
+                class="wave-bar"
+                :style="{ height: `${8 + micLevel * 46 * (bar % 2 ? 1 : 0.72)}px` }"
+              />
+            </div>
+            <p class="voice-status" data-testid="voice-status">
+              {{ statusLine }}
             </p>
-            <p v-else-if="!asrTextOn && (turn.content && turn.content.trim())" class="bubble bubble-doctor bubble-hidden">
-              {{ t('parent.voice.answeredHidden') }}
+            <span class="call-lang-pill" data-testid="call-lang-pill">
+              <svg class="call-lang-lock" viewBox="0 0 24 24" aria-hidden="true">
+                <rect x="5" y="10.5" width="14" height="9.5" rx="2.5" fill="#bfd8c6" stroke="#2f5243" stroke-width="1.6" />
+                <path d="M8 10.5V8a4 4 0 0 1 8 0v2.5" fill="none" stroke="#2f5243" stroke-width="1.8" stroke-linecap="round" />
+                <circle cx="12" cy="15.2" r="1.5" fill="#2f5243" />
+              </svg>
+              {{ VOICE_LANGUAGES.find(opt => opt.code === language)?.label }}
+            </span>
+            <p v-if="lk.phase.value === 'speaking'" class="voice-barge-hint">
+              {{ t('parent.voice.rtBargeHint') }}
             </p>
-          </template>
-        </template>
-      </section>
+            <p v-if="lk.reconnecting.value" class="voice-hint voice-hint--warn" data-testid="voice-reconnecting">
+              {{ t('parent.voice.reconnecting') }}
+            </p>
+            <p v-if="lk.playbackBlocked.value" class="voice-hint voice-hint--warn" data-testid="voice-playback-blocked">
+              <button type="button" class="resume-link" @click="lk.resumePlayback()">
+                {{ t('parent.voice.resumeAudio') }}
+              </button>
+            </p>
 
-      <p v-if="persistWarning" class="voice-hint">{{ persistWarning }}</p>
-      <!-- Typed-question failures (no active call): text-level hint only, the
-           cream-green retry card is reserved for the voice channel itself. -->
-      <p v-if="errorMessage && !retryCardVisible" class="voice-error">{{ errorMessage }}</p>
+            <div class="call-controls">
+              <button
+                type="button"
+                class="ghost"
+                :disabled="lk.phase.value !== 'speaking'"
+                @click="lk.bargeIn()"
+              >
+                {{ t('parent.voice.stopSpeaking') }}
+              </button>
+              <button
+                type="button"
+                class="asr-pill"
+                data-testid="voice-asr-toggle"
+                :aria-pressed="asrTextOn"
+                @click="asrTextOn = !asrTextOn"
+              >
+                {{ asrTextOn ? t('parent.voice.asrHide') : t('parent.voice.asrShow') }}
+              </button>
+            </div>
 
-      <form class="voice-form" @submit.prevent="onSend">
-        <div class="voice-input-col">
-          <textarea
-            v-model="draft"
-            rows="2"
-            :placeholder="t('parent.voice.placeholder')"
-            @keydown.enter.exact.prevent="onSend"
-          />
-          <div class="voice-input-meta">
-            <p v-if="emptyNote" class="voice-note">{{ emptyNote }}</p>
-            <span v-else></span>
-            <span class="voice-count" :class="{ 'voice-count--over': overLimit }">
-              {{ draft.length }} / {{ MAX_INPUT_CHARS }}
+            <button type="button" class="mic mic-live" data-testid="voice-hangup" @click="hangupAndReport">
+              <svg class="mic-icon" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M6.5 5.5 17.5 18.5" stroke="#e7f2e4" stroke-width="1.9" stroke-linecap="round" />
+                <path d="M4.5 13.5v-3h3" fill="none" stroke="#e7f2e4" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" transform="rotate(-45 6 12)" />
+                <path d="M17.5 10.5v3h-3" fill="none" stroke="#e7f2e4" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" transform="rotate(-45 18 12)" />
+              </svg>
+              {{ t('parent.voice.hangupReport') }}
+            </button>
+          </aside>
+
+          <div class="call-right">
+            <div class="voice-log voice-log--live" data-testid="voice-log">
+              <p v-if="logTurns.length === 0 && !asrDraft" class="voice-empty">
+                {{ t('parent.voice.emptyHint') }}
+              </p>
+              <p v-if="asrTextOn && asrDraft" class="bubble bubble-parent bubble-draft">{{ asrDraft }}</p>
+              <template v-for="turn in logTurns" :key="turn.key">
+                <p
+                  v-if="turn.role === 'parent' && turn.content && turn.content.trim()"
+                  class="bubble bubble-parent"
+                >{{ turn.content }}</p>
+                <template v-else-if="turn.role === 'doctor'">
+                  <p
+                    v-if="asrTextOn && turn.content && turn.content.trim()"
+                    class="bubble bubble-doctor"
+                  >{{ turn.content }}</p>
+                  <p v-else-if="asrTextOn && lk.phase.value === 'thinking'" class="bubble bubble-doctor bubble-thinking">
+                    {{ t('parent.voice.thinkingBubble') }}
+                  </p>
+                </template>
+              </template>
+            </div>
+
+            <form class="voice-form" @submit.prevent="onSend">
+              <div class="voice-input-col">
+                <textarea
+                  v-model="draft"
+                  rows="2"
+                  :placeholder="t('parent.voice.placeholder')"
+                  @keydown.enter.exact.prevent="onSend"
+                />
+                <div class="voice-input-meta">
+                  <p v-if="emptyNote" class="voice-note">{{ emptyNote }}</p>
+                  <span v-else></span>
+                  <span class="voice-count" :class="{ 'voice-count--over': overLimit }">
+                    {{ draft.length }} / {{ MAX_INPUT_CHARS }}
+                  </span>
+                </div>
+              </div>
+              <button type="submit" :disabled="!canSend" :class="{ 'opacity-40': !canSend }">
+                {{ t('u.send') }}
+              </button>
+            </form>
+          </div>
+        </div>
+      </template>
+
+      <!-- ============================== ENTRY =============================== -->
+      <template v-else>
+        <header class="voice-header">
+          <div class="voice-avatar-wrap">
+            <span class="voice-halo" :class="{ 'voice-halo--live': lk.active.value }" aria-hidden="true">
+              <img class="voice-avatar" src="/images/dr-minna-chau.jpeg" alt="" role="img" :aria-label="t('parent.home.avatarAlt')">
             </span>
           </div>
-          <p v-if="overLimit" class="voice-note">{{ t('parent.inputGuard.tooLong') }}</p>
-        </div>
-        <button
-          type="submit"
-          :disabled="busy || !sessionReady || ended"
-          :class="{ 'opacity-40': !canSend }"
-        >
-          {{ t('u.send') }}
-        </button>
-      </form>
+          <h1 class="voice-title">{{ t('parent.voice.title') }}</h1>
+          <p class="voice-sub">{{ t('parent.voice.freeSub') }}</p>
+          <p class="voice-free-badge" data-testid="voice-free-badge">
+            {{ t('parent.voice.rtFreeBadge') }}
+          </p>
+          <p v-if="remainingMinutesLabel !== null" class="voice-balance">
+            {{ t('parent.voice.balanceMin', { n: remainingMinutesLabel }) }}
+          </p>
+        </header>
 
-      <!-- The end button stays mounted even before the first turn: hiding it
-           would trap a parent who never starts talking (Wave 11 review). -->
-      <footer class="voice-footer">
-        <button type="button" class="ghost" :disabled="ended || !sessionReady" @click="endSession">
-          {{ ended ? t('parent.voice.ended') : t('parent.voice.endSession') }}
+        <!-- Wave 12 FE-2: three-language selector. Free before/after a call,
+             strictly locked (disabled + lock icon) while a call is live. -->
+        <section class="lang-card" data-testid="voice-lang-switcher">
+          <div class="lang-head">
+            <span class="lang-title">{{ t('parent.voice.langLabel') }}</span>
+            <span v-if="languageLocked" class="lang-lock" data-testid="voice-lang-locked">
+              <svg class="lang-lock-icon" viewBox="0 0 24 24" aria-hidden="true">
+                <rect x="5" y="10.5" width="14" height="9.5" rx="2.5" fill="#bfd8c6" stroke="#2f5243" stroke-width="1.6" />
+                <path d="M8 10.5V8a4 4 0 0 1 8 0v2.5" fill="none" stroke="#2f5243" stroke-width="1.8" stroke-linecap="round" />
+                <circle cx="12" cy="15.2" r="1.5" fill="#2f5243" />
+              </svg>
+              {{ t('parent.voice.langLocked') }}
+            </span>
+          </div>
+          <div class="lang-seg" role="radiogroup" :aria-label="t('parent.voice.langLabel')">
+            <button
+              v-for="opt in VOICE_LANGUAGES"
+              :key="opt.code"
+              type="button"
+              role="radio"
+              class="lang-seg-btn"
+              :class="{ 'lang-seg-btn--active': language === opt.code }"
+              :disabled="languageLocked"
+              :aria-checked="language === opt.code"
+              :data-testid="`voice-lang-option-${opt.code}`"
+              @click="onPickLanguage(opt.code)"
+            >
+              {{ opt.label }}
+            </button>
+          </div>
+          <p class="lang-desc" data-testid="voice-lang-desc">
+            {{ languageLocked ? t('parent.voice.langLocked') : t(languageDescKey) }}
+          </p>
+        </section>
+
+        <section class="voice-stage" aria-live="polite">
+          <div class="wave" :class="{ 'wave-live': lk.active.value }">
+            <span
+              v-for="bar in 5"
+              :key="bar"
+              class="wave-bar"
+              :style="lk.active.value ? { height: `${8 + micLevel * 46 * (bar % 2 ? 1 : 0.72)}px` } : undefined"
+            />
+          </div>
+          <p class="voice-status">
+            {{ statusLine }}
+          </p>
+          <p v-if="asrTextOn && asrDraft" class="voice-interim voice-interim--draft">{{ asrDraft }}</p>
+
+          <button
+            type="button"
+            class="mic"
+            :disabled="!sessionReady || ended"
+            data-testid="voice-mic"
+            @click="startCall"
+          >
+            <svg class="mic-icon" viewBox="0 0 24 24" aria-hidden="true">
+              <rect x="9" y="3" width="6" height="11" rx="3" fill="#e7f2e4" stroke="#fffdf7" stroke-width="1.4" />
+              <path d="M5.5 11.5a6.5 6.5 0 0 0 13 0" fill="none" stroke="#fffdf7" stroke-width="1.8" stroke-linecap="round" />
+              <path d="M12 18v3" stroke="#fffdf7" stroke-width="1.8" stroke-linecap="round" />
+            </svg>
+            {{ t('parent.voice.startRealtime') }}
+          </button>
+
+          <!-- Wave 10 M-D2: the transcript toggle stays available pre-call so
+               parents who prefer audio-only can mute the caption log early. -->
+          <div class="entry-asr-row">
+            <button
+              type="button"
+              class="asr-pill"
+              data-testid="voice-asr-toggle"
+              :aria-pressed="asrTextOn"
+              @click="asrTextOn = !asrTextOn"
+            >
+              {{ asrTextOn ? t('parent.voice.asrHide') : t('parent.voice.asrShow') }}
+            </button>
+          </div>
+        </section>
+
+        <!-- Wave 13: preset chips live ONLY in the entry stage — tapping one
+             starts the call with that question; they vanish in-call/report. -->
+        <section v-if="!reportVisible" class="preset-rail" :aria-label="t('parent.prompts.voiceBarTitle')">
+          <p class="rail-title">{{ t('parent.prompts.voiceBarTitle') }}</p>
+          <div class="rail-wrap">
+            <button
+              v-for="preset in PARENT_PROMPT_PRESETS"
+              :key="preset.id"
+              type="button"
+              class="rail-chip"
+              :disabled="!sessionReady || ended || busy || callActive"
+              @click="startCallWithQuestion(presetQuestion(preset, locale))"
+            >
+              {{ presetTitle(preset, locale) }}
+            </button>
+          </div>
+        </section>
+
+        <section class="voice-log">
+          <p v-if="logTurns.length === 0 && !asrDraft" class="voice-empty">
+            {{ t('parent.voice.emptyHint') }}
+          </p>
+          <p v-if="asrTextOn && asrDraft" class="bubble bubble-parent bubble-draft">{{ asrDraft }}</p>
+          <template v-for="turn in logTurns" :key="turn.key">
+            <p
+              v-if="turn.role === 'parent' && turn.content && turn.content.trim()"
+              class="bubble bubble-parent"
+            >{{ turn.content }}</p>
+            <template v-else-if="turn.role === 'doctor'">
+              <p
+                v-if="asrTextOn && turn.content && turn.content.trim()"
+                class="bubble bubble-doctor"
+              >{{ turn.content }}</p>
+              <p v-else-if="asrTextOn && busy && !turn.content.trim()" class="bubble bubble-doctor bubble-thinking">
+                {{ t('parent.voice.thinkingBubble') }}
+              </p>
+            </template>
+          </template>
+        </section>
+
+        <p v-if="persistWarning" class="voice-hint">{{ persistWarning }}</p>
+        <p v-if="errorMessage && !retryCardVisible" class="voice-error">{{ errorMessage }}</p>
+
+        <form class="voice-form" @submit.prevent="onSend">
+          <div class="voice-input-col">
+            <textarea
+              v-model="draft"
+              rows="2"
+              :placeholder="t('parent.voice.placeholder')"
+              @keydown.enter.exact.prevent="onSend"
+            />
+            <div class="voice-input-meta">
+              <p v-if="emptyNote" class="voice-note">{{ emptyNote }}</p>
+              <span v-else></span>
+              <span class="voice-count" :class="{ 'voice-count--over': overLimit }">
+                {{ draft.length }} / {{ MAX_INPUT_CHARS }}
+              </span>
+            </div>
+            <p v-if="overLimit" class="voice-note">{{ t('parent.inputGuard.tooLong') }}</p>
+          </div>
+          <button
+            type="submit"
+            :disabled="busy || !sessionReady || ended"
+            :class="{ 'opacity-40': !canSend }"
+          >
+            {{ t('u.send') }}
+          </button>
+        </form>
+
+        <!-- Stays mounted even before the first turn: hiding it would trap a
+             parent who never starts talking (Wave 11 review). -->
+        <footer class="voice-footer">
+          <button type="button" class="ghost" :disabled="ended || !sessionReady || logTurns.length < 2" @click="hangupAndReport">
+            {{ t('parent.voice.finishReport') }}
+          </button>
+        </footer>
+      </template>
+
+      <!-- Wave 12: the ONLY failure UX, visible in entry AND call states. -->
+      <div v-if="retryCardVisible" class="retry-card" role="alert" data-testid="voice-retry-card">
+        <span class="retry-icon" aria-hidden="true">
+          <svg v-if="retryIconKind === 'mic'" viewBox="0 0 24 24">
+            <rect x="9" y="3" width="6" height="11" rx="3" fill="#bfd8c6" stroke="#2f5243" stroke-width="1.5" />
+            <path d="M5.5 11.5a6.5 6.5 0 0 0 13 0" fill="none" stroke="#2f5243" stroke-width="1.7" stroke-linecap="round" />
+            <path d="M4 4l16 16" stroke="#a4543f" stroke-width="1.7" stroke-linecap="round" />
+          </svg>
+          <svg v-else-if="retryIconKind === 'network'" viewBox="0 0 24 24">
+            <path d="M4 10.5a12 12 0 0 1 16 0" fill="none" stroke="#2f5243" stroke-width="1.7" stroke-linecap="round" />
+            <path d="M7 14a8 8 0 0 1 10 0" fill="none" stroke="#2f5243" stroke-width="1.7" stroke-linecap="round" />
+            <circle cx="12" cy="18" r="1.6" fill="#2f5243" />
+            <path d="M4 4l16 16" stroke="#a4543f" stroke-width="1.7" stroke-linecap="round" />
+          </svg>
+          <svg v-else viewBox="0 0 24 24">
+            <path d="M12 3.5 21 19.5H3Z" fill="#bfd8c6" stroke="#2f5243" stroke-width="1.5" stroke-linejoin="round" />
+            <path d="M12 9v4.2" stroke="#2f5243" stroke-width="1.7" stroke-linecap="round" />
+            <circle cx="12" cy="16.4" r="1.2" fill="#2f5243" />
+          </svg>
+        </span>
+        <p class="retry-title">{{ retryTitle }}</p>
+        <p class="retry-copy">{{ retryCopy }}</p>
+        <p v-if="retryHint" class="retry-hint">{{ retryHint }}</p>
+        <button type="button" class="retry-btn" data-testid="voice-retry-btn" @click="onRetry">
+          <svg class="retry-btn-icon" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M19 12a7 7 0 1 1-2.05-4.95" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+            <path d="M17.5 3.5v4h-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+          {{ t('parent.voice.retry') }}
         </button>
-      </footer>
+      </div>
     </div>
   </main>
 </template>
@@ -644,7 +906,7 @@ onUnmounted(() => {
   margin: 0 auto;
   display: flex;
   min-height: 100vh;
-  max-width: 375px;
+  max-width: 480px;
   flex-direction: column;
   padding: 20px 16px 28px;
 }
@@ -908,20 +1170,6 @@ onUnmounted(() => {
   color: #4d5b52;
 }
 
-.voice-status--breathing {
-  animation: voice-breathing 1.8s ease-in-out infinite;
-}
-
-@keyframes voice-breathing {
-  0%,
-  100% {
-    opacity: 0.45;
-  }
-  50% {
-    opacity: 1;
-  }
-}
-
 .voice-barge-hint {
   margin: 6px 0 0;
   font-size: 11px;
@@ -1144,14 +1392,6 @@ onUnmounted(() => {
   flex: none;
 }
 
-.mic-row {
-  margin-top: 12px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-
 .ghost {
   border: 1px solid #cfd8cf;
   border-radius: 999px;
@@ -1212,10 +1452,6 @@ onUnmounted(() => {
   background: #fffdf7;
   border: 1px solid #e2dbc9;
   color: #33413a;
-}
-
-.bubble-hidden {
-  color: #7d8a80;
 }
 
 .bubble-thinking {
@@ -1296,5 +1532,324 @@ onUnmounted(() => {
   flex-direction: column;
   gap: 8px;
   align-items: center;
+}
+
+.entry-asr-row {
+  display: flex;
+  justify-content: center;
+  margin-top: 12px;
+}
+
+/* ==================== Wave 13: live-call layout ==================== */
+
+/* Mobile-first: single immersive column — status rail on top, transcript
+   fills the middle, controls + input stay at the bottom. */
+.call-layout {
+  margin-top: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  flex: 1;
+  min-height: 0;
+}
+
+.call-left {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  border: 1px solid #e2dbc9;
+  border-radius: 16px;
+  background: #fffdf7;
+  padding: 14px 16px 12px;
+  text-align: center;
+}
+
+.call-left .voice-avatar-wrap {
+  margin-bottom: 0;
+}
+
+.call-left .voice-halo {
+  width: 72px;
+  height: 72px;
+}
+
+.call-left .voice-avatar {
+  width: 58px;
+  height: 58px;
+}
+
+.call-left .wave {
+  height: 34px;
+}
+
+.call-left .voice-status {
+  margin: 0;
+  font-weight: 600;
+}
+
+.call-lang-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: 1px solid #bfd8c6;
+  border-radius: 999px;
+  background: #f4f7ee;
+  color: #2f5243;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 4px 10px;
+}
+
+.call-lang-lock {
+  width: 11px;
+  height: 11px;
+}
+
+.call-controls {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.call-right {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+
+.voice-log--live {
+  flex: 1;
+  min-height: 220px;
+  max-height: 44vh;
+  overflow-y: auto;
+  border: 1px solid #e2dbc9;
+  border-radius: 16px;
+  background: #fbf8ef;
+  padding: 12px;
+}
+
+/* ==================== Wave 13: report card ==================== */
+
+.report-card {
+  margin-top: 14px;
+  border: 1px solid #bfd8c6;
+  border-radius: 18px;
+  background: #fffdf7;
+  padding: 18px 16px;
+  box-shadow: 0 8px 22px rgba(27, 67, 50, 0.08);
+}
+
+.report-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border-bottom: 1px dashed #d6ddcd;
+  padding-bottom: 10px;
+}
+
+.report-icon svg {
+  width: 26px;
+  height: 26px;
+  display: block;
+}
+
+.report-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  color: #2f5243;
+}
+
+.report-loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 26px 0 18px;
+}
+
+.report-loading p {
+  margin: 0 0 0 10px;
+  font-size: 13px;
+  color: #6b7a70;
+}
+
+.report-loading-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #7fa98e;
+  animation: report-dot 1.1s ease-in-out infinite;
+}
+
+.report-loading-dot:nth-child(2) {
+  animation-delay: 0.18s;
+}
+
+.report-loading-dot:nth-child(3) {
+  animation-delay: 0.36s;
+}
+
+@keyframes report-dot {
+  0%,
+  100% {
+    opacity: 0.25;
+    transform: translateY(0);
+  }
+  50% {
+    opacity: 1;
+    transform: translateY(-3px);
+  }
+}
+
+.report-section {
+  margin: 14px 0 0;
+  font-size: 13.5px;
+  line-height: 1.7;
+  color: #33413a;
+  white-space: pre-wrap;
+}
+
+.report-label {
+  display: inline-block;
+  margin-right: 6px;
+  border-radius: 8px;
+  background: #e7f2e4;
+  color: #2f6b4c;
+  font-size: 11.5px;
+  font-weight: 700;
+  padding: 2px 8px;
+  vertical-align: 1px;
+}
+
+.report-concern {
+  margin-top: 14px;
+}
+
+.report-list {
+  margin: 10px 0 0;
+  padding: 0 0 0 4px;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.report-list li {
+  position: relative;
+  padding-left: 18px;
+  font-size: 13.5px;
+  line-height: 1.65;
+  color: #33413a;
+}
+
+.report-list li::before {
+  content: '';
+  position: absolute;
+  left: 2px;
+  top: 0.62em;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #7fa98e;
+}
+
+.report-script {
+  margin-bottom: 4px;
+}
+
+.report-fail {
+  margin: 16px 0 0;
+  font-size: 13px;
+  line-height: 1.6;
+  color: #a4543f;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.report-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  border-top: 1px dashed #d6ddcd;
+  margin-top: 16px;
+  padding-top: 14px;
+}
+
+.report-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: none;
+  border-radius: 999px;
+  background: #3f7a5e;
+  color: #fffdf7;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  padding: 9px 16px;
+  cursor: pointer;
+}
+
+.report-btn--secondary {
+  background: #e7f2e4;
+  border: 1px solid #bfd8c6;
+  color: #2f6b4c;
+}
+
+/* ==================== Wave 13: desktop two-column call ==================== */
+
+@media (min-width: 900px) {
+  .voice-shell {
+    max-width: 1020px;
+  }
+
+  .call-layout {
+    flex-direction: row;
+    align-items: stretch;
+    gap: 14px;
+  }
+
+  .call-left {
+    width: 300px;
+    flex: none;
+    justify-content: center;
+    gap: 10px;
+    padding: 22px 18px;
+  }
+
+  .call-left .voice-halo {
+    width: 104px;
+    height: 104px;
+  }
+
+  .call-left .voice-avatar {
+    width: 84px;
+    height: 84px;
+  }
+
+  .call-left .wave {
+    height: 44px;
+  }
+
+  .call-controls {
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .call-right {
+    flex: 1;
+  }
+
+  .voice-log--live {
+    max-height: none;
+    min-height: 420px;
+  }
 }
 </style>

@@ -84,10 +84,11 @@ test('voice page: free realtime badge, ASR log expanded with toggle, presets, ze
   await page.getByTestId('voice-mic').click()
   await expect(page.getByTestId('voice-retry-card')).toBeVisible({ timeout: 15_000 })
 
-  // 8 个常见困扰快捷气泡仍可一键发送。
+  // Wave 13: 8 个常见困扰快捷气泡现在「一键开聊」——headless 无麦克风，
+  // 点击后仍落在奶油绿重试卡片（入房失败不残留问题气泡），气泡计数不变。
   await expect(page.locator('.rail-chip')).toHaveCount(8)
   await page.locator('.rail-chip').first().click()
-  await expect(page.locator('.bubble-parent').first()).toBeVisible({ timeout: 20_000 })
+  await expect(page.getByTestId('voice-retry-card')).toBeVisible({ timeout: 15_000 })
 
   // 零扣费红线：realtime 从未建立成功、VAD 从未计费，面对面额度分文不动。
   const balanceAfter = (await balanceLine.textContent()) ?? ''
