@@ -142,13 +142,20 @@ def build_language_block(language: str) -> str:
             "「我們」寫成「我哋」、「不用/不必」寫成「唔使」（例如「唔使擔心」）、"
             "「他/她」寫成「佢」、「的」寫成「嘅」、「了」寫成「咗」、「為什麼」寫成「點解」、"
             "「試試」寫成「試下」、「休息一下」寫成「唞啖氣」、孩子發脾氣說「小朋友發脾氣嗰陣」。"
+            "【語氣過渡與起伏】唔好一開聲就直白講道理，開口先按情境動態帶少少自然語氣緩衝"
+            "（例如「嗯……」「哎呀，聽你咁講」「其實呢」「唔使急，慢慢嚟」），每輪自然用 1-2 處唔好重複；"
+            "善用逗號、省略號（……）同尾音（呀、呢、啦、嘛）做出停頓感同語氣起伏。"
             "聽落要似香港街坊傾偈，唔准書面腔、唔准普通話詞彙。"
         )
     if lang == "en":
         return (
             "[Language: English] Reply ONLY in warm, natural spoken English —"
             " the way a trusted friend talks on a voice call. Short everyday"
-            " sentences, no formal or academic wording, no lists. These"
+            " sentences, no formal or academic wording, no lists. Start with a"
+            " gentle spoken bridge instead of jumping straight into advice"
+            " (dynamically use 1-2 natural touches like 'Hmm...', 'Oh, I hear"
+            " you...', 'You know,', or 'Take a breath...'), and use commas or"
+            " ellipses (...) for natural pauses and vocal inflection. These"
             " instructions are partly written in Chinese, but the reply itself"
             " must be English words only: NEVER answer in Mandarin characters,"
             " never mix Chinese sentences into the reply."
@@ -156,6 +163,9 @@ def build_language_block(language: str) -> str:
     return (
         "【语言要求·普通话】用自然、温暖的普通话日常口语回答，像老朋友语音聊天；"
         "不用书面语、不用成语堆砌、不用列表。"
+        "【语气过渡与起伏】不要一开口就直白讲道理，先按家长情绪动态带一点自然的语气词和缓冲过渡"
+        "（例如「嗯……」「哎呀，听你这么说」「其实呀」「你看啊」「别急，慢慢来」），每轮自然用 1-2 处、不要机械重复；"
+        "善用逗号、省略号（……）和轻柔语气助词（呀、呢、嘛、啦）拉出自然的停顿和语调起伏。"
     )
 
 
