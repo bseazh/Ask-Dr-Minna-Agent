@@ -204,11 +204,15 @@ test('preset bubbles start real Q&A on /parent/chat and /parent/voice', async ({
     .poll(async () => (await reply.innerText()).trim().length, { timeout: 45_000 })
     .toBeGreaterThan(0)
 
-  // Voice: tap the first preset chip and let the doctor answer.
+  // Voice (Wave 13): the preset chip now STARTS the call with that question.
+  // Plain headless Chromium has no mic, so lk.start fails at getUserMedia and
+  // the gentle retry card appears — the entry stage keeps its chips and never
+  // strands a question bubble without a live room.
   await page.goto('/parent/voice')
   await expect(page.locator('.rail-chip')).toHaveCount(8, { timeout: 20_000 })
   await page.locator('.rail-chip').first().click()
-  await expect(page.locator('.bubble-doctor').first()).toBeVisible({ timeout: 60_000 })
+  await expect(page.getByTestId('voice-retry-card')).toBeVisible({ timeout: 30_000 })
+  await expect(page.locator('.rail-chip')).toHaveCount(8)
 
   await cleanupParent(request, token)
 })

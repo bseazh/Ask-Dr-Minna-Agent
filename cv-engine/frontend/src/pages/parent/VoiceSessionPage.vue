@@ -586,14 +586,31 @@ onUnmounted(() => {
             <p class="voice-status" data-testid="voice-status">
               {{ statusLine }}
             </p>
-            <span class="call-lang-pill" data-testid="call-lang-pill">
+            <span class="call-lang-pill" data-testid="voice-lang-locked">
               <svg class="call-lang-lock" viewBox="0 0 24 24" aria-hidden="true">
                 <rect x="5" y="10.5" width="14" height="9.5" rx="2.5" fill="#bfd8c6" stroke="#2f5243" stroke-width="1.6" />
                 <path d="M8 10.5V8a4 4 0 0 1 8 0v2.5" fill="none" stroke="#2f5243" stroke-width="1.8" stroke-linecap="round" />
                 <circle cx="12" cy="15.2" r="1.5" fill="#2f5243" />
               </svg>
-              {{ VOICE_LANGUAGES.find(opt => opt.code === language)?.label }}
+              {{ t('parent.voice.langLocked') }}
             </span>
+            <!-- Same contract as the entry selector: identical test ids, the
+                 pinned language stays visible and strictly unswitchable. -->
+            <div class="call-lang-seg" role="radiogroup" :aria-label="t('parent.voice.langLabel')">
+              <button
+                v-for="opt in VOICE_LANGUAGES"
+                :key="opt.code"
+                type="button"
+                role="radio"
+                class="call-lang-btn"
+                :class="{ 'call-lang-btn--active': language === opt.code }"
+                :disabled="languageLocked"
+                :aria-checked="language === opt.code"
+                :data-testid="`voice-lang-option-${opt.code}`"
+              >
+                {{ opt.label }}
+              </button>
+            </div>
             <p v-if="lk.phase.value === 'speaking'" class="voice-barge-hint">
               {{ t('parent.voice.rtBargeHint') }}
             </p>
@@ -798,7 +815,7 @@ onUnmounted(() => {
           </div>
         </section>
 
-        <section class="voice-log">
+        <section class="voice-log" :class="{ 'voice-log--dimmed': !asrTextOn }">
           <p v-if="logTurns.length === 0 && !asrDraft" class="voice-empty">
             {{ t('parent.voice.emptyHint') }}
           </p>
@@ -815,6 +832,9 @@ onUnmounted(() => {
               >{{ turn.content }}</p>
               <p v-else-if="asrTextOn && busy && !turn.content.trim()" class="bubble bubble-doctor bubble-thinking">
                 {{ t('parent.voice.thinkingBubble') }}
+              </p>
+              <p v-else-if="!asrTextOn && turn.content && turn.content.trim()" class="bubble bubble-doctor bubble-hidden">
+                {{ t('parent.voice.answeredHidden') }}
               </p>
             </template>
           </template>
@@ -1604,6 +1624,42 @@ onUnmounted(() => {
 .call-lang-lock {
   width: 11px;
   height: 11px;
+}
+
+.call-lang-seg {
+  display: flex;
+  gap: 5px;
+}
+
+.call-lang-btn {
+  min-height: 30px;
+  border: 1px solid #d6ddcd;
+  border-radius: 10px;
+  background: #fffdf7;
+  color: #4d5b52;
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 3px 10px;
+  cursor: not-allowed;
+}
+
+.call-lang-btn--active {
+  border-color: #3f7a5e;
+  background: #e7f2e4;
+  color: #2f5243;
+}
+
+.call-lang-btn:disabled {
+  color: #7d8a80;
+  background: #f4f2e8;
+  border-color: #e2dbc9;
+}
+
+.call-lang-btn--active:disabled {
+  color: #4d5b52;
+  background: #eef2e4;
+  border-color: #d6ddcd;
 }
 
 .call-controls {
