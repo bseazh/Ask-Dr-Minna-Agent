@@ -312,12 +312,21 @@ const reportConcern = computed(() => {
   return match?.[1]?.trim() ?? ''
 })
 
-const reportSuggestions = computed(() =>
-  reportText.value
+const reportSuggestions = computed(() => {
+  const bulletLines = reportText.value
     .split('\n')
     .filter(line => /^\s*[-·•]\s+/.test(line))
-    .map(line => line.replace(/^\s*[-·•]\s+/, '').trim()),
-)
+    .map(line => line.replace(/^\s*[-·•]\s+/, '').trim())
+  if (bulletLines.length) return bulletLines
+  // Brain 的口语风格门禁禁用项目符号：建议可能压成「建议：a；b；c」单行，
+  // 按分号拆开展示（与 brain 侧 REPORT_SYSTEM_PROMPT 的单行契约对齐）。
+  const inline = reportText.value.match(/^建议[：:]\s*(.+)$/m)
+  if (!inline) return []
+  return inline[1]
+    .split(/[；;]/)
+    .map(part => part.trim())
+    .filter(Boolean)
+})
 
 const reportScript = computed(() => {
   const match = reportText.value.match(/^沟通话术[：:]\s*(.+)$/m)
