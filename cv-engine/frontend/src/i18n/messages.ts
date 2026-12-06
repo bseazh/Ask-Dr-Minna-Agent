@@ -860,6 +860,14 @@ export const baseMessages = {
         errNetworkTitle: '通话断开了',
         errNetworkCopy: '网络连接中断了。等网络稳定后，点「重新接听」继续聊。',
       },
+      knowledge: {
+        searching: '正在查阅周博士资料',
+        drGroup: '周博士理念',
+        libraryGroup: '育儿资料库',
+        refCount: '参考 {n} 处',
+        depthDeep: '深度原文',
+        depthOverview: '概览',
+      },
       prep: {
         title: '和 Minna 视频通话',
         sub: '就像面对面坐在一起，Dr Minna 的 AI 分身会温柔听你慢慢说。',
@@ -2257,6 +2265,14 @@ export const baseMessages = {
         errNetworkTitle: 'The call was interrupted',
         errNetworkCopy: 'The network connection dropped. Once it is stable, tap Try again to continue.',
       },
+      knowledge: {
+        searching: 'Checking Dr Chau’s library',
+        drGroup: 'Dr Chau’s approach',
+        libraryGroup: 'Parenting library',
+        refCount: '{n} references',
+        depthDeep: 'Full text',
+        depthOverview: 'Overview',
+      },
       prep: {
         title: 'Video call with Minna',
         sub: 'Like sitting together face to face — Dr Minnaʼs AI twin listens gently while you talk at your own pace.',
@@ -3651,6 +3667,14 @@ export const baseMessages = {
         errRoomCopy: '這次沒能接通語音，可能是網絡暫時不穩，稍後重新接聽即可。',
         errNetworkTitle: '通話斷開了',
         errNetworkCopy: '網絡連接中斷了。等網絡穩定後，點「重新接聽」繼續聊。',
+      },
+      knowledge: {
+        searching: '正在查閱周博士資料',
+        drGroup: '周博士理念',
+        libraryGroup: '育兒資料庫',
+        refCount: '參考 {n} 處',
+        depthDeep: '深度原文',
+        depthOverview: '概覽',
       },
       prep: {
         title: '和 Minna 視訊通話',

@@ -7,6 +7,7 @@ import {
   type RemoteAudioTrack,
 } from 'livekit-client'
 import { createSession, deleteSession, getCharacters } from '../services/api'
+import { parseEngineKnowledgeEvent, type ChatKnowledgeCitation } from '../services/knowledge'
 import type { VoiceLanguage } from '../constants/voiceLanguages'
 
 /**
@@ -51,6 +52,8 @@ export interface LiveKitTurn {
   role: 'parent' | 'doctor'
   text: string
   final: boolean
+  /** Wave 14 (Spec 18): knowledge references behind this reply, if any. */
+  citations?: ChatKnowledgeCitation[]
 }
 
 export interface LiveKitVoiceOptions {
@@ -78,6 +81,12 @@ export function useLiveKitVoice(options: LiveKitVoiceOptions = {}) {
   /** Autoplay policy blocked the remote audio; one tap resumes playback. */
   const playbackBlocked = ref(false)
   const softError = ref('')
+  /**
+   * Wave 14 (Spec 18): true while the pipeline reports the knowledge-base
+   * search stage (`kb_status` searching) — the page shows the calm
+   * "正在查阅周博士资料" line in the transcript area, never a technical log.
+   */
+  const kbSearching = ref(false)
 
   let turnId = 0
   let room: Room | null = null
@@ -91,6 +100,12 @@ export function useLiveKitVoice(options: LiveKitVoiceOptions = {}) {
   let stopping = false
   /** The current spoken reply accumulates into ONE bubble until silence. */
   let doctorReplyOpen = false
+  /**
+   * Wave 14: `citations` events arrive BEFORE the first reply transcript, so
+   * they park here until the doctor bubble opens (or land on the bubble that
+   * is already open).
+   */
+  let pendingCitations: ChatKnowledgeCitation[] | null = null
 
   // --- mic metering (voice orb only; barge-in is the server's full-duplex VAD)
   let audioCtx: AudioContext | null = null
@@ -105,8 +120,17 @@ export function useLiveKitVoice(options: LiveKitVoiceOptions = {}) {
   function pushTurn(role: 'parent' | 'doctor', text: string, final: boolean): LiveKitTurn {
     turnId += 1
     const turn: LiveKitTurn = { id: turnId, role, text, final }
+    if (role === 'doctor') attachPendingCitations(turn)
     turns.value.push(turn)
     return turn
+  }
+
+  /** Hand parked citations to this doctor turn (once, never overwritten). */
+  function attachPendingCitations(turn: LiveKitTurn): void {
+    if (pendingCitations?.length && !turn.citations) {
+      turn.citations = pendingCitations
+    }
+    pendingCitations = null
   }
 
   /** Silence after a reply: seal the accumulated doctor bubble. */
@@ -214,6 +238,23 @@ export function useLiveKitVoice(options: LiveKitVoiceOptions = {}) {
 
   function handleServerEvent(data: Record<string, unknown>): void {
     const type = data.type as string | undefined
+    // Wave 14 (Spec 18 BE-3): knowledge metadata rides dedicated kb_status /
+    // citations events. It is parsed through the shared defensive pass and
+    // NEVER reaches the transcript text.
+    if (type === 'kb_status' || type === 'citations') {
+      const event = parseEngineKnowledgeEvent(data)
+      if (!event) return
+      if (event.stage === 'searching') {
+        kbSearching.value = true
+        pendingCitations = null
+        return
+      }
+      kbSearching.value = false
+      pendingCitations = event.citations.length ? event.citations : null
+      const last = turns.value[turns.value.length - 1]
+      if (last && last.role === 'doctor') attachPendingCitations(last)
+      return
+    }
     if (type === 'transcript') {
       const text = String(data.text ?? '').trim()
       if (!text) return
@@ -246,6 +287,8 @@ export function useLiveKitVoice(options: LiveKitVoiceOptions = {}) {
       if (status === 'processing') {
         setStatus('thinking')
       } else if (status === 'speaking') {
+        // Speaking means the knowledge stage is long done; drop the hint.
+        kbSearching.value = false
         setStatus('speaking')
         // Resume the element if a previous barge-in paused it.
         if (remoteAudioEl && remoteAudioEl.paused && !playbackBlocked.value) {
@@ -253,6 +296,7 @@ export function useLiveKitVoice(options: LiveKitVoiceOptions = {}) {
         }
       } else if (status === 'idle') {
         closeDoctorReply()
+        kbSearching.value = false
         setStatus('listening')
       }
       return
@@ -471,6 +515,8 @@ export function useLiveKitVoice(options: LiveKitVoiceOptions = {}) {
   function clearTranscript(): void {
     turns.value = []
     draft.value = ''
+    kbSearching.value = false
+    pendingCitations = null
   }
 
   function teardownHandles(): void {
@@ -520,6 +566,8 @@ export function useLiveKitVoice(options: LiveKitVoiceOptions = {}) {
     reconnecting.value = false
     playbackBlocked.value = false
     softError.value = ''
+    kbSearching.value = false
+    pendingCitations = null
     teardownHandles()
     phase.value = 'idle'
     stopping = false
@@ -546,6 +594,7 @@ export function useLiveKitVoice(options: LiveKitVoiceOptions = {}) {
     reconnecting,
     playbackBlocked,
     softError,
+    kbSearching,
     start,
     stop,
     rearm,

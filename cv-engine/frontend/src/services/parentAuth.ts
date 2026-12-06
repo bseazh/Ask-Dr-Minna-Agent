@@ -10,9 +10,14 @@
  * `/business-api` -> 127.0.0.1:18110.
  */
 
+import { parseSseKnowledgeMeta } from './knowledge'
+import type { ChatHistoryTurn, ChatKnowledgeMeta } from './knowledge'
+
 const BUSINESS_API = '/business-api/api/v1'
 
 export const PARENT_TOKEN_KEY = 'minna_parent_token'
+
+export type { ChatHistoryTurn, ChatKnowledgeCitation, ChatKnowledgeMeta } from './knowledge'
 
 export interface ParentApiError extends Error {
   status: number
@@ -228,22 +233,37 @@ export async function withdrawConsent(): Promise<ConsentWithdrawResponse> {
   return request('/consent/withdraw', { method: 'POST', body: JSON.stringify({}) })
 }
 
+export interface StreamChatTextOptions {
+  /** Wave 12 (Spec 17): "zh-CN" | "yue" | "en" persona pin. */
+  language?: string
+  /** Wave 14 (Spec 18): recent turns (max 4) for multi-round retrieval rewrite. */
+  history?: ChatHistoryTurn[]
+  /** Wave 14 (Spec 18): knowledge `minna_meta` frames, never mixed into text. */
+  onMeta?: (meta: ChatKnowledgeMeta) => void
+}
+
 /**
  * POST /chat/text and stream the SSE reply into `onDelta`.
  * The endpoint is owned by the platform track; a 404 surfaces as a thrown
  * ParentApiError so the page can render a friendly hint.
  * Wave 12 (Spec 17): `language` ("zh-CN" | "yue" | "en") travels with the
  * message so text chat follows the same three-language persona as voice.
+ * Wave 14 (Spec 18): optional `history` (recent turns for retrieval rewrite)
+ * and an `onMeta` callback for the brain's `minna_meta` frames — knowledge
+ * metadata rides the callback and is never appended to the spoken text.
  */
 export async function streamChatText(
   message: string,
   onDelta: (delta: string) => void,
-  language?: string,
+  options: StreamChatTextOptions = {},
 ): Promise<void> {
+  const body: Record<string, unknown> = { message }
+  if (options.language) body.language = options.language
+  if (options.history?.length) body.history = options.history
   const res = await fetch(`${BUSINESS_API}/chat/text`, {
     method: 'POST',
     headers: authHeaders(),
-    body: JSON.stringify({ message, ...(language ? { language } : {}) }),
+    body: JSON.stringify(body),
   })
   if (!res.ok || !res.body) {
     const error = await parseError(res)
@@ -254,7 +274,7 @@ export async function streamChatText(
   const decoder = new TextDecoder()
   let buffer = ''
   const flushLine = (line: string) => {
-    const delta = parseSseLine(line)
+    const delta = parseSseLine(line, options.onMeta)
     if (delta) onDelta(delta)
   }
   for (;;) {
@@ -268,8 +288,12 @@ export async function streamChatText(
   if (buffer) flushLine(buffer)
 }
 
-/** Tolerant SSE reader: OpenAI-style chunks, flat JSON payloads and plain-text lines. */
-function parseSseLine(line: string): string {
+/**
+ * Tolerant SSE reader: OpenAI-style chunks, flat JSON payloads and plain-text
+ * lines. `minna_meta` knowledge frames (Wave 14) route to `onMeta` and never
+ * come back as reply text.
+ */
+function parseSseLine(line: string, onMeta?: (meta: ChatKnowledgeMeta) => void): string {
   const trimmed = line.trim()
   if (!trimmed || trimmed.startsWith(':') || trimmed.startsWith('event:') || trimmed.startsWith('id:')) return ''
   if (trimmed === 'data: [DONE]') return ''
@@ -279,6 +303,11 @@ function parseSseLine(line: string): string {
     const parsed = JSON.parse(payload) as unknown
     if (typeof parsed === 'string') return parsed
     if (parsed && typeof parsed === 'object') {
+      const meta = parseSseKnowledgeMeta(parsed)
+      if (meta) {
+        onMeta?.(meta)
+        return ''
+      }
       const chunk = parsed as Record<string, unknown>
       // Brain relays OpenAI chat-completions SSE: choices[0].delta.content
       // (streaming) or choices[0].message.content (single-shot fallback).
