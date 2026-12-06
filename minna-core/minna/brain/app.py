@@ -19,6 +19,13 @@ import httpx
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import StreamingResponse
 
+from minna.brain.knowledge import (
+    RetrievalResult,
+    SEARCHING_LABEL,
+    _citations_payload,
+    build_retrieval_query,
+    retrieve_context_deep,
+)
 from minna.brain.prompts import (
     AI_PHRASE_BLACKLIST,
     build_language_block,
@@ -388,6 +395,25 @@ def health():
     return {'status':'ok','mode':'connectivity-test','knowledge_loaded': bool((OV_BASE and OV_KEY) or OV_SELFHOST_BASE)}
 
 
+def _normalize_channel(raw: str) -> str:
+    """Spec 18: X-Minna-Channel picks the retrieval budget (text 1.2s vs voice
+    0.8s). Unknown/empty pins to voice — the lowest-latency default."""
+    return 'text' if (raw or '').strip().lower() == 'text' else 'voice'
+
+
+def _sse_meta(meta: dict) -> str:
+    """One minna_meta SSE frame shaped as a benign OpenAI chunk.
+
+    The empty ``choices`` delta keeps every OpenAI-compatible consumer safe:
+    the livekit-agents SDK parses it and drops the no-content choice, the
+    legacy inference plugin skips it, and SSE relays pass ``minna_meta``
+    straight through to the frontend. Meta never carries speakable content.
+    """
+    event = {'minna_meta': meta,
+             'choices': [{'index': 0, 'delta': {}, 'finish_reason': None}]}
+    return 'data: ' + json.dumps(event, ensure_ascii=False) + '\n\n'
+
+
 async def _fetch_return_block(parent_user_id: str) -> str:
     """M8: the finalized follow-up opener as an extra system block (best effort).
 
@@ -453,6 +479,9 @@ async def chat(request: Request):
     # fallback; unknown/empty pins to zh-CN.
     language = normalize_language(
         request.headers.get('x-minna-language', '') or str(body.get('language') or ''))
+    # Spec 18 BE-1: X-Minna-Channel picks the retrieval budget (voice 0.8s /
+    # text 1.2s); empty pins to voice so the first-audio budget stays safe.
+    channel = _normalize_channel(request.headers.get('x-minna-channel', ''))
     # M8 return-greeting context: the proxy forwards the consented parent's id.
     parent_user_id=request.headers.get('x-parent-user-id','')
     if re.search(r'自杀|自傷|自伤|杀死|正在受虐|想死|suicide|kill myself',user,re.I):
@@ -460,18 +489,36 @@ async def chat(request: Request):
         # M14 linkage: report the high-risk turn to the duty desk. Fire-and-forget —
         # never blocks the emergency spoken line, and logs nothing but ids/codes.
         asyncio.ensure_future(_report_internal_alert(parent_user_id, str(body.get('session_id') or '')))
-    else:
+        return _sse_answer_stream(answer, language)
+
+    # Spec 18: multi-turn query rewrite (short/anaphora turns fuse prior user
+    # turns; zero extra LLM latency) then the concurrent L0→L1→L2 drill-down.
+    query, rewritten = build_retrieval_query(conversation)
+
+    async def _retrieve() -> RetrievalResult:
+        try:
+            # Module attrs are read at call time so tests can monkeypatch the
+            # ladder routing exactly like the legacy retrieve_context path.
+            return await retrieve_context_deep(
+                query, channel=channel, rewritten=rewritten,
+                ov_selfhost_base=OV_SELFHOST_BASE, ov_base=OV_BASE, ov_key=OV_KEY,
+                kb_fallback_mode=KB_FALLBACK_MODE, core_base=CORE_BASE,
+                latency_log=OV_LATENCY_LOG)
+        except Exception:
+            # Retrieval must never break the answer path.
+            return RetrievalResult(rewritten_query=rewritten)
+
+    async def _generate_answer(result: RetrievalResult) -> str:
         fallback_answer=FALLBACKS[language]
         degraded_answer=DEGRADES[language]
         llm_ok=False
         try:
-            context,_,_=await retrieve_context(user)
             return_block=await _fetch_return_block(parent_user_id)
             # Spec 06/17: style rules teach the exact shape the post-generation
             # gate expects (empathy opener + follow-up); the language block pins
             # the trilingual spoken standard.
             system=SYSTEM+build_language_block(language)+return_block+'\n\n'+build_style_rules_block()
-            if context: system+='\n\n'+KNOWLEDGE_INSTRUCTION+'\n\n'+context
+            if result.context_text: system+='\n\n'+KNOWLEDGE_INSTRUCTION+'\n\n'+result.context_text
 
             async def _ask_llm(prompt_system: str) -> str:
                 async with httpx.AsyncClient(timeout=20) as client:
@@ -525,8 +572,42 @@ async def chat(request: Request):
                     answer = fallback_answer
             elif len(_HAN_RE.findall(answer)) > 130:
                 answer = fallback_answer
-    # Buffer and check before any audio downstream can be generated. Every
-    # streamed sentence passes the same scrubber (Spec 17: sync + streamed).
+        return answer
+
+    # Spec 18: non-stream JSON responses carry the same minna_meta block.
+    if body.get('stream') is False:
+        result = await _retrieve()
+        answer = await _generate_answer(result)
+        return {
+            'choices': [{'index': 0, 'message': {'role': 'assistant', 'content': answer},
+                         'finish_reason': 'stop'}],
+            'minna_meta': _citations_payload(result),
+        }
+
+    async def events():
+        # Real-time knowledge channel: the frontend shows the searching state
+        # while :1933 is queried, then receives the structured citations before
+        # any LLM sentence. Meta frames carry no speakable content; the answer
+        # below still passes the Spec 17 scrub + style gates unchanged.
+        yield _sse_meta({'stage': 'searching', 'label': SEARCHING_LABEL})
+        result = await _retrieve()
+        yield _sse_meta(_citations_payload(result))
+        answer = await _generate_answer(result)
+        # Buffer and check before any audio downstream can be generated. Every
+        # streamed sentence passes the same scrubber (Spec 17: sync + streamed).
+        for sentence in re.findall(r'[^。！？!?]+[。！？!?]?|[。！？!?]',answer):
+            spoken=_sanitize_spoken_reply(sentence, language)
+            if not spoken:
+                continue
+            event={'choices':[{'index':0,'delta':{'content':spoken},'finish_reason':None}]}
+            yield 'data: '+json.dumps(event,ensure_ascii=False)+'\n\n'
+        yield 'data: '+json.dumps({'choices':[{'index':0,'delta':{},'finish_reason':'stop'}]})+'\n\n'
+        yield 'data: [DONE]\n\n'
+    return StreamingResponse(events(),media_type='text/event-stream')
+
+
+def _sse_answer_stream(answer: str, language: str) -> StreamingResponse:
+    """Emergency short-circuit stream: speakable line only, zero meta frames."""
     async def events():
         for sentence in re.findall(r'[^。！？!?]+[。！？!?]?|[。！？!?]',answer):
             spoken=_sanitize_spoken_reply(sentence, language)
