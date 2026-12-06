@@ -13,6 +13,9 @@ const BUSINESS_API = '/business-api/api/v1'
 
 export type { ParentApiError }
 
+/** Wave 14 (Spec 18): knowledge-citation contract shared with parentAuth. */
+export type { ChatHistoryTurn, ChatKnowledgeCitation, ChatKnowledgeMeta } from './knowledge'
+
 export type SessionMode = 'text' | 'audio_only' | 'avatar_video'
 
 export type SessionStatusValue = 'queued' | 'ready' | 'active' | 'paused' | 'degraded_audio' | 'ended'

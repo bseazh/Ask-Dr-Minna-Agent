@@ -10,9 +10,11 @@
 // state breathes instead of blinking while duplicate submits stay locked.
 import { computed, nextTick, onMounted, ref } from 'vue'
 import ParentHeader from '../../components/parent/ParentHeader.vue'
+import CitationPill from '../../components/parent/CitationPill.vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import { streamChatText, type ParentApiError } from '../../services/parentAuth'
+import { buildHistoryWindow, type ChatKnowledgeCitation } from '../../services/knowledge'
 import {
   VOICE_LANGUAGES,
   saveVoiceLanguage,
@@ -44,6 +46,8 @@ interface ChatBubble {
   id: number
   role: 'parent' | 'minna'
   content: string
+  /** Wave 14 (Spec 18): knowledge references for this reply, if any. */
+  citations?: ChatKnowledgeCitation[]
 }
 
 const MAX_INPUT_CHARS = 500
@@ -52,6 +56,8 @@ const messages = ref<ChatBubble[]>([])
 const draft = ref('')
 const thinking = ref(false)
 const streaming = ref(false)
+/** Wave 14: brain is digging into the knowledge base before the first word. */
+const kbSearching = ref(false)
 const errorMessage = ref('')
 const emptyNote = ref('')
 const inputEl = ref<HTMLTextAreaElement | null>(null)
@@ -106,18 +112,39 @@ async function send(text: string) {
   const parentId = ++bubbleId
   messages.value.push({ id: parentId, role: 'parent', content: text })
   const replyId = ++bubbleId
-  const reply: ChatBubble = { id: replyId, role: 'minna', content: '' }
-  messages.value.push(reply)
+  messages.value.push({ id: replyId, role: 'minna', content: '' })
+  // Grab the REACTIVE proxy back from the array — mutating the raw literal
+  // would never notify Vue and the streamed bubble would stay empty.
+  const reply = messages.value[messages.value.length - 1]
+  if (!reply) return
   thinking.value = true
   scrollToBottom()
 
+  // Wave 14 (Spec 18): the last 4 completed PRIOR turns ride along (the
+  // current message travels separately) so short follow-up questions still
+  // hit the knowledge base via the rewrite.
+  const history = buildHistoryWindow(messages.value.filter(m => m.id < parentId))
+  kbSearching.value = false
+
   try {
     await streamChatText(text, delta => {
+      kbSearching.value = false
       thinking.value = false
       streaming.value = true
       reply.content += delta
       scrollToBottom()
-    }, language.value)
+    }, {
+      language: language.value,
+      history,
+      onMeta: meta => {
+        if (meta.stage === 'searching') {
+          kbSearching.value = true
+          return
+        }
+        kbSearching.value = false
+        if (meta.citations?.length) reply.citations = meta.citations
+      },
+    })
   } catch (error) {
     errorMessage.value = friendlyError(error)
     if (!reply.content) {
@@ -126,6 +153,7 @@ async function send(text: string) {
   } finally {
     thinking.value = false
     streaming.value = false
+    kbSearching.value = false
     scrollToBottom()
   }
 }
@@ -222,16 +250,31 @@ onMounted(() => {
         class="chat-row flex"
         :class="message.role === 'parent' ? 'justify-end' : 'justify-start'"
       >
-        <div
-          class="chat-bubble max-w-[80%] whitespace-pre-wrap px-3 py-2 text-sm leading-relaxed"
-          :class="message.role === 'parent' ? 'chat-bubble--parent' : 'chat-bubble--doctor'"
-        >
-          <span
-            v-if="message.role === 'minna' && !message.content && thinking"
-            class="breathing-line"
-          >{{ t('parent.textChat.thinkingLine') }}</span>
-          <template v-else>{{ message.content }}</template>
-          <span v-if="message.role === 'minna' && (thinking || streaming) && message.content" class="cv-mono animate-pulse">▍</span>
+        <div class="chat-col flex max-w-[80%] flex-col gap-1.5">
+          <div
+            class="chat-bubble whitespace-pre-wrap px-3 py-2 text-sm leading-relaxed"
+            :class="message.role === 'parent' ? 'chat-bubble--parent' : 'chat-bubble--doctor'"
+          >
+            <!-- Wave 14: while the brain searches the knowledge base the
+                 pending reply slot shows the calm searching line, then the
+                 first streamed word swaps it for the flowing bubble. -->
+            <CitationPill
+              v-if="message.role === 'minna' && !message.content && kbSearching"
+              searching
+            />
+            <span
+              v-else-if="message.role === 'minna' && !message.content && thinking"
+              class="breathing-line"
+            >{{ t('parent.textChat.thinkingLine') }}</span>
+            <template v-else>{{ message.content }}</template>
+            <span v-if="message.role === 'minna' && (thinking || streaming) && message.content" class="cv-mono animate-pulse">▍</span>
+          </div>
+          <!-- Wave 14: citation pill under the reply — only when the turn
+               actually carries references; folded by default. -->
+          <CitationPill
+            v-if="message.role === 'minna' && message.citations?.length"
+            :citations="message.citations"
+          />
         </div>
       </div>
     </section>
@@ -368,6 +411,22 @@ onMounted(() => {
 
 .chat-bubble {
   border-radius: 14px;
+}
+
+/* Wave 14: the pending search slot cross-fades into the streaming bubble. */
+.chat-bubble--doctor {
+  animation: bubble-in 0.24s ease;
+}
+
+@keyframes bubble-in {
+  from {
+    opacity: 0.4;
+    transform: translateY(2px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 
 .chat-bubble--parent {
