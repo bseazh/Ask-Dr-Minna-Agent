@@ -225,8 +225,13 @@ type LLMChunk struct {
 	AccumulatedText string                 `protobuf:"bytes,2,opt,name=accumulated_text,json=accumulatedText,proto3" json:"accumulated_text,omitempty"`
 	IsSentenceEnd   bool                   `protobuf:"varint,3,opt,name=is_sentence_end,json=isSentenceEnd,proto3" json:"is_sentence_end,omitempty"`
 	IsFinal         bool                   `protobuf:"varint,4,opt,name=is_final,json=isFinal,proto3" json:"is_final,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// Spec 18 BE-3: knowledge-channel metadata (brain minna_meta — kb_status /
+	// citations) serialized as JSON. Non-empty means the orchestrator must
+	// broadcast it to /ws/chat/{sessionId} as an event and NEVER route it
+	// through TTS or the llm_token broadcast.
+	MetadataJson  string `protobuf:"bytes,5,opt,name=metadata_json,json=metadataJson,proto3" json:"metadata_json,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *LLMChunk) Reset() {
@@ -287,6 +292,13 @@ func (x *LLMChunk) GetIsFinal() bool {
 	return false
 }
 
+func (x *LLMChunk) GetMetadataJson() string {
+	if x != nil {
+		return x.MetadataJson
+	}
+	return ""
+}
+
 var File_llm_proto protoreflect.FileDescriptor
 
 const file_llm_proto_rawDesc = "" +
@@ -309,12 +321,13 @@ const file_llm_proto_rawDesc = "" +
 	"\n" +
 	"max_tokens\x18\x03 \x01(\x05R\tmaxTokens\x12\x1a\n" +
 	"\bprovider\x18\x04 \x01(\tR\bprovider\x12\x1a\n" +
-	"\blanguage\x18\x05 \x01(\tR\blanguage\"\x8e\x01\n" +
+	"\blanguage\x18\x05 \x01(\tR\blanguage\"\xb3\x01\n" +
 	"\bLLMChunk\x12\x14\n" +
 	"\x05token\x18\x01 \x01(\tR\x05token\x12)\n" +
 	"\x10accumulated_text\x18\x02 \x01(\tR\x0faccumulatedText\x12&\n" +
 	"\x0fis_sentence_end\x18\x03 \x01(\bR\risSentenceEnd\x12\x19\n" +
-	"\bis_final\x18\x04 \x01(\bR\aisFinal2N\n" +
+	"\bis_final\x18\x04 \x01(\bR\aisFinal\x12#\n" +
+	"\rmetadata_json\x18\x05 \x01(\tR\fmetadataJson2N\n" +
 	"\n" +
 	"LLMService\x12@\n" +
 	"\x0eGenerateStream\x12\x16.cyberverse.LLMRequest\x1a\x14.cyberverse.LLMChunk0\x01B*Z(github.com/cyberverse/server/internal/pbb\x06proto3"

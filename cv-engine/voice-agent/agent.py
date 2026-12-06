@@ -29,6 +29,8 @@ from livekit.agents import (
     cli,
 )
 from livekit.plugins import openai, silero
+import httpx2 as httpx
+import openai as openai_sdk
 
 from minimax_tts import MinimaxTTS, normalize_language, route_voice_id
 from preflight import preflight_enabled
@@ -148,8 +150,102 @@ class _BrainLLM(openai.LLM):
         return stream
 
 
-def build_brain_llm(language: str, session_id: str) -> openai.LLM:
-    """Create OpenAI-compatible LLM client pointing to Minna Brain /v1/chat/completions."""
+def meta_to_events(meta: dict) -> list[dict]:
+    """Map one brain minna_meta frame to safe /ws/chat events (Spec 18 BE-3):
+    {"type":"kb_status","stage":"searching",...} and
+    {"type":"citations","citations":[...]}. Never spoken text."""
+    stage = str(meta.get("stage") or "")
+    if stage == "searching":
+        event: dict = {"type": "kb_status", "stage": "searching"}
+        label = meta.get("label")
+        if label:
+            event["label"] = label
+        return [event]
+    if stage == "citations":
+        event = {
+            "type": "citations",
+            "stage": "citations",
+            "citations": meta.get("citations") or [],
+        }
+        if meta.get("latency_ms") is not None:
+            event["latency_ms"] = meta["latency_ms"]
+        rewritten = meta.get("rewritten_query")
+        if rewritten:
+            event["rewritten_query"] = rewritten
+        return [event]
+    return []
+
+
+class _MetaTapByteStream(httpx.AsyncByteStream):
+    """Pass-through byte stream that taps brain minna_meta SSE frames.
+
+    Original bytes are re-emitted unchanged in order, so the openai SDK
+    downstream parsing is untouched; the minna_meta frames it observes carry a
+    benign empty-delta choice (see brain app.py) and are safe to let through.
+    """
+
+    def __init__(self, inner: httpx.AsyncByteStream, on_meta) -> None:
+        self._inner = inner
+        self._on_meta = on_meta
+
+    async def __aiter__(self):
+        buf = b""
+        async for chunk in self._inner:
+            buf += chunk
+            while True:
+                idx = buf.find(b"\n\n")
+                if idx < 0:
+                    break
+                self._tap_event(buf[: idx + 2])
+                buf = buf[idx + 2:]
+            yield chunk
+
+    def _tap_event(self, event: bytes) -> None:
+        for line in event.split(b"\n"):
+            line = line.strip()
+            if not line.startswith(b"data:"):
+                continue
+            payload = line[len(b"data:"):].strip()
+            if not payload or payload == b"[DONE]":
+                continue
+            try:
+                obj = json.loads(payload)
+            except (ValueError, TypeError):
+                continue
+            meta = obj.get("minna_meta") if isinstance(obj, dict) else None
+            if isinstance(meta, dict):
+                try:
+                    self._on_meta(meta)
+                except Exception:
+                    logger.exception("minna_meta callback failed")
+
+
+class _BrainMetaTapClient(httpx.AsyncClient):
+    """httpx2.AsyncClient that wraps SSE responses with a minna_meta tap."""
+
+    def __init__(self, **kwargs) -> None:
+        super().__init__(**kwargs)
+        self._on_meta = None
+
+    async def send(self, request, **kwargs):
+        response = await super().send(request, **kwargs)
+        content_type = response.headers.get("content-type", "")
+        if (
+            self._on_meta is not None
+            and "text/event-stream" in content_type
+            and not response.headers.get("content-encoding")
+        ):
+            response.stream = _MetaTapByteStream(response.stream, self._on_meta)
+        return response
+
+
+def build_brain_llm(language: str, session_id: str, on_meta=None) -> openai.LLM:
+    """Create OpenAI-compatible LLM client pointing to Minna Brain /v1/chat/completions.
+
+    ``on_meta`` (when given) receives every brain minna_meta frame so the
+    bridge can forward kb_status / citations events to the browser without
+    touching the spoken reply.
+    """
     base_url = os.getenv("MINNA_BRAIN_BASE_URL", "http://127.0.0.1:18100/v1").rstrip("/")
     if not base_url.endswith("/v1"):
         base_url = f"{base_url}/v1"
@@ -162,13 +258,32 @@ def build_brain_llm(language: str, session_id: str) -> openai.LLM:
     headers = {
         "X-Minna-Language": language,
         "X-Minna-Session-ID": session_id,
+        # Spec 18 BE-1/BE-3: voice channel = narrower retrieval budget; keep
+        # it explicit so a future brain default flip can never affect voice.
+        "X-Minna-Channel": "voice",
     }
     internal_token = os.getenv("BRAIN_INTERNAL_TOKEN", "")
     if internal_token:
         headers["X-Minna-Internal-Token"] = internal_token
-    return _BrainLLM(
-        base_url=base_url,
+    tap_client = _BrainMetaTapClient(
+        timeout=httpx.Timeout(connect=15.0, read=5.0, write=5.0, pool=5.0),
+        follow_redirects=True,
+        limits=httpx.Limits(
+            max_connections=50,
+            max_keepalive_connections=50,
+            keepalive_expiry=120,
+        ),
+        trust_env=False,
+    )
+    tap_client._on_meta = on_meta
+    client = openai_sdk.AsyncClient(
         api_key=api_key,
+        base_url=base_url,
+        max_retries=0,
+        http_client=tap_client,
+    )
+    return _BrainLLM(
+        client=client,
         model=model,
         extra_headers=headers,
     )
@@ -261,7 +376,15 @@ async def minna_voice(ctx: JobContext) -> None:
 
     speech_to_text = QwenStreamingSTT()
     synthesis = MinimaxTTS(language=language, voice_id=voice_id)
-    llm = build_brain_llm(language=language, session_id=session_id)
+
+    def forward_brain_meta(meta: dict) -> None:
+        # Spec 18 BE-3: brain minna_meta frames (kb_status / citations) ride
+        # out of band to /ws/chat/{sessionId}; the spoken reply itself stays
+        # untouched (zero citations in text/TTS by the brain redline gates).
+        for event in meta_to_events(meta):
+            bridge.send_nowait(event)
+
+    llm = build_brain_llm(language=language, session_id=session_id, on_meta=forward_brain_meta)
     vad = (
         ctx.proc.userdata.get("vad")
         if hasattr(ctx, "proc") and isinstance(getattr(ctx.proc, "userdata", None), dict)

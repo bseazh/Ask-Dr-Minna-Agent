@@ -2800,6 +2800,15 @@ func (o *Orchestrator) runStandardPipeline(ctx context.Context, session *Session
 					return
 				}
 
+				// Spec 18 BE-3: brain minna_meta (kb_status / citations)
+				// arrives as an out-of-band chunk. Broadcast it as an event
+				// and skip the llm_token broadcast and token accumulation so
+				// metadata can never reach TTS or the reply text.
+				if chunk.GetMetadataJson() != "" {
+					o.broadcastBrainMeta(sessionID, chunk.GetMetadataJson(), turnSeq)
+					continue
+				}
+
 				// Broadcast LLM token to WebSocket
 				o.broadcastJSON(sessionID, map[string]any{
 					"type":        "llm_token",
@@ -4849,4 +4858,61 @@ func (o *Orchestrator) broadcastJSON(sessionID string, v any) {
 		return
 	}
 	o.wsHub.Broadcast(sessionID, data)
+}
+
+// broadcastBrainMeta forwards one brain minna_meta frame (Spec 18 BE-3) to
+// /ws/chat/{sessionId} as a safe metadata event — either
+// {"type":"kb_status","stage":"searching",...} or {"type":"citations",...}.
+// It is never routed into llm_token/TTS: a malformed frame is dropped, not
+// spoken.
+func (o *Orchestrator) broadcastBrainMeta(sessionID string, raw string, turnSeq uint64) {
+	var meta map[string]any
+	if err := json.Unmarshal([]byte(raw), &meta); err != nil {
+		log.Printf("Ignoring malformed brain meta for session %s: %v", sessionID, err)
+		return
+	}
+	stage, _ := meta["stage"].(string)
+	switch stage {
+	case "searching":
+		payload := map[string]any{
+			"type":     "kb_status",
+			"stage":    "searching",
+			"turn_seq": turnSeq,
+		}
+		if label, ok := meta["label"].(string); ok && label != "" {
+			payload["label"] = label
+		}
+		o.broadcastJSON(sessionID, payload)
+	case "citations":
+		payload := map[string]any{
+			"type":     "citations",
+			"stage":    "citations",
+			"turn_seq": turnSeq,
+			// Spec 18 redline: citations carry zh titles only — no viking://
+			// URIs, no .md names — because the brain sanitizer already
+			// stripped them; still forward the array verbatim.
+			"citations": meta["citations"],
+		}
+		if latency, ok := meta["latency_ms"].(float64); ok {
+			payload["latency_ms"] = int(latency)
+		}
+		if rewritten, ok := meta["rewritten_query"].(string); ok && rewritten != "" {
+			payload["rewritten_query"] = rewritten
+		}
+		o.broadcastJSON(sessionID, payload)
+	default:
+		// Unknown stage: forward as a generic kb_status event so the FE can
+		// extend without a server deploy, but never as spoken text.
+		payload := map[string]any{
+			"type":     "kb_status",
+			"stage":    stage,
+			"turn_seq": turnSeq,
+		}
+		for _, key := range []string{"label", "latency_ms", "rewritten_query", "citations"} {
+			if v, ok := meta[key]; ok {
+				payload[key] = v
+			}
+		}
+		o.broadcastJSON(sessionID, payload)
+	}
 }

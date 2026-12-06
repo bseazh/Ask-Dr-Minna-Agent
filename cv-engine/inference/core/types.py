@@ -53,6 +53,10 @@ class LLMResponseChunk:
     accumulated_text: str = ""
     is_sentence_end: bool = False
     is_final: bool = False
+    # Spec 18 BE-3: serialized brain minna_meta (kb_status / citations).
+    # Non-empty chunks are metadata events only — consumers must never speak
+    # or concatenate them into the reply text.
+    metadata_json: str = ""
 
 
 @dataclass

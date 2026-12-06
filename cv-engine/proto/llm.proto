@@ -36,4 +36,9 @@ message LLMChunk {
   string accumulated_text = 2;
   bool is_sentence_end = 3;
   bool is_final = 4;
+  // Spec 18 BE-3: knowledge-channel metadata (brain minna_meta — kb_status /
+  // citations) serialized as JSON. Non-empty means the orchestrator must
+  // broadcast it to /ws/chat/{sessionId} as an event and NEVER route it
+  // through TTS or the llm_token broadcast.
+  string metadata_json = 5;
 }

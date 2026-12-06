@@ -1,4 +1,5 @@
 import base64
+import json
 import os
 from typing import AsyncIterator
 
@@ -92,8 +93,28 @@ class OpenAILLMPlugin(LLMPlugin):
             create_kwargs["extra_headers"] = extra_headers
         stream = await self.client.chat.completions.create(**create_kwargs)
         async for chunk in stream:
-            if chunk.choices and chunk.choices[0].delta.content:
-                token = chunk.choices[0].delta.content
+            # Spec 18 BE-3: the Minna Brain interleaves `minna_meta` frames
+            # (stage=searching / stage=citations) with the OpenAI chunks. They
+            # arrive as benign no-content choices (empty delta), so they must
+            # never be treated as reply text: forward the serialized meta as a
+            # metadata-only chunk and keep accumulating nothing.
+            meta = getattr(chunk, "minna_meta", None)
+            if meta is None:
+                extra = getattr(chunk, "model_extra", None)
+                if isinstance(extra, dict):
+                    meta = extra.get("minna_meta")
+            choices = getattr(chunk, "choices", None) or []
+            if meta is not None:
+                yield LLMResponseChunk(
+                    token="",
+                    accumulated_text=accumulated,
+                    is_sentence_end=False,
+                    is_final=False,
+                    metadata_json=json.dumps(meta, ensure_ascii=False),
+                )
+                continue
+            if choices and choices[0].delta.content:
+                token = choices[0].delta.content
                 accumulated += token
                 is_sentence_end = any(token.endswith(p) for p in SENTENCE_ENDERS)
                 yield LLMResponseChunk(

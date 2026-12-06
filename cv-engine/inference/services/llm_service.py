@@ -64,4 +64,8 @@ class LLMGRPCService(llm_pb2_grpc.LLMServiceServicer):
                 accumulated_text=chunk.accumulated_text,
                 is_sentence_end=chunk.is_sentence_end,
                 is_final=chunk.is_final,
+                # Spec 18 BE-3: brain minna_meta (kb_status / citations) rides
+                # out of band; the orchestrator broadcasts it as an event and
+                # never feeds it to TTS.
+                metadata_json=chunk.metadata_json,
             )

@@ -41,6 +41,25 @@ class TextChatRequest(BaseModel):
     # Spec 17 BE-3: optional trilingual pin (zh-CN|yue|en). Empty falls back to
     # zh-CN at the brain, keeping text and voice on one reply standard.
     language: str | None = None
+    # Spec 18 BE-2: optional multi-turn history ([{role, content}], most recent
+    # last). Only the latest 4 user/assistant turns survive and each is clamped
+    # to 500 chars before it ever leaves this process; the raw text is never
+    # logged here (neither this proxy nor brain logs parent utterances).
+    history: list[dict[str, str]] | None = None
+
+
+def _sanitize_history(raw: list[dict[str, str]] | None) -> list[dict[str, str]]:
+    """Latest-4 user/assistant turns, 500 chars each — the brain retrieval
+    rewrite only needs short anaphora context, never full transcripts."""
+    turns: list[dict[str, str]] = []
+    for item in (raw or [])[-4:]:
+        if not isinstance(item, dict):
+            continue
+        role = str(item.get("role", "")).strip().lower()
+        content = str(item.get("content", "")).strip()
+        if role in ("user", "assistant") and content:
+            turns.append({"role": role, "content": content[:500]})
+    return turns
 
 
 class HealthResponse(BaseModel):
@@ -138,11 +157,20 @@ def create_app() -> FastAPI:
             # so brain can fetch the M8 return-greeting for this parent.
             # Spec 17 BE-3: language rides both the X-Minna-Language header and
             # the body field so text chat matches the voice trilingual standard.
+            # Spec 18 BE-2: this is the text channel — the brain applies its
+            # wider (1.2s) retrieval budget, and the sanitized history rides in
+            # front of the current turn so short follow-ups still hit OpenViking.
             headers = {
                 "Authorization": f"Bearer {internal_token}",
                 "X-Parent-User-Id": actor.user_id,
+                "X-Minna-Channel": "text",
             }
-            payload = {"messages": [{"role": "user", "content": req.message[:2000]}]}
+            payload = {
+                "messages": [
+                    *_sanitize_history(req.history),
+                    {"role": "user", "content": req.message[:2000]},
+                ]
+            }
             if language:
                 headers["X-Minna-Language"] = language
                 payload["language"] = language
@@ -154,6 +182,10 @@ def create_app() -> FastAPI:
                         headers=headers,
                         json=payload,
                     ) as upstream:
+                        # Byte-transparent relay: brain's minna_meta frames
+                        # (stage=searching / stage=citations) reach the frontend
+                        # unchanged; the FE picks them off chunk.minna_meta and
+                        # this proxy never parses parent utterances.
                         async for chunk in upstream.aiter_bytes():
                             yield chunk
             except (httpx.HTTPError, httpx.StreamError):
