@@ -28,9 +28,12 @@ from minna.brain.knowledge import (
 )
 from minna.brain.prompts import (
     AI_PHRASE_BLACKLIST,
+    MAX_SUMMARY_EN_WORDS,
+    MAX_SUMMARY_HAN_CHARS,
     build_language_block,
     build_return_context_block,
     build_style_rules_block,
+    build_summary_rules_block,
     normalize_language,
     style_check,
 )
@@ -397,8 +400,17 @@ def health():
 
 def _normalize_channel(raw: str) -> str:
     """Spec 18: X-Minna-Channel picks the retrieval budget (text 1.2s vs voice
-    0.8s). Unknown/empty pins to voice — the lowest-latency default."""
-    return 'text' if (raw or '').strip().lower() == 'text' else 'voice'
+    0.8s). Wave 14 settlement: ``summary`` marks the session-summary leg
+    (``summarize_session_report``), which swaps the spoken-shape system block
+    and exempts it from the empathy-opener/follow-up-question gate. Unknown or
+    empty pins to voice — the lowest-latency default, so legacy callers and
+    both live conversation paths keep their exact previous behaviour."""
+    value = (raw or '').strip().lower()
+    if value == 'text':
+        return 'text'
+    if value == 'summary':
+        return 'summary'
+    return 'voice'
 
 
 def _sse_meta(meta: dict) -> str:
@@ -493,9 +505,14 @@ async def chat(request: Request):
 
     # Spec 18: multi-turn query rewrite (short/anaphora turns fuse prior user
     # turns; zero extra LLM latency) then the concurrent L0→L1→L2 drill-down.
+    # Wave 14: the summary leg carries a whole transcript, not a question —
+    # retrieval would only add noise, so it is skipped entirely.
+    is_summary = channel == 'summary'
     query, rewritten = build_retrieval_query(conversation)
 
     async def _retrieve() -> RetrievalResult:
+        if is_summary:
+            return RetrievalResult()
         try:
             # Module attrs are read at call time so tests can monkeypatch the
             # ladder routing exactly like the legacy retrieve_context path.
@@ -508,16 +525,25 @@ async def chat(request: Request):
             # Retrieval must never break the answer path.
             return RetrievalResult(rewritten_query=rewritten)
 
-    async def _generate_answer(result: RetrievalResult) -> str:
+    async def _generate_answer(result: RetrievalResult, summary: bool = False) -> str:
         fallback_answer=FALLBACKS[language]
         degraded_answer=DEGRADES[language]
         llm_ok=False
         try:
-            return_block=await _fetch_return_block(parent_user_id)
+            # M8 return-greeting continuity is conversational glue; it must not
+            # leak into the read-back summary card, so summary skips the fetch.
+            return_block='' if summary else await _fetch_return_block(parent_user_id)
             # Spec 06/17: style rules teach the exact shape the post-generation
             # gate expects (empathy opener + follow-up); the language block pins
-            # the trilingual spoken standard.
-            system=SYSTEM+build_language_block(language)+return_block+'\n\n'+build_style_rules_block()
+            # the trilingual spoken standard. Wave 14: the summary leg swaps in
+            # SUMMARY_RULES_PROMPT — the spoken SYSTEM teaches empathy opener ->
+            # one action -> closing follow-up question, the exact shape the
+            # summary card must NOT have, so it would re-create the prompt/gate
+            # conflict that dropped every real summary onto the fallback line.
+            if summary:
+                system=build_summary_rules_block()+build_language_block(language)
+            else:
+                system=SYSTEM+build_language_block(language)+return_block+'\n\n'+build_style_rules_block()
             if result.context_text: system+='\n\n'+KNOWLEDGE_INSTRUCTION+'\n\n'+result.context_text
 
             async def _ask_llm(prompt_system: str) -> str:
@@ -541,8 +567,15 @@ async def chat(request: Request):
             # The shape instruction is written in the pinned reply language: a
             # Chinese-only retry prompt steers en turns back into Mandarin
             # (Wave 12 production regression — en questions answered in
-            # Chinese), so English gets its own wording.
-            if language == 'en':
+            # Chinese), so English gets its own wording. Wave 14: the summary
+            # leg retries restate the three-line card instead of the spoken
+            # shape (the reply body itself still follows the language pin).
+            if summary:
+                retry_system=system+'\n【小结格式（必须严格遵守）】严格输出三行，每行以「核心困扰：」「建议：」「沟通话术：」开头；'\
+                                         '陈述式收尾：不要反问、不要向家长提问、不要说需要更多信息；'\
+                                         '不说机器腔（「作为AI」「根据知识库」等），不提书名和任何出处，不用 Markdown 符号；'\
+                                         '回复正文语言跟随上面的语言要求。'
+            elif language == 'en':
                 retry_system=system+'\n[Reply shape (must follow strictly)] Start with a short empathic line such as "I hear you" or "That sounds really hard"; '\
                                          'then give the everyday spoken version of one concrete action (no book titles, no sources); '\
                                          'end with one gentle follow-up question (finish with "?"). Reply in English words only.'
@@ -550,7 +583,7 @@ async def chat(request: Request):
                 retry_system=system+'\n【回答句式（必须严格遵守）】第一句必须以"我理解"或"这确实不容易"这类共情开头；'\
                                          '中间只给方法的生活口语版本（不提书名和任何出处）；最后必须以一个问句结尾（用"？"）。'
             for _ in range(2):
-                if style_check(answer, language)['passed']:
+                if style_check(answer, language, summary=summary)['passed']:
                     break
                 answer=_sanitize_spoken_reply(await _ask_llm(retry_system), language)
         except Exception:
@@ -560,13 +593,22 @@ async def chat(request: Request):
         elif llm_ok:
             # Dr-Zhou style gate (Spec 06/17): empathy-first, one follow-up
             # question, spoken length, no labels, no diagnosis, no AI phrases.
-            # Only gates fresh LLM output.
-            if not style_check(answer, language)['passed']: answer=fallback_answer
+            # Only gates fresh LLM output. Wave 14: summary requests keep the
+            # safety/content rules but exempt the spoken shape (empathy opener
+            # + closing follow-up question) and use the wider summary budget.
+            if not style_check(answer, language, summary=summary)['passed']: answer=fallback_answer
             if _contains_ai_phrase(answer):
                 answer=fallback_answer
         if answer not in (fallback_answer, degraded_answer):
             # Spec 17 hard caps: zh/yue <=130 han chars, en <=75 words.
-            if language == 'en':
+            # Wave 14: summary cards read the wider summary budget instead.
+            if summary:
+                if language == 'en':
+                    if len(re.findall(r"[A-Za-z']+", answer)) > MAX_SUMMARY_EN_WORDS:
+                        answer = fallback_answer
+                elif len(_HAN_RE.findall(answer)) > MAX_SUMMARY_HAN_CHARS:
+                    answer = fallback_answer
+            elif language == 'en':
                 words = len(re.findall(r"[A-Za-z']+", answer))
                 if words > 75:
                     answer = fallback_answer
@@ -577,7 +619,7 @@ async def chat(request: Request):
     # Spec 18: non-stream JSON responses carry the same minna_meta block.
     if body.get('stream') is False:
         result = await _retrieve()
-        answer = await _generate_answer(result)
+        answer = await _generate_answer(result, summary=is_summary)
         return {
             'choices': [{'index': 0, 'message': {'role': 'assistant', 'content': answer},
                          'finish_reason': 'stop'}],
@@ -589,18 +631,28 @@ async def chat(request: Request):
         # while :1933 is queried, then receives the structured citations before
         # any LLM sentence. Meta frames carry no speakable content; the answer
         # below still passes the Spec 17 scrub + style gates unchanged.
+        # Summary legs skip retrieval, so both meta frames carry empty data.
         yield _sse_meta({'stage': 'searching', 'label': SEARCHING_LABEL})
         result = await _retrieve()
         yield _sse_meta(_citations_payload(result))
-        answer = await _generate_answer(result)
+        answer = await _generate_answer(result, summary=is_summary)
         # Buffer and check before any audio downstream can be generated. Every
         # streamed sentence passes the same scrubber (Spec 17: sync + streamed).
-        for sentence in re.findall(r'[^。！？!?]+[。！？!?]?|[。！？!?]',answer):
-            spoken=_sanitize_spoken_reply(sentence, language)
-            if not spoken:
-                continue
-            event={'choices':[{'index':0,'delta':{'content':spoken},'finish_reason':None}]}
-            yield 'data: '+json.dumps(event,ensure_ascii=False)+'\n\n'
+        if is_summary:
+            # Wave 14: the summary card is read back as text, never streamed
+            # into TTS, and its three-line layout is part of the contract —
+            # the per-sentence loop would strip the newlines between lines.
+            spoken=_sanitize_spoken_reply(answer, language)
+            if spoken:
+                event={'choices':[{'index':0,'delta':{'content':spoken},'finish_reason':None}]}
+                yield 'data: '+json.dumps(event,ensure_ascii=False)+'\n\n'
+        else:
+            for sentence in re.findall(r'[^。！？!?]+[。！？!?]?|[。！？!?]',answer):
+                spoken=_sanitize_spoken_reply(sentence, language)
+                if not spoken:
+                    continue
+                event={'choices':[{'index':0,'delta':{'content':spoken},'finish_reason':None}]}
+                yield 'data: '+json.dumps(event,ensure_ascii=False)+'\n\n'
         yield 'data: '+json.dumps({'choices':[{'index':0,'delta':{},'finish_reason':'stop'}]})+'\n\n'
         yield 'data: [DONE]\n\n'
     return StreamingResponse(events(),media_type='text/event-stream')

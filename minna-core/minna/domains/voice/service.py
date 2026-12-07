@@ -235,7 +235,15 @@ async def summarize_session_report(
         raise VoiceServiceError("BRAIN_NOT_CONFIGURED")
     brain_base = os.environ.get("MINNA_BRAIN_API_BASE", "http://127.0.0.1:18100").rstrip("/")
     t0 = time.time()
-    headers = {"Authorization": f"Bearer {internal_token}"}
+    # Wave 14 settlement: the summary leg is marked with the summary channel so
+    # the brain exempts it from the spoken-shape gate (empathy opener + closing
+    # follow-up question) — the card forbids asking anything back, and the
+    # spoken gate would otherwise double-kill every real summary onto the
+    # fallback line. ask_brain (live conversation) never sends this header.
+    headers = {
+        "Authorization": f"Bearer {internal_token}",
+        "X-Minna-Channel": "summary",
+    }
     if language.strip():
         headers["X-Minna-Language"] = language.strip()
     lines = [line[:2000] for line in transcript_lines[:200] if line.strip()]
