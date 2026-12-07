@@ -27,6 +27,12 @@ const capsuleRef = ref<HTMLElement | null>(null)
 // Wave 11: collapsed nav panel for narrow screens (<900px), toggled by the
 // hamburger button that replaces the inline link row.
 const navOpen = ref(false)
+// Wave 15 (Spec 19): publish the live bar height as a page-level CSS var so
+// fixed-viewport pages (text chat) can size themselves to
+// `calc(100dvh - var(--parent-header-h))` and keep the input row on screen —
+// a static guess breaks whenever the collapsed nav panel changes the height.
+const headerEl = ref<HTMLElement | null>(null)
+let headerResizeObserver: ResizeObserver | null = null
 
 // Password-change sheet (kept tiny and warm; no red error frames).
 const passwordOpen = ref(false)
@@ -181,6 +187,15 @@ onMounted(async () => {
   // Global red line: the parent flow never shows the CyberVerse dark grid,
   // so the body skin flips to cream while any parent page is mounted.
   document.body.classList.add('parent-cream')
+  // Wave 15: keep --parent-header-h in sync with the real bar height.
+  if (headerEl.value && typeof ResizeObserver !== 'undefined') {
+    headerResizeObserver = new ResizeObserver(entries => {
+      const height = entries[0]?.borderBoxSize?.[0]?.blockSize ?? headerEl.value?.offsetHeight
+      if (height) document.documentElement.style.setProperty('--parent-header-h', `${Math.round(height)}px`)
+    })
+    headerResizeObserver.observe(headerEl.value)
+    document.documentElement.style.setProperty('--parent-header-h', `${headerEl.value.offsetHeight}px`)
+  }
   // Preferred source: GET /auth/me (Spec 16 M-A1). Ledger fallback keeps the
   // minutes badge alive while the endpoint ships in parallel.
   const profile = await fetchParentMe()
@@ -201,11 +216,13 @@ onUnmounted(() => {
   document.body.classList.remove('parent-cream')
   document.removeEventListener('mousedown', onOutsideClick)
   document.removeEventListener('keydown', onKeydown)
+  headerResizeObserver?.disconnect()
+  headerResizeObserver = null
 })
 </script>
 
 <template>
-  <header class="ph-root">
+  <header ref="headerEl" class="ph-root">
     <div class="ph-inner">
       <button type="button" class="ph-brand" @click="router.push('/parent')">
         <span class="ph-brand-dot" aria-hidden="true">

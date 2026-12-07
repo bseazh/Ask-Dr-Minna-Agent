@@ -22,7 +22,6 @@
 //            copy / retry / re-chat. Nothing is persisted server-side.
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import ParentHeader from '../../components/parent/ParentHeader.vue'
-import CitationPill from '../../components/parent/CitationPill.vue'
 import { useI18n } from 'vue-i18n'
 import { useLiveKitVoice, type LiveKitTurn, type LiveKitVoiceFailure } from '../../composables/useLiveKitVoice'
 import {
@@ -34,7 +33,7 @@ import {
   type ParentApiError,
   type SessionMessageRole,
 } from '../../services/sessions'
-import { buildHistoryWindow, type ChatKnowledgeCitation } from '../../services/knowledge'
+import { buildHistoryWindow } from '../../services/knowledge'
 import {
   VOICE_LANGUAGES,
   saveVoiceLanguage,
@@ -53,8 +52,6 @@ interface Turn {
   id: number
   role: SessionMessageRole
   content: string
-  /** Wave 14 (Spec 18): knowledge references behind this reply, if any. */
-  citations?: ChatKnowledgeCitation[]
 }
 
 const sessionId = ref('')
@@ -66,8 +63,6 @@ const turns = ref<Turn[]>([])
 const draft = ref('')
 const thinking = ref(false)
 const streaming = ref(false)
-/** Wave 14: entry-stage typed question is waiting on the knowledge search. */
-const typedKbSearching = ref(false)
 /** Wave 9: live ASR text is shown BY DEFAULT; the toggle hides it. */
 const asrTextOn = ref(true)
 const errorMessage = ref('')
@@ -121,7 +116,6 @@ interface LogTurn {
   key: string
   role: SessionMessageRole
   content: string
-  citations?: ChatKnowledgeCitation[]
 }
 
 const logTurns = computed<LogTurn[]>(() => {
@@ -129,7 +123,6 @@ const logTurns = computed<LogTurn[]>(() => {
     key: `typed-${turn.id}`,
     role: turn.role,
     content: turn.content,
-    citations: turn.citations,
   }))
   const live: LogTurn[] = lk.turns.value
     .filter(turn => turn.text)
@@ -137,7 +130,6 @@ const logTurns = computed<LogTurn[]>(() => {
       key: `lk-${turn.id}`,
       role: turn.role === 'doctor' ? ('doctor' as const) : ('parent' as const),
       content: turn.text,
-      citations: turn.citations,
     }))
   return [...typed, ...live]
 })
@@ -421,7 +413,6 @@ async function restartChat() {
   emptyNote.value = ''
   errorMessage.value = ''
   persistWarning.value = ''
-  typedKbSearching.value = false
   ended.value = false
   reportVisible.value = false
   reportLoading.value = false
@@ -486,36 +477,24 @@ async function submitUtterance(text: string) {
   const stored = turns.value[turns.value.length - 1]
   if (!stored) return
   thinking.value = true
-  // Wave 14 (Spec 18): prior turns ride along for the retrieval rewrite; the
-  // searching line replaces the thinking copy until the first word lands.
-  // The current parent turn stays OUT — the brain appends the message itself.
+  // Wave 14 (Spec 18): prior turns ride along for context; the current
+  // parent turn stays OUT — the brain appends the message itself.
   const history = buildHistoryWindow(turns.value.filter(turn => turn.id < parentId))
-  typedKbSearching.value = false
 
   try {
     await parseChatSSE(message, delta => {
-      typedKbSearching.value = false
       thinking.value = false
       streaming.value = true
       stored.content += delta
     }, {
       language: language.value,
       history,
-      onMeta: meta => {
-        if (meta.stage === 'searching') {
-          typedKbSearching.value = true
-          return
-        }
-        typedKbSearching.value = false
-        if (meta.citations?.length) stored.citations = meta.citations
-      },
     })
   } catch (error) {
     errorMessage.value = friendlyError(error)
   } finally {
     thinking.value = false
     streaming.value = false
-    typedKbSearching.value = false
     const answer = stored.content.trim()
     if (!answer) {
       turns.value = turns.value.filter(turn => turn.id !== replyId)
@@ -721,21 +700,11 @@ onUnmounted(() => {
                     v-if="asrTextOn && turn.content && turn.content.trim()"
                     class="bubble bubble-doctor"
                   >{{ turn.content }}</p>
-                  <p v-else-if="asrTextOn && lk.phase.value === 'thinking' && !lk.kbSearching.value" class="bubble bubble-doctor bubble-thinking">
+                  <p v-else-if="asrTextOn && lk.phase.value === 'thinking'" class="bubble bubble-doctor bubble-thinking">
                     {{ t('parent.voice.thinkingBubble') }}
                   </p>
-                  <!-- Wave 14: the reference pill rides under this reply's
-                       subtitle bubble, folded by default. -->
-                  <CitationPill
-                    v-if="asrTextOn && turn.citations?.length && turn.content && turn.content.trim()"
-                    :citations="turn.citations"
-                  />
                 </template>
               </template>
-              <!-- Wave 14: while the pipeline searches the knowledge base the
-                   transcript area shows the calm searching line (no bubble
-                   exists yet — citations land before the first reply word). -->
-              <CitationPill v-if="lk.kbSearching.value" searching />
             </div>
 
             <form class="voice-form" @submit.prevent="onSend">
@@ -892,28 +861,17 @@ onUnmounted(() => {
                 v-if="asrTextOn && turn.content && turn.content.trim()"
                 class="bubble bubble-doctor"
               >{{ turn.content }}</p>
-              <!-- Wave 14: the typed question's pending slot swaps the
-                   thinking copy for the knowledge-search line while the brain
-                   digs into OpenViking. -->
               <div
                 v-else-if="asrTextOn && busy && !turn.content.trim()"
                 class="bubble bubble-doctor bubble-thinking"
-                :class="{ 'bubble-thinking--kb': typedKbSearching }"
               >
-                <CitationPill v-if="typedKbSearching" searching />
-                <template v-else>{{ t('parent.voice.thinkingBubble') }}</template>
+                {{ t('parent.voice.thinkingBubble') }}
               </div>
               <p v-else-if="!asrTextOn && turn.content && turn.content.trim()" class="bubble bubble-doctor bubble-hidden">
                 {{ t('parent.voice.answeredHidden') }}
               </p>
-              <!-- Wave 14: reference pill under the finished reply bubble. -->
-              <CitationPill
-                v-if="asrTextOn && turn.citations?.length && turn.content && turn.content.trim()"
-                :citations="turn.citations"
-              />
             </template>
           </template>
-          <CitationPill v-if="lk.kbSearching.value" searching />
         </section>
 
         <p v-if="persistWarning" class="voice-hint">{{ persistWarning }}</p>
@@ -992,7 +950,9 @@ onUnmounted(() => {
 <style scoped>
 /* Soft green on cream white, 375px mobile-first (Spec 05 Step 2 prototype). */
 .voice-page {
-  min-height: 100vh;
+  /* Wave 15 (Spec 19): dvh keeps the mobile address bar from inflating the
+     stage; the sticky header rides above as its own flow element. */
+  min-height: 100dvh;
   background: #f6f1e7;
   color: #33413a;
   font-family: 'Inter', system-ui, -apple-system, sans-serif;
@@ -1001,10 +961,10 @@ onUnmounted(() => {
 .voice-shell {
   margin: 0 auto;
   display: flex;
-  min-height: 100vh;
+  min-height: 100dvh;
   max-width: 480px;
   flex-direction: column;
-  padding: 20px 16px 28px;
+  padding: 20px 16px calc(28px + env(safe-area-inset-bottom, 0px));
 }
 
 .voice-header {
@@ -1564,12 +1524,6 @@ onUnmounted(() => {
   border-radius: 50%;
   background: #7d8a80;
   animation: thinking-dot 1.2s ease-in-out infinite;
-}
-
-/* Wave 14: the knowledge-search line has its own breathing dot — the
-   thinking bubble's decorative dot steps aside to avoid a double pulse. */
-.bubble-thinking--kb::after {
-  display: none;
 }
 
 @keyframes thinking-dot {

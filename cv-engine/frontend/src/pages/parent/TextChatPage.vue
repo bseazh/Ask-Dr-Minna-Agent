@@ -10,11 +10,10 @@
 // state breathes instead of blinking while duplicate submits stay locked.
 import { computed, nextTick, onMounted, ref } from 'vue'
 import ParentHeader from '../../components/parent/ParentHeader.vue'
-import CitationPill from '../../components/parent/CitationPill.vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import { streamChatText, type ParentApiError } from '../../services/parentAuth'
-import { buildHistoryWindow, type ChatKnowledgeCitation } from '../../services/knowledge'
+import { buildHistoryWindow } from '../../services/knowledge'
 import {
   VOICE_LANGUAGES,
   saveVoiceLanguage,
@@ -42,12 +41,16 @@ function pickLanguage(code: VoiceLanguage) {
   saveVoiceLanguage(code)
 }
 
+// Wave 15 (Spec 19): every page entry mints one stable session id that rides
+// every /chat/text call in the body, so brain can key the shared 4-stage
+// dialogue state machine for this conversation across all turns. In-memory
+// only — a fresh page load intentionally starts a fresh conversation state.
+const sessionId = crypto.randomUUID()
+
 interface ChatBubble {
   id: number
   role: 'parent' | 'minna'
   content: string
-  /** Wave 14 (Spec 18): knowledge references for this reply, if any. */
-  citations?: ChatKnowledgeCitation[]
 }
 
 const MAX_INPUT_CHARS = 500
@@ -56,8 +59,6 @@ const messages = ref<ChatBubble[]>([])
 const draft = ref('')
 const thinking = ref(false)
 const streaming = ref(false)
-/** Wave 14: brain is digging into the knowledge base before the first word. */
-const kbSearching = ref(false)
 const errorMessage = ref('')
 const emptyNote = ref('')
 const inputEl = ref<HTMLTextAreaElement | null>(null)
@@ -121,14 +122,12 @@ async function send(text: string) {
   scrollToBottom()
 
   // Wave 14 (Spec 18): the last 4 completed PRIOR turns ride along (the
-  // current message travels separately) so short follow-up questions still
-  // hit the knowledge base via the rewrite.
+  // current message travels separately) so short follow-up questions keep
+  // their context.
   const history = buildHistoryWindow(messages.value.filter(m => m.id < parentId))
-  kbSearching.value = false
 
   try {
     await streamChatText(text, delta => {
-      kbSearching.value = false
       thinking.value = false
       streaming.value = true
       reply.content += delta
@@ -136,14 +135,7 @@ async function send(text: string) {
     }, {
       language: language.value,
       history,
-      onMeta: meta => {
-        if (meta.stage === 'searching') {
-          kbSearching.value = true
-          return
-        }
-        kbSearching.value = false
-        if (meta.citations?.length) reply.citations = meta.citations
-      },
+      sessionId,
     })
   } catch (error) {
     errorMessage.value = friendlyError(error)
@@ -153,7 +145,6 @@ async function send(text: string) {
   } finally {
     thinking.value = false
     streaming.value = false
-    kbSearching.value = false
     scrollToBottom()
   }
 }
@@ -185,7 +176,7 @@ onMounted(() => {
 <template>
   <ParentHeader />
   <main class="chat-page">
-    <div class="chat-shell mx-auto flex h-screen w-full max-w-3xl flex-col px-4 py-6">
+    <div class="chat-shell mx-auto flex h-full w-full max-w-3xl flex-col px-4 py-6">
     <header class="chat-header">
       <h1 class="chat-title">{{ t('parent.textChat.title') }}</h1>
       <p class="chat-sub">{{ t('parent.textChat.freeNote') }}</p>
@@ -255,26 +246,13 @@ onMounted(() => {
             class="chat-bubble whitespace-pre-wrap px-3 py-2 text-sm leading-relaxed"
             :class="message.role === 'parent' ? 'chat-bubble--parent' : 'chat-bubble--doctor'"
           >
-            <!-- Wave 14: while the brain searches the knowledge base the
-                 pending reply slot shows the calm searching line, then the
-                 first streamed word swaps it for the flowing bubble. -->
-            <CitationPill
-              v-if="message.role === 'minna' && !message.content && kbSearching"
-              searching
-            />
             <span
-              v-else-if="message.role === 'minna' && !message.content && thinking"
+              v-if="message.role === 'minna' && !message.content && thinking"
               class="breathing-line"
             >{{ t('parent.textChat.thinkingLine') }}</span>
             <template v-else>{{ message.content }}</template>
             <span v-if="message.role === 'minna' && (thinking || streaming) && message.content" class="cv-mono animate-pulse">▍</span>
           </div>
-          <!-- Wave 14: citation pill under the reply — only when the turn
-               actually carries references; folded by default. -->
-          <CitationPill
-            v-if="message.role === 'minna' && message.citations?.length"
-            :citations="message.citations"
-          />
         </div>
       </div>
     </section>
@@ -336,10 +314,21 @@ onMounted(() => {
    gone — this page now shares the exact cream + deep-green palette of the
    home / login / voice pages (#f6f4ec base, #fffdf7 cards, #294d39 green). */
 .chat-page {
-  min-height: 100vh;
+  /* Wave 15 (Spec 19): fixed-viewport page — the shell must fit the space
+     BESIDE the sticky header exactly, so the input row stays on screen
+     instead of sinking below the fold the way the old 100vh shell did.
+     dvh also keeps mobile browser chrome (address bar) from pushing the
+     layout around; the header height rides --parent-header-h. */
+  min-height: calc(100vh - var(--parent-header-h, 58px));
+  height: calc(100dvh - var(--parent-header-h, 58px));
   background: #f6f4ec;
   color: #33413a;
   font-family: 'Inter', system-ui, -apple-system, sans-serif;
+}
+
+/* Wave 15: clear the iOS home indicator on notched phones. */
+.chat-shell {
+  padding-bottom: calc(24px + env(safe-area-inset-bottom, 0px));
 }
 
 .chat-header {
