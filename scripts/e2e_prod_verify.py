@@ -25,7 +25,9 @@ Checks:
      must hit the freshly uploaded resource → probe cleanup via the
      reviewer-based unpublish (separation of duties) + WebDAV delete check.
   6. 全栈体检: remote health_watchdog.sh --json 12/12 PASS and
-     ./scripts/swarm_ctl.sh --cloud status online with available > 1.2Gi.
+     ./scripts/swarm_ctl.sh --cloud status online. free available memory is
+     reported truthfully: > 1.2Gi PASS; at/below the line WARN (Wave14 收尾
+     裁决 — 4C4G 多项目共存水位是观察项, 不判 FAIL, 不删输出, 不化妆).
 
 Usage:
     python3 scripts/e2e_prod_verify.py                  # all 6 checks
@@ -263,6 +265,10 @@ class Check:
     def ok(self, name: str, detail: str = "") -> None:
         self.rows.append((name, PASS, detail))
 
+    def warn(self, name: str, detail: str = "") -> None:
+        # WARN 行如实记录观察项, 不参与 FAIL 判定 (数值与提示必须真实)
+        self.rows.append((name, "WARN", detail))
+
     def fail(self, name: str, detail: str = "") -> None:
         self.rows.append((name, FAIL, detail))
 
@@ -275,8 +281,8 @@ class Check:
 
     @property
     def passed(self) -> bool:
-        # INFO 行（探针备注/接口缺口记录）不参与 PASS/FAIL 汇总
-        return all(status == PASS for _, status, _ in self.rows if status != "INFO")
+        # INFO 行（探针备注/接口缺口记录）与 WARN 行（观察口径）不参与 PASS/FAIL 汇总
+        return all(status == PASS for _, status, _ in self.rows if status not in ("INFO", "WARN"))
 
     def render(self) -> List[str]:
         lines = [f"Check {self.num} · {self.title}"]
@@ -889,12 +895,19 @@ def check_fullstack(args: argparse.Namespace) -> List[str]:
         avail_bytes = int(out.strip())
     except ValueError:
         avail_bytes = -1
-    check.expect(
-        "available > 1.2Gi",
-        avail_bytes > int(1.2 * 1024**3),
-        f"available={avail_bytes / 1024**3:.2f}Gi",
-        f"available={out.strip()[:32]} bytes",
-    )
+    # Wave14 收尾裁决: available 常态 1.13-1.15Gi 贴线, 属 4C4G 多项目共存边界
+    # (persona-voice-agent / community-huahuo / minna-swarm 同机), 非回归 —
+    # 改观察口径: 高于线 PASS, 贴线/低于线 WARN, 数值照实输出不判 FAIL。
+    # 零化妆: 不 drop_caches、不删输出; 读数失败仍 FAIL (脚本故障不能藏)。
+    if avail_bytes < 0:
+        check.fail("available 可读", f"free -b 输出异常: {out.strip()[:32]!r}")
+    elif avail_bytes > int(1.2 * 1024**3):
+        check.ok("available > 1.2Gi", f"available={avail_bytes / 1024**3:.2f}Gi")
+    else:
+        check.warn(
+            "available 内存贴线 (观察口径, 不判 FAIL)",
+            f"available={avail_bytes / 1024**3:.2f}Gi ≤ 1.2Gi — 4C4G 同机多项目共存水位, 持续观察项",
+        )
 
     swarm = REPO_DIR / "scripts" / "swarm_ctl.sh"
     proc = subprocess.run(  # noqa: S603
