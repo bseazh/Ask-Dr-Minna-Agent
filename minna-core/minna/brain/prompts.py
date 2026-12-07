@@ -20,6 +20,15 @@ The swarm controller owns ``minna/brain/app.py`` and wires three hooks from here
 3. ``build_language_block(language)`` -- per-language spoken-standard block
    (Spec 17 BE-3: warm mandarin / authentic colloquial Cantonese / natural
    spoken English).
+4. ``DR_MINNA_PERSONA`` + ``STATE_PROMPTS[stage]`` (Spec 19 / Wave 15 BE-3) --
+   the resident persona block (identity, tone, safety redlines) split from the
+   per-stage task blocks, so a turn is answered under exactly one stage
+   prompt: stage 1 empathy-only, stage 2/3 single-question probing, stage 4
+   plain-language advice with zero citation surface.
+   ``build_profile_block(state)`` renders the structured family picture;
+   ``style_check(..., stage=...)`` gains the stage-aware gate and
+   ``stage_fallback(stage, language)`` replaces the one-size canned fallback
+   with a natural per-stage spoken line.
 
 Redline traceability: ``BLACKLIST_PATTERN`` is copied verbatim from the Wave 0
 guard in ``minna/brain/app.py`` (the ``已报警|已经通知|保证治|一定有效|
@@ -38,6 +47,7 @@ from minna.shared.contracts import RETURN_GREETING_TEMPLATE
 __all__ = [
     "AI_PHRASE_BLACKLIST",
     "BLACKLIST_PATTERN",
+    "DR_MINNA_PERSONA",
     "LABEL_WORDS",
     "MAX_ANSWER_HAN_CHARS",
     "MAX_SPOKEN_EN_WORDS",
@@ -47,14 +57,17 @@ __all__ = [
     "MEDICAL_TERMS",
     "OPENING_EMPATHY_WORDS",
     "RETURN_GREETING_TEMPLATE",
+    "STATE_PROMPTS",
     "STYLE_RULES_PROMPT",
     "SUMMARY_RULES_PROMPT",
     "build_language_block",
+    "build_profile_block",
     "build_return_context_block",
     "build_style_rules_block",
     "build_summary_rules_block",
     "count_han_chars",
     "normalize_language",
+    "stage_fallback",
     "style_check",
 ]
 
@@ -134,6 +147,102 @@ def build_summary_rules_block() -> str:
     question shape that the summary card must not have.
     """
     return SUMMARY_RULES_PROMPT
+
+
+# ---------------------------------------------------------------------------
+# Spec 19 (Wave 15) persona + stage layering (BE-3)
+# ---------------------------------------------------------------------------
+
+# Resident persona: identity, tone and every safety redline, stage-agnostic.
+# The per-stage shape lives in STATE_PROMPTS; the legacy monolithic SYSTEM
+# block in brain/app.py is kept untouched for backward compatibility.
+DR_MINNA_PERSONA = (
+    "你是周敏博士（Dr. Minna），一位温暖、有多年一线经验的育儿专家，正在和一位家长一对一线上通话。"
+    "你说话像老朋友聊天：亲切、温和、人性化，说家长听得懂的大白话，自然、口语、从不念稿。"
+    "字数硬要求：中文回复 60-110 个汉字、绝不超过 130 字；英文回复 35-65 个词、绝不超过 75 词；"
+    "第一句必须简短（不超过 20 个字），方便快速开口。"
+    "绝不说「作为AI」「作为人工智能」「根据知识库」「参考资料」「以下几点」「第一、」「第二、」「综上所述」"
+    "「希望这能帮到你」，绝不出现 viking://、「出处」或任何目录路径，"
+    "绝不使用 Markdown 符号（星号、井号、下划线、列表编号）。"
+    "涉及诊断、治疗、用药、剂量的医疗决策：不给确定性建议，说明超出你的范围，建议咨询医生。"
+    "紧急安全情况优先引导联系当地紧急服务或身边能帮忙的人，不要等待AI回应。"
+    "不索要个人资料，不声称已通知人员或报警，不自称真人医生，不给孩子贴标签。"
+)
+
+# The four mutually-exclusive stage task blocks. Exactly one is appended per
+# turn (chosen by the state machine), so the model never sees two stage tasks
+# at once. Each block keeps the spoken budget implicitly via the persona.
+STATE_PROMPTS: dict[str, str] = {
+    "stage_1_empathy": (
+        "【阶段任务·情绪承接】这位家长刚开口说孩子的困扰。本轮你只做一件事："
+        "用一句温和的共情接住家长的情绪，然后引导家长多说一点（比如「您再和我说说」）。"
+        "严禁给任何建议、方法、动作或答案，严禁说「你可以试试」「应该怎么办」「第一步」，"
+        "哪怕家长催「怎么办」也只温柔接住情绪。结尾自然引导家长继续倾诉。"
+    ),
+    "stage_2_discovery": (
+        "【阶段任务·信息摸底】本轮你只问 1 个问题，而且必须是画像里「本轮只问」"
+        "冒号后面写明的那个问题，一个字都不许换成别的话题（画像没让问的，哪怕你很好奇也不问）；"
+        "顺着这个问题给家长 2-3 个口语化的选项方向方便回答（比如「是三岁还是刚上幼儿园」）。"
+        "严禁一次问多个问题，严禁给建议和方法，问完就收尾。"
+    ),
+    "stage_3_identity": (
+        "【阶段任务·身份确认】本轮温和确认一下平时主要是谁在带孩子，只问这 1 个问题，"
+        "语气自然不打探（比如「方便说下平时主要谁带着孩子吗」）。"
+        "若画像里已经有「照顾人身份」就不要再问，顺着家长的话自然接一句即可。严禁给建议和方法。"
+    ),
+    "stage_4_advice": (
+        "【阶段任务·专业解答】结合画像里已收集的情况给家长定制化的大白话建议："
+        "先用一句共情接住情绪，再给 1 个家长马上就能做的具体小动作（用日常口语自然融入"
+        "「先连心，再教路」的理念——先安顿情绪再处理行为），结尾自然抛 1 句轻追问。"
+        "把参考内容完全内化成你自己的经验之谈：严禁出现「根据」「书」「资料」「知识库」「文献」"
+        "等任何提示内容来自资料的词，严禁提书名。允许家长继续追问，追问轮同样按这个结构回答。"
+    ),
+}
+
+
+def build_profile_block(state: Any) -> str:
+    """Structured family-picture block injected into the system prompt.
+
+    Thin forwarder to the state machine's renderer so the layout lives beside
+    the slots it describes; any duck-typed session state works.
+    """
+    from minna.brain.state_machine import render_profile_block
+
+    return render_profile_block(state)
+
+
+# Natural per-stage spoken fallbacks: a gated/broken turn lands on the line of
+# the stage it was answered in, never on a canned technical refusal (Spec 19
+# BE-3: kill the one-size 「现有资料还没有覆盖」 dead end for dialogue turns).
+STAGE_FALLBACKS: dict[str, dict[str, str]] = {
+    "stage_1_empathy": {
+        "zh-CN": "我先听你说，不急。孩子的事让你操心了，愿意的话再多和我讲讲。",
+        "yue": "你慢慢讲，我喺度听紧。小朋友嘅事令你操心，你肯讲我梗係想听。",
+        "en": "I'm listening, no rush. This has clearly been a lot — tell me more when you're ready.",
+    },
+    "stage_2_discovery": {
+        "zh-CN": "你刚才说的我先记下了。方便的话，再和我说说孩子平时的情况。",
+        "yue": "你啱啱講嘅嘢我記低咗。得闲嘅話，再同我講下小朋友平時嘅情況。",
+        "en": "I've noted what you said. Whenever you're ready, tell me a bit more about your child.",
+    },
+    "stage_3_identity": {
+        "zh-CN": "咱们先不着急下结论。方便说下平时主要是谁在带孩子吗？",
+        "yue": "我哋唔使咁快落結論。方唔方便講下平時主要係邊個帶小朋友？",
+        "en": "Let's not jump ahead — could you tell me who mainly takes care of your child?",
+    },
+    "stage_4_advice": {
+        "zh-CN": "这个问题我大概有数了。今晚先按孩子能接受的方式试一次，明天我们再看变化，好不好？",
+        "yue": "呢個問題我大致有數。今晚先用小朋友接受到嘅方式試一次，聽日我哋再睇下變化，好唔好？",
+        "en": "I have a fair picture now. Try one thing tonight the way your child accepts best, and we'll look at it tomorrow, okay?",
+    },
+}
+
+
+def stage_fallback(stage: str | None, language: str) -> str:
+    """Natural spoken fallback for one stage + pinned language (zh-CN default)."""
+    lang = normalize_language(language)
+    lines = STAGE_FALLBACKS.get(stage or "", None) or STAGE_FALLBACKS["stage_4_advice"]
+    return lines.get(lang) or lines["zh-CN"]
 
 
 # ---------------------------------------------------------------------------
@@ -340,6 +449,35 @@ _SENTENCE_SPLIT_RE = re.compile(r"[。！？!?；;\n]+")
 _HAN_RE = re.compile(r"[一-鿿]")
 _EN_WORD_RE = re.compile(r"[A-Za-z']+")
 
+# Spec 19 stage-aware gate tables (active only when a stage is passed).
+# stage_1: any advice-shaped wording is forbidden — empathy turns must never
+# hand out methods, even when the parent is begging for one. Word table covers
+# all three pinned languages (「試下」 Cantonese, lowercase-matched English).
+_ADVICE_CUE_TERMS: tuple[str, ...] = (
+    "建议", "建議", "办法", "辦法", "方法", "试试", "試試", "试一下", "試一下",
+    "试下", "試下", "试吓", "試吓", "可以试", "可以試",
+    "应该", "應該", "步骤", "步驟", "要点", "要點", "首先要", "首先要做",
+    "接下来可以", "小动作", "小動作", "小妙招", "妙招", "第一招",
+    "点做", "點做", "點算好",
+    "try ", "you could", "you can", "you should", "should ", "advice", "suggest",
+    "first step", "what about", "one thing you", "start by", "make sure",
+)
+_CITATION_SURFACE_RE = re.compile(
+    r"根据[^。！？]{0,8}(书|文献|资料|資料|研究)|书里|書裡|书中|書中|这本书|這本書|"
+    r"书名|書名|文献|文獻|知识库|知識庫|参考资料|參考資料|出处|出處"
+)
+# Advice VERB phrases only: discovery turns may legitimately name 「方法」
+# inside a question (「试过什么方法吗?」), so the noun words from the stage-1
+# table stay out — what must never leak here is a handed-out action.
+_ADVICE_IN_DISCOVERY_TERMS: tuple[str, ...] = (
+    "试试", "試試", "试一下", "試一下", "试下", "試下", "试吓", "試吓",
+    "可以试", "可以試", "不妨", "不如试", "换成就", "换成把",
+    "应该", "應該", "首先要", "第一步", "第一招", "要点", "要點",
+    "接下来可以", "小动作", "小動作", "小妙招", "妙招",
+    "try ", "you could", "you should", "start by", "make sure", "first step",
+)
+_STAGE_MULTI_QUESTION_MAX = 2   # > this many question marks = stacked questions
+
 
 def count_han_chars(text: str) -> int:
     """Count Chinese characters (spoken-length proxy, ignoring punctuation)."""
@@ -351,7 +489,12 @@ def count_en_words(text: str) -> int:
     return len(_EN_WORD_RE.findall(text or ""))
 
 
-def style_check(answer: str, language: str = "", summary: bool = False) -> dict[str, Any]:
+def style_check(
+    answer: str,
+    language: str = "",
+    summary: bool = False,
+    stage: str | None = None,
+) -> dict[str, Any]:
     """Heuristic Dr Minna style gate. Returns ``{"passed": bool, "reasons": []}``.
 
     Rules (each adds a stable reason code, never raises):
@@ -368,9 +511,23 @@ def style_check(answer: str, language: str = "", summary: bool = False) -> dict[
     - ``english_pin_violation`` (en pin only) the answer is Chinese prose or
       too short to be a real spoken English reply — the Wave 12 production
       regression guard; the caller falls back to the English spoken line.
-    - ``opening_empathy_missing`` the first sentence has no empathy/affirming
-      word (zh + yue + en word tables).
-    - ``followup_question_missing`` no concrete question after the opening.
+    - ``opening_empathy_missing`` / ``followup_question_missing`` (legacy shape,
+      ``stage=None`` only) the Spec 06 spoken shape: empathy opener + one
+      closing follow-up question.
+
+    Stage-aware mode (Spec 19 / Wave 15 BE-3): passing ``stage`` replaces the
+    legacy shape rules with the per-stage contract —
+    - ``stage_1_empathy``:    ``advice_in_empathy`` — any advice/method cue is
+      rejected; empathy turns hand out nothing.
+    - ``stage_2_discovery`` / ``stage_3_identity``: ``advice_in_discovery`` —
+      handed-out actions (verb phrases) are rejected; ``multi_question`` — more
+      than 2 question marks (stacked questions) is rejected; the turn must ask
+      exactly one thing.
+    - ``stage_4_advice``:     ``citation_surface`` — any mechanical-reference
+      wording (根据某书/文献/知识库/书里...) is rejected; advice must read as
+      the doctor's own plain-language experience.
+    ``stage=None`` keeps the legacy Spec 06 gate byte-for-byte for backward
+    compatibility (report worker, eval scripts, existing tests).
 
     ``summary=True`` (the ``X-Minna-Channel: summary`` settlement exemption)
     skips the two spoken-shape rules: the three-line summary card is a
@@ -426,6 +583,38 @@ def style_check(answer: str, language: str = "", summary: bool = False) -> dict[
         # Wave 14 settlement: statement-only card — no empathy opener, no
         # closing follow-up question required (the summary leg forbids asking
         # anything back, so enforcing either would double-kill every card).
+        return {"passed": not reasons, "reasons": reasons}
+
+    if stage:
+        # Spec 19 stage-aware gate: safety rules above + the stage contract,
+        # no legacy empathy-opener forcing. Each stage prompt teaches exactly
+        # one shape; the gate rejects what that shape can never produce, so
+        # post-scrub debris (no question mark, no real sentence) cannot pass.
+        has_question = "？" in text or "?" in text
+        if stage == "stage_1_empathy":
+            text_lower = text.lower()
+            for term in _ADVICE_CUE_TERMS:
+                hay = text_lower if term.isascii() else text
+                if term in hay:
+                    reasons.append(f"advice_in_empathy:{term}")
+                    break
+        elif stage in ("stage_2_discovery", "stage_3_identity"):
+            text_lower = text.lower()
+            for term in _ADVICE_IN_DISCOVERY_TERMS:
+                hay = text_lower if term.isascii() else text
+                if term in hay:
+                    reasons.append(f"advice_in_discovery:{term}")
+                    break
+            if text.count("？") + text.count("?") > _STAGE_MULTI_QUESTION_MAX:
+                reasons.append("multi_question")
+            if not has_question:
+                reasons.append("question_missing")
+        elif stage == "stage_4_advice":
+            cite = _CITATION_SURFACE_RE.search(text)
+            if cite:
+                reasons.append(f"citation_surface:{cite.group(0)}")
+            if not has_question:
+                reasons.append("followup_question_missing")
         return {"passed": not reasons, "reasons": reasons}
 
     sentences = [s for s in _SENTENCE_SPLIT_RE.split(text) if s.strip()]

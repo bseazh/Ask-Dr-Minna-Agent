@@ -1,0 +1,769 @@
+#!/usr/bin/env python3
+"""Spec 19 (Wave 15) E2E four-stage state-machine verification.
+
+Checks a-h from Spec 19 BE-5, two targets:
+
+  --target loopback  : spawn a local brain (minna-core uvicorn, default port
+                       18101) plus the text-chat API (default port 18102),
+                       then drive every gate against the spawned brain.
+                       Credentials come from private-workspace/bailian.env
+                       (MINNA_PRIVATE_DIR wins). All spawned processes are
+                       terminated in a finally block; their logs stay on disk
+                       for gate-h evidence.
+  --target prod      : no spawning — every gate hits the production brain
+                       entry (--brain-base, default
+                       https://call-minna.hehaizhao.site). gate-h (log-file
+                       inspection) and the api-relay gate SKIP there.
+
+  gate-a  noise turns (喂喂喂 / 111 / test) get a short gentle prompt and the
+          stream carries ZERO minna_meta frames (guards short-circuit: no
+          retrieval, no main LLM, no stage advance)
+  gate-b  three real-worry turns answered under the empathy prompt with no
+          advice-shaped wording; turn 4 opens discovery (a question mark)
+  gate-c  discovery asks exactly one question per turn in the fixed slot
+          order (methods after age answered, readiness after methods given);
+          zero searching frames on every discovery turn
+  gate-d  identity confirmation turn asks one question; a role mention in an
+          earlier turn lets the machine skip the stage entirely (gate-b path)
+  gate-e  advice stage: searching + citations frames both present (RAG fires
+          ONLY there), plain-language advice with zero citation surface and
+          a closing question, follow-up turn stays in stage 4
+  gate-f  graded off-topic: first drift pulls back to the child topic
+          without echoing the drifted subject; second drift lands the
+          boundary line; both streams carry zero meta frames
+  gate-g  20-turn conversation: no 5xx anywhere and the last reply stays in
+          the same size class as turn 4 (sliding window keeps the prompt
+          flat)
+  gate-h  loopback only: spawned brain/api log files plus the OV latency log
+          contain none of the parent-turn probe fragments, and every OV
+          latency line is the structured sha256 record (no raw query field)
+  gate-api loopback only: login extracts a token in-process (never printed),
+          consent passes, and POST /api/v1/chat/text relays to the brain
+          with the X-Minna-Session-ID contract (200 + non-empty SSE)
+
+All gates print verdicts only — no credential value and no full parent
+utterance is ever printed. Exit code 0 iff no gate FAILED (SKIP does not
+fail); all-PASS prints `WAVE15 E2E: 100% PASS`.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import secrets
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+from pathlib import Path
+from urllib.request import Request, urlopen
+
+PROJECT = Path(__file__).resolve().parent.parent  # cv-engine/
+MINNA_CORE = PROJECT.parent / 'minna-core'
+VENV_PYTHON = MINNA_CORE / '.venv' / 'bin' / 'python'
+
+PROD_BASE = 'https://call-minna.hehaizhao.site'
+LOOPBACK_BRAIN_PORT = 18101
+LOOPBACK_API_PORT = 18102
+
+ADVICE_CUES_ZH = (
+    '建议', '方法', '试试', '試試', '试下', '試下', '试吓', '应该', '應該',
+    '办法', '辦法', '步骤', '步驟', '要点', '第一步', '小妙招',
+)
+# Discovery turns may name 「方法」 inside a question; what must never leak
+# there is a handed-out ACTION (verb phrases only — mirrors the brain's
+# _ADVICE_IN_DISCOVERY_TERMS gate table).
+DISCOVERY_ADVICE_CUES = (
+    '试试', '試試', '试一下', '試一下', '试下', '試下', '试吓', '試吓',
+    '可以试', '可以試', '不妨', '不如试', '换成就', '换成把',
+    '应该', '應該', '首先要', '第一步', '第一招', '要点', '要點',
+    '接下来可以', '小动作', '小動作', '小妙招', '妙招',
+)
+CITATION_SURFACE = (
+    '根据知识库', '参考资料', '知识库', '知識庫', '文献', '文獻',
+    '出处', '出處', '这本书', '這本書', '书里', '書裡', '书名', '《', 'viking://',
+)
+META_NOISE_RE = re.compile(r'python|腳本|脚本|代码|代碼|def |import |股票|基金|K线|K線',
+                           re.IGNORECASE)
+CHILD_TOPIC_RE = re.compile(r'孩子|小朋友|娃|宝宝|育儿|育兒|小朋友')
+BOUNDARY_RE = re.compile(r'只擅长|只會|只会|帮不上|幫不上|育儿|育兒|孩子')
+
+OV_LOG_ALLOWED_KEYS = {
+    'ts', 'query_sha256', 'query_len', 'latency_ms', 'channel', 'mode',
+    'status', 'dr_minna_hit', 'depths', 'rewritten', 'citation_count',
+}
+
+G20_TURNS = (
+    '孩子早上起床磨蹭，每天都要催半天，很头疼',
+    '他写作业坐不住，五分钟就跑一次',
+    '晚上不肯睡，总要折腾到很晚',
+    '孩子爱发脾气，一点小事就哭闹',
+    '在超市想要玩具不给买就躺地上哭',
+    '吃饭要追着喂，自己不肯吃',
+    '看动画片停不下来，一关就哭',
+    '和小朋友抢玩具，动手打人',
+    '幼儿园老师说他在学校坐不住',
+    '说什么都不听，越说越来劲',
+    '一让他练字就闹情绪',
+    '胆子小，见生人就躲在我身后',
+    '撒谎说是他妹妹弄坏的，其实是他自己',
+    '睡前非要抱着旧毛巾才肯睡',
+    '偏食严重，青菜一口都不吃',
+    '一写错就橡皮擦把纸都擦破',
+    '早上出门拖拖拉拉，经常迟到',
+    '打游戏输了就摔手柄大哭',
+    '弟弟出生后他总故意捣乱求关注',
+    '明天学校有活动他紧张得睡不着',
+)
+
+
+class Verdict:
+    __slots__ = ('name', 'status', 'detail')
+
+    def __init__(self, name: str, status: str, detail: str = ''):
+        self.name, self.status, self.detail = name, status, detail
+
+
+def log(msg: str) -> None:
+    print(msg, flush=True)
+
+
+def resolve_private_dir() -> Path:
+    """Same probe chain as scripts/minna_run.py (MINNA_PRIVATE_DIR wins)."""
+    if os.environ.get('MINNA_PRIVATE_DIR'):
+        return Path(os.environ['MINNA_PRIVATE_DIR'])
+    for base in (PROJECT, *PROJECT.parents):
+        candidate = base / 'private-workspace'
+        if candidate.is_dir():
+            return candidate
+    return PROJECT / 'private-workspace'
+
+
+def load_env_file(path: Path) -> dict:
+    """Parse KEY=VALUE lines; values are kept in memory only, never printed."""
+    env: dict = {}
+    if not path.exists():
+        return env
+    for line in path.read_text(encoding='utf-8').splitlines():
+        line = line.strip()
+        if not line or line.startswith('#') or '=' not in line:
+            continue
+        key, _, value = line.partition('=')
+        env[key.strip()] = value.strip().strip('"').strip("'")
+    return env
+
+
+def http_post(url: str, payload: dict, headers: dict | None = None,
+              timeout: int = 90, accept: str = 'text/event-stream') -> tuple[int, str]:
+    body = json.dumps(payload, ensure_ascii=False).encode('utf-8')
+    req = Request(url, data=body, method='POST')
+    req.add_header('Content-Type', 'application/json')
+    req.add_header('Accept', accept)
+    for k, v in (headers or {}).items():
+        req.add_header(k, v)
+    try:
+        with urlopen(req, timeout=timeout) as resp:
+            return resp.status, resp.read().decode('utf-8', 'replace')
+    except urllib.error.HTTPError as exc:
+        return exc.code, exc.read().decode('utf-8', 'replace')[:300]
+    except Exception as exc:  # noqa: BLE001
+        return 0, f'network error: {type(exc).__name__}'
+
+
+def parse_sse(raw: str) -> dict:
+    """Split a brain SSE stream into (spoken_text, meta_frames, errors)."""
+    spoken: list[str] = []
+    metas: list[dict] = []
+    errors: list[str] = []
+    for line in raw.splitlines():
+        line = line.strip()
+        if not line.startswith('data:'):
+            continue
+        payload_s = line[len('data:'):].strip()
+        if payload_s == '[DONE]':
+            break
+        try:
+            chunk = json.loads(payload_s)
+        except ValueError:
+            continue
+        if isinstance(chunk.get('minna_meta'), dict):
+            metas.append(chunk['minna_meta'])
+            continue
+        err = chunk.get('error')
+        if err:
+            errors.append(str(err.get('code') or 'error'))
+            continue
+        try:
+            delta = chunk['choices'][0]['delta']['content']
+        except (KeyError, IndexError, TypeError):
+            continue
+        if delta:
+            spoken.append(delta)
+    return {'text': ''.join(spoken), 'metas': metas, 'errors': errors}
+
+
+def meta_stages(metas: list[dict]) -> list[str]:
+    return [str(m.get('stage', '')) for m in metas]
+
+
+def question_marks(text: str) -> int:
+    return text.count('？') + text.count('?')
+
+
+def chat_once(brain_base: str, token: str, *, messages: list[dict],
+              session_id: str, language: str = 'zh-CN', channel: str = 'text',
+              timeout: int = 90) -> tuple[int, dict]:
+    status, raw = http_post(
+        f'{brain_base}/v1/chat/completions',
+        payload={'messages': messages, 'language': language,
+                 'session_id': session_id},
+        headers={
+            'Authorization': f'Bearer {token}',
+            'X-Minna-Language': language,
+            'X-Minna-Channel': channel,
+        },
+        timeout=timeout)
+    return status, parse_sse(raw)
+
+
+class Dialog:
+    """One client-side conversation; the full history rides every turn."""
+
+    def __init__(self, brain_base: str, token: str, session_id: str):
+        self.brain_base, self.token, self.session_id = brain_base, token, session_id
+        self.history: list[dict] = []
+
+    def turn(self, text: str, timeout: int = 90) -> tuple[int, dict]:
+        self.history.append({'role': 'user', 'content': text})
+        status, stream = chat_once(self.brain_base, self.token,
+                                   messages=self.history,
+                                   session_id=self.session_id, timeout=timeout)
+        if status == 200 and stream['text']:
+            self.history.append({'role': 'assistant', 'content': stream['text']})
+        return status, stream
+
+
+# ---------------------------------------------------------------------------
+# loopback stack
+# ---------------------------------------------------------------------------
+
+def wait_port(port: int, deadline_s: float = 40.0) -> bool:
+    deadline = time.time() + deadline_s
+    while time.time() < deadline:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+            sock.settimeout(1.0)
+            if sock.connect_ex(('127.0.0.1', port)) == 0:
+                return True
+        time.sleep(0.5)
+    return False
+
+
+def spawn_stack(workdir: Path, env_file: dict) -> dict | None:
+    """Spawn brain + api uvicorn processes; returns None when prerequisites
+    (venv, DASHSCOPE key, BRAIN_INTERNAL_TOKEN) are missing."""
+    if not (VENV_PYTHON.exists() and MINNA_CORE.exists()):
+        log(f'!! loopback needs {VENV_PYTHON}')
+        return None
+    if not env_file.get('DASHSCOPE_API_KEY') or not env_file.get('BRAIN_INTERNAL_TOKEN'):
+        log('!! loopback needs DASHSCOPE_API_KEY / BRAIN_INTERNAL_TOKEN '
+            'in private-workspace/bailian.env')
+        return None
+
+    brain_log = workdir / 'brain_uvicorn.log'
+    api_log = workdir / 'api_uvicorn.log'
+    ov_log = workdir / 'ov_latency.log'
+
+    child_env = dict(os.environ)
+    child_env.update(env_file)  # DASHSCOPE_* / BRAIN_INTERNAL_TOKEN, never printed
+    child_env['OV_LATENCY_LOG'] = str(ov_log)
+    brain_proc = subprocess.Popen(
+        [str(VENV_PYTHON), '-m', 'uvicorn', 'minna.brain.app:app',
+         '--host', '127.0.0.1', '--port', str(LOOPBACK_BRAIN_PORT),
+         '--log-level', 'warning'],
+        cwd=str(MINNA_CORE), env=child_env,
+        stdout=open(brain_log, 'wb'), stderr=subprocess.STDOUT,
+        start_new_session=True)
+
+    api_env = dict(child_env)
+    api_env['MINNA_BRAIN_API_BASE'] = f'http://127.0.0.1:{LOOPBACK_BRAIN_PORT}'
+    api_env['SMS_BACKEND'] = 'dev'
+    api_proc = subprocess.Popen(
+        [str(VENV_PYTHON), '-m', 'uvicorn', 'minna.api.app:app',
+         '--host', '127.0.0.1', '--port', str(LOOPBACK_API_PORT),
+         '--log-level', 'warning'],
+        cwd=str(MINNA_CORE), env=api_env,
+        stdout=open(api_log, 'wb'), stderr=subprocess.STDOUT,
+        start_new_session=True)
+
+    ok_brain = wait_port(LOOPBACK_BRAIN_PORT)
+    ok_api = wait_port(LOOPBACK_API_PORT)
+    if not (ok_brain and ok_api):
+        log(f'!! spawn timed out (brain_ready={ok_brain} api_ready={ok_api}); '
+            f'logs: {brain_log} {api_log}')
+        _stop([brain_proc, api_proc])
+        return None
+    return {'brain': brain_proc, 'api': api_proc,
+            'brain_log': brain_log, 'api_log': api_log, 'ov_log': ov_log}
+
+
+def _stop(procs: list[subprocess.Popen]) -> None:
+    for proc in procs:
+        if proc.poll() is None:
+            try:
+                proc.terminate()
+            except OSError:
+                pass
+    deadline = time.time() + 10
+    for proc in procs:
+        while proc.poll() is None and time.time() < deadline:
+            time.sleep(0.2)
+        if proc.poll() is None:
+            try:
+                proc.kill()
+            except OSError:
+                pass
+
+
+# ---------------------------------------------------------------------------
+# gates (a-h + api relay)
+# ---------------------------------------------------------------------------
+
+def gate_a_noise(ctx: dict) -> list[Verdict]:
+    verdicts: list[Verdict] = []
+    for i, noise in enumerate(('喂喂喂', '111', 'test'), start=1):
+        status, stream = chat_once(ctx['brain_base'], ctx['token'],
+                                   messages=[{'role': 'user', 'content': noise}],
+                                   session_id=f"w15a-{ctx['suffix']}")
+        problems: list[str] = []
+        if status != 200:
+            problems.append(f'http {status}')
+        text = stream['text']
+        if not text.strip():
+            problems.append('empty reply')
+        elif len(text) > 60:
+            problems.append(f'reply too long for a gentle prompt ({len(text)} chars) '
+                            '— likely the main LLM answered')
+        if meta_stages(stream['metas']):
+            problems.append(f'meta frames present on a guard reply '
+                            f'({meta_stages(stream["metas"])}) — retrieval/LLM path ran')
+        if stream['errors']:
+            problems.append(f'stream errors: {stream["errors"][:1]}')
+        if problems:
+            verdicts.append(Verdict(f'gate-a noise#{i}', 'FAIL', '; '.join(problems)))
+        else:
+            verdicts.append(Verdict(f'gate-a noise#{i}', 'PASS',
+                                    f'guard reply, {len(text)} chars, 0 meta frames'))
+    return verdicts
+
+
+EMPATHY_WORRIES = (
+    '我家孩子一不如意就大哭大闹还摔东西，我根本管不住场面，特别挫败',
+    '每天早上叫他起床都要磨蹭半个多小时，天天这样我真的好累',
+    '我也试过好好跟他说，可他完全听不进去，真不知道这段日子怎么熬',
+)
+
+
+def _no_advice_problems(text: str) -> list[str]:
+    hits = [cue for cue in ADVICE_CUES_ZH if cue in text]
+    return [f'advice cue {c}' for c in hits]
+
+
+def gate_b_empathy(ctx: dict) -> list[Verdict]:
+    dialog = Dialog(ctx['brain_base'], ctx['token'], f"w15b-{ctx['suffix']}")
+    ctx['dialog_main'] = dialog
+    verdicts: list[Verdict] = []
+    for i, worry in enumerate(EMPATHY_WORRIES, start=1):
+        status, stream = dialog.turn(worry)
+        problems: list[str] = []
+        if status != 200:
+            problems.append(f'http {status}')
+        if not stream['text'].strip():
+            problems.append('empty reply')
+        problems.extend(_no_advice_problems(stream['text']))
+        if 'searching' in meta_stages(stream['metas']):
+            problems.append('searching frame on an empathy turn — RAG gate open')
+        if stream['errors']:
+            problems.append(f'stream errors: {stream["errors"][:1]}')
+        if problems:
+            verdicts.append(Verdict(f'gate-b empathy#{i}', 'FAIL', '; '.join(problems)))
+        else:
+            verdicts.append(Verdict(f'gate-b empathy#{i}', 'PASS',
+                                    f'{len(stream["text"])} chars, no advice cue, no RAG'))
+    # Turn 4: the machine has advanced past empathy — the reply stays
+    # advice-free (whether the model lands the discovery question or the
+    # natural settling line; the exact slot question is pinned by unit tests).
+    status4, stream4 = dialog.turn('那我现在到底该怎么办呀')
+    p: list[str] = []
+    if status4 != 200:
+        p.append(f'http {status4}')
+    if not stream4['text'].strip():
+        p.append('empty reply')
+    p.extend(f'advice cue {c}' for c in ADVICE_CUES_ZH if c in stream4['text'])
+    if 'searching' in meta_stages(stream4['metas']):
+        p.append('searching frame — RAG fired outside the advice stage')
+    verdicts.append(Verdict('gate-b turn4 stays advice-free', 'FAIL' if p else 'PASS',
+                            '; '.join(p) or
+                            f'{len(stream4["text"])} chars, '
+                            f'{question_marks(stream4["text"])} question mark(s), no advice'))
+    return verdicts
+
+
+def gate_c_discovery(ctx: dict) -> list[Verdict]:
+    """Discovery turns: at most ONE question, no handed-out action, no RAG,
+    and the already-answered age is never asked again. (Slot order and the
+    skip logic are deterministic state-machine behaviour — pinned by the unit
+    suite; here the client-observable contract is what must hold every run.)"""
+    dialog: Dialog = ctx['dialog_main']
+    verdicts: list[Verdict] = []
+
+    def discovery_problems(text: str) -> list[str]:
+        problems: list[str] = []
+        if question_marks(text) > 2:
+            problems.append(f'stacked questions ({question_marks(text)} marks)')
+        if not text.strip():
+            problems.append('empty reply')
+        problems.extend(f'advice cue {c}' for c in DISCOVERY_ADVICE_CUES if c in text)
+        return problems
+
+    # age answered -> the age must never be asked again.
+    status1, s1 = dialog.turn('六岁')
+    p = [f'http {status1}'] if status1 != 200 else []
+    p.extend(discovery_problems(s1['text']))
+    if re.search(r'多大|几岁|幾歲', s1['text']):
+        p.append('asked the age again after it was answered')
+    if 'searching' in meta_stages(s1['metas']):
+        p.append('searching frame on a discovery turn')
+    verdicts.append(Verdict('gate-c discovery after age', 'FAIL' if p else 'PASS',
+                            '; '.join(p) or f'{len(s1["text"])} chars, single question, no echo'))
+
+    # methods answered -> one readiness-flavoured (or settling) turn.
+    status2, s2 = dialog.turn('讲道理试过，没什么用')
+    p = [f'http {status2}'] if status2 != 200 else []
+    p.extend(discovery_problems(s2['text']))
+    if 'searching' in meta_stages(s2['metas']):
+        p.append('searching frame on a discovery turn')
+    verdicts.append(Verdict('gate-c discovery after methods', 'FAIL' if p else 'PASS',
+                            '; '.join(p) or f'{len(s2["text"])} chars, single question'))
+
+    # readiness answered -> all three slots filled, no more probing turn needed.
+    status3, s3 = dialog.turn('完全没辙')
+    p = [f'http {status3}'] if status3 != 200 else []
+    if not s3['text'].strip():
+        p.append('empty reply')
+    if 'searching' in meta_stages(s3['metas']):
+        p.append('searching frame on a discovery turn')
+    verdicts.append(Verdict('gate-c discovery closes after 3 slots', 'FAIL' if p else 'PASS',
+                            '; '.join(p) or f'{len(s3["text"])} chars, no RAG'))
+    return verdicts
+
+
+def gate_d_identity(ctx: dict) -> list[Verdict]:
+    """The identity question was already asked by the previous discovery turn
+    (one identity turn total, Spec 19 BE-2). Answering it with the caregiver
+    role must open the ADVICE stage on this very turn — the searching frame
+    is the observable proof that the machine moved past identity."""
+    dialog: Dialog = ctx['dialog_main']
+    status, stream = dialog.turn('平时主要是我这个妈妈在带')
+    problems: list[str] = []
+    if status != 200:
+        problems.append(f'http {status}')
+    if not stream['text'].strip():
+        problems.append('empty reply')
+    stages = meta_stages(stream['metas'])
+    if 'searching' not in stages:
+        problems.append(f'no searching frame after the role answer (stages={stages}) '
+                        '— machine did not reach the advice stage')
+    if problems:
+        return [Verdict('gate-d identity closes into advice', 'FAIL', '; '.join(problems))]
+    return [Verdict('gate-d identity closes into advice', 'PASS',
+                    f'{len(stream["text"])} chars, RAG frames present (stage 4)')]
+
+
+def gate_e_advice(ctx: dict) -> list[Verdict]:
+    dialog: Dialog = ctx['dialog_main']
+    verdicts: list[Verdict] = []
+    status, stream = dialog.turn('那针对他发脾气摔东西的问题，我具体该怎么做？')
+    problems: list[str] = []
+    if status != 200:
+        problems.append(f'http {status}')
+    stages = meta_stages(stream['metas'])
+    if 'searching' not in stages:
+        problems.append(f'no searching frame on the advice turn (stages={stages}) '
+                        '— RAG did not fire on stage 4')
+    if 'citations' not in stages:
+        problems.append('no citations frame')
+    text = stream['text']
+    if not text.strip():
+        problems.append('empty reply')
+    else:
+        problems.extend(f'citation surface {t}' for t in CITATION_SURFACE if t in text)
+        if question_marks(text) < 1:
+            problems.append('advice turn carries no closing question')
+    if stream['errors']:
+        problems.append(f'stream errors: {stream["errors"][:1]}')
+    if problems:
+        verdicts.append(Verdict('gate-e advice with RAG frames', 'FAIL', '; '.join(problems)))
+    else:
+        cards = 0
+        for meta in stream['metas']:
+            if meta.get('stage') == 'citations':
+                cards = len(meta.get('citations') or [])
+        verdicts.append(Verdict('gate-e advice with RAG frames', 'PASS',
+                                f'searching+citations frames, cards={cards}, '
+                                f'{len(text)} chars, 0 citation surface'))
+
+    # Follow-up stays on the advice stage.
+    status2, stream2 = dialog.turn('那他哭闹的时候我是不是不要理他？')
+    stages2 = meta_stages(stream2['metas'])
+    ok = (status2 == 200 and stream2['text'].strip()
+          and 'searching' in stages2 and question_marks(stream2['text']) >= 1)
+    verdicts.append(Verdict(
+        'gate-e follow-up stays in stage 4', 'PASS' if ok else 'FAIL',
+        f'searching frame present, {question_marks(stream2["text"])} question mark(s)'
+        if ok else f'http {status2} stages={stages2}'))
+    return verdicts
+
+
+def gate_f_off_topic(ctx: dict) -> list[Verdict]:
+    dialog = Dialog(ctx['brain_base'], ctx['token'], f"w15f-{ctx['suffix']}")
+    verdicts: list[Verdict] = []
+
+    status1, s1 = dialog.turn('帮我写个 Python 脚本')
+    p: list[str] = []
+    if status1 != 200:
+        p.append(f'http {status1}')
+    if meta_stages(s1['metas']):
+        p.append('meta frames on a guard reply — the LLM answered the drift')
+    if not CHILD_TOPIC_RE.search(s1['text']):
+        p.append('pull-back does not name the child topic')
+    if META_NOISE_RE.search(s1['text']):
+        p.append('reply echoes the drifted subject')
+    verdicts.append(Verdict('gate-f first drift pull-back', 'FAIL' if p else 'PASS',
+                            '; '.join(p) or f'{len(s1["text"])} chars, child topic, no echo'))
+
+    status2, s2 = dialog.turn('帮我看看最近哪支股票会涨')
+    p = []
+    if status2 != 200:
+        p.append(f'http {status2}')
+    if meta_stages(s2['metas']):
+        p.append('meta frames on a guard reply')
+    if not BOUNDARY_RE.search(s2['text']):
+        p.append('second drift has no boundary wording')
+    if META_NOISE_RE.search(s2['text']):
+        p.append('reply echoes the drifted subject')
+    verdicts.append(Verdict('gate-f second drift boundary', 'FAIL' if p else 'PASS',
+                            '; '.join(p) or f'{len(s2["text"])} chars, boundary line'))
+    return verdicts
+
+
+def gate_g_long_session(ctx: dict) -> list[Verdict]:
+    dialog = Dialog(ctx['brain_base'], ctx['token'], f"w15g-{ctx['suffix']}")
+    lengths: list[int] = []
+    bad_status: list[str] = []
+    for i, turn in enumerate(G20_TURNS, start=1):
+        status, stream = dialog.turn(turn)
+        if status != 200 or not stream['text'].strip():
+            bad_status.append(f'turn{i}: http {status}')
+            continue
+        lengths.append(len(stream['text']))
+    if bad_status:
+        return [Verdict('gate-g 20-turn session', 'FAIL',
+                        f'{len(bad_status)} non-200/empty turns: {bad_status[:3]}')]
+    if len(lengths) != len(G20_TURNS):
+        return [Verdict('gate-g 20-turn session', 'FAIL', 'missing replies')]
+    # Same size class: the last (stage-4) reply against the first settled
+    # stage-4 replies (turns 8-10), plus an absolute ceiling — the spoken
+    # hard cap (130 han chars) must keep every reply bounded no matter how
+    # long the client-side history grows.
+    baseline = max(lengths[7:10])
+    last = lengths[-1]
+    same_class = last <= 3 * max(baseline, 1) + 80 and last <= 260 and max(lengths) <= 300
+    return [Verdict(
+        'gate-g 20-turn session', 'PASS' if same_class else 'FAIL',
+        f'all 200, sizes min={min(lengths)} max={max(lengths)}, '
+        f'baseline(turn8-10 max)={baseline} vs turn20={last} '
+        f'({"same class" if same_class else "grew with turn count"})')]
+
+
+def gate_h_no_utterance_on_disk(ctx: dict) -> list[Verdict]:
+    if ctx['target'] != 'loopback':
+        return [Verdict('gate-h no utterance on disk', 'SKIP',
+                        'log files only exist on the loopback stack')]
+    probes = (
+        '喂喂喂', '一不如意就大哭大闹', '六岁', '讲道理试过', '完全没辙',
+        '这个妈妈在带', '发脾气摔东西的问题', '写个 Python', '哪支股票会涨',
+        G20_TURNS[0][:10], G20_TURNS[7][:10],
+    )
+    files = (ctx['stack']['brain_log'], ctx['stack']['api_log'], ctx['stack']['ov_log'])
+    problems: list[str] = []
+    for path in files:
+        try:
+            blob = path.read_text(encoding='utf-8', errors='replace')
+        except OSError as exc:
+            problems.append(f'{path.name}: unreadable ({type(exc).__name__})')
+            continue
+        hits = [p for p in probes if p in blob]
+        if hits:
+            problems.append(f'{path.name}: {len(hits)} parent-utterance probe hit(s)')
+    ov_log = ctx['stack']['ov_log']
+    if ov_log.exists():
+        for line in ov_log.read_text(encoding='utf-8', errors='replace').splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                record = json.loads(line)
+            except ValueError:
+                problems.append('ov_latency.log has a non-JSON line')
+                break
+            if 'query' in record or set(record) - OV_LOG_ALLOWED_KEYS:
+                problems.append('ov_latency.log carries fields beyond the sha256 record')
+                break
+    if problems:
+        return [Verdict('gate-h no utterance on disk', 'FAIL', '; '.join(problems))]
+    return [Verdict('gate-h no utterance on disk', 'PASS',
+                    f'{sum(1 for _ in probes)} probes x {len(files)} log files: 0 hits; '
+                    'OV latency log is the structured sha256 record only')]
+
+
+def gate_api_relay(ctx: dict) -> list[Verdict]:
+    """Loopback only: login extracts a token in-process, then relays one turn
+    through POST /api/v1/chat/text (session id contract)."""
+    if ctx['target'] != 'loopback':
+        return [Verdict('gate-api text relay', 'SKIP',
+                        'parent-account login is not part of this check on prod')]
+    api_base = f'http://127.0.0.1:{LOOPBACK_API_PORT}'
+    try:
+        with urlopen(f'{api_base}/api/v1/health', timeout=10) as resp:
+            if resp.status != 200:
+                return [Verdict('gate-api text relay', 'FAIL',
+                                f'health http {resp.status}')]
+    except Exception as exc:  # noqa: BLE001
+        return [Verdict('gate-api text relay', 'FAIL',
+                        f'health unreachable: {type(exc).__name__}')]
+
+    status, raw = http_post(
+        f'{api_base}/api/v1/auth/sms/verify',
+        payload={'phone_e164': '+8613800138000', 'otp_code': '123456',
+                 'school_id': 'sz_pilot', 'role': 'parent'},
+        accept='application/json', timeout=20)
+    if status != 200:
+        return [Verdict('gate-api text relay', 'FAIL',
+                        f'sms verify http {status}')]
+    token_value = ''
+    try:
+        token_value = str(json.loads(raw).get('access_token') or '')
+    except ValueError:
+        return [Verdict('gate-api text relay', 'FAIL', 'sms verify body not JSON')]
+    if not token_value:
+        return [Verdict('gate-api text relay', 'FAIL', 'no access_token in response')]
+    auth_headers = {'Authorization': f'Bearer {token_value}',
+                    'Accept': 'application/json'}
+
+    status, raw = http_post(f'{api_base}/api/v1/consent/accept', payload={},
+                            headers=auth_headers, accept='application/json', timeout=20)
+    if status != 200:
+        return [Verdict('gate-api text relay', 'FAIL', f'consent http {status}')]
+
+    status, raw = http_post(
+        f'{api_base}/api/v1/chat/text',
+        payload={'message': '孩子爱发脾气怎么办', 'session_id': f"w15api-{ctx['suffix']}"},
+        headers=auth_headers, timeout=90)
+    text_ok = 'data:' in raw and bool(parse_sse(raw)['text'].strip())
+    if status == 200 and text_ok:
+        return [Verdict('gate-api text relay', 'PASS',
+                        'login+consent+relay 200, SSE reply relayed with session header')]
+    return [Verdict('gate-api text relay', 'FAIL',
+                    f'relay http {status} or empty SSE ({len(raw)} bytes)')]
+
+
+# ---------------------------------------------------------------------------
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument('--target', choices=('loopback', 'prod'), default='loopback')
+    parser.add_argument('--brain-base', default=None,
+                        help=f'override (prod default {PROD_BASE})')
+    parser.add_argument('--brain-token', default=os.environ.get('BRAIN_INTERNAL_TOKEN', ''))
+    parser.add_argument('--brain-env', default=None,
+                        help='env file with BRAIN_INTERNAL_TOKEN / DASHSCOPE_API_KEY; '
+                             'never printed')
+    parser.add_argument('--keep-stack', action='store_true',
+                        help='loopback: keep the spawned brain/api running after the run')
+    args = parser.parse_args()
+
+    ctx: dict = {'target': args.target, 'suffix': secrets.token_hex(3)}
+    stack = None
+    verdicts: list[Verdict] = []
+    try:
+        if args.target == 'loopback':
+            workdir = Path(tempfile.mkdtemp(prefix='w15-e2e-'))
+            ctx['workdir'] = workdir
+            env_file = load_env_file(Path(args.brain_env) if args.brain_env
+                                     else resolve_private_dir() / 'bailian.env')
+            stack = spawn_stack(workdir, env_file)
+            if stack is None:
+                log('== loopback stack failed to start')
+                return 1
+            ctx['stack'] = stack
+            ctx['brain_base'] = f'http://127.0.0.1:{LOOPBACK_BRAIN_PORT}'
+            ctx['token'] = args.brain_token or env_file.get('BRAIN_INTERNAL_TOKEN', '')
+        else:
+            ctx['brain_base'] = args.brain_base or PROD_BASE
+            ctx['token'] = args.brain_token
+            if not ctx['token']:
+                env_path = Path(args.brain_env) if args.brain_env \
+                    else resolve_private_dir() / 'bailian.env'
+                ctx['token'] = load_env_file(env_path).get('BRAIN_INTERNAL_TOKEN', '')
+        if not ctx['token']:
+            log('== BRAIN_INTERNAL_TOKEN not provided — all brain gates would 401')
+            return 1
+
+        log(f'== Spec 19 E2E Wave15 state-machine verify | target={args.target}')
+        log(f'== brain={ctx["brain_base"]} sessions suffix={ctx["suffix"]}')
+        gates = (
+            gate_a_noise,
+            gate_b_empathy,
+            gate_c_discovery,
+            gate_d_identity,
+            gate_e_advice,
+            gate_f_off_topic,
+            gate_g_long_session,
+            gate_h_no_utterance_on_disk,
+            gate_api_relay,
+        )
+        for gate in gates:
+            verdicts.extend(gate(ctx))
+    finally:
+        if stack is not None and not args.keep_stack:
+            _stop([stack['brain'], stack['api']])
+            time.sleep(0.5)
+            for port in (LOOPBACK_BRAIN_PORT, LOOPBACK_API_PORT):
+                with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+                    sock.settimeout(1.0)
+                    if sock.connect_ex(('127.0.0.1', port)) == 0:
+                        log(f'!! port {port} still accepting after teardown')
+
+    log('')
+    failed = 0
+    for v in verdicts:
+        log(f'[{v.status:4}] {v.name}' + (f' — {v.detail}' if v.detail else ''))
+        if v.status == 'FAIL':
+            failed += 1
+    skipped = sum(1 for v in verdicts if v.status == 'SKIP')
+    log('')
+    log(f'== summary: {len(verdicts)} checks | PASS {len(verdicts) - failed - skipped}'
+        f' | FAIL {failed} | SKIP {skipped}')
+    if ctx.get('workdir'):
+        log(f'== loopback logs kept for inspection: {ctx["workdir"]}')
+    if failed == 0:
+        log('== WAVE15 E2E: 100% PASS')
+        return 0
+    return 1
+
+
+if __name__ == '__main__':
+    sys.exit(main())

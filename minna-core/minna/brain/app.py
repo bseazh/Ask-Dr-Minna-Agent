@@ -8,6 +8,20 @@ Spec 17 (Wave 12) redlines implemented here:
   one light follow-up question, hard spoken-length caps, AI-phrase blacklist.
 - Trilingual: ``X-Minna-Language`` header or body ``language`` pins zh-CN/yue/en;
   yue forces authentic colloquial Cantonese characters.
+
+Spec 19 (Wave 15) additions:
+- Pre-LLM guards (``guards.classify_input``): ASR noise gets a rotating gentle
+  prompt, drift gets a graded pull-back — both short-circuit BEFORE the main
+  LLM and BEFORE retrieval, and neither advances the stage machine.
+- Four-stage consultation machine (``state_machine``) keyed by the
+  ``X-Minna-Session-ID`` header (body ``session_id`` accepted, stable derived
+  key otherwise): 3 strict empathy turns -> one-question-at-a-time discovery ->
+  caregiver identity -> plain-language advice. Slots are extracted silently.
+- Retrieval is gated to the advice stage ONLY and enters through the
+  ``retrieve_context_deep`` stage assertion; every other turn answers with an
+  empty knowledge context.
+- Context window tightened to the last 3 turns (6 messages, 300 chars each)
+  plus the structured profile block, so 20+ turn sessions stay flat in tokens.
 """
 import asyncio
 import hashlib
@@ -19,6 +33,8 @@ import httpx
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import StreamingResponse
 
+from minna.brain import guards as input_guards
+from minna.brain import state_machine as sm
 from minna.brain.knowledge import (
     RetrievalResult,
     SEARCHING_LABEL,
@@ -28,13 +44,17 @@ from minna.brain.knowledge import (
 )
 from minna.brain.prompts import (
     AI_PHRASE_BLACKLIST,
+    DR_MINNA_PERSONA,
     MAX_SUMMARY_EN_WORDS,
     MAX_SUMMARY_HAN_CHARS,
+    STATE_PROMPTS,
     build_language_block,
+    build_profile_block,
     build_return_context_block,
     build_style_rules_block,
     build_summary_rules_block,
     normalize_language,
+    stage_fallback,
     style_check,
 )
 
@@ -328,9 +348,11 @@ async def retrieve_context(query: str) -> tuple[str, int, bool]:
             try:
                 hits = await _selfhost_search(query)
                 dr_hits, rest_hits = _prioritize_dr_minna(hits)
-                if not dr_hits:
-                    # Spec 17: first query missed the Dr-Zhou library -> one
-                    # dedicated boost re-query, merged ahead of the first pass.
+                if hits and not dr_hits:
+                    # Spec 17: first query surfaced something but missed the
+                    # Dr-Zhou library -> one dedicated boost re-query, merged
+                    # ahead of the first pass. Spec 19: a fully irrelevant
+                    # first query (zero hits) never earns a boost re-query.
                     try:
                         boost_hits = await _selfhost_search(
                             query + ' ' + DR_MINNA_BOOST_QUERY_SUFFIX)
@@ -413,6 +435,96 @@ def _normalize_channel(raw: str) -> str:
     return 'voice'
 
 
+# Spec 19 contract: X-Minna-Session-ID is 1-128 chars of [A-Za-z0-9._-].
+_SESSION_ID_RE = re.compile(r'^[A-Za-z0-9._-]{1,128}$')
+
+
+def _resolve_session_id(request: Request, body: dict, parent_user_id: str, messages: list) -> str:
+    """One stable conversation key per parent channel (Spec 19 contract).
+
+    Priority: ``X-Minna-Session-ID`` header -> body ``session_id`` -> derived
+    key. The derived key hashes the parent id, the FIRST message of the
+    request history and an hour bucket — stable across the turns of one
+    conversation (its first message never changes), but distinct across
+    different conversations from the same caller. No utterance text is ever
+    logged; the hash is used only in-memory. An invalid header/body value
+    falls through to the derived key instead of erroring: degraded behaviour,
+    never a failed turn.
+    """
+    raw = (request.headers.get('x-minna-session-id') or '').strip()
+    if not _SESSION_ID_RE.fullmatch(raw):
+        raw = str(body.get('session_id') or '').strip()
+    if raw and _SESSION_ID_RE.fullmatch(raw):
+        return raw
+    first = ''
+    if isinstance(messages, list) and messages and isinstance(messages[0], dict):
+        first = str(messages[0].get('content', ''))[:120]
+    bucket = time.strftime('%Y%m%d%H', time.gmtime())
+    seed = f'{parent_user_id}|{hashlib.sha1(first.encode("utf-8")).hexdigest()[:12]}|{bucket}'
+    return 'derived-' + hashlib.sha1(seed.encode('utf-8')).hexdigest()[:16]
+
+
+# Spec 19 BE-2: the one-question-per-turn slot directive, restated verbatim
+# at the very END of the system prompt (the last thing the model reads).
+# Long empathy-heavy histories dilute the profile block's 「本轮只问」 hint,
+# so the discovery/identity slot focus is repeated right before the answer —
+# as a ready-to-speak question template, which the model follows far more
+# reliably than an abstract topic label.
+_STAGE_FOCUS_QUESTIONS = {
+    'child_age': '咱们家孩子多大了？上幼儿园了还是已经上学了？',
+    'tried_methods': '那为了这件事，以前都试过哪些办法？讲道理、冷处理，或者实在没忍住吼过，管用吗？',
+    'parent_readiness': '现在你心里是有思路，还是觉得完全束手无策？',
+}
+
+
+def _stage_focus_line(state, stage: str | None) -> str:
+    """The closing one-question directive for discovery/identity turns (''
+    elsewhere). Read AFTER record_user_turn, so a slot filled this very turn
+    is already skipped here."""
+    if state is None:
+        return ''
+    if stage == sm.STAGE_2:
+        slot = sm.pending_question(state)
+        if slot:
+            return (f'\n\n【本轮唯一问题】这一轮只问一个问题，就问这句（可以照着说）：'
+                    f'「{_STAGE_FOCUS_QUESTIONS[slot]}」'
+                    '说完这一句就收尾；严禁在这轮给任何建议、方法、动作或知识讲解。')
+        return ''
+    if stage == sm.STAGE_3 and not state.caregiver_role:
+        return ('\n\n【本轮唯一问题】这一轮只问一个问题，就问这句（可以照着说）：'
+                '「方便说下平时主要是谁在带孩子吗？是您自己，还是老人帮忙？」'
+                '说完就收尾，严禁给任何建议或方法。')
+    return ''
+
+
+# Keywords by which a reply is judged to have actually ASKED the pending
+# discovery slot. Bare 「岁」 stays out on purpose: echoing the age back
+# (「六岁了呀」) must not count as asking about it.
+_PENDING_SLOT_ASKED_TERMS = {
+    'child_age': ('多大', '几岁', '幾歲', '多少个月', '年龄', '年齡'),
+    'tried_methods': ('试过', '試過', '方法', '办法', '辦法', '用过', '管用',
+                      '吼过', '吼過', '讲道理', '講道理', '冷处理', '冷處理'),
+    'parent_readiness': ('思路', '想法', '头绪', '頭緒', '束手无策', '束手無策',
+                         '没辙', '沒轍', '有方向', '有办法', '有辦法'),
+}
+
+
+def _pending_slot_asked(answer: str, state, stage: str | None) -> bool:
+    """True when the reply touched the slot the machine is waiting for.
+
+    Discovery turns must really ask the fixed-slot question (Spec 19 BE-2);
+    a fluent reply that drifts to another topic triggers the stage rewrite
+    retry instead of flowing to the parent unchecked. Everything but the
+    discovery stage passes trivially.
+    """
+    if state is None or stage != sm.STAGE_2:
+        return True
+    slot = sm.pending_question(state)
+    if not slot:
+        return True
+    return any(term in answer for term in _PENDING_SLOT_ASKED_TERMS[slot])
+
+
 def _sse_meta(meta: dict) -> str:
     """One minna_meta SSE frame shaped as a benign OpenAI chunk.
 
@@ -485,7 +597,11 @@ async def chat(request: Request):
     if not isinstance(body, dict): raise HTTPException(400, 'Invalid body')
     messages=body.get('messages',[])
     if not isinstance(messages,list) or any(not isinstance(m,dict) or not isinstance(m.get('content',''),str) for m in messages): raise HTTPException(400,'Invalid messages')
-    conversation=[{'role':m['role'],'content':str(m.get('content',''))[:3000]} for m in messages[-24:] if m.get('role') in ('user','assistant')]
+    # Spec 19 BE-4 token control: the sliding window replaces the old
+    # messages[-24:] x 3000-chars shape — last 3 turns (6 messages), 300 chars
+    # each, plus the structured profile block in the system prompt. 20+ turn
+    # sessions now send the same order of magnitude as turn 4.
+    conversation=[{'role':m['role'],'content':str(m.get('content',''))[:300]} for m in messages[-6:] if m.get('role') in ('user','assistant')]
     user=next((m['content'] for m in reversed(conversation) if m['role']=='user'),'')
     # Spec 17 BE-3: X-Minna-Language header wins, body language field is the
     # fallback; unknown/empty pins to zh-CN.
@@ -496,11 +612,13 @@ async def chat(request: Request):
     channel = _normalize_channel(request.headers.get('x-minna-channel', ''))
     # M8 return-greeting context: the proxy forwards the consented parent's id.
     parent_user_id=request.headers.get('x-parent-user-id','')
+    # Spec 19 contract: one stable session key across all channels.
+    session_id=_resolve_session_id(request, body, parent_user_id, messages)
     if re.search(r'自杀|自傷|自伤|杀死|正在受虐|想死|suicide|kill myself',user,re.I):
         answer=EMERGENCIES[language]
         # M14 linkage: report the high-risk turn to the duty desk. Fire-and-forget —
         # never blocks the emergency spoken line, and logs nothing but ids/codes.
-        asyncio.ensure_future(_report_internal_alert(parent_user_id, str(body.get('session_id') or '')))
+        asyncio.ensure_future(_report_internal_alert(parent_user_id, session_id))
         return _sse_answer_stream(answer, language)
 
     # Spec 18: multi-turn query rewrite (short/anaphora turns fuse prior user
@@ -508,16 +626,54 @@ async def chat(request: Request):
     # Wave 14: the summary leg carries a whole transcript, not a question —
     # retrieval would only add noise, so it is skipped entirely.
     is_summary = channel == 'summary'
+
+    # Spec 19 BE-1/BE-2: dialogue turns run the guards and the state machine
+    # BEFORE any retrieval or main-LLM work. The summary leg is a read-back of
+    # a finished conversation, not a turn — it bypasses both entirely.
+    state=None
+    stage=None
+    if not is_summary:
+        state=sm.get_or_create(session_id)
+        pending_slot=sm.pending_question(state)
+        guard=input_guards.classify_input(
+            user, stage=state.stage, pending_question=pending_slot, language=language,
+            invalid_streak=state.invalid_streak, off_topic_streak=state.off_topic_streak)
+        if guard.verdict==input_guards.VERDICT_CLARIFY:
+            # Noise/ASR burst: rotating gentle prompt, zero LLM, zero retrieval,
+            # stage untouched (invalid_streak grows for the escalation ladder).
+            sm.note_invalid_turn(state)
+            if body.get('stream') is False:
+                return {'choices': [{'index': 0, 'message': {'role': 'assistant', 'content': guard.reply},
+                                     'finish_reason': 'stop'}],
+                        'minna_meta': _citations_payload(RetrievalResult())}
+            return _sse_answer_stream(guard.reply, language)
+        if guard.verdict==input_guards.VERDICT_OFF_TOPIC:
+            # Drift: graded pull-back / boundary line, zero LLM, zero retrieval,
+            # stage untouched, and this turn never pollutes the history.
+            sm.note_off_topic_turn(state)
+            if body.get('stream') is False:
+                return {'choices': [{'index': 0, 'message': {'role': 'assistant', 'content': guard.reply},
+                                     'finish_reason': 'stop'}],
+                        'minna_meta': _citations_payload(RetrievalResult())}
+            return _sse_answer_stream(guard.reply, language)
+        # Valid turn: silent slot extraction BEFORE the answer, so a slot the
+        # parent already mentioned is skipped by the stage prompt this turn.
+        sm.record_user_turn(state, user)
+        stage=state.stage
+
     query, rewritten = build_retrieval_query(conversation)
+    # Spec 19 BE-4 retrieval gate: ONLY the advice stage reaches OpenViking.
+    # stage stays None on the summary leg, so both gates close there too.
+    rag_allowed = stage == sm.STAGE_4
 
     async def _retrieve() -> RetrievalResult:
-        if is_summary:
-            return RetrievalResult()
+        if not rag_allowed:
+            return RetrievalResult(rewritten_query=rewritten)
         try:
             # Module attrs are read at call time so tests can monkeypatch the
             # ladder routing exactly like the legacy retrieve_context path.
             return await retrieve_context_deep(
-                query, channel=channel, rewritten=rewritten,
+                query, channel=channel, rewritten=rewritten, stage=stage,
                 ov_selfhost_base=OV_SELFHOST_BASE, ov_base=OV_BASE, ov_key=OV_KEY,
                 kb_fallback_mode=KB_FALLBACK_MODE, core_base=CORE_BASE,
                 latency_log=OV_LATENCY_LOG)
@@ -525,78 +681,105 @@ async def chat(request: Request):
             # Retrieval must never break the answer path.
             return RetrievalResult(rewritten_query=rewritten)
 
-    async def _generate_answer(result: RetrievalResult, summary: bool = False) -> str:
-        fallback_answer=FALLBACKS[language]
+    async def _generate_answer(result: RetrievalResult, summary: bool = False, stage: str | None = None) -> str:
+        # Spec 19 BE-4 layered fallbacks: dialogue turns land on the natural
+        # line of the stage they were answered in; the summary card keeps the
+        # Wave 14 fallback wording.
+        fallback_answer=FALLBACKS[language] if summary else stage_fallback(stage, language)
         degraded_answer=DEGRADES[language]
         llm_ok=False
         try:
             # M8 return-greeting continuity is conversational glue; it must not
             # leak into the read-back summary card, so summary skips the fetch.
             return_block='' if summary else await _fetch_return_block(parent_user_id)
-            # Spec 06/17: style rules teach the exact shape the post-generation
-            # gate expects (empathy opener + follow-up); the language block pins
-            # the trilingual spoken standard. Wave 14: the summary leg swaps in
-            # SUMMARY_RULES_PROMPT — the spoken SYSTEM teaches empathy opener ->
-            # one action -> closing follow-up question, the exact shape the
-            # summary card must NOT have, so it would re-create the prompt/gate
-            # conflict that dropped every real summary onto the fallback line.
+            # Spec 19 BE-3 persona + state layering: the resident persona
+            # carries identity/tone/safety redlines; exactly one stage prompt
+            # carries the turn's task; the profile block pins what is known
+            # and what must (not) be asked again. The summary leg swaps in
+            # SUMMARY_RULES_PROMPT (Wave 14 settlement, unchanged).
             if summary:
                 system=build_summary_rules_block()+build_language_block(language)
             else:
-                system=SYSTEM+build_language_block(language)+return_block+'\n\n'+build_style_rules_block()
+                system=(DR_MINNA_PERSONA+build_language_block(language)+return_block
+                        +'\n\n'+build_profile_block(state)
+                        +'\n\n'+STATE_PROMPTS[stage]
+                        +_stage_focus_line(state, stage))
             if result.context_text: system+='\n\n'+KNOWLEDGE_INSTRUCTION+'\n\n'+result.context_text
 
-            async def _ask_llm(prompt_system: str) -> str:
+            async def _ask_llm(prompt_system: str, temperature: float = 0.3) -> str:
                 async with httpx.AsyncClient(timeout=20) as client:
                     response=await client.post(os.environ['DASHSCOPE_BASE_URL']+'/chat/completions',
                         headers={'Authorization':'Bearer '+os.environ['DASHSCOPE_API_KEY']},
                         json={'model':os.environ.get('LLM_MODEL','qwen-plus'),'messages':[{'role':'system','content':prompt_system}]+conversation,
-                              'max_tokens':320,'temperature':0.3})
+                              'max_tokens':320,'temperature':temperature})
                     response.raise_for_status()
                     return response.json()['choices'][0]['message']['content']
 
-            answer=await _ask_llm(system)
+            # Spec 19 BE-2: discovery/identity turns ask a fixed-slot question
+            # — near-greedy decoding keeps the model on the given question
+            # template; empathy/advice turns keep the normal temperature.
+            turn_temperature=0.15 if stage in (sm.STAGE_2, sm.STAGE_3) else 0.3
+            answer=await _ask_llm(system, temperature=turn_temperature)
             llm_ok=True
             # Spec 17: scrub citations/Markdown/AI phrases BEFORE the style gate —
             # a good answer that merely carried a citation tail must survive the
             # scrub, not the FALLBACK. Then re-check the cleaned shape.
             answer=_sanitize_spoken_reply(answer, language)
-            # Spec 06 gate often trips on fresh output; give the model up to two
-            # shaped retries (explicit empathy-opener + closing question) before
-            # the gate below gives up to FALLBACK. Keeps the spoken turn alive.
-            # The shape instruction is written in the pinned reply language: a
-            # Chinese-only retry prompt steers en turns back into Mandarin
-            # (Wave 12 production regression — en questions answered in
-            # Chinese), so English gets its own wording. Wave 14: the summary
-            # leg retries restate the three-line card instead of the spoken
-            # shape (the reply body itself still follows the language pin).
+            # Shaped retry before giving up to the stage fallback. Wave 14
+            # summary keeps its two retries restating the three-line card;
+            # dialogue turns get ONE stage-shaped rewrite (Spec 19: a gated
+            # good reply must never die on the canned refusal line) that
+            # restates the stage contract in the pinned reply language.
             if summary:
                 retry_system=system+'\n【小结格式（必须严格遵守）】严格输出三行，每行以「核心困扰：」「建议：」「沟通话术：」开头；'\
                                          '陈述式收尾：不要反问、不要向家长提问、不要说需要更多信息；'\
                                          '不说机器腔（「作为AI」「根据知识库」等），不提书名和任何出处，不用 Markdown 符号；'\
                                          '回复正文语言跟随上面的语言要求。'
+            elif stage == 'stage_1_empathy':
+                if language == 'en':
+                    retry_system=system+'\n[Rewrite (must follow strictly)] This is an empathy turn ONLY: restate one warm empathic line about what the parent said, '\
+                                             'then gently invite them to say more. Give NO advice, NO method, NO "you could try" wording. Reply in English words only.'
+                else:
+                    retry_system=system+'\n【重写（必须严格遵守）】这一轮只做情绪承接：重新用一句温暖的话接住家长的情绪，再温和地引导家长多说一点。'\
+                                         '严禁出现任何建议、方法、「你可以试试」「应该怎么办」这类内容。回复正文语言跟随上面的语言要求。'
+            elif stage in ('stage_2_discovery', 'stage_3_identity'):
+                if language == 'en':
+                    retry_system=system+'\n[Rewrite (must follow strictly)] Ask EXACTLY ONE short question (the one named in the profile block), offer 2-3 spoken options, and stop. '\
+                                             'No extra questions, no advice. Reply in English words only.'
+                else:
+                    retry_system=system+'\n【重写（必须严格遵守）】只问画像块里「本轮只问」指明的那 1 个问题，给出 2-3 个口语选项方向，问完就收尾；'\
+                                         '严禁多问、严禁给任何建议。回复正文语言跟随上面的语言要求。'
             elif language == 'en':
                 retry_system=system+'\n[Reply shape (must follow strictly)] Start with a short empathic line such as "I hear you" or "That sounds really hard"; '\
-                                         'then give the everyday spoken version of one concrete action (no book titles, no sources); '\
+                                         'then give the everyday spoken version of one concrete action in your own words (no book titles, no sources, nothing like "according to"); '\
                                          'end with one gentle follow-up question (finish with "?"). Reply in English words only.'
             else:
-                retry_system=system+'\n【回答句式（必须严格遵守）】第一句必须以"我理解"或"这确实不容易"这类共情开头；'\
-                                         '中间只给方法的生活口语版本（不提书名和任何出处）；最后必须以一个问句结尾（用"？"）。'
-            for _ in range(2):
-                if style_check(answer, language, summary=summary)['passed']:
+                retry_system=system+'\n【回答句式（必须严格遵守）】第一句先共情接住情绪；中间只给 1 个马上能做的小动作，全程用你自己的大白话'\
+                                         '（绝不说「根据」「书」「资料」「知识库」这类词，不提书名）；最后必须以一个问句结尾（用"？"）。'
+            retry_budget = 2 if summary else 1
+            for _ in range(retry_budget):
+                gate_passed=style_check(answer, language, summary=summary,
+                                        stage=None if summary else stage)['passed']
+                if gate_passed and _pending_slot_asked(answer, state, stage):
                     break
-                answer=_sanitize_spoken_reply(await _ask_llm(retry_system), language)
+                answer=_sanitize_spoken_reply(
+                    await _ask_llm(retry_system, temperature=turn_temperature), language)
         except Exception:
             # Keep the voice turn alive with a spoken line instead of failing the pipeline.
             answer=degraded_answer
         if not isinstance(answer,str) or re.search(r'已报警|已经通知|保证治|一定有效|服用.{0,12}(毫克|mg)|我是周博士',answer): answer=fallback_answer
         elif llm_ok:
-            # Dr-Zhou style gate (Spec 06/17): empathy-first, one follow-up
-            # question, spoken length, no labels, no diagnosis, no AI phrases.
-            # Only gates fresh LLM output. Wave 14: summary requests keep the
-            # safety/content rules but exempt the spoken shape (empathy opener
-            # + closing follow-up question) and use the wider summary budget.
-            if not style_check(answer, language, summary=summary)['passed']: answer=fallback_answer
+            # Dr-Zhou style gate (Spec 06/17/19): safety rules always; the
+            # shape rules are stage-aware on dialogue turns (stage gate) and
+            # exempt on the summary card (Wave 14 settlement). Only gates
+            # fresh LLM output.
+            if not style_check(answer, language, summary=summary, stage=None if summary else stage)['passed']: answer=fallback_answer
+            elif stage == sm.STAGE_2 and state is not None and not _pending_slot_asked(answer, state, stage):
+                # Spec 19 BE-2 final acceptance: a discovery reply that never
+                # touched the pending slot (often with a smuggled-in action
+                # suggestion) never reaches the parent — the natural
+                # stage-2 fallback line takes over.
+                answer=fallback_answer
             if _contains_ai_phrase(answer):
                 answer=fallback_answer
         if answer not in (fallback_answer, degraded_answer):
@@ -619,7 +802,9 @@ async def chat(request: Request):
     # Spec 18: non-stream JSON responses carry the same minna_meta block.
     if body.get('stream') is False:
         result = await _retrieve()
-        answer = await _generate_answer(result, summary=is_summary)
+        answer = await _generate_answer(result, summary=is_summary, stage=stage)
+        if state is not None:
+            sm.advance(state)
         return {
             'choices': [{'index': 0, 'message': {'role': 'assistant', 'content': answer},
                          'finish_reason': 'stop'}],
@@ -631,11 +816,20 @@ async def chat(request: Request):
         # while :1933 is queried, then receives the structured citations before
         # any LLM sentence. Meta frames carry no speakable content; the answer
         # below still passes the Spec 17 scrub + style gates unchanged.
-        # Summary legs skip retrieval, so both meta frames carry empty data.
-        yield _sse_meta({'stage': 'searching', 'label': SEARCHING_LABEL})
+        # Spec 19: only the advice stage actually retrieves, so the searching
+        # frame is emitted ONLY there — a missing searching frame plus an
+        # empty citations frame is the observable zero-RAG signal. Summary
+        # legs keep the Wave 14 two-empty-frames shape.
+        if rag_allowed:
+            yield _sse_meta({'stage': 'searching', 'label': SEARCHING_LABEL})
         result = await _retrieve()
         yield _sse_meta(_citations_payload(result))
-        answer = await _generate_answer(result, summary=is_summary)
+        answer = await _generate_answer(result, summary=is_summary, stage=stage)
+        # Spec 19 BE-2: the reply is fully generated and gated under the
+        # CURRENT stage — only now does the machine advance, so the probing
+        # question really starts on the turn after the 3rd empathy turn.
+        if state is not None:
+            sm.advance(state)
         # Buffer and check before any audio downstream can be generated. Every
         # streamed sentence passes the same scrubber (Spec 17: sync + streamed).
         if is_summary:

@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 from contextlib import asynccontextmanager
 from typing import AsyncIterator
 
@@ -46,6 +47,19 @@ class TextChatRequest(BaseModel):
     # to 500 chars before it ever leaves this process; the raw text is never
     # logged here (neither this proxy nor brain logs parent utterances).
     history: list[dict[str, str]] | None = None
+    # Spec 19 contract: stable per-page-conversation key. Forwarded as the
+    # X-Minna-Session-ID header so brain keys its stage machine on it. Values
+    # outside ^[A-Za-z0-9._-]{1,128}$ are ignored (the brain derives a key).
+    session_id: str | None = None
+
+
+_SESSION_ID_PATTERN = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
+
+
+def _sanitize_session_id(raw: str | None) -> str:
+    """Valid session key ('' = absent/invalid so the brain derives one)."""
+    value = (raw or "").strip()
+    return value if _SESSION_ID_PATTERN.fullmatch(value) else ""
 
 
 def _sanitize_history(raw: list[dict[str, str]] | None) -> list[dict[str, str]]:
@@ -160,11 +174,16 @@ def create_app() -> FastAPI:
             # Spec 18 BE-2: this is the text channel — the brain applies its
             # wider (1.2s) retrieval budget, and the sanitized history rides in
             # front of the current turn so short follow-ups still hit OpenViking.
+            # Spec 19: the stable per-conversation session key rides the
+            # X-Minna-Session-ID header (brain keys its stage machine on it).
             headers = {
                 "Authorization": f"Bearer {internal_token}",
                 "X-Parent-User-Id": actor.user_id,
                 "X-Minna-Channel": "text",
             }
+            session_key = _sanitize_session_id(req.session_id)
+            if session_key:
+                headers["X-Minna-Session-ID"] = session_key
             payload = {
                 "messages": [
                     *_sanitize_history(req.history),

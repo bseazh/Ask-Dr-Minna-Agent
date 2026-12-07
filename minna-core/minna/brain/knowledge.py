@@ -49,6 +49,14 @@ ABSTRACT_LIMIT = 300             # legacy L0 chunk cap (Spec 17 behaviour kept)
 MIN_SUBSTANCE_CHARS = 40         # a hit shorter than this never reaches the LLM
 EXCERPT_CHARS = 120              # citation excerpt budget
 
+# Spec 19 (Wave 15) BE-4: relevance floor for normalized (0-1) retrieval
+# scores. Hits below the floor are dropped outright — returning nothing beats
+# watering the advice down with irrelevant context. The gate applies ONLY to
+# normalized scores: the local-KB fallback reports integer term-frequency
+# counts (its own search layer already filters score<=0), so gating it at 0.45
+# would wrongly drop every fallback hit.
+MIN_RELEVANCE_SCORE = 0.45
+
 DR_MINNA_SLUG = 'dr-minna-library-xian-lian-xin-zai-jiao-lu'
 DR_MINNA_BOOST_QUERY_SUFFIX = '先連心 再教路 周敏'
 SELFHOST_SEARCH_LIMIT = 10
@@ -375,9 +383,22 @@ def _prioritize_dr_minna(hits: list[dict]) -> tuple[list[dict], list[dict]]:
     return dr, rest
 
 
+def _passes_relevance_gate(hit: dict) -> bool:
+    """Spec 19 BE-4 relevance floor. Only normalized 0-1 scores are gated
+    (OpenViking self-host/cloud hits); a missing score or an out-of-band
+    scale (the local KB's integer term-frequency) stays on the legacy rules."""
+    score = hit.get('score')
+    if not isinstance(score, (int, float)) or isinstance(score, bool):
+        return True
+    if score < 0 or score > 1.5:
+        return True
+    return float(score) >= MIN_RELEVANCE_SCORE
+
+
 def _hit_selectable(hit: dict) -> bool:
-    """Legacy admission rules (Spec 17): system files, failed page-image
-    summaries and E2E probes never consume a context slot."""
+    """Legacy admission rules (Spec 17) + Spec 19 relevance floor: system
+    files, failed page-image summaries, E2E probes and low-score hits never
+    consume a context slot."""
     uri = str(hit.get('uri', '') or '')
     text = str(hit.get('snippet', '') or hit.get('abstract', '') or '')
     if uri.endswith('.abstract.md') or uri.endswith('.overview.md'):
@@ -385,6 +406,8 @@ def _hit_selectable(hit: dict) -> bool:
     if 'generation failed' in text or 'not ready' in text:
         return False
     if _is_test_probe(uri, text):
+        return False
+    if not _passes_relevance_gate(hit):
         return False
     return True
 
@@ -511,6 +534,7 @@ async def retrieve_context_deep(
     channel: str = 'text',
     rewritten: bool = False,
     *,
+    stage: str = '',
     ov_selfhost_base: str = '',
     ov_base: str = '',
     ov_key: str = '',
@@ -525,7 +549,14 @@ async def retrieve_context_deep(
     voice first-audio budget stays protected. The returned context stays
     internal-only (Spec 17 zero-citation redline); citations are structured
     and leak-free.
+
+    Spec 19 BE-4 stage gate: retrieval may only run on the advice stage
+    (``stage_4_advice``). A caller passing any other stage is a wiring bug and
+    is refused loudly (the app-level gate above this entry point keeps the
+    answer path alive with an empty RetrievalResult).
     """
+    if stage and stage != 'stage_4_advice':
+        raise ValueError(f'retrieval is gated to stage_4_advice, got {stage!r}')
     loop = asyncio.get_running_loop()
     t0 = loop.time()
     is_voice = channel == 'voice'
@@ -577,8 +608,11 @@ async def retrieve_context_deep(
                     status = f'selfhost_error:{type(Exception).__name__}'
                     hits = []
                 dr_hits, rest_hits = _prioritize_dr_minna(hits)
-                if not dr_hits and remaining() > SEARCH_RESERVE_S:
-                    # First pass missed the Dr-Zhou library -> one boost re-query.
+                if hits and not dr_hits and remaining() > SEARCH_RESERVE_S:
+                    # Spec 19 BE-4: boost only when the first query surfaced
+                    # SOME relevant hit but missed the Dr-Zhou library — a
+                    # fully irrelevant first query never earns a boost re-query
+                    # (no blind boost watering).
                     try:
                         boost = await asyncio.wait_for(
                             _selfhost_search(client, ov_selfhost_base,
@@ -619,6 +653,8 @@ async def retrieve_context_deep(
                 if uri.endswith('.abstract.md') or uri.endswith('.overview.md'):
                     continue
                 if whitelist and uri not in whitelist:
+                    continue
+                if not _passes_relevance_gate(h):
                     continue
                 filtered.append(h)
             for h in _select_slots(*_prioritize_dr_minna(filtered)):

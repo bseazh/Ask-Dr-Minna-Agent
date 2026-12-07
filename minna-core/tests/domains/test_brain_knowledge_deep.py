@@ -448,16 +448,30 @@ class TestCitationLeakGate:
 # ---------------------------------------------------------------------------
 
 class TestSSEMinnaMetaFrames:
-    """Streaming brain surface emits minna_meta as benign OpenAI chunks."""
+    """Streaming brain surface emits minna_meta as benign OpenAI chunks.
+
+    Spec 19 (Wave 15): retrieval is gated to the advice stage, so these
+    frames are exercised on an advice-stage session (X-Minna-Session-ID with
+    the state machine already at stage_4) — the exact production shape that
+    is allowed to hit OpenViking.
+    """
+
+    SESSION_ID = 'sse-meta-frames'
 
     @pytest.fixture(autouse=True)
     def _wire_fake_stack(self, monkeypatch, tmp_path):
         from minna.brain import app as brain_mod
+        from minna.brain import state_machine as sm
         self.brain = brain_mod
         self.tmp_path = tmp_path
 
         _reset_deep(_FakeOVDeepHandler, hits=[_SSE_OTHER_HIT])
         _FakeOVDeepHandler.read_bodies = {_SSE_OTHER_HIT['uri']: L2_BODY}
+        # Fresh state machine per test + the session parked on the advice
+        # stage, the only stage where the retrieval ladder is allowed to run.
+        sm.reset_all()
+        state = sm.get_or_create(self.SESSION_ID)
+        state.stage = sm.STAGE_4
         with _fake_ov(_FakeOVDeepHandler) as ov_base, _fake_ov(_FakeLLM) as llm_base:
             monkeypatch.setattr(brain_mod, 'OV_SELFHOST_BASE', ov_base)
             monkeypatch.setattr(brain_mod, 'OV_BASE', '')
@@ -472,7 +486,9 @@ class TestSSEMinnaMetaFrames:
 
     def _post_stream(self, messages, headers_extra=None):
         from fastapi.testclient import TestClient
-        headers = {'Authorization': 'Bearer test-token', **(headers_extra or {})}
+        headers = {'Authorization': 'Bearer test-token',
+                   'X-Minna-Session-ID': self.SESSION_ID,
+                   **(headers_extra or {})}
         return TestClient(self.brain.app).post(
             '/v1/chat/completions', headers=headers, json={'messages': messages})
 
@@ -540,7 +556,8 @@ class TestSSEMinnaMetaFrames:
         from fastapi.testclient import TestClient
         res = TestClient(self.brain.app).post(
             '/v1/chat/completions',
-            headers={'Authorization': 'Bearer test-token'},
+            headers={'Authorization': 'Bearer test-token',
+                     'X-Minna-Session-ID': self.SESSION_ID},
             json={'messages': [{'role': 'user', 'content': '孩子发脾气怎么办'}],
                   'stream': False},
         )

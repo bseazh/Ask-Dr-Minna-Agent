@@ -195,17 +195,25 @@ def test_summary_channel_emits_the_real_card(monkeypatch):
 
 
 def test_live_conversation_path_still_kills_the_card(monkeypatch):
-    """The very same card via the default (voice) channel still lands on the
-    spoken fallback — the exemption is channel-scoped, the conversation gate
-    is byte-for-byte unchanged."""
+    """The very same card via the default (voice) channel never flows through —
+    the exemption is channel-scoped. Spec 19: a fresh dialogue turn is an
+    empathy turn, so the card (advice-shaped) is rejected by the stage gate
+    and the turn lands on the natural empathy-stage spoken fallback instead
+    of the old canned refusal line."""
+    from minna.brain import state_machine as sm
+
+    sm.reset_all()
+    state = sm.get_or_create("summary-channel-live-conv")
+    state.stage = sm.STAGE_1
     _FakeLLMHandler.answer = SUMMARY_CARD
     with _fake_llm_server() as llm_base:
         monkeypatch.setattr(brain_mod, "OV_SELFHOST_BASE", "")
         monkeypatch.setattr(brain_mod, "OV_BASE", "")
         monkeypatch.setattr(brain_mod, "OV_KEY", "")
-        res = _post_chat(monkeypatch, llm_base)
+        res = _post_chat(
+            monkeypatch, llm_base, {"X-Minna-Session-ID": "summary-channel-live-conv"})
     text = _sse_text(res)
-    assert text.startswith("现有资料还没有覆盖这个问题")
+    assert text == brain_mod.stage_fallback(sm.STAGE_1, "zh-CN")
     assert SUMMARY_CARD not in text
 
 

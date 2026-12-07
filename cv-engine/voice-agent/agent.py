@@ -292,6 +292,11 @@ def build_brain_llm(language: str, session_id: str, on_meta=None) -> openai.LLM:
 class MinnaVoiceAssistant(Agent):
     """Thin Agent wrapper; persona, retrieval, and language pinning live in Minna Brain."""
 
+    # Spec 19 BE-4: the local chat context window stays in lockstep with the
+    # brain's sliding window — the last 3 turns (6 messages). Long sessions
+    # no longer grow the prompt the agent sends to the brain.
+    MAX_CHAT_CTX_ITEMS = 6
+
     def __init__(self, language: str, on_assistant_chunk=None) -> None:
         super().__init__(
             instructions=(
@@ -303,9 +308,27 @@ class MinnaVoiceAssistant(Agent):
         self.language = language
         self._on_assistant_chunk = on_assistant_chunk
 
+    def _trim_chat_ctx(self, chat_ctx):
+        """Copy of the context holding only the most recent window of items.
+
+        Never mutates the session's own history (transcripts stay complete);
+        only the prompt handed to the brain is windowed. Falls back to the
+        original context when the SDK shape differs (best effort).
+        """
+        try:
+            items = list(getattr(chat_ctx, "items", []) or [])
+            if len(items) <= self.MAX_CHAT_CTX_ITEMS:
+                return chat_ctx
+            trimmed = chat_ctx.copy()
+            for item in items[: len(items) - self.MAX_CHAT_CTX_ITEMS]:
+                trimmed.items.remove(item)
+            return trimmed
+        except Exception:
+            return chat_ctx
+
     async def llm_node(self, chat_ctx, tools, model_settings):
         buf = ""
-        async for chunk in Agent.default.llm_node(self, chat_ctx, tools, model_settings):
+        async for chunk in Agent.default.llm_node(self, self._trim_chat_ctx(chat_ctx), tools, model_settings):
             text = ""
             if isinstance(chunk, str):
                 text = chunk

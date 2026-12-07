@@ -29,6 +29,20 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from fastapi.testclient import TestClient
 
 from minna.brain import app as brain_mod
+from minna.brain import state_machine as sm
+
+# Spec 19: dialogue turns are gated per stage. These tests exercise the
+# parent-facing scrub/redline surface, which production reaches on the advice
+# stage (the only stage where retrieval runs), so every full-pipeline test
+# parks its session on stage_4 before POSTing.
+_ADVICE_SESSION = 'advice-stage-session'
+
+
+def _park_advice_session(session_id: str = _ADVICE_SESSION) -> None:
+    """Fresh state machine + the session already on the advice stage."""
+    sm.reset_all()
+    state = sm.get_or_create(session_id)
+    state.stage = sm.STAGE_4
 
 
 class _FakeOVSearchHandler(BaseHTTPRequestHandler):
@@ -131,7 +145,9 @@ def _sse_text(res) -> str:
 
 
 def _post_chat(auth: str = 'test-token', headers_extra: dict | None = None, **payload):
-    headers = {'Authorization': f'Bearer {auth}', **(headers_extra or {})}
+    headers = {'Authorization': f'Bearer {auth}',
+               'X-Minna-Session-ID': _ADVICE_SESSION,
+               **(headers_extra or {})}
     return TestClient(brain_mod.app).post(
         '/v1/chat/completions',
         headers=headers,
@@ -185,6 +201,7 @@ def test_retrieve_context_probe_in_uri_only_is_dropped(monkeypatch, tmp_path):
 # ---------------------------------------------------------------------------
 
 def test_parent_answer_strips_viking_slugs_and_book_tail(monkeypatch, tmp_path):
+    _park_advice_session()
     _FakeOVSearchHandler.hits = [
         dict(BOOK_HIT, uri=BOOK_HIT['uri'].replace('iy-ignore', 'iy-time-out-to-calm-down'))]
     _FakeLLMHandler.answer = (
@@ -212,6 +229,7 @@ def test_parent_answer_strips_viking_slugs_and_book_tail(monkeypatch, tmp_path):
 
 
 def test_unknown_slug_is_dropped_from_body(monkeypatch, tmp_path):
+    _park_advice_session()
     _FakeOVSearchHandler.hits = [{
         'uri': 'viking://resources/parenting-books/some-unmapped-slug/a/page1.md',
         'abstract': 'A real chunk of parenting advice long enough to pass the '
@@ -231,8 +249,10 @@ def test_unknown_slug_is_dropped_from_body(monkeypatch, tmp_path):
 
 def test_ai_phrase_and_markdown_are_scrubbed(monkeypatch, tmp_path):
     """Spec 17: machine-y filler and Markdown never reach the parent. An answer
-    that is unfixable even after scrubbing (no empathy, no follow-up) lands on
-    the spoken fallback instead."""
+    that is unfixable even after scrubbing lands on the natural spoken
+    fallback of the stage the turn was answered in (Spec 19: no canned
+    「现有资料还没有覆盖」 dead end on dialogue turns)."""
+    _park_advice_session()
     _FakeOVSearchHandler.hits = [BOOK_HIT]
     _FakeLLMHandler.answer = (
         '**作为AI** 根据知识库，综上所述，这些建议希望这能帮到你。\n'
@@ -249,8 +269,9 @@ def test_ai_phrase_and_markdown_are_scrubbed(monkeypatch, tmp_path):
     for forbidden in ('作为AI', '根据知识库', '参考资料', '综上所述', '希望这能帮到你',
                       '**', '`', '1.', '#'):
         assert forbidden not in text, forbidden
-    # The style gate rejected the unfixable answer -> spoken fallback line.
-    assert text.startswith('现有资料还没有覆盖这个问题')
+    # The style gate rejected the unfixable answer -> the advice-stage spoken
+    # fallback line keeps the turn alive.
+    assert text == brain_mod.stage_fallback(sm.STAGE_4, 'zh-CN')
 
 
 # ---------------------------------------------------------------------------
@@ -305,7 +326,9 @@ def test_first_query_miss_triggers_one_boost_requery(monkeypatch, tmp_path):
 
 
 def test_selfhost_limit_is_ten(monkeypatch, tmp_path):
-    """Spec 17: the self-host search asks for limit=10 (wider recall)."""
+    """Spec 17: the self-host search asks for limit=10 (wider recall). Spec 19:
+    the boost re-query fires only when the first pass surfaced SOME hit (a
+    fully irrelevant first query is never boosted again)."""
     seen_limits: list = []
 
     class LimitRecorder(_FakeOVSearchHandler):
@@ -313,14 +336,33 @@ def test_selfhost_limit_is_ten(monkeypatch, tmp_path):
             length = int(self.headers.get('Content-Length') or 0)
             raw = self.rfile.read(length) if length else b''
             seen_limits.append(json.loads(raw or b'{}').get('limit'))
-            self._json(200, {'result': {'resources': []}})
+            self._json(200, {'result': {'resources': [OTHER_HIT]}})
 
     with _fake_server(LimitRecorder) as base:
         _point_selfhost_at(monkeypatch, base, tmp_path)
         context, _, _ = asyncio.run(brain_mod.retrieve_context('孩子发脾气'))
-    # Both the first pass and the Spec 17 boost re-query use the wide recall.
+    # Both the first pass and the boost re-query use the wide recall.
     assert len(seen_limits) == 2
     assert set(seen_limits) == {brain_mod.DR_MINNA_SELFHOST_LIMIT}
+
+
+def test_irrelevant_first_query_never_earns_a_boost(monkeypatch, tmp_path):
+    """Spec 19 BE-4: zero hits on the first pass means nothing relevant was
+    recalled — the blind boost re-query (old water-the-context behaviour) is
+    gone, so only ONE search call is made."""
+    seen_queries: list = []
+
+    class EmptyRecorder(_FakeOVSearchHandler):
+        def do_POST(self):  # noqa: N802 - http.server API
+            length = int(self.headers.get('Content-Length') or 0)
+            raw = self.rfile.read(length) if length else b''
+            seen_queries.append(json.loads(raw or b'{}').get('query', ''))
+            self._json(200, {'result': {'resources': []}})
+
+    with _fake_server(EmptyRecorder) as base:
+        _point_selfhost_at(monkeypatch, base, tmp_path)
+        context, _, _ = asyncio.run(brain_mod.retrieve_context('完全无关的输入'))
+    assert len(seen_queries) == 1
     assert context == ''
 
 
@@ -329,6 +371,7 @@ def test_selfhost_limit_is_ten(monkeypatch, tmp_path):
 # ---------------------------------------------------------------------------
 
 def test_parent_answer_respects_yue_pin(monkeypatch, tmp_path):
+    _park_advice_session()
     _FakeOVSearchHandler.hits = [DR_HIT]
     _FakeLLMHandler.answer = (
         '唔使擔心，小朋友發脾氣嗰陣好正常。你先唞啖氣，再蹲低同佢平視，'
@@ -346,6 +389,7 @@ def test_parent_answer_respects_yue_pin(monkeypatch, tmp_path):
 
 
 def test_parent_answer_respects_en_pin(monkeypatch, tmp_path):
+    _park_advice_session()
     _FakeOVSearchHandler.hits = [DR_HIT]
     _FakeLLMHandler.answer = (
         "I hear how exhausting tonight feels. Try kneeling to your child's eye "
@@ -367,8 +411,10 @@ def test_parent_answer_respects_en_pin(monkeypatch, tmp_path):
 def test_en_pin_never_emits_chinese_prose(monkeypatch, tmp_path):
     """Wave 12 production regression: an en-pinned turn must never land a
     Chinese-prose answer. When the model (here: the fake endpoint) answers in
-    Mandarin anyway, the style gate rejects it and the spoken English fallback
-    keeps the turn alive — no 78-han-char Chinese reply can escape."""
+    Mandarin anyway, the style gate rejects it and the natural spoken English
+    fallback of the stage keeps the turn alive — no 78-han-char Chinese reply
+    can escape."""
+    _park_advice_session()
     _FakeOVSearchHandler.hits = [DR_HIT]
     _FakeLLMHandler.answer = (
         '我理解你的着急。孩子发脾气时先蹲下来和他平视，用平静简短的句子说出他的感受，'
@@ -384,12 +430,13 @@ def test_en_pin_never_emits_chinese_prose(monkeypatch, tmp_path):
     text = _sse_text(res)
     assert len(brain_mod._HAN_RE.findall(text)) == 0
     assert len(re.findall(r"[A-Za-z']+", text)) >= 10
-    assert text.startswith("I don't have enough")
+    assert text == brain_mod.stage_fallback(sm.STAGE_4, 'en')
 
 
 def test_en_pin_via_body_language_field(monkeypatch, tmp_path):
     """The body ``language`` field must pin the reply language the same way the
     X-Minna-Language header does (Spec 17 BE-3: header wins, body is fallback)."""
+    _park_advice_session()
     _FakeOVSearchHandler.hits = [DR_HIT]
     _FakeLLMHandler.answer = (
         "I hear how hard the tantrums have been. Try naming his feeling in one "
