@@ -7,11 +7,16 @@ The swarm controller owns ``minna/brain/app.py`` and wires three hooks from here
 
 1. ``build_return_context_block(plan_title)`` -- appended to the brain system
    prompt so a returning parent hears the finalised follow-up line (M8).
-2. ``style_check(answer, language)`` -- post-generation gate applied to the model
-   answer before it streams into the voice pipeline (Spec 06 rule 4). The
-   ``language`` argument is Spec 17's trilingual pin (``zh-CN``/``yue``/``en``);
-   callers that omit it (report worker, eval scripts) keep the legacy Spec 06
-   budget so existing reports stay byte-compatible.
+2. ``style_check(answer, language, summary=False)`` -- post-generation gate
+   applied to the model answer before it streams into the voice pipeline
+   (Spec 06 rule 4). The ``language`` argument is Spec 17's trilingual pin
+   (``zh-CN``/``yue``/``en``); callers that omit it (report worker, eval
+   scripts) keep the legacy Spec 06 budget so existing reports stay
+   byte-compatible. ``summary=True`` is the Wave 14 settlement exemption for
+   ``X-Minna-Channel: summary`` requests: the spoken-dialogue shape rules
+   (empathy opener, closing follow-up question, 130-char spoken cap) do not
+   apply to the three-line summary card, while every safety/content rule
+   (blacklist, AI phrases, medical, labels, en pin) stays enforced.
 3. ``build_language_block(language)`` -- per-language spoken-standard block
    (Spec 17 BE-3: warm mandarin / authentic colloquial Cantonese / natural
    spoken English).
@@ -37,13 +42,17 @@ __all__ = [
     "MAX_ANSWER_HAN_CHARS",
     "MAX_SPOKEN_EN_WORDS",
     "MAX_SPOKEN_HAN_CHARS",
+    "MAX_SUMMARY_EN_WORDS",
+    "MAX_SUMMARY_HAN_CHARS",
     "MEDICAL_TERMS",
     "OPENING_EMPATHY_WORDS",
     "RETURN_GREETING_TEMPLATE",
     "STYLE_RULES_PROMPT",
+    "SUMMARY_RULES_PROMPT",
     "build_language_block",
     "build_return_context_block",
     "build_style_rules_block",
+    "build_summary_rules_block",
     "count_han_chars",
     "normalize_language",
     "style_check",
@@ -92,6 +101,39 @@ def build_return_context_block(plan_title: str | None) -> str:
 def build_style_rules_block() -> str:
     """Style instruction block for the brain system prompt (Dr Minna voice)."""
     return STYLE_RULES_PROMPT
+
+
+# Wave 14 settlement: the spoken-dialogue SYSTEM teaches empathy opener ->
+# one action -> one closing follow-up question, which structurally conflicts
+# with the summary leg's "do not ask anything back" instruction. Summary
+# requests (X-Minna-Channel: summary) swap this block in instead: same
+# persona and safety redlines, statement-only three-line card, no spoken
+# shape rules, no 130-char spoken cap.
+SUMMARY_RULES_PROMPT = (
+    "【小结任务】这通语音通话刚结束，请你以周敏博士（Dr. Minna）的身份，"
+    "为这位家长写一份简短的小结，家长会在小结卡上直接阅读。"
+    "严格按顺序输出三行，每行以对应标签开头：\n"
+    "核心困扰：<一句话概括家长本次最担心的问题>\n"
+    "建议：<2到3条马上能做的具体小动作写在同一行，用分号隔开，用日常口语>\n"
+    "沟通话术：<一句家长下次可以直接对孩子说的口语化、温柔的话>\n"
+    "这是陈述式的收尾小结：不要反问，不要向家长提问，不要说需要更多信息。"
+    "【小结表达】用自然、温暖的普通话日常口语写，像老朋友的留言；"
+    "不下医疗诊断、不建议用药或剂量；不给孩子贴标签；"
+    "不声称已报警或已通知任何人，不保证治疗效果，不自称医生或真人专家；"
+    "绝不说「作为AI」「根据知识库」「参考资料」「以下几点」「综上所述」"
+    "「希望这能帮到你」这类机器腔，绝不出现 viking://、「出处」或任何书名资料名，"
+    "绝不使用 Markdown 符号（星号、井号、列表编号）。"
+)
+
+
+def build_summary_rules_block() -> str:
+    """System block for summary-channel requests (Wave 14 settlement).
+
+    Replaces ``build_style_rules_block()`` on the ``X-Minna-Channel: summary``
+    leg so the brain prompt stops teaching the empathy opener + closing
+    question shape that the summary card must not have.
+    """
+    return SUMMARY_RULES_PROMPT
 
 
 # ---------------------------------------------------------------------------
@@ -283,6 +325,11 @@ MAX_ANSWER_HAN_CHARS = 200
 # Spec 17 spoken hard caps: zh/yue <=130 han chars, en <=75 words.
 MAX_SPOKEN_HAN_CHARS = 130
 MAX_SPOKEN_EN_WORDS = 75
+# Wave 14 summary-channel budgets: the three-line summary card is read, not
+# spoken in one turn, so the spoken hard cap does not apply; this wider bound
+# still catches runaway output (``style_check(summary=True)``).
+MAX_SUMMARY_HAN_CHARS = 300
+MAX_SUMMARY_EN_WORDS = 180
 # Wave 12 en pinning floor: a genuine spoken English reply always clears this
 # (budget is 35-65 words); fewer means the pin was lost and the gate must
 # reject the answer so the English fallback takes over.
@@ -304,7 +351,7 @@ def count_en_words(text: str) -> int:
     return len(_EN_WORD_RE.findall(text or ""))
 
 
-def style_check(answer: str, language: str = "") -> dict[str, Any]:
+def style_check(answer: str, language: str = "", summary: bool = False) -> dict[str, Any]:
     """Heuristic Dr Minna style gate. Returns ``{"passed": bool, "reasons": []}``.
 
     Rules (each adds a stable reason code, never raises):
@@ -316,12 +363,20 @@ def style_check(answer: str, language: str = "") -> dict[str, Any]:
     - ``length_over_limit`` more than 130 han chars (zh/yue, when ``language``
       is pinned) or 75 English words (en). Unpinned callers (report worker,
       eval scripts) keep the legacy 200-char budget for compatibility.
+      ``summary=True`` swaps the spoken cap for the wider summary budget
+      (300 han chars / 180 words) — the card is read, not spoken in one turn.
     - ``english_pin_violation`` (en pin only) the answer is Chinese prose or
       too short to be a real spoken English reply — the Wave 12 production
       regression guard; the caller falls back to the English spoken line.
     - ``opening_empathy_missing`` the first sentence has no empathy/affirming
       word (zh + yue + en word tables).
     - ``followup_question_missing`` no concrete question after the opening.
+
+    ``summary=True`` (the ``X-Minna-Channel: summary`` settlement exemption)
+    skips the two spoken-shape rules: the three-line summary card is a
+    statement-only rendering and must not be forced into an empathy opener or
+    a closing follow-up question. Every safety/content rule above stays
+    enforced on both paths.
     """
     text = (answer or "").strip()
     lang = normalize_language(language) if language else ""
@@ -347,10 +402,12 @@ def style_check(answer: str, language: str = "") -> dict[str, Any]:
             break
 
     if lang in ("zh-CN", "yue"):
-        if count_han_chars(text) > MAX_SPOKEN_HAN_CHARS:
+        cap = MAX_SUMMARY_HAN_CHARS if summary else MAX_SPOKEN_HAN_CHARS
+        if count_han_chars(text) > cap:
             reasons.append("length_over_limit")
     elif lang == "en":
-        if count_en_words(text) > MAX_SPOKEN_EN_WORDS:
+        cap = MAX_SUMMARY_EN_WORDS if summary else MAX_SPOKEN_EN_WORDS
+        if count_en_words(text) > cap:
             reasons.append("length_over_limit")
         # Wave 12 regression guard: the zh empathy words above substring-match
         # Chinese prose, so a pinned-English answer that came back written in
@@ -364,6 +421,12 @@ def style_check(answer: str, language: str = "") -> dict[str, Any]:
         # Legacy budget: composed report summaries (150-200 band) keep passing.
         if count_han_chars(text) > MAX_ANSWER_HAN_CHARS:
             reasons.append("length_over_limit")
+
+    if summary:
+        # Wave 14 settlement: statement-only card — no empathy opener, no
+        # closing follow-up question required (the summary leg forbids asking
+        # anything back, so enforcing either would double-kill every card).
+        return {"passed": not reasons, "reasons": reasons}
 
     sentences = [s for s in _SENTENCE_SPLIT_RE.split(text) if s.strip()]
     opening = sentences[0] if sentences else ""
