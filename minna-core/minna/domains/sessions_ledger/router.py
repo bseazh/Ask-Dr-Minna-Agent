@@ -63,23 +63,6 @@ class SessionFinishRequest(BaseModel):
     end_reason: str = "user_hangup"
 
 
-class SessionReportTurn(BaseModel):
-    """One transcript line the client accumulated in memory (Wave 13)."""
-
-    role: Literal["parent", "doctor"] = "parent"
-    text: str
-
-
-class SessionReportRequest(BaseModel):
-    language: str = "zh-CN"
-    duration_seconds: int = 0
-    transcript: list[SessionReportTurn] = []
-
-
-class SessionReportResponse(BaseModel):
-    report: str
-
-
 class SessionAdmitResponse(BaseModel):
     """Branch union: queued rows omit ``session_id``, degraded rows carry only the
     4 fallback keys, L2 admits add the free-notice copy. ``exclude_unset`` keeps
@@ -445,45 +428,6 @@ def mark_first_utterance(
         "timer_running": timer_running,
         "first_utterance_at": s["first_utterance_at"],
     }
-
-
-@router.post(
-    "/api/v1/sessions/{session_id}/report",
-    summary="挂断后依据内存通话记录生成周博士三段式小结（零服务端落库）",
-    response_model=SessionReportResponse,
-)
-async def generate_session_report(
-    session_id: str,
-    req: SessionReportRequest,
-    actor: ActorContext = Depends(require_consented_parent),
-    store: StateStore = Depends(get_store),
-):
-    """Wave 13: 前端把内存 transcript 直发过来, 必经 Brain 出小结。
-
-    记录不落库 (前端刷新即丢是设计使然); 少于 2 轮直接 400, Brain 不可用转 503。
-    """
-    from minna.domains.voice.service import VoiceServiceError, summarize_session_report
-
-    _load_owned_session(session_id, actor, store)
-    lines = [
-        ("家长: " if turn.role == "parent" else "周博士: ") + turn.text.strip()
-        for turn in req.transcript
-        if turn.text.strip()
-    ]
-    if len(lines) < 2:
-        raise HTTPException(status_code=400, detail={"code": "REPORT_TRANSCRIPT_TOO_SHORT"})
-    try:
-        report = await summarize_session_report(
-            lines,
-            language=req.language,
-            session_id=session_id,
-            duration_seconds=req.duration_seconds,
-        )
-    except VoiceServiceError as exc:
-        if str(exc) == "BRAIN_NOT_CONFIGURED":
-            raise HTTPException(status_code=503, detail={"code": "BRAIN_NOT_CONFIGURED"}) from None
-        raise HTTPException(status_code=503, detail={"code": "BRAIN_UNAVAILABLE"}) from None
-    return SessionReportResponse(report=report)
 
 
 @router.post(

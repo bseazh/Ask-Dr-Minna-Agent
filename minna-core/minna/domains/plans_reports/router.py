@@ -7,7 +7,9 @@ Spec 06 contracts:
   finalised follow-up line (M8).
 - ``POST /api/v1/sessions/{id}/report`` enqueue-only: it inserts a ``pending``
   report row plus one queue job and returns ``{"queued": true, "report_id"}``
-  immediately (hangup latency never depends on report generation).
+  immediately (hangup latency never depends on report generation). The same
+  URL also carries the Wave 13 synchronous summary leg when the caller posts
+  an explicit ``transcript`` field.
 - ``GET /api/v1/sessions/{id}/report`` answers ``pending`` / ``ready`` (the
   ready body carries the sanitized three-part summary + style verdict).
 
@@ -18,7 +20,7 @@ with the Wave 0 tests while postgres mode hits the real tables.
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
@@ -106,6 +108,32 @@ class GenerateReportResponse(BaseModel):
     report_id: str
     session_id: str
     report_status: str
+
+
+class SessionReportTurn(BaseModel):
+    """One transcript line the client accumulated in memory (Wave 13)."""
+
+    role: Literal["parent", "doctor"] = "parent"
+    text: str
+
+
+class SessionSummaryRequest(BaseModel):
+    """Body of the Wave 13 synchronous summary leg.
+
+    The two legs share one URL (the frontend posts both shapes to
+    ``POST /sessions/{id}/report``); they are told apart by whether the
+    caller explicitly sent a ``transcript`` field — ``plans.ts`` posts
+    ``{}`` to trigger the async queue leg, ``sessions.ts`` posts the
+    in-memory transcript to get the Dr-Zhou summary card right away.
+    """
+
+    language: str = "zh-CN"
+    duration_seconds: int = 0
+    transcript: list[SessionReportTurn] = []
+
+
+class SessionSummaryResponse(BaseModel):
+    report: str
 
 
 class SessionReportResponse(BaseModel):
@@ -306,20 +334,48 @@ def internal_return_greeting(user_id: str):
 
 @router.post(
     "/api/v1/sessions/{session_id}/report",
-    summary="挂机触发会话报告：仅入队即返回 report_id，重复调用幂等",
-    response_model=GenerateReportResponse,
+    summary="会话报告：带 transcript 即经 Brain 出小结，否则挂机触发异步入队",
+    response_model=GenerateReportResponse | SessionSummaryResponse,
 )
-def generate_session_report(
+async def generate_session_report(
     session_id: str,
+    req: SessionSummaryRequest | None = None,
     actor: ActorContext = Depends(require_consented_parent),
     store: StateStore = Depends(get_store),
 ):
-    """Trigger the post-session report: enqueue and answer at once (M8).
+    """Two legs share this URL (the frontend posts both shapes to it).
 
-    Repeating the call while a report is already pending/ready returns the same
-    ``report_id`` instead of queueing a duplicate job.
+    - Explicit ``transcript`` field (Wave 13, ``sessions.ts``): the Brain turns
+      the in-memory transcript into the Dr-Zhou summary card right away —
+      nothing is stored server-side, under 2 turns is a 400, Brain outage a 503.
+    - No/empty body (M8, ``plans.ts``): trigger the post-session report —
+      enqueue and answer at once. Repeating the call while a report is already
+      pending/ready returns the same ``report_id`` instead of a duplicate job.
     """
     _load_owned_session(session_id, actor, store)
+    if req is not None and "transcript" in req.model_fields_set:
+        from minna.domains.voice.service import VoiceServiceError, summarize_session_report
+
+        lines = [
+            ("家长: " if turn.role == "parent" else "周博士: ") + turn.text.strip()
+            for turn in req.transcript
+            if turn.text.strip()
+        ]
+        if len(lines) < 2:
+            raise HTTPException(status_code=400, detail={"code": "REPORT_TRANSCRIPT_TOO_SHORT"})
+        try:
+            report = await summarize_session_report(
+                lines,
+                language=req.language,
+                session_id=session_id,
+                duration_seconds=req.duration_seconds,
+            )
+        except VoiceServiceError as exc:
+            if str(exc) == "BRAIN_NOT_CONFIGURED":
+                raise HTTPException(status_code=503, detail={"code": "BRAIN_NOT_CONFIGURED"}) from None
+            raise HTTPException(status_code=503, detail={"code": "BRAIN_UNAVAILABLE"}) from None
+        return SessionSummaryResponse(report=report)
+
     existing = service.latest_report_for_session(session_id, actor.user_id)
     if existing and existing["report_status"] in (service.REPORT_PENDING, service.REPORT_READY):
         return {
