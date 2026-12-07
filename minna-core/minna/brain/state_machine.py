@@ -96,6 +96,7 @@ class SessionDialogueState:
     discovery_step: int = 0       # questions asked inside stage 2
     identity_turns: int = 0       # confirmation turns inside stage 3
     off_topic_streak: int = 0
+    out_of_scope_streak: int = 0  # won't-answer refusals (Spec 19.1 BE-6)
     invalid_streak: int = 0
     updated_at: float = field(default_factory=time.time)
 
@@ -162,6 +163,14 @@ def note_off_topic_turn(state: SessionDialogueState) -> None:
     """A guard off-topic hit: streak grows, stage stays untouched."""
     with _states_lock:
         state.off_topic_streak += 1
+        state.updated_at = time.time()
+
+
+def note_out_of_scope_turn(state: SessionDialogueState) -> None:
+    """A guard won't-answer hit (Spec 19.1 BE-6): the refusal streak grows so
+    the template pool rotates, and the stage stays untouched."""
+    with _states_lock:
+        state.out_of_scope_streak += 1
         state.updated_at = time.time()
 
 

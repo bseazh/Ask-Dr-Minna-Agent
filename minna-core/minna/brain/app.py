@@ -637,11 +637,23 @@ async def chat(request: Request):
         pending_slot=sm.pending_question(state)
         guard=input_guards.classify_input(
             user, stage=state.stage, pending_question=pending_slot, language=language,
-            invalid_streak=state.invalid_streak, off_topic_streak=state.off_topic_streak)
+            invalid_streak=state.invalid_streak, off_topic_streak=state.off_topic_streak,
+            out_of_scope_streak=state.out_of_scope_streak)
         if guard.verdict==input_guards.VERDICT_CLARIFY:
             # Noise/ASR burst: rotating gentle prompt, zero LLM, zero retrieval,
             # stage untouched (invalid_streak grows for the escalation ladder).
             sm.note_invalid_turn(state)
+            if body.get('stream') is False:
+                return {'choices': [{'index': 0, 'message': {'role': 'assistant', 'content': guard.reply},
+                                     'finish_reason': 'stop'}],
+                        'minna_meta': _citations_payload(RetrievalResult())}
+            return _sse_answer_stream(guard.reply, language)
+        if guard.verdict==input_guards.VERDICT_OUT_OF_SCOPE:
+            # Won't-answer (Spec 19.1 BE-6): professional-grade medical/legal
+            # questions get the rotating refusal line — zero LLM, zero
+            # retrieval, stage untouched, and the turn never pollutes the
+            # history (out_of_scope_streak grows for template rotation).
+            sm.note_out_of_scope_turn(state)
             if body.get('stream') is False:
                 return {'choices': [{'index': 0, 'message': {'role': 'assistant', 'content': guard.reply},
                                      'finish_reason': 'stop'}],
