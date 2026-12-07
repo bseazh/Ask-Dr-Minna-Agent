@@ -344,7 +344,7 @@ onMounted(() => {
 
 <style scoped>
 .library-shell {
-  min-height: 100vh;
+  min-height: 100dvh;
   background: #f6f4ec;
 }
 

@@ -34,6 +34,7 @@ const Q2 = '那还是不听怎么办'
 const A1 = '先蹲下来，和孩子一起把情绪说出来。'
 const A2 = '先连心再教路：用温和陪伴帮孩子降回思考区。'
 const Q_VOICE = '孩子早上不肯起床怎么办？'
+const A_VOICE = '提前十分钟给出预告，给孩子一个可以掌控的过渡。'
 
 const CLEAN_DR = {
   title: '《先连心，再教路》',
@@ -145,7 +146,7 @@ test('history window keeps the last 4 completed turns and caps 500 chars', () =>
 
 const stubMode = process.env.WAVE14_SSE_STUB === '1'
 
-test('text chat: searching hint, folded pill, expandable card, zero leakage, history on round 2', async ({ page, request }) => {
+test('text chat: Wave 15 removes the citation surface — zero pill, zero searching hint, history on round 2', async ({ page, request }) => {
   test.skip(!stubMode, 'needs e2e/wave14-sse-proxy.mjs (WAVE14_SSE_STUB=1)')
   const { token } = await createConsentedParent(request)
   await setParentToken(page, token)
@@ -154,48 +155,30 @@ test('text chat: searching hint, folded pill, expandable card, zero leakage, his
   await page.goto('/parent/chat')
   await expect(page.getByText('文字问答免费，不扣减面对面分钟。')).toBeVisible()
 
-  // Round 1: the searching hint appears at the pending reply slot, then the
-  // first streamed word swaps it for the flowing bubble.
+  // Round 1: even though the stub still emits the Wave 14 `minna_meta`
+  // searching/citations frames, the parent surface must render NONE of the
+  // Wave 14 citation UI (Spec 19 FE-1): no searching hint, no pill, no panel.
   await page.locator('textarea').fill(Q1)
   await page.locator('button[type=submit]').click()
-  await expect(page.getByTestId('kb-searching')).toBeVisible({ timeout: 10_000 })
   const reply = page.locator('.chat-bubble--doctor').last()
   await expect(reply).toContainText(A1, { timeout: 15_000 })
-
-  // The pill folds under the reply; the leaky entry is silently dropped, so
-  // the count only covers the two clean references.
-  const pill = page.getByTestId('citation-pill')
-  await expect(pill).toContainText('周博士理念 · 参考 2 处', { timeout: 10_000 })
+  await expect(page.getByTestId('citation-pill')).toHaveCount(0)
+  await expect(page.getByTestId('kb-searching')).toHaveCount(0)
   await expect(page.getByTestId('citation-panel')).toHaveCount(0)
-
-  // Expand: Chinese book titles, section themes, excerpts, plain-language
-  // badges — and none of the technical values.
-  await pill.click()
-  const panel = page.getByTestId('citation-panel')
-  await expect(panel).toBeVisible()
-  await expect(panel).toContainText('《先连心，再教路》')
-  await expect(panel).toContainText('情绪像水：先疏导，再引流')
-  await expect(panel).toContainText('红灯还是黄灯')
-  await expect(panel).toContainText('深度原文')
-  await expect(panel).toContainText('《正面管教》')
-  await expect(panel).toContainText('概览')
-  await expect(panel).not.toContainText('viking://')
-  await expect(panel).not.toContainText('.md')
-  await expect(panel).not.toContainText('L2')
-  await expect(page.locator('.citation-chevron--open')).toHaveCount(1)
 
   // Round 2: a short follow-up must ride the recent history.
   await page.locator('textarea').fill(Q2)
   await page.locator('button[type=submit]').click()
   await expect(page.locator('.chat-bubble--doctor').last()).toContainText(A2, { timeout: 15_000 })
-  await expect(page.getByTestId('citation-pill').nth(1)).toContainText('育儿资料库 · 参考 1 处')
+  await expect(page.getByTestId('citation-pill')).toHaveCount(0)
 
-  // Spec 18 red lines on the WHOLE page: no raw URIs, no filenames, no
-  // depth jargon, no emoji anywhere.
+  // Spec 18/19 red lines on the WHOLE page: no raw URIs, no filenames, no
+  // depth jargon, no "consulting the library" copy, no emoji anywhere.
   const bodyText = await page.locator('body').innerText()
   expect(bodyText).not.toContain('viking://')
   expect(bodyText).not.toContain('.md')
   expect(bodyText).not.toContain('L2')
+  expect(bodyText).not.toContain('查阅')
   expect(containsEmoji(bodyText)).toBe(false)
 
   // Wave 14 BE-2 contract: round 1 sends no history, round 2 sends the last
@@ -220,7 +203,7 @@ test('text chat: searching hint, folded pill, expandable card, zero leakage, his
   await cleanupParent(request, token)
 })
 
-test('voice page typed path: searching hint and citation pill in the transcript log', async ({ page, request }) => {
+test('voice page typed path: Wave 15 removes the citation surface from the transcript log', async ({ page, request }) => {
   test.skip(!stubMode, 'needs e2e/wave14-sse-proxy.mjs (WAVE14_SSE_STUB=1)')
   const { token } = await createConsentedParent(request)
   await setParentToken(page, token)
@@ -231,21 +214,19 @@ test('voice page typed path: searching hint and citation pill in the transcript 
 
   await page.locator('.voice-form textarea').fill(Q_VOICE)
   await page.locator('.voice-form button[type=submit]').click()
-  await expect(page.getByTestId('kb-searching')).toBeVisible({ timeout: 10_000 })
-
-  const pill = page.getByTestId('citation-pill')
-  await expect(pill).toContainText('育儿资料库 · 参考 1 处', { timeout: 15_000 })
-  await pill.click()
-  const panel = page.getByTestId('citation-panel')
-  await expect(panel).toBeVisible()
-  await expect(panel).toContainText('《如何说孩子才会听，怎么听孩子才肯说》')
-  await expect(panel).toContainText('起床的仪式感')
-  await expect(panel).toContainText('概览')
+  // Spec 19 FE-1: the stub still emits kb_status/citations events, but the
+  // transcript log must show only the thinking bubble and the streamed reply
+  // — zero searching pill, zero reference pill.
+  await expect(page.locator('.voice-log .bubble-doctor').filter({ hasText: /\S/ }).last()).toContainText(A_VOICE, { timeout: 20_000 })
+  await expect(page.getByTestId('citation-pill')).toHaveCount(0)
+  await expect(page.getByTestId('kb-searching')).toHaveCount(0)
+  await expect(page.getByTestId('citation-panel')).toHaveCount(0)
 
   const bodyText = await page.locator('body').innerText()
   expect(bodyText).not.toContain('viking://')
   expect(bodyText).not.toContain('.md')
   expect(bodyText).not.toContain('L2')
+  expect(bodyText).not.toContain('查阅')
   expect(containsEmoji(bodyText)).toBe(false)
 
   await cleanupParent(request, token)

@@ -739,7 +739,7 @@ onUnmounted(() => {
 
 <style scoped>
 .call-shell {
-  min-height: 100vh;
+  min-height: 100dvh;
   background: #f6f4ec;
   color: #294d39;
   font-family: 'Noto Serif SC', 'Songti SC', serif;

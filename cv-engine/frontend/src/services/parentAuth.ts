@@ -240,6 +240,12 @@ export interface StreamChatTextOptions {
   history?: ChatHistoryTurn[]
   /** Wave 14 (Spec 18): knowledge `minna_meta` frames, never mixed into text. */
   onMeta?: (meta: ChatKnowledgeMeta) => void
+  /**
+   * Wave 15 (Spec 19): stable per-conversation id sent as the body field
+   * `session_id`; the business API relays it to brain as the
+   * `X-Minna-Session-ID` header keying the 4-stage dialogue state machine.
+   */
+  sessionId?: string
 }
 
 /**
@@ -251,6 +257,8 @@ export interface StreamChatTextOptions {
  * Wave 14 (Spec 18): optional `history` (recent turns for retrieval rewrite)
  * and an `onMeta` callback for the brain's `minna_meta` frames — knowledge
  * metadata rides the callback and is never appended to the spoken text.
+ * Wave 15 (Spec 19): optional `sessionId` rides as body `session_id` so the
+ * voice / avatar / text channels share one backend state machine.
  */
 export async function streamChatText(
   message: string,
@@ -260,6 +268,7 @@ export async function streamChatText(
   const body: Record<string, unknown> = { message }
   if (options.language) body.language = options.language
   if (options.history?.length) body.history = options.history
+  if (options.sessionId) body.session_id = options.sessionId
   const res = await fetch(`${BUSINESS_API}/chat/text`, {
     method: 'POST',
     headers: authHeaders(),

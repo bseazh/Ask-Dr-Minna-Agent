@@ -393,8 +393,8 @@ onMounted(() => {
 .parent-page {
   max-width: 480px;
   margin: 0 auto;
-  min-height: 100vh;
-  padding: 20px 16px 32px;
+  min-height: 100dvh;
+  padding: 20px 16px calc(32px + env(safe-area-inset-bottom, 0px));
   background: #f7f6ee;
   color: #2b4b3a;
   font-family: 'Noto Serif SC', 'Songti SC', serif;
@@ -520,10 +520,12 @@ onMounted(() => {
   font-size: 13px;
   padding: 10px 8px;
   cursor: pointer;
-  white-space: nowrap;
+  /* Wave 15 (Spec 19): wrap instead of ellipsis — on 390px phones the
+     six-character zh label used to clip to "免费话…". */
+  white-space: normal;
+  line-height: 1.45;
   min-width: 0;
   overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 .alt-chat:active {
@@ -551,14 +553,15 @@ onMounted(() => {
   gap: 6px;
   font-size: 11.5px;
   color: #445c4e;
-  white-space: nowrap;
+  /* Wave 15 (Spec 19): wrap on narrow phones instead of clipping the en
+     labels ("Professional" used to shrink to "Professio…"). */
+  white-space: normal;
+  line-height: 1.4;
   min-width: 0;
 }
 
 .trust-badge span {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 .trust-icon {
