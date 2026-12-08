@@ -50,10 +50,15 @@ DEFAULT_ENDPOINT_MAX_S = 1.2
 DEFAULT_VAD_SILENCE_S = 0.65
 DEFAULT_INTERRUPTION_MIN_S = 0.40
 
+# Local welcome lines spoken by the agent itself the moment the media channel
+# opens — BEFORE any user turn exists. Wave 15.2: no presumed subject here
+# either (the caller may not have a child at all); every user utterance that
+# follows, including「你好？」and「嗯？」, flows through session.generate_reply
+# -> Minna Brain /v1/chat/completions where the guards gate it.
 GREETINGS = {
-    "zh-CN": "你好呀，我是周博士。今天孩子有什么让你操心的事，跟我说说吧。",
-    "yue": "你好呀，我係周博士。今日小朋友有冇咩令你擔心嘅事，同我講下啦。",
-    "en": "Hi there, I am Dr. Minna. What is on your mind about your child today?",
+    "zh-CN": "你好呀，我是周博士。今天想聊点什么，跟我说说吧。",
+    "yue": "你好呀，我係周博士。今日想傾啲咩，同我講下啦。",
+    "en": "Hi there, I am Dr. Minna. What would you like to talk about today?",
 }
 
 

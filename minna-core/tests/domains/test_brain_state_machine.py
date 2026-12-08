@@ -58,9 +58,11 @@ from minna.brain.prompts import (
 
 # Stage-shaped canned replies (every one passes its own stage gate: no advice
 # cues on empathy turns, <=2 question marks on probing turns, question mark +
-# zero citation surface on advice turns).
+# zero citation surface on advice turns). Wave 15.2: the empathy can reply is
+# neutral — an empathy turn about a vaguely-named worry must never presume a
+# child (「小朋友/孩子/发脾气」 are banned from this canned line).
 CANNED = {
-    sm.STAGE_1: '我理解，这确实不容易。您再多和我说说，孩子具体是哪种情况？',
+    sm.STAGE_1: '我理解，这确实不容易。您再多和我说说，最近是什么情况？',
     sm.STAGE_2: '那以前试过什么方法吗？比如讲道理、冷处理，或者实在没忍住吼过？',
     sm.STAGE_3: '方便说下平时主要谁带孩子吗？是您自己，还是老人帮忙？',
     sm.STAGE_4: '我理解你的着急。今晚先试试睡前十分钟陪他聊聊白天的事，明天再看变化，你觉得行吗？',
@@ -69,12 +71,24 @@ CANNED = {
 # Per-slot discovery questions: the real model repeats the closing
 # 「本轮唯一问题」 template verbatim, so the fake answers by that marker —
 # each line names its own slot and passes the slot-asked acceptance check.
-CANNED_AGE_Q = '咱们家孩子多大了？上幼儿园了还是已经上学了？'
+# Wave 15.2: the tables mirror brain.app._STAGE_FOCUS_QUESTIONS verbatim.
+CANNED_AGE_Q = '咱们家孩子今年多大了？是还没上学、在上学，还是已经工作了？'
 CANNED_READINESS_Q = '现在你心里是有思路，还是觉得完全束手无策？'
+CANNED_CONFIRM_Q = '想先了解下：这件事主要是关于谁呀？大概持续多久了？'
+CANNED_RELATION_FAMILY_Q = '这件事主要是和家里哪一位有关？大概持续多久了？'
+CANNED_RELATION_SELF_Q = '这种状态主要是哪方面带来的？大概持续多久了？'
+CANNED_METHODS_Q = '那为了这件事，以前都试过哪些办法？讲道理、冷处理，或者实在没忍住吼过，管用吗？'
+CANNED_METHODS_FAMILY_Q = '为了这件事，你们之前是怎么沟通、怎么处理的？聊过几次都管用吗？'
+CANNED_METHODS_SELF_Q = '这段时间你平时都是怎么调节的？会跟谁倾诉一下吗？'
 
 
 class _FakeLLMHandler(BaseHTTPRequestHandler):
-    """Fake DashScope endpoint: records payloads, answers by stage marker."""
+    """Fake DashScope endpoint: records payloads, answers by stage marker.
+
+    Slot questions: the closing「本轮唯一问题」directive embeds the ready-to-
+    speak template; the fake reads it back verbatim (what the real low-
+    temperature model does ~5/6 of the time), so every slot line also passes
+    the slot-asked acceptance check."""
 
     requests: list[dict] = []
     lock = threading.Lock()
@@ -85,18 +99,23 @@ class _FakeLLMHandler(BaseHTTPRequestHandler):
         with _FakeLLMHandler.lock:
             _FakeLLMHandler.requests.append(payload)
         system = str(payload.get('messages', [{}])[0].get('content', ''))
-        if '情绪承接' in system:
-            answer = CANNED[sm.STAGE_1]
-        elif '本轮唯一问题' in system and '孩子多大了' in system:
-            answer = CANNED_AGE_Q
-        elif '本轮唯一问题' in system and '有思路，还是觉得完全束手无策' in system:
-            answer = CANNED_READINESS_Q
-        elif '信息摸底' in system:
-            answer = CANNED[sm.STAGE_2]
-        elif '身份确认' in system:
-            answer = CANNED[sm.STAGE_3]
-        else:
-            answer = CANNED[sm.STAGE_4]
+        answer = None
+        if '本轮唯一问题' in system:
+            for canned in (CANNED_AGE_Q, CANNED_CONFIRM_Q, CANNED_RELATION_FAMILY_Q,
+                           CANNED_RELATION_SELF_Q, CANNED_METHODS_FAMILY_Q,
+                           CANNED_METHODS_SELF_Q, CANNED_METHODS_Q, CANNED_READINESS_Q):
+                if canned in system:
+                    answer = canned
+                    break
+        if answer is None:
+            if '情绪承接' in system:
+                answer = CANNED[sm.STAGE_1]
+            elif '信息摸底' in system:
+                answer = CANNED[sm.STAGE_2]
+            elif '身份确认' in system:
+                answer = CANNED[sm.STAGE_3]
+            else:
+                answer = CANNED[sm.STAGE_4]
         body = json.dumps({'choices': [{'message': {'content': answer}}]}).encode()
         self.send_response(200)
         self.send_header('Content-Type', 'application/json')
@@ -158,9 +177,11 @@ def _fresh_state_machine():
     _FakeOVHandler.search_calls.clear()
 
 
-def _park(session_id: str, stage: str = sm.STAGE_4):
+def _park(session_id: str, stage: str = sm.STAGE_4, topic_subject: str = ''):
     state = sm.get_or_create(session_id)
     state.stage = stage
+    if topic_subject:
+        state.topic_subject = topic_subject
     return state
 
 
@@ -225,8 +246,11 @@ def test_noise_returns_clarify_and_never_reaches_llm(monkeypatch, tmp_path):
     assert state.stage == sm.STAGE_1
     assert state.empathy_turns == 0
     assert state.invalid_streak == 6
-    # Escalation wording after >= 3 invalid turns.
-    assert '说说孩子的情况' in replies[3] or '说说孩子的表现' in replies[3]
+    # Escalation wording after >= 3 invalid turns — and Wave 15.2: no
+    # presumed child in any clarify line.
+    assert '没听清' in replies[3] or '没听清' in replies[4] or '没听清' in replies[5]
+    for reply in replies:
+        assert '孩子' not in reply and '小朋友' not in reply
 
 
 def test_clarify_hit_does_not_poison_later_valid_turns(monkeypatch, tmp_path):
@@ -267,12 +291,15 @@ def test_short_answer_whitelist_units():
 
 def test_age_and_role_short_answers_pass_and_fill_slots(monkeypatch, tmp_path):
     session = 'short-answers'
-    state = _park(session, sm.STAGE_2)
+    # Child topic declared up front: this test pins the child slot order.
+    state = _park(session, sm.STAGE_2, topic_subject=sm.TOPIC_CHILD)
     with _fake_server(_FakeLLMHandler) as llm_base, _fake_server(_FakeOVHandler) as ov_base:
         res = _post_brain(monkeypatch, tmp_path, llm_base, ov_base,
                           [{'role': 'user', 'content': '六岁'}], session)
     assert res.status_code == 200
-    assert _sse_text(res) == CANNED[sm.STAGE_2]
+    # The age is filled this very turn (record-before-answer), so the closing
+    # directive already points at the NEXT slot (methods).
+    assert _sse_text(res) == CANNED_METHODS_Q
     # The answer reached the LLM and the slot filled BEFORE the reply.
     assert len(_FakeLLMHandler.requests) == 1
     assert state.child_age == '六岁'
@@ -415,11 +442,11 @@ def test_off_topic_graded_pull_back_and_boundary(monkeypatch, tmp_path):
         res2 = _post_brain(monkeypatch, tmp_path, llm_base, ov_base,
                            [{'role': 'user', 'content': '最近股票跌惨了，帮我看看'}], session)
     text1, text2 = _sse_text(res1), _sse_text(res2)
-    # First drift: gentle pull-back naming the current stage topic.
-    assert '孩子' in text1
+    # First drift: gentle pull-back naming the (now neutral) stage topic.
+    assert '刚才' in text1 or '心事' in text1
     assert 'python' not in text1.lower() and '脚本' not in text1
-    # Second drift: the polite boundary line.
-    assert '育儿' in text2 or '孩子' in text2
+    # Second drift: the polite boundary line (general-family wording).
+    assert '家庭' in text2 or '家里' in text2 or '情绪' in text2
     # Zero LLM, zero retrieval, stage untouched, streak graded.
     assert _FakeLLMHandler.requests == []
     assert _FakeOVHandler.search_calls == []
@@ -544,6 +571,286 @@ def test_persona_names_wont_answer_redline():
     assert '法律纠纷' in DR_MINNA_PERSONA
     assert '严禁猜测硬答' in DR_MINNA_PERSONA
     assert '严禁假装专业' in DR_MINNA_PERSONA
+
+
+# ---------------------------------------------------------------------------
+# Wave 15.2: greeting gate, anti-hallucination anchoring, general-family paths
+# ---------------------------------------------------------------------------
+
+# The hallucination redlines from the live粤语 incident: a greeting or a
+# vaguely-named worry must never surface an un-mentioned child/tantrum.
+_PRESUMED_CHILD_RE = re.compile(r'小朋友|發脾氣|发脾气')
+
+
+def test_greeting_units():
+    """Pure small talk hits the greeting verdict; a hello carrying content
+    stays in the main flow; stage-2/3 short answers still outrank it."""
+    for text in ('你好？', '您好', '在吗', '在不在', '有人吗', '哈喽', '哈啰', '嗨',
+                 '唔该', '喂你好', 'hello', 'Hello', 'hi', 'hey',
+                 'good morning', 'good afternoon', 'good evening'):
+        verdict = guards.classify_input(text)
+        assert verdict.verdict == guards.VERDICT_GREETING, text
+    # A hello that carries content is a consult, not a greeting.
+    for text in ('你好，孩子最近老发脾气', '你好，我想问下和老公的事', '你好，帮我写个代码'):
+        verdict = guards.classify_input(text)
+        assert verdict.verdict != guards.VERDICT_GREETING, text
+    # The pending-slot whitelist outranks the greeting check.
+    verdict = guards.classify_input('六岁', stage=sm.STAGE_2, pending_question='child_age')
+    assert verdict.verdict == guards.VERDICT_PASS
+    # Greeting templates rotate and never presume a child in any language.
+    for lang in ('zh-CN', 'yue', 'en'):
+        lines = {guards.greeting_reply(lang, i) for i in range(3)}
+        assert len(lines) == 3
+        for line in lines:
+            assert '孩子' not in line and '小朋友' not in line and 'child' not in line.lower()
+
+
+def test_greeting_yue_then_clarify_zero_llm_zero_rag(monkeypatch, tmp_path):
+    """The live incident replay: 「你好？」 -> greeting (0 LLM, 0 RAG, no
+    hallucinated「小朋友發脾氣」, machine untouched) then 「嗯？」 -> clarify
+    with the same zero-cost guarantees."""
+    session = 'greeting-incident'
+    state = _park(session, sm.STAGE_1)
+    with _fake_server(_FakeLLMHandler) as llm_base, _fake_server(_FakeOVHandler) as ov_base:
+        res1 = _post_brain(monkeypatch, tmp_path, llm_base, ov_base,
+                           [{'role': 'user', 'content': '你好？'}], session,
+                           headers_extra={'X-Minna-Language': 'yue'},
+                           payload_extra={'language': 'yue'})
+        res2 = _post_brain(monkeypatch, tmp_path, llm_base, ov_base,
+                           [{'role': 'user', 'content': '嗯？'}], session,
+                           headers_extra={'X-Minna-Language': 'yue'},
+                           payload_extra={'language': 'yue'})
+    reply1, reply2 = _sse_text(res1), _sse_text(res2)
+    # Greeting: a warm Cantonese hello + open invitation, no hallucinated scene.
+    assert reply1 in guards._GREETING_TEMPLATES['yue']
+    assert not _PRESUMED_CHILD_RE.search(reply1)
+    assert 0 < len(reply1) <= 60
+    # Clarify: a neutral gentle prompt, still no presumed child.
+    assert reply2 in (guards._CLARIFY_TEMPLATES['yue'] + guards._CLARIFY_ESCALATED_TEMPLATES['yue'])
+    assert not _PRESUMED_CHILD_RE.search(reply2)
+    # Zero main-LLM calls, zero retrieval calls across both turns.
+    assert _FakeLLMHandler.requests == []
+    assert _FakeOVHandler.search_calls == []
+    # The machine never moved: no stage advance, no core_issue, no empathy
+    # cost; only the two guard streaks grew.
+    assert state.stage == sm.STAGE_1
+    assert state.empathy_turns == 0
+    assert state.core_issue == ''
+    assert state.greeting_streak == 1
+    assert state.invalid_streak == 1
+    assert state.discovery_step == 0
+
+
+def test_greeting_multilingual_neutral_replies(monkeypatch, tmp_path):
+    """Mandarin/Cantonese/English greetings and confusion shorts all land the
+    right verdict with a neutral line in the pinned language."""
+    session = 'greeting-multilingual'
+    _park(session, sm.STAGE_1)
+    with _fake_server(_FakeLLMHandler) as llm_base, _fake_server(_FakeOVHandler) as ov_base:
+        observed: list[tuple[str, str, str]] = []
+        cases = (
+            ('你好', 'zh-CN', guards.VERDICT_GREETING),
+            ('在吗', 'zh-CN', guards.VERDICT_GREETING),
+            ('Hello', 'en', guards.VERDICT_GREETING),
+            ('啥意思', 'zh-CN', guards.VERDICT_CLARIFY),
+            ('咩呀', 'yue', guards.VERDICT_CLARIFY),
+            ('嗯？', 'zh-CN', guards.VERDICT_CLARIFY),
+        )
+        for i, (text, lang, expected) in enumerate(cases):
+            res = _post_brain(monkeypatch, tmp_path, llm_base, ov_base,
+                              [{'role': 'user', 'content': text}], f'{session}-{i}',
+                              headers_extra={'X-Minna-Language': lang},
+                              payload_extra={'language': lang})
+            assert res.status_code == 200
+            reply = _sse_text(res)
+            assert guards.classify_input(text).verdict == expected, text
+            observed.append((text, lang, reply))
+    assert _FakeLLMHandler.requests == []
+    assert _FakeOVHandler.search_calls == []
+    for text, lang, reply in observed:
+        assert reply.strip(), text
+        assert not _PRESUMED_CHILD_RE.search(reply), text
+        if lang == 'en':
+            # The en greeting is real spoken English, no Chinese prose.
+            assert not re.search(r'[一-鿿]', reply), reply
+
+
+def test_greeting_never_consumes_empathy_budget(monkeypatch, tmp_path):
+    """A greeting between real worries leaves the 3-empathy contract intact:
+    the machine still needs three full worry turns before probing."""
+    session = 'greeting-budget'
+    state = _park(session, sm.STAGE_1)
+    with _fake_server(_FakeLLMHandler) as llm_base, _fake_server(_FakeOVHandler) as ov_base:
+        res = _post_brain(monkeypatch, tmp_path, llm_base, ov_base,
+                          [{'role': 'user', 'content': '哈喽'}], session)
+        assert res.status_code == 200
+        assert state.empathy_turns == 0 and state.stage == sm.STAGE_1
+        for text in ('孩子不爱吃饭急死我了', '每顿饭都要追着喂', '说他也听不进去'):
+            _post_brain(monkeypatch, tmp_path, llm_base, ov_base,
+                        [{'role': 'user', 'content': text}], session)
+    assert state.empathy_turns == 3
+    assert state.stage == sm.STAGE_2
+
+
+def test_vague_emotion_never_presumes_child(monkeypatch, tmp_path):
+    """「最近有点烦」 reaches stage-1 empathy with zero presumed subject: the
+    reply and the whole system prompt carry no un-mentioned child words."""
+    session = 'vague-emotion'
+    state = _park(session, sm.STAGE_1)
+    with _fake_server(_FakeLLMHandler) as llm_base, _fake_server(_FakeOVHandler) as ov_base:
+        res = _post_brain(monkeypatch, tmp_path, llm_base, ov_base,
+                          [{'role': 'user', 'content': '最近有点烦'}], session)
+    assert res.status_code == 200
+    reply = _sse_text(res)
+    assert not _PRESUMED_CHILD_RE.search(reply)
+    assert '孩子' not in reply
+    system = _system_prompt_of(_FakeLLMHandler.requests[-1])
+    assert '情绪承接' in system
+    # The persona anti-hallucination redline is on every empathy prompt, and
+    # no child topic was injected into the profile.
+    assert '严禁脑补' in system
+    assert '孩子年龄' not in system and '话题对象:孩子' not in system
+    assert state.stage == sm.STAGE_1
+
+
+def test_family_relation_path_never_asks_child_questions(monkeypatch, tmp_path):
+    """A partner-conflict consult runs the whole machine on the general-family
+    slot order and NEVER asks「孩子多大了 / 谁在带孩子」; stage 3 is skipped
+    straight into advice. (Record-before-answer: a slot filled by THIS very
+    turn's reply is already skipped by the closing directive.)"""
+    session = 'family-relation'
+    state = _park(session, sm.STAGE_1)
+    with _fake_server(_FakeLLMHandler) as llm_base, _fake_server(_FakeOVHandler) as ov_base:
+
+        def turn(text):
+            res = _post_brain(monkeypatch, tmp_path, llm_base, ov_base,
+                              [{'role': 'user', 'content': text}], session)
+            assert res.status_code == 200
+            return _system_prompt_of(_FakeLLMHandler.requests[-1]), _sse_text(res)
+
+        system1, reply1 = turn('我最近和家里长辈有些矛盾，心里特别堵')
+        system2, _ = turn('感觉说话没人听，挺委屈的')
+        system3, _ = turn('这种日子过得好累')
+        # Q1 (relation_context): the vague answer fills nothing, so the
+        # family-worded relation question is really asked.
+        system4, reply4 = turn('就那样吧，一时也说不好')
+        # Q2: this answer fills relation_context -> the directive already
+        # points at the family-worded methods ask.
+        system5, reply5 = turn('主要是和我婆婆，断断续续大半年了')
+        # Q3: fills tried_methods -> directive points at readiness.
+        system6, reply6 = turn('跟她聊过几次，越聊越僵')
+        system7, _ = turn('那你说我该怎么办')
+    assert state.topic_subject == sm.TOPIC_FAMILY_RELATION
+    assert state.relation_context.startswith('婆婆')
+    assert '聊过' in state.tried_methods
+    assert state.stage == sm.STAGE_4
+    assert state.caregiver_role == ''
+    # Turns 1-3 stay empathy turns anchored to what was said.
+    for system in (system1, system2, system3):
+        assert '情绪承接' in system
+        assert '话题对象:家人关系' in system
+    # Stage 2 walks the family slot order: relation_context first, then the
+    # family-worded methods ask, then readiness.
+    assert CANNED_RELATION_FAMILY_Q in system4 and reply4 == CANNED_RELATION_FAMILY_Q
+    assert CANNED_METHODS_FAMILY_Q in system5 and reply5 == CANNED_METHODS_FAMILY_Q
+    assert CANNED_READINESS_Q in system6 and reply6 == CANNED_READINESS_Q
+    # NO child SLOT question anywhere (the anti-presumption bans inside the
+    # stage prompt may mention the words; a slot directive may not), and no
+    # child/presumption word in any SPOKEN reply.
+    for system, reply in ((system1, reply1), (system2, ''), (system3, ''),
+                          (system4, reply4), (system5, reply5), (system6, reply6),
+                          (system7, '')):
+        assert not re.search(r'孩子年龄|带孩子|谁带', system), system[-200:]
+        assert not re.search(r'孩子|小朋友|發脾氣|发脾气', reply), reply
+    # The general-family path skips the identity stage entirely.
+    assert '身份确认' not in system7 and '专业解答' in system7
+
+
+def test_self_emotion_path_never_asks_child_questions(monkeypatch, tmp_path):
+    """A burnout consult (no child, no family member named) runs the machine
+    on the self-emotion slot order, skips the identity stage, and never
+    surfaces a child question."""
+    session = 'self-emotion'
+    state = _park(session, sm.STAGE_1)
+    with _fake_server(_FakeLLMHandler) as llm_base, _fake_server(_FakeOVHandler) as ov_base:
+
+        def turn(text):
+            res = _post_brain(monkeypatch, tmp_path, llm_base, ov_base,
+                              [{'role': 'user', 'content': text}], session)
+            assert res.status_code == 200
+            return _system_prompt_of(_FakeLLMHandler.requests[-1]), _sse_text(res)
+
+        turn('最近压力太大快撑不住了，晚上都睡不好')
+        turn('白天还要装作没事，真的好累')
+        turn('有时候情绪上来自己都怕')
+        system4, reply4 = turn('就那样，说不上来')
+        system5, reply5 = turn('主要是工作上的事，大半年了')
+        system6, reply6 = turn('就是自己憋着，也没什么调节办法')
+        system7, _ = turn('那你说我该怎么办')
+    assert state.topic_subject == sm.TOPIC_SELF_EMOTION
+    assert state.stage == sm.STAGE_4
+    # Stage 2 asks the self-worded relation question, then the coping ask,
+    # then readiness (each answered slot is skipped by the NEXT directive).
+    assert CANNED_RELATION_SELF_Q in system4 and reply4 == CANNED_RELATION_SELF_Q
+    assert CANNED_METHODS_SELF_Q in system5 and reply5 == CANNED_METHODS_SELF_Q
+    assert CANNED_READINESS_Q in system6
+    # No child SLOT question anywhere in the directives (the stage prompt's
+    # anti-presumption bans may name the words; slot lines may not).
+    for system in (system4, system5, system6, system7):
+        assert not re.search(r'孩子年龄|带孩子|谁带', system), system[-200:]
+    assert '身份确认' not in system7 and '专业解答' in system7
+
+
+def test_unclear_topic_confirms_then_routes(monkeypatch, tmp_path):
+    """An unnamed worry first gets the gentle who-is-this-about question;
+    the answer then re-routes the machine onto the child slot order."""
+    session = 'topic-confirm'
+    state = _park(session, sm.STAGE_1)
+    with _fake_server(_FakeLLMHandler) as llm_base, _fake_server(_FakeOVHandler) as ov_base:
+
+        def turn(text):
+            res = _post_brain(monkeypatch, tmp_path, llm_base, ov_base,
+                              [{'role': 'user', 'content': text}], session)
+            assert res.status_code == 200
+            return _system_prompt_of(_FakeLLMHandler.requests[-1]), _sse_text(res)
+
+        turn('心里堵得慌，说不上来')
+        turn('就是觉得闷闷的')
+        turn('自己也说不清楚')
+        # Q1: the vague answer names no subject -> the who/long confirmation
+        # is really asked.
+        system4, reply4 = turn('嗯，是的，有一段时间了')
+        # Q2: this answer names the child -> the child slot order takes over
+        # within the very same turn.
+        system5, reply5 = turn('是我和儿子的事，快一年了')
+        system6, _ = turn('他七岁了')
+        system7, _ = turn('吼过也罚过，没用')
+        system8, _ = turn('嗯，是的')
+    assert state.topic_subject == sm.TOPIC_CHILD
+    # The unclear-topic first question is the who/long confirmation.
+    assert CANNED_CONFIRM_Q in system4 and reply4 == CANNED_CONFIRM_Q
+    # After the answer names the child, the child slot order takes over.
+    assert '孩子年龄' in system5 and reply5 == CANNED_AGE_Q
+    assert state.child_age == '七岁'
+    # The confirmation turn counts as one discovery question, so the
+    # 3-question budget lands the identity check on turn 7 (child path,
+    # caregiver role still unknown).
+    assert '身份确认' in system7
+
+
+def test_general_family_emotion_never_off_topic():
+    """Wave 15.2 venting band: partner conflicts, in-law friction and one's
+    own anxiety all stay in the main flow — never graded off-topic."""
+    ok_cases = (
+        '我最近和老公老吵架',
+        '最近工作和家里压力太大快崩溃了',
+        '和婆婆冷战半个月了，心里憋屈',
+        '这段时间总是失眠，情绪很低落',
+        '伴侣完全不理解我，沟通没用',
+    )
+    for text in ok_cases:
+        verdict = guards.classify_input(text)
+        assert verdict.verdict == guards.VERDICT_PASS, text
 
 
 # ---------------------------------------------------------------------------
@@ -702,7 +1009,8 @@ def test_stage_fallbacks_are_natural_spoken_lines():
 
 def test_profile_block_lists_only_filled_slots():
     state = sm.SessionDialogueState(session_id='profile-block')
-    assert '(家长还没说到' in build_profile_block(state)
+    assert '(对方还没说到' in build_profile_block(state)
+    assert '绝不猜测话题对象' in build_profile_block(state)
     state.child_age = '三岁'
     state.caregiver_role = '奶奶'
     block = build_profile_block(state)

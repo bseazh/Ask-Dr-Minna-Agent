@@ -470,11 +470,34 @@ def _resolve_session_id(request: Request, body: dict, parent_user_id: str, messa
 # so the discovery/identity slot focus is repeated right before the answer —
 # as a ready-to-speak question template, which the model follows far more
 # reliably than an abstract topic label.
+# Wave 15.2: per-topic-subject wording. The child_age ask is age-band neutral
+# (toddler / school / grown — never hard-coded to「三岁/幼儿园」); the methods
+# ask follows the topic (how they tried handling it vs how they usually cope).
 _STAGE_FOCUS_QUESTIONS = {
-    'child_age': '咱们家孩子多大了？上幼儿园了还是已经上学了？',
-    'tried_methods': '那为了这件事，以前都试过哪些办法？讲道理、冷处理，或者实在没忍住吼过，管用吗？',
+    'child_age': '咱们家孩子今年多大了？是还没上学、在上学，还是已经工作了？',
+    'tried_methods': {
+        sm.TOPIC_FAMILY_RELATION: '为了这件事，你们之前是怎么沟通、怎么处理的？聊过几次都管用吗？',
+        sm.TOPIC_SELF_EMOTION: '这段时间你平时都是怎么调节的？会跟谁倾诉一下吗？',
+        '': '那为了这件事，以前都试过哪些办法？讲道理、冷处理，或者实在没忍住吼过，管用吗？',
+    },
     'parent_readiness': '现在你心里是有思路，还是觉得完全束手无策？',
+    'relation_context': {
+        sm.TOPIC_FAMILY_RELATION: '这件事主要是和家里哪一位有关？大概持续多久了？',
+        sm.TOPIC_SELF_EMOTION: '这种状态主要是哪方面带来的？大概持续多久了？',
+        '': '这件事主要是关于谁，或者大概持续多久了？',
+    },
+    'topic_confirm': '想先了解下：这件事主要是关于谁呀？大概持续多久了？',
 }
+
+
+def _focus_question_for(state, slot: str) -> str:
+    """The ready-to-speak question for one pending slot, worded for this
+    session's detected topic subject."""
+    entry = _STAGE_FOCUS_QUESTIONS.get(slot, '')
+    if isinstance(entry, dict):
+        subject = state.topic_subject if state is not None else ''
+        return entry.get(subject) or entry['']
+    return str(entry)
 
 
 def _stage_focus_line(state, stage: str | None) -> str:
@@ -487,12 +510,16 @@ def _stage_focus_line(state, stage: str | None) -> str:
         slot = sm.pending_question(state)
         if slot:
             return (f'\n\n【本轮唯一问题】这一轮只问一个问题，就问这句（可以照着说）：'
-                    f'「{_STAGE_FOCUS_QUESTIONS[slot]}」'
+                    f'「{_focus_question_for(state, slot)}」'
                     '说完这一句就收尾；严禁在这轮给任何建议、方法、动作或知识讲解。')
         return ''
     if stage == sm.STAGE_3 and not state.caregiver_role:
+        if state.topic_subject in (sm.TOPIC_FAMILY_RELATION, sm.TOPIC_SELF_EMOTION):
+            # Defensive: the machine skips stage 3 for these topics; no child
+            # question may ever be injected if one ever lands here anyway.
+            return ''
         return ('\n\n【本轮唯一问题】这一轮只问一个问题，就问这句（可以照着说）：'
-                '「方便说下平时主要是谁在带孩子吗？是您自己，还是老人帮忙？」'
+                '「方便说下平时主要是谁在带/陪着孩子吗？是您自己，还是老人帮忙？」'
                 '说完就收尾，严禁给任何建议或方法。')
     return ''
 
@@ -503,9 +530,15 @@ def _stage_focus_line(state, stage: str | None) -> str:
 _PENDING_SLOT_ASKED_TERMS = {
     'child_age': ('多大', '几岁', '幾歲', '多少个月', '年龄', '年齡'),
     'tried_methods': ('试过', '試過', '方法', '办法', '辦法', '用过', '管用',
-                      '吼过', '吼過', '讲道理', '講道理', '冷处理', '冷處理'),
+                      '吼过', '吼過', '讲道理', '講道理', '冷处理', '冷處理',
+                      '怎么沟通', '怎麼溝通', '怎么处理', '怎麼處理', '怎么调节',
+                      '怎麼調節', '如何调节', '如何調節', '倾诉', '傾訴'),
     'parent_readiness': ('思路', '想法', '头绪', '頭緒', '束手无策', '束手無策',
                          '没辙', '沒轍', '有方向', '有办法', '有辦法'),
+    'relation_context': ('哪一位', '邊個', '哪个', '哪個', '哪方面', '哪方面',
+                         '持续多久', '持續多久', '多久', '有关', '有關'),
+    'topic_confirm': ('关于谁', '關於誰', '关于边个', '谁的事', '誰的事',
+                      '边个嘅事', '持续多久', '持續多久', '关于', '關於'),
 }
 
 
@@ -638,7 +671,18 @@ async def chat(request: Request):
         guard=input_guards.classify_input(
             user, stage=state.stage, pending_question=pending_slot, language=language,
             invalid_streak=state.invalid_streak, off_topic_streak=state.off_topic_streak,
-            out_of_scope_streak=state.out_of_scope_streak)
+            out_of_scope_streak=state.out_of_scope_streak,
+            greeting_streak=state.greeting_streak)
+        if guard.verdict==input_guards.VERDICT_GREETING:
+            # Pure small talk (Wave 15.2 「你好？」): a rotating warm hello,
+            # zero LLM, zero retrieval, and the state machine is untouched —
+            # no core_issue, no empathy-turn cost, no stage advance.
+            sm.note_greeting_turn(state)
+            if body.get('stream') is False:
+                return {'choices': [{'index': 0, 'message': {'role': 'assistant', 'content': guard.reply},
+                                     'finish_reason': 'stop'}],
+                        'minna_meta': _citations_payload(RetrievalResult())}
+            return _sse_answer_stream(guard.reply, language)
         if guard.verdict==input_guards.VERDICT_CLARIFY:
             # Noise/ASR burst: rotating gentle prompt, zero LLM, zero retrieval,
             # stage untouched (invalid_streak grows for the escalation ladder).
