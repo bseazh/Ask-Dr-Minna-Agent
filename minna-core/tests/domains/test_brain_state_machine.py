@@ -854,6 +854,168 @@ def test_general_family_emotion_never_off_topic():
 
 
 # ---------------------------------------------------------------------------
+# Wave 15.2.1: Cantonese/English slot keywords, spoken-mark softening,
+# slot-aware Stage-2 fallback (hotfixes c924906 / 80ecc20 / 6c840e9)
+# ---------------------------------------------------------------------------
+
+
+def _stage2_state(slot: str) -> sm.SessionDialogueState:
+    """A stage-2 state on the child path whose pending slot is ``slot``
+    (family_relation / unclear for the slots that live on those paths)."""
+    state = sm.SessionDialogueState(session_id=f'pending-{slot}', stage=sm.STAGE_2)
+    if slot == 'child_age':
+        state.topic_subject = sm.TOPIC_CHILD
+    elif slot == 'tried_methods':
+        state.topic_subject = sm.TOPIC_CHILD
+        state.child_age = '六岁'
+    elif slot == 'parent_readiness':
+        state.topic_subject = sm.TOPIC_CHILD
+        state.child_age = '六岁'
+        state.tried_methods = '讲道理'
+    elif slot == 'relation_context':
+        state.topic_subject = sm.TOPIC_FAMILY_RELATION
+    return state
+
+
+def test_pending_slot_asked_trilingual_terms_units():
+    """The c924906 keyword extension: colloquial Cantonese and English slot
+    questions count as asking the pending slot, ASCII terms match
+    case-insensitively, and an answer echo / content-free reaction still does
+    not count as asking."""
+    samples = {
+        'child_age': ('你小朋友今年幾多歲呀？', '佢幾大呀？', '讀緊幼稚園定小學呀？',
+                      'How old is he?', 'HOW OLD is she?'),
+        'tried_methods': ('你之前試過點樣處理？', '吼過佢有冇用呀？', '同佢點傾呀？',
+                          '得唔得㗎？', 'What have you tried?'),
+        'parent_readiness': ('你而家有冇諗法？', '你係咪唔知點算好？', '有冇計呀？',
+                             'Do you feel stuck?'),
+        'relation_context': ('主要係邊位呀？', '持續咗幾耐？', '幾時開始㗎？',
+                             'How long has it been?'),
+        'topic_confirm': ('呢件事關於邊個？', '邊個嘅事呀？', 'Who is this about?'),
+    }
+    for slot, texts in samples.items():
+        state = _stage2_state(slot)
+        for text in texts:
+            assert brain_mod._pending_slot_asked(text, state, sm.STAGE_2) is True, (slot, text)
+    # An answer echo (「六岁了呀」) and a content-free Cantonese reaction ask
+    # nothing about the pending slot.
+    state = _stage2_state('child_age')
+    assert brain_mod._pending_slot_asked('六岁了呀', state, sm.STAGE_2) is False
+    assert brain_mod._pending_slot_asked('係咪呀？点解嘅？', state, sm.STAGE_2) is False
+    # Non-discovery turns pass trivially.
+    assert brain_mod._pending_slot_asked('随便聊聊', state, sm.STAGE_4) is True
+    assert brain_mod._pending_slot_asked('随便聊聊', None, sm.STAGE_2) is True
+
+
+def test_soften_excess_question_marks_units():
+    """6c840e9: in Stage 2/3 the earlier marks of a 3+-mark spoken option
+    line soften to commas (one trailing mark kept); 1-2 marks, empty text and
+    non-discovery stages are returned untouched."""
+    soften = brain_mod._soften_excess_question_marks
+    assert soften('係咪呀？係咪呀？？', sm.STAGE_2, 'yue') == '係咪呀，係咪呀，？'
+    assert soften('幾大呀？上學未呀？定係讀緊書呀？', sm.STAGE_2, 'zh-CN') == \
+        '幾大呀，上學未呀，定係讀緊書呀？'
+    assert soften('唔該你講下佢幾多歲？平時邊個湊？返學未？', sm.STAGE_3, 'zh-CN') == \
+        '唔該你講下佢幾多歲，平時邊個湊，返學未？'
+    # 1-2 marks keep their punctuation semantics byte-for-byte.
+    assert soften('係A？定係B？', sm.STAGE_2, 'zh-CN') == '係A？定係B？'
+    assert soften('係咪呀？点解嘅？', sm.STAGE_3, 'yue') == '係咪呀？点解嘅？'
+    # English softens to ASCII commas (half-width marks count too).
+    assert soften('Is it A? Is it B? Really?', sm.STAGE_2, 'en') == 'Is it A, Is it B, Really?'
+    # Only Stage 2/3 soften.
+    assert soften('係咪呀？係咪呀？？', sm.STAGE_4, 'zh-CN') == '係咪呀？係咪呀？？'
+    assert soften('係咪呀？係咪呀？？', None, 'zh-CN') == '係咪呀？係咪呀？？'
+    assert soften('', sm.STAGE_2, 'yue') == ''
+
+
+def test_spoken_option_marks_survive_the_chat_pipeline(monkeypatch, tmp_path):
+    """The 80ecc20/6c840e9 regression end to end: a legit Cantonese option
+    question carrying 3+ spoken marks used to die as multi_question (style
+    gate) -> rewrite -> generic fallback. The softening runs before the gate,
+    so the FIRST model reply now reaches the parent with one trailing mark —
+    one LLM call total, no rewrite, no fallback."""
+    raw = '幾大呀？上學未呀？定係讀緊書呀？'
+    # Without the softening the stage gate really does reject this line.
+    assert any(r == 'multi_question' for r in style_check(raw, 'zh-CN', stage=sm.STAGE_2)['reasons'])
+
+    class _SpokenMarksHandler(_FakeLLMHandler):
+        """Always answers with the 3-mark Cantonese option question."""
+
+        def do_POST(self):  # noqa: N802 - http.server API
+            length = int(self.headers.get('Content-Length') or 0)
+            self.rfile.read(length)
+            with _FakeLLMHandler.lock:
+                _FakeLLMHandler.requests.append({'messages': [{'content': raw}]})
+            body = json.dumps({'choices': [{'message': {'content': raw}}]}).encode()
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/json')
+            self.send_header('Content-Length', str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    session = 'spoken-marks'
+    _park(session, sm.STAGE_2, topic_subject=sm.TOPIC_CHILD)
+    with _fake_server(_SpokenMarksHandler) as llm_base, _fake_server(_FakeOVHandler) as ov_base:
+        res = _post_brain(monkeypatch, tmp_path, llm_base, ov_base,
+                          [{'role': 'user', 'content': '小朋友返學好唔適應'}], session)
+    assert res.status_code == 200
+    reply = _sse_text(res)
+    softened = brain_mod._soften_excess_question_marks(raw, sm.STAGE_2, 'zh-CN')
+    assert reply == softened
+    assert reply.count('？') + reply.count('?') <= 2
+    assert brain_mod._pending_slot_asked(reply, sm.get_or_create(session), sm.STAGE_2) is True
+    assert reply != stage_fallback(sm.STAGE_2, 'zh-CN')
+    # Exactly ONE LLM call: the softened first reply passed both gates.
+    assert len(_FakeLLMHandler.requests) == 1
+
+
+def test_stage_2_slot_fallbacks_are_slot_aware_and_trilingual():
+    """6c840e9: the Stage-2 fallback asks the PENDING slot in the pinned
+    language instead of the generic transition line — every slot x language
+    line carries its slot fingerprint, differs from the generic stage line,
+    and passes the brain's own slot-asked acceptance."""
+    fingerprints = {
+        'child_age': ('多大', '幾多歲', 'how old'),
+        'tried_methods': ('试过', '試過點樣', 'tried'),
+        'parent_readiness': ('思路', '諗法', 'stuck'),
+        'relation_context': ('哪位家人', '關邊位', 'how long'),
+        'topic_confirm': ('关于谁', '關於邊個', 'who'),
+    }
+    for slot, (zh, yue, en) in fingerprints.items():
+        state = _stage2_state(slot)
+        for lang, needle in (('zh-CN', zh), ('yue', yue), ('en', en)):
+            line = brain_mod._stage_2_fallback(state, lang)
+            assert needle in line, (slot, lang, line)
+            assert line != stage_fallback(sm.STAGE_2, lang), (slot, lang)
+            assert brain_mod._pending_slot_asked(line, state, sm.STAGE_2) is True, (slot, lang)
+    # Outside stage 2 (or nothing pending): the natural stage line stays.
+    assert brain_mod._stage_2_fallback(None, 'yue') == stage_fallback(sm.STAGE_2, 'yue')
+    full = _stage2_state('parent_readiness')
+    full.parent_readiness = '束手无策'
+    assert brain_mod._stage_2_fallback(full, 'zh-CN') == stage_fallback(sm.STAGE_2, 'zh-CN')
+    # An unknown language falls back to the Mandarin slot line.
+    assert brain_mod._stage_2_fallback(_stage2_state('child_age'), 'xx') == \
+        brain_mod._STAGE_2_SLOT_FALLBACKS['child_age']['zh-CN']
+
+
+def test_cantonese_child_words_anchor_child_topic():
+    """80ecc20: colloquial Cantonese child words (個仔/阿仔/功課/細路/返學…)
+    anchor the child track exactly like 「孩子」 does, and the anchor then
+    drives the child discovery slot order."""
+    for text in ('我個仔最近功課好唔掂，成日發脾氣', '阿仔做功課好冇心機',
+                 '細路日日咁曳真係嬲', '個女返學喊，唔肯入課室',
+                 '每晚陪阿女讀書好攰', '佢功課好多，做到好夜'):
+        assert sm.detect_topic_subject(text) == sm.TOPIC_CHILD, text
+    state = sm.get_or_create('yue-child')
+    sm.record_user_turn(state, '我個仔最近功課好唔掂，成日發脾氣')
+    assert state.topic_subject == sm.TOPIC_CHILD
+    assert sm.slots_for(state) == ('child_age', 'tried_methods', 'parent_readiness')
+    # No false positives: family and self wording still route as before.
+    assert sm.detect_topic_subject('最近压力很大，晚上睡不好') == sm.TOPIC_SELF_EMOTION
+    assert sm.detect_topic_subject('同老公嗌交，好嬲') == sm.TOPIC_FAMILY_RELATION
+
+
+# ---------------------------------------------------------------------------
 # 6. retrieval gated to the advice stage
 # ---------------------------------------------------------------------------
 

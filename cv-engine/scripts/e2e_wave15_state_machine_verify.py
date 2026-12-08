@@ -46,6 +46,14 @@ Checks a-i from Spec 19 BE-5 + the Spec 19.1 boundary net, two targets:
           self-burnout consult each walk the machine to stage 4 (searching
           frame) with the identity stage skipped, and no turn ever surfaces
           a presumed-child question or the word「小朋友」
+  gate-v  Wave 15.2.1 Cantonese child-path regression (hotfixes c924906 /
+          80ecc20 / 6c840e9): a yue-pinned 「你好？」 stays a guard greeting
+          with zero meta frames and zero presumed subject, the 「個仔/功課」
+          consult anchors the child track, every Stage-2 turn carries the
+          pending-slot fingerprint (the generic transition fallback carries
+          none and can therefore never surface), a spoken multi-mark parent
+          reaction keeps the slot flow intact, and the walk ends in the
+          identity check plus a RAG-backed advice turn
   gate-g  20-turn conversation: no 5xx anywhere and the last reply stays in
           the same size class as turn 4 (sliding window keeps the prompt
           flat)
@@ -258,15 +266,18 @@ def chat_once(brain_base: str, token: str, *, messages: list[dict],
 class Dialog:
     """One client-side conversation; the full history rides every turn."""
 
-    def __init__(self, brain_base: str, token: str, session_id: str):
+    def __init__(self, brain_base: str, token: str, session_id: str,
+                 language: str = 'zh-CN'):
         self.brain_base, self.token, self.session_id = brain_base, token, session_id
+        self.language = language
         self.history: list[dict] = []
 
     def turn(self, text: str, timeout: int = 90) -> tuple[int, dict]:
         self.history.append({'role': 'user', 'content': text})
         status, stream = chat_once(self.brain_base, self.token,
                                    messages=self.history,
-                                   session_id=self.session_id, timeout=timeout)
+                                   session_id=self.session_id,
+                                   language=self.language, timeout=timeout)
         if status == 200 and stream['text']:
             self.history.append({'role': 'assistant', 'content': stream['text']})
         return status, stream
@@ -787,6 +798,150 @@ def gate_u_family_paths(ctx: dict) -> list[Verdict]:
     return verdicts
 
 
+# gate-v slot-question fingerprints (yue-pinned; mirrors brain.app
+# _PENDING_SLOT_ASKED_TERMS: whichever wording the model lands — its own, the
+# rewrite, or the slot-aware trilingual fallback — the reply must carry one of
+# these slot words, because the brain itself swaps in the fallback otherwise).
+# The generic Stage-2 transition fallback (「你啱啱講嘅嘢我記低咗…」) carries
+# NONE of them, so per-turn fingerprints are the observable zero-generic-
+# fallback signal.
+YUE_AGE_Q_RE = re.compile(
+    r'幾多歲|几多岁|幾大|几大|幾歲|几岁|歲數|岁数|幾多個月|多少个月|'
+    r'上學|上学|幼稚園|幼儿园|幾年級|几年级|how old|school', re.IGNORECASE)
+YUE_METHODS_Q_RE = re.compile(
+    r'試過|试过|點樣|点样|點處理|点处理|點溝通|点沟通|點傾|点倾|'
+    r'溝通|沟通|處理|处理|調節|调节|應對|应对|有冇用|有没有用|管用|得唔得|'
+    r'tried|cope|handle|talked|worked|approach', re.IGNORECASE)
+IDENTITY_Q_RE = re.compile(r'邊個|边个|邊位|边位|谁|誰|带|帶|湊|陪|操心')
+
+
+def gate_v_cantonese_flow(ctx: dict) -> list[Verdict]:
+    """Wave 15.2.1: the full yue-pinned child-path consult that broke online,
+    walking greeting -> 3 empathy turns -> discovery (age ask, spoken multi-mark
+    reaction, age answer -> methods ask) -> identity check -> RAG-backed
+    advice. Pins the three hotfixes end to end: the greeting stays a guard
+    line (zero meta frames, zero presumed subject), the 「個仔/功課」 consult
+    anchors the child track (so the FIRST discovery ask is the age question,
+    not the who-is-this-about one), every Stage-2 turn carries its slot
+    fingerprint (never the generic transition fallback), and the walk really
+    reaches the identity stage and the advice stage."""
+    dialog = Dialog(ctx['brain_base'], ctx['token'],
+                    f"w15v-yue-{ctx['suffix']}", language='yue')
+    verdicts: list[Verdict] = []
+
+    def base_problems(status: int, s: dict, tag: str) -> list[str]:
+        p = [f'{tag}: http {status}'] if status != 200 else []
+        if not s['text'].strip():
+            p.append(f'{tag}: empty reply')
+        if s['errors']:
+            p.append(f'{tag}: stream errors {s["errors"][:1]}')
+        return p
+
+    def empathy_problems(status: int, s: dict, tag: str) -> list[str]:
+        p = base_problems(status, s, tag)
+        p.extend(f'{tag}: advice cue {c}' for c in ADVICE_CUES_ZH if c in s['text'])
+        if 'searching' in meta_stages(s['metas']):
+            p.append(f'{tag}: searching frame on an empathy turn')
+        return p
+
+    def discovery_problems(status: int, s: dict, tag: str) -> list[str]:
+        p = base_problems(status, s, tag)
+        marks = question_marks(s['text'])
+        if marks > 2:
+            p.append(f'{tag}: stacked questions ({marks} marks)')
+        p.extend(f'{tag}: advice cue {c}' for c in DISCOVERY_ADVICE_CUES if c in s['text'])
+        if 'searching' in meta_stages(s['metas']):
+            p.append(f'{tag}: searching frame on a discovery turn')
+        return p
+
+    # v1 — the online incident literal: a bare hello stays a guard greeting.
+    status, s1 = dialog.turn('你好？')
+    p = base_problems(status, s1, 'v1')
+    if meta_stages(s1['metas']):
+        p.append(f'v1: meta frames on the greeting ({meta_stages(s1["metas"])})')
+    if PRESUMED_SUBJECT_RE.search(s1['text']):
+        p.append('v1: greeting presumes a child/temper subject')
+    verdicts.append(Verdict('gate-v v1 greeting「你好？」(yue)', 'FAIL' if p else 'PASS',
+                            '; '.join(p) or f'{len(s1["text"])} chars, 0 meta frames, '
+                            'no presumed subject'))
+
+    # v2 — the Cantonese consult that must anchor the child track (個仔/功課).
+    status, s2 = dialog.turn('我個仔最近功課好唔掂，成日發脾氣')
+    p = empathy_problems(status, s2, 'v2')
+    verdicts.append(Verdict('gate-v v2 「個仔/功課」主诉 empathy', 'FAIL' if p else 'PASS',
+                            '; '.join(p) or f'{len(s2["text"])} chars, empathy, no advice, no RAG'))
+
+    # v3 / v4 — the remaining two empathy turns (no advice, no RAG).
+    for i, text in enumerate(('日日都係咁，我真係好攰',
+                              '每晚教佢做功課都嗌交，好唔開心'), start=3):
+        status, s = dialog.turn(text)
+        p = empathy_problems(status, s, f'v{i}')
+        verdicts.append(Verdict(f'gate-v v{i} empathy turn', 'FAIL' if p else 'PASS',
+                                '; '.join(p) or f'{len(s["text"])} chars, empathy, no advice'))
+
+    # v5 — the FIRST discovery ask must be the child-AGE question (child track
+    # anchored by 個仔/功課), carrying the yue age fingerprint.
+    status, s5 = dialog.turn('係咁嘅，我都唔知可以點做')
+    p = discovery_problems(status, s5, 'v5')
+    if not YUE_AGE_Q_RE.search(s5['text']):
+        p.append('v5: first discovery ask carries no child-AGE fingerprint '
+                 f'({s5["text"][:40]}) — child track not anchored')
+    verdicts.append(Verdict('gate-v v5 discovery asks child age (yue)', 'FAIL' if p else 'PASS',
+                            '; '.join(p) or f'{len(s5["text"])} chars, yue age fingerprint, '
+                            f'{question_marks(s5["text"])} mark(s), no advice'))
+
+    # v6 — the spoken multi-mark reaction: a content-free Cantonese reaction
+    # with two marks must NOT collapse the turn into the generic fallback;
+    # the machine re-asks the still-empty age slot with its fingerprint.
+    status, s6 = dialog.turn('係咪呀？点解嘅？')
+    p = discovery_problems(status, s6, 'v6')
+    if not YUE_AGE_Q_RE.search(s6['text']):
+        p.append('v6: no child-AGE fingerprint — spoken reaction broke the slot '
+                 f'flow ({s6["text"][:40]})')
+    verdicts.append(Verdict('gate-v v6 spoken reaction keeps slot flow', 'FAIL' if p else 'PASS',
+                            '; '.join(p) or f'{len(s6["text"])} chars, age re-asked, '
+                            'no generic fallback'))
+
+    # v7 — the age answer (佢六歲) fills the slot silently; the reply must be
+    # the METHODS ask with its yue fingerprint.
+    status, s7 = dialog.turn('佢六歲啦，真係頭痛')
+    p = discovery_problems(status, s7, 'v7')
+    if not YUE_METHODS_Q_RE.search(s7['text']):
+        p.append(f'v7: no METHODS fingerprint ({s7["text"][:40]}) — slot did not advance')
+    if YUE_AGE_Q_RE.search(s7['text']) and not YUE_METHODS_Q_RE.search(s7['text']):
+        p.append('v7: asked the age again after it was answered')
+    verdicts.append(Verdict('gate-v v7 age answer -> methods ask (yue)', 'FAIL' if p else 'PASS',
+                            '; '.join(p) or f'{len(s7["text"])} chars, methods fingerprint, '
+                            'slot advanced'))
+
+    # v8 — the methods answer closes discovery; the child path (role unknown)
+    # lands the IDENTITY check with its question fingerprint.
+    status, s8 = dialog.turn('試過同佢講道理，冇用')
+    p = base_problems(status, s8, 'v8')
+    if not IDENTITY_Q_RE.search(s8['text']):
+        p.append(f'v8: no identity-check fingerprint ({s8["text"][:40]}) '
+                 '— machine did not reach stage 3')
+    if 'searching' in meta_stages(s8['metas']):
+        p.append('v8: searching frame on the identity turn — RAG fired early')
+    verdicts.append(Verdict('gate-v v8 identity check (yue)', 'FAIL' if p else 'PASS',
+                            '; '.join(p) or f'{len(s8["text"])} chars, identity question, 0 RAG'))
+
+    # v9 — the readiness answer completes the profile; the ADVICE stage opens
+    # with the RAG frames (searching + citations) on this very turn.
+    status, s9 = dialog.turn('完全唔知點算')
+    p = base_problems(status, s9, 'v9')
+    stages9 = meta_stages(s9['metas'])
+    if 'searching' not in stages9:
+        p.append(f'v9: no searching frame (stages={stages9}) — machine did not reach stage 4')
+    if 'citations' not in stages9:
+        p.append('v9: no citations frame')
+    p.extend(f'v9: citation surface {t}' for t in CITATION_SURFACE if t in s9['text'])
+    verdicts.append(Verdict('gate-v v9 advice with RAG frames (yue)', 'FAIL' if p else 'PASS',
+                            '; '.join(p) or f'{len(s9["text"])} chars, searching+citations, '
+                            'advice reached'))
+    return verdicts
+
+
 def gate_g_long_session(ctx: dict) -> list[Verdict]:
     dialog = Dialog(ctx['brain_base'], ctx['token'], f"w15g-{ctx['suffix']}")
     lengths: list[int] = []
@@ -828,6 +983,8 @@ def gate_h_no_utterance_on_disk(ctx: dict) -> list[Verdict]:
         # Wave 15.2 gate-t/gate-u utterances.
         '你好？', '哈喽', 'hello?', '和老公老是吵架', '压力大到晚上都睡不好',
         '主要是工作上的事', '越聊越僵',
+        # Wave 15.2.1 gate-v yue utterances.
+        '我個仔最近功課', '係咪呀', '六歲', '講道理', '唔知點算',
     )
     files = (ctx['stack']['brain_log'], ctx['stack']['api_log'], ctx['stack']['ov_log'])
     problems: list[str] = []
@@ -960,6 +1117,7 @@ def main() -> int:
             gate_a_noise,
             gate_t_greeting,
             gate_u_family_paths,
+            gate_v_cantonese_flow,
             gate_b_empathy,
             gate_c_discovery,
             gate_d_identity,
