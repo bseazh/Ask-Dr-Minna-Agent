@@ -515,9 +515,11 @@ class TestSSEMinnaMetaFrames:
             assert payload['choices'][0]['delta'] == {}
             assert payload['choices'][0]['finish_reason'] is None
         # Citations frame carries stats + leak-free cards + the rewrite flag.
+        # Wave 16 Layer 3: even the very first turn carries a memory anchor
+        # (the detected session main line), so the query is flagged rewritten.
         citations_frame = frames[1]['minna_meta']
         assert isinstance(citations_frame['latency_ms'], int)
-        assert citations_frame['rewritten_query'] is False
+        assert citations_frame['rewritten_query'] is True
         cards = citations_frame['citations']
         assert cards and cards[0]['depth'] == 'L2'
         assert cards[0]['title'] == '《全脑教养法》'

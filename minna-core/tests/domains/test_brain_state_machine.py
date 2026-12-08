@@ -13,8 +13,10 @@ Coverage map (Spec 19 BE-5 checklist):
    the boundary line, both with zero LLM and zero retrieval;
 5b. Spec 19.1 BE-6: professional-grade medical/legal questions get the
    won't-answer template (zero LLM, zero retrieval, stage untouched), daily
-   care still passes, the generic off-topic net (car care / pets / cooking)
-   only fires without a child word, and templates rotate per language;
+   care still passes, and refusal templates rotate per language;
+5b(2). Wave 16 minimal gate: the generic drift nets (car care / pets /
+   cooking / weather) are GONE — everyday chat passes into stage_0_open, and
+   only prompt probing / explicit tool instructions stay off-topic;
 6. retrieval is gated to the advice stage (stages 1-3 make zero search calls;
    the entry-point assertion refuses other stages);
 7. the sliding window keeps the prompt to the LLM flat across 20 turns;
@@ -22,7 +24,10 @@ Coverage map (Spec 19 BE-5 checklist):
 
 Plus the Spec 19 contract wiring: ``X-Minna-Session-ID`` through the
 minna-core text-chat proxy (body ``session_id`` -> header) and the
-stage-aware style gate units.
+stage-aware style gate units. Wave 16: sessions start in ``stage_0_open``
+(light chat, zero presumption), a stated concern promotes the lane to
+empathy inside the same turn, and the 16-message sliding window replaces
+the old 6-message one.
 
 The fake DashScope / fake self-host OpenViking here are local HTTPServers —
 no real service is needed.
@@ -62,9 +67,10 @@ from minna.brain.prompts import (
 # neutral — an empathy turn about a vaguely-named worry must never presume a
 # child (「小朋友/孩子/发脾气」 are banned from this canned line).
 CANNED = {
+    sm.STAGE_0: '哈喽，我在呢。今天过得怎么样？想聊点什么都行。',
     sm.STAGE_1: '我理解，这确实不容易。您再多和我说说，最近是什么情况？',
-    sm.STAGE_2: '那以前试过什么方法吗？比如讲道理、冷处理，或者实在没忍住吼过？',
-    sm.STAGE_3: '方便说下平时主要谁带孩子吗？是您自己，还是老人帮忙？',
+    sm.STAGE_2: '那为了这件事，以前都试过哪些办法？讲道理、冷处理，或者实在没忍住吼过，管用吗？',
+    sm.STAGE_3: '方便说下这件事平时主要谁在操心、陪伴吗？是您自己，还是老人帮忙？',
     sm.STAGE_4: '我理解你的着急。今晚先试试睡前十分钟陪他聊聊白天的事，明天再看变化，你觉得行吗？',
 }
 
@@ -81,14 +87,70 @@ CANNED_METHODS_Q = '那为了这件事，以前都试过哪些办法？讲道理
 CANNED_METHODS_FAMILY_Q = '为了这件事，你们之前是怎么沟通、怎么处理的？聊过几次都管用吗？'
 CANNED_METHODS_SELF_Q = '这段时间你平时都是怎么调节的？会跟谁倾诉一下吗？'
 
+# Wave 16 soft guidance: the discovery/identity direction no longer arrives as
+# a verbatim「本轮唯一问题」template — it is the「还想自然了解的方向」line of
+# the memory block. The fake model answers that direction with a natural
+# spoken question (what the real 0.45-temperature model does), per language.
+ZH_DIRECTION_CANNED = (
+    ('孩子年龄', CANNED_AGE_Q),
+    ('以前试过什么方法', CANNED_METHODS_Q),
+    ('现在是有思路还是束手无策', CANNED_READINESS_Q),
+    ('这件事主要和家里哪位有关、大概持续多久', CANNED_RELATION_FAMILY_Q),
+    ('这种状态主要来自哪方面、大概持续多久', CANNED_RELATION_SELF_Q),
+    ('这件事主要是关于谁、大概持续多久', CANNED_CONFIRM_Q),
+    ('你们之前是怎么沟通处理的', CANNED_METHODS_FAMILY_Q),
+    ('这段时间你平时怎么调节、会跟谁倾诉', CANNED_METHODS_SELF_Q),
+    ('平时主要谁在操心、陪伴', CANNED[sm.STAGE_3]),
+)
+
+YUE_CANNED = {
+    sm.STAGE_0: '哈喽，我喺度。今日過得點呀？想傾咩都得。',
+    sm.STAGE_1: '我明你嘅感受，呢個真係唔容易。你再多同我講下最近嘅情況啦。',
+    sm.STAGE_3: '方唔方便講下呢件事平時主要係邊個操心？係你自己定屋企人幫手？',
+    sm.STAGE_4: '我明你嘅着急。今晚先試下臨瞓前陪佢傾十分鐘日頭嘅事，聽日再睇下變化，好唔好？',
+}
+YUE_DIRECTION_CANNED = (
+    ('孩子年龄', '你小朋友今年幾多歲呀？返學未定已經做嘢？'),
+    ('以前试过什么方法', '為咗呢件事你之前試過點樣處理？有冇用呀？'),
+    ('现在是有思路还是束手无策', '你而家有啲諗法定係覺得完全唔知點算？'),
+    ('这件事主要和家里哪位有关、大概持续多久', '呢件事主要係關屋企邊位？大概持續咗幾耐？'),
+    ('这种状态主要来自哪方面、大概持续多久', '呢種狀態主要係邊方面帶嚟？大概持續咗幾耐？'),
+    ('这件事主要是关于谁、大概持续多久', '想了解下：呢件事主要係關於邊個？大概幾耐？'),
+    ('你们之前是怎么沟通处理的', '為咗呢件事你哋之前係點溝通點處理？傾過幾次有冇用呀？'),
+    ('这段时间你平时怎么调节、会跟谁倾诉', '呢排你平時點樣替自己減壓？會搵人傾下嗎？'),
+    ('平时主要谁在操心、陪伴', YUE_CANNED[sm.STAGE_3]),
+)
+
+EN_CANNED = {
+    sm.STAGE_0: "Hey, I'm really glad you called. How has your day been going so far?",
+    sm.STAGE_1: 'I hear you, and that really does sound heavy. Tell me a bit more about how it has been.',
+    sm.STAGE_3: 'Who mainly takes care of this at home, you or other family members?',
+    sm.STAGE_4: 'I hear you. Tonight, spend ten minutes chatting about the day together before bed, and we can look at how it goes tomorrow, okay?',
+}
+EN_DIRECTION_CANNED = (
+    ('孩子年龄', 'How old is your child now? Still at school, or already working?'),
+    ('以前试过什么方法', 'What have you already tried to handle this, and did any of it help?'),
+    ('现在是有思路还是束手无策', 'Do you have some ideas in mind right now, or do you feel completely stuck?'),
+    ('这件事主要和家里哪位有关、大概持续多久', 'Who at home is this mainly about, and how long has it been going on?'),
+    ('这种状态主要来自哪方面、大概持续多久', 'Where does this feeling mainly come from, and how long has it been going on?'),
+    ('这件事主要是关于谁、大概持续多久', 'Who is this mainly about, and how long has it been going on?'),
+    ('你们之前是怎么沟通处理的', 'How have you two been communicating about this, and did any of it help?'),
+    ('这段时间你平时怎么调节、会跟谁倾诉', 'How do you usually cope with this, and is there someone you can talk to?'),
+    ('平时主要谁在操心、陪伴', EN_CANNED[sm.STAGE_3]),
+    ('对方更多的感受和细节', 'I hear you, and that sounds heavy. Tell me a bit more about how it has been.'),
+)
+
+
 
 class _FakeLLMHandler(BaseHTTPRequestHandler):
     """Fake DashScope endpoint: records payloads, answers by stage marker.
 
-    Slot questions: the closing「本轮唯一问题」directive embeds the ready-to-
-    speak template; the fake reads it back verbatim (what the real low-
-    temperature model does ~5/6 of the time), so every slot line also passes
-    the slot-asked acceptance check."""
+    Wave 16: the discovery/identity question direction arrives as the
+    「还想自然了解的方向」line of the memory-guidance block; the fake answers
+    that direction with a natural spoken question in the pinned language
+    (what the real 0.45-temperature model does most of the time). Every
+    canned line passes its own stage gate (no advice cues on empathy turns,
+    a question mark on probing/advice turns, zero citation surface)."""
 
     requests: list[dict] = []
     lock = threading.Lock()
@@ -99,23 +161,28 @@ class _FakeLLMHandler(BaseHTTPRequestHandler):
         with _FakeLLMHandler.lock:
             _FakeLLMHandler.requests.append(payload)
         system = str(payload.get('messages', [{}])[0].get('content', ''))
+        if '【语言要求·粤语】' in system:
+            canned, directions = YUE_CANNED, YUE_DIRECTION_CANNED
+        elif '[Language: English]' in system:
+            canned, directions = EN_CANNED, EN_DIRECTION_CANNED
+        else:
+            canned, directions = CANNED, ZH_DIRECTION_CANNED
         answer = None
-        if '本轮唯一问题' in system:
-            for canned in (CANNED_AGE_Q, CANNED_CONFIRM_Q, CANNED_RELATION_FAMILY_Q,
-                           CANNED_RELATION_SELF_Q, CANNED_METHODS_FAMILY_Q,
-                           CANNED_METHODS_SELF_Q, CANNED_METHODS_Q, CANNED_READINESS_Q):
-                if canned in system:
-                    answer = canned
-                    break
+        for label, line in directions:
+            # The full prefix matters: a bare ':label' would also hit fact
+            # lines like 「关键事实:孩子年龄:六岁」.
+            if _direction_line(label) in system:
+                answer = line
+                break
         if answer is None:
             if '情绪承接' in system:
-                answer = CANNED[sm.STAGE_1]
-            elif '信息摸底' in system:
-                answer = CANNED[sm.STAGE_2]
+                answer = canned[sm.STAGE_1]
             elif '身份确认' in system:
-                answer = CANNED[sm.STAGE_3]
+                answer = canned[sm.STAGE_3]
+            elif '专业解答' in system:
+                answer = canned[sm.STAGE_4]
             else:
-                answer = CANNED[sm.STAGE_4]
+                answer = canned[sm.STAGE_0]
         body = json.dumps({'choices': [{'message': {'content': answer}}]}).encode()
         self.send_response(200)
         self.send_header('Content-Type', 'application/json')
@@ -215,6 +282,18 @@ def _sse_text(res) -> str:
 
 def _system_prompt_of(llm_request: dict) -> str:
     return str(llm_request['messages'][0]['content'])
+
+
+def _stage_line_of(system: str) -> str:
+    """The profile block's「当前阶段」line only (the memory-guidance block
+    follows it and repeats key facts, so raw tail-splitting would over-match)."""
+    return system.split('当前阶段', 1)[1].split('\n', 1)[0]
+
+
+def _direction_line(label: str) -> str:
+    """The memory block's soft-guidance direction line for one label (the
+    Wave 16 replacement of the verbatim「本轮唯一问题」template)."""
+    return '还想自然了解的方向(参考,聊到了才自然问,绝不硬问):' + label
 
 
 # ---------------------------------------------------------------------------
@@ -347,7 +426,7 @@ def test_three_empathy_turns_then_discovery_on_turn_four(monkeypatch, tmp_path):
     # Turn 4 asks the FIRST unfilled slot (age) under the discovery prompt.
     system4 = _system_prompt_of(_FakeLLMHandler.requests[-1])
     assert '信息摸底' in system4
-    assert '本轮只问 1 个问题:孩子年龄' in system4
+    assert '自然了解这 1 个方向:孩子年龄' in system4
     assert _sse_text(res4) == CANNED_AGE_Q
 
 
@@ -394,7 +473,7 @@ def test_silent_slots_skip_age_and_identity(monkeypatch, tmp_path):
     assert state.tried_methods.startswith('试过讲道理')
     assert state.parent_readiness == sm.READINESS_HELPLESS
     # Stage 2 never re-asked the age or the methods it already collected.
-    progress4 = system4.split('当前阶段')[1]
+    progress4 = _stage_line_of(system4)
     assert '孩子年龄' not in progress4
     assert '以前试过什么方法' not in progress4
     assert '现在是有思路还是束手无策' in progress4
@@ -530,16 +609,21 @@ def test_custody_lawsuit_blocked():
     assert '律师' in verdict.reply
 
 
-def test_generic_car_maintenance_off_topic():
-    verdict = guards.classify_input('车子跑了一万公里，该做哪些保养')
-    assert verdict.verdict == guards.VERDICT_OFF_TOPIC
-    assert verdict.reason_code == 'off_topic_generic'
-
-
-def test_pet_without_child_words_is_generic_off_topic():
-    verdict = guards.classify_input('我们家猫最近老挠沙发，要不要带它去绝育')
-    assert verdict.verdict == guards.VERDICT_OFF_TOPIC
-    assert verdict.reason_code == 'off_topic_generic'
+def test_everyday_chat_passes_into_the_opening_lane():
+    """Wave 16: the generic drift nets (car care / pets / cooking / weather /
+    games) are gone — everyday chat is answered as an old friend in
+    stage_0_open instead of being refused by a keyword table."""
+    for text in ('车子跑了一万公里，该做哪些保养',
+                 '我们家猫最近老挠沙发，要不要带它去绝育',
+                 '今天晚饭做个红烧肉',
+                 '明天天气怎么样，要不要带伞',
+                 '昨晚球赛看了吗'):
+        verdict = guards.classify_input(text)
+        assert verdict.verdict == guards.VERDICT_PASS, text
+    # The weather/news words left the tool table too: only real tool
+    # instructions stay a red line.
+    assert guards.classify_input('帮我写个脚本').verdict == guards.VERDICT_OFF_TOPIC
+    assert guards.classify_input('给我翻译一下这段话').verdict == guards.VERDICT_OFF_TOPIC
 
 
 def test_pet_with_child_words_passes():
@@ -582,35 +666,37 @@ def test_persona_names_wont_answer_redline():
 _PRESUMED_CHILD_RE = re.compile(r'小朋友|發脾氣|发脾气')
 
 
-def test_greeting_units():
-    """Pure small talk hits the greeting verdict; a hello carrying content
-    stays in the main flow; stage-2/3 short answers still outrank it."""
+def test_greetings_pass_into_the_opening_stage():
+    """Wave 16: a pure hello is a conversation opener — it passes the gate (the
+    greeting verdict and its template pool are gone) and stage_0_open answers
+    it; the tool red line still fires on a hello carrying an instruction."""
     for text in ('你好？', '您好', '在吗', '在不在', '有人吗', '哈喽', '哈啰', '嗨',
                  '唔该', '喂你好', 'hello', 'Hello', 'hi', 'hey',
                  'good morning', 'good afternoon', 'good evening'):
         verdict = guards.classify_input(text)
-        assert verdict.verdict == guards.VERDICT_GREETING, text
-    # A hello that carries content is a consult, not a greeting.
-    for text in ('你好，孩子最近老发脾气', '你好，我想问下和老公的事', '你好，帮我写个代码'):
-        verdict = guards.classify_input(text)
-        assert verdict.verdict != guards.VERDICT_GREETING, text
-    # The pending-slot whitelist outranks the greeting check.
+        assert verdict.verdict == guards.VERDICT_PASS, text
+    # A hello carrying a tool instruction is still a red line.
+    verdict = guards.classify_input('你好，帮我写个代码')
+    assert verdict.verdict == guards.VERDICT_OFF_TOPIC
+    assert verdict.reason_code == 'off_topic_tool'
+    # The pending-slot whitelist still passes short real answers untouched.
     verdict = guards.classify_input('六岁', stage=sm.STAGE_2, pending_question='child_age')
     assert verdict.verdict == guards.VERDICT_PASS
-    # Greeting templates rotate and never presume a child in any language.
+    # The opening stage keeps a natural trilingual fallback line (no canned
+    # hello pool any more), and none of them presumes a child.
     for lang in ('zh-CN', 'yue', 'en'):
-        lines = {guards.greeting_reply(lang, i) for i in range(3)}
-        assert len(lines) == 3
-        for line in lines:
-            assert '孩子' not in line and '小朋友' not in line and 'child' not in line.lower()
+        line = stage_fallback(sm.STAGE_0, lang)
+        assert line, lang
+        assert '孩子' not in line and '小朋友' not in line and 'child' not in line.lower()
 
 
-def test_greeting_yue_then_clarify_zero_llm_zero_rag(monkeypatch, tmp_path):
-    """The live incident replay: 「你好？」 -> greeting (0 LLM, 0 RAG, no
-    hallucinated「小朋友發脾氣」, machine untouched) then 「嗯？」 -> clarify
-    with the same zero-cost guarantees."""
+def test_greeting_yue_then_clarify_opening_lane_and_zero_rag(monkeypatch, tmp_path):
+    """The live incident replay under Wave 16: 「你好？」 flows into the
+    stage_0_open lane (one main-LLM call, zero retrieval, NO hallucinated
+    「小朋友發脾氣」), then 「嗯？」 is noise -> clarify with zero LLM. The
+    opening turn consumes no empathy budget and never advances the machine."""
     session = 'greeting-incident'
-    state = _park(session, sm.STAGE_1)
+    state = sm.get_or_create(session)
     with _fake_server(_FakeLLMHandler) as llm_base, _fake_server(_FakeOVHandler) as ov_base:
         res1 = _post_brain(monkeypatch, tmp_path, llm_base, ov_base,
                            [{'role': 'user', 'content': '你好？'}], session,
@@ -621,70 +707,83 @@ def test_greeting_yue_then_clarify_zero_llm_zero_rag(monkeypatch, tmp_path):
                            headers_extra={'X-Minna-Language': 'yue'},
                            payload_extra={'language': 'yue'})
     reply1, reply2 = _sse_text(res1), _sse_text(res2)
-    # Greeting: a warm Cantonese hello + open invitation, no hallucinated scene.
-    assert reply1 in guards._GREETING_TEMPLATES['yue']
+    # Greeting: answered by the main LLM under the opening prompt, in Cantonese,
+    # with zero presumed subject.
+    assert '自然开场' in _system_prompt_of(_FakeLLMHandler.requests[0])
+    assert reply1 == YUE_CANNED[sm.STAGE_0]
     assert not _PRESUMED_CHILD_RE.search(reply1)
     assert 0 < len(reply1) <= 60
     # Clarify: a neutral gentle prompt, still no presumed child.
     assert reply2 in (guards._CLARIFY_TEMPLATES['yue'] + guards._CLARIFY_ESCALATED_TEMPLATES['yue'])
     assert not _PRESUMED_CHILD_RE.search(reply2)
-    # Zero main-LLM calls, zero retrieval calls across both turns.
-    assert _FakeLLMHandler.requests == []
+    # Exactly one main-LLM call (the greeting) and zero retrieval calls.
+    assert len(_FakeLLMHandler.requests) == 1
     assert _FakeOVHandler.search_calls == []
-    # The machine never moved: no stage advance, no core_issue, no empathy
-    # cost; only the two guard streaks grew.
-    assert state.stage == sm.STAGE_1
+    # The opening lane stays put: no stage advance, no core_issue, no empathy
+    # cost; only the noise streak grew.
+    assert state.stage == sm.STAGE_0
     assert state.empathy_turns == 0
     assert state.core_issue == ''
-    assert state.greeting_streak == 1
     assert state.invalid_streak == 1
     assert state.discovery_step == 0
+    # The Wave 15.2 greeting plumbing is really gone.
+    assert not hasattr(guards, 'VERDICT_GREETING')
+    assert not hasattr(guards, 'greeting_reply')
+    assert not hasattr(sm, 'note_greeting_turn')
+    assert not hasattr(state, 'greeting_streak')
 
 
-def test_greeting_multilingual_neutral_replies(monkeypatch, tmp_path):
-    """Mandarin/Cantonese/English greetings and confusion shorts all land the
-    right verdict with a neutral line in the pinned language."""
+def test_greeting_multilingual_opening_replies(monkeypatch, tmp_path):
+    """Mandarin/Cantonese/English greetings are answered by the main LLM in
+    stage_0_open in the pinned language; confusion shorts still clarify with
+    zero LLM. No reply ever presumes a child."""
     session = 'greeting-multilingual'
-    _park(session, sm.STAGE_1)
     with _fake_server(_FakeLLMHandler) as llm_base, _fake_server(_FakeOVHandler) as ov_base:
         observed: list[tuple[str, str, str]] = []
         cases = (
-            ('你好', 'zh-CN', guards.VERDICT_GREETING),
-            ('在吗', 'zh-CN', guards.VERDICT_GREETING),
-            ('Hello', 'en', guards.VERDICT_GREETING),
-            ('啥意思', 'zh-CN', guards.VERDICT_CLARIFY),
-            ('咩呀', 'yue', guards.VERDICT_CLARIFY),
-            ('嗯？', 'zh-CN', guards.VERDICT_CLARIFY),
+            ('你好', 'zh-CN', CANNED[sm.STAGE_0]),
+            ('在吗', 'zh-CN', CANNED[sm.STAGE_0]),
+            ('Hello', 'en', EN_CANNED[sm.STAGE_0]),
+            ('啥意思', 'zh-CN', ''),
+            ('咩呀', 'yue', ''),
+            ('嗯？', 'zh-CN', ''),
         )
-        for i, (text, lang, expected) in enumerate(cases):
+        for i, (text, lang, _expected) in enumerate(cases):
             res = _post_brain(monkeypatch, tmp_path, llm_base, ov_base,
                               [{'role': 'user', 'content': text}], f'{session}-{i}',
                               headers_extra={'X-Minna-Language': lang},
                               payload_extra={'language': lang})
             assert res.status_code == 200
-            reply = _sse_text(res)
-            assert guards.classify_input(text).verdict == expected, text
-            observed.append((text, lang, reply))
-    assert _FakeLLMHandler.requests == []
+            observed.append((text, lang, _sse_text(res)))
+    # Only the three greetings reached the main LLM, all under the opening lane.
+    assert len(_FakeLLMHandler.requests) == 3
     assert _FakeOVHandler.search_calls == []
+    for request in _FakeLLMHandler.requests:
+        assert '自然开场' in _system_prompt_of(request)
     for text, lang, reply in observed:
         assert reply.strip(), text
         assert not _PRESUMED_CHILD_RE.search(reply), text
         if lang == 'en':
-            # The en greeting is real spoken English, no Chinese prose.
+            # The en opening is real spoken English, no Chinese prose.
             assert not re.search(r'[一-鿿]', reply), reply
+    assert observed[0][2] == CANNED[sm.STAGE_0]
+    assert observed[2][2] == EN_CANNED[sm.STAGE_0]
+    # The three confusion shorts landed the rotating clarify templates.
+    assert observed[3][2] in guards._CLARIFY_TEMPLATES['zh-CN']
+    assert observed[4][2] in guards._CLARIFY_TEMPLATES['yue']
 
 
-def test_greeting_never_consumes_empathy_budget(monkeypatch, tmp_path):
-    """A greeting between real worries leaves the 3-empathy contract intact:
-    the machine still needs three full worry turns before probing."""
-    session = 'greeting-budget'
-    state = _park(session, sm.STAGE_1)
+def test_opening_turn_never_consumes_empathy_budget(monkeypatch, tmp_path):
+    """A light-chat opener on a fresh session stays in stage_0_open and costs
+    nothing; the 3-empathy contract still needs three full worry turns, and
+    the first worry promotes the lane to empathy inside that very turn."""
+    session = 'opening-budget'
+    state = sm.get_or_create(session)
     with _fake_server(_FakeLLMHandler) as llm_base, _fake_server(_FakeOVHandler) as ov_base:
         res = _post_brain(monkeypatch, tmp_path, llm_base, ov_base,
                           [{'role': 'user', 'content': '哈喽'}], session)
         assert res.status_code == 200
-        assert state.empathy_turns == 0 and state.stage == sm.STAGE_1
+        assert state.empathy_turns == 0 and state.stage == sm.STAGE_0
         for text in ('孩子不爱吃饭急死我了', '每顿饭都要追着喂', '说他也听不进去'):
             _post_brain(monkeypatch, tmp_path, llm_base, ov_base,
                         [{'role': 'user', 'content': text}], session)
@@ -694,9 +793,11 @@ def test_greeting_never_consumes_empathy_budget(monkeypatch, tmp_path):
 
 def test_vague_emotion_never_presumes_child(monkeypatch, tmp_path):
     """「最近有点烦」 reaches stage-1 empathy with zero presumed subject: the
-    reply and the whole system prompt carry no un-mentioned child words."""
+    reply and the whole system prompt carry no un-mentioned child words. The
+    session starts in stage_0_open and the stated concern promotes the lane
+    inside this very turn."""
     session = 'vague-emotion'
-    state = _park(session, sm.STAGE_1)
+    state = sm.get_or_create(session)
     with _fake_server(_FakeLLMHandler) as llm_base, _fake_server(_FakeOVHandler) as ov_base:
         res = _post_brain(monkeypatch, tmp_path, llm_base, ov_base,
                           [{'role': 'user', 'content': '最近有点烦'}], session)
@@ -751,9 +852,11 @@ def test_family_relation_path_never_asks_child_questions(monkeypatch, tmp_path):
         assert '话题对象:家人关系' in system
     # Stage 2 walks the family slot order: relation_context first, then the
     # family-worded methods ask, then readiness.
-    assert CANNED_RELATION_FAMILY_Q in system4 and reply4 == CANNED_RELATION_FAMILY_Q
-    assert CANNED_METHODS_FAMILY_Q in system5 and reply5 == CANNED_METHODS_FAMILY_Q
-    assert CANNED_READINESS_Q in system6 and reply6 == CANNED_READINESS_Q
+    assert _direction_line('这件事主要和家里哪位有关、大概持续多久') in system4
+    assert reply4 == CANNED_RELATION_FAMILY_Q
+    assert _direction_line('你们之前是怎么沟通处理的') in system5
+    assert reply5 == CANNED_METHODS_FAMILY_Q
+    assert _direction_line('现在是有思路还是束手无策') in system6 and reply6 == CANNED_READINESS_Q
     # NO child SLOT question anywhere (the anti-presumption bans inside the
     # stage prompt may mention the words; a slot directive may not), and no
     # child/presumption word in any SPOKEN reply.
@@ -791,9 +894,11 @@ def test_self_emotion_path_never_asks_child_questions(monkeypatch, tmp_path):
     assert state.stage == sm.STAGE_4
     # Stage 2 asks the self-worded relation question, then the coping ask,
     # then readiness (each answered slot is skipped by the NEXT directive).
-    assert CANNED_RELATION_SELF_Q in system4 and reply4 == CANNED_RELATION_SELF_Q
-    assert CANNED_METHODS_SELF_Q in system5 and reply5 == CANNED_METHODS_SELF_Q
-    assert CANNED_READINESS_Q in system6
+    assert _direction_line('这种状态主要来自哪方面、大概持续多久') in system4
+    assert reply4 == CANNED_RELATION_SELF_Q
+    assert _direction_line('这段时间你平时怎么调节、会跟谁倾诉') in system5
+    assert reply5 == CANNED_METHODS_SELF_Q
+    assert _direction_line('现在是有思路还是束手无策') in system6
     # No child SLOT question anywhere in the directives (the stage prompt's
     # anti-presumption bans may name the words; slot lines may not).
     for system in (system4, system5, system6, system7):
@@ -828,9 +933,10 @@ def test_unclear_topic_confirms_then_routes(monkeypatch, tmp_path):
         system8, _ = turn('嗯，是的')
     assert state.topic_subject == sm.TOPIC_CHILD
     # The unclear-topic first question is the who/long confirmation.
-    assert CANNED_CONFIRM_Q in system4 and reply4 == CANNED_CONFIRM_Q
+    assert _direction_line('这件事主要是关于谁、大概持续多久') in system4
+    assert reply4 == CANNED_CONFIRM_Q
     # After the answer names the child, the child slot order takes over.
-    assert '孩子年龄' in system5 and reply5 == CANNED_AGE_Q
+    assert _direction_line('孩子年龄') in system5 and reply5 == CANNED_AGE_Q
     assert state.child_age == '七岁'
     # The confirmation turn counts as one discovery question, so the
     # 3-question budget lands the identity check on turn 7 (child path,
@@ -877,34 +983,30 @@ def _stage2_state(slot: str) -> sm.SessionDialogueState:
     return state
 
 
-def test_pending_slot_asked_trilingual_terms_units():
-    """The c924906 keyword extension: colloquial Cantonese and English slot
-    questions count as asking the pending slot, ASCII terms match
-    case-insensitively, and an answer echo / content-free reaction still does
-    not count as asking."""
-    samples = {
-        'child_age': ('你小朋友今年幾多歲呀？', '佢幾大呀？', '讀緊幼稚園定小學呀？',
-                      'How old is he?', 'HOW OLD is she?'),
-        'tried_methods': ('你之前試過點樣處理？', '吼過佢有冇用呀？', '同佢點傾呀？',
-                          '得唔得㗎？', 'What have you tried?'),
-        'parent_readiness': ('你而家有冇諗法？', '你係咪唔知點算好？', '有冇計呀？',
-                             'Do you feel stuck?'),
-        'relation_context': ('主要係邊位呀？', '持續咗幾耐？', '幾時開始㗎？',
-                             'How long has it been?'),
-        'topic_confirm': ('呢件事關於邊個？', '邊個嘅事呀？', 'Who is this about?'),
-    }
-    for slot, texts in samples.items():
-        state = _stage2_state(slot)
-        for text in texts:
-            assert brain_mod._pending_slot_asked(text, state, sm.STAGE_2) is True, (slot, text)
-    # An answer echo (「六岁了呀」) and a content-free Cantonese reaction ask
-    # nothing about the pending slot.
-    state = _stage2_state('child_age')
-    assert brain_mod._pending_slot_asked('六岁了呀', state, sm.STAGE_2) is False
-    assert brain_mod._pending_slot_asked('係咪呀？点解嘅？', state, sm.STAGE_2) is False
-    # Non-discovery turns pass trivially.
-    assert brain_mod._pending_slot_asked('随便聊聊', state, sm.STAGE_4) is True
-    assert brain_mod._pending_slot_asked('随便聊聊', None, sm.STAGE_2) is True
+def test_natural_trilingual_slot_questions_pass_the_style_gate():
+    """Wave 16: the discovery keyword-kill (``_pending_slot_asked``) is gone —
+    a colloquial Cantonese / Mandarin / English question that misses the old
+    keyword tables still reaches the parent, as long as it keeps the stage
+    shape (one gentle question, zero advice)."""
+    assert not hasattr(brain_mod, '_pending_slot_asked')
+    assert not hasattr(brain_mod, '_PENDING_SLOT_ASKED_TERMS')
+    samples = (
+        '你小朋友今年幾多歲呀？', '佢幾大呀？', '讀緊幼稚園定小學呀？',
+        '你之前係咪同佢傾過？點樣傾？', '吼過佢有冇用呀？',
+        '你而家有冇諗法？定係覺得唔知點算？',
+        '主要係邊位呀？持續咗幾耐？', '呢件事關於邊個？',
+        '那孩子现在上几年级了？', '这件事故主要和谁有关，多久了？',
+    )
+    for text in samples:
+        gate = style_check(text, 'zh-CN', stage=sm.STAGE_2)
+        assert gate['passed'], (text, gate['reasons'])
+        assert all(not r.startswith('advice_in_discovery') for r in gate['reasons'])
+    for text in ('How old is your child now, is he still at school or already working?',
+                 'What have you two already tried to handle this, and did any of it help?',
+                 'Do you have some ideas in mind right now, or do you feel completely stuck?',
+                 'Who is this mainly about at home, and how long has it been going on?'):
+        gate = style_check(text, 'en', stage=sm.STAGE_2)
+        assert gate['passed'], (text, gate['reasons'])
 
 
 def test_soften_excess_question_marks_units():
@@ -930,13 +1032,11 @@ def test_soften_excess_question_marks_units():
 
 def test_spoken_option_marks_survive_the_chat_pipeline(monkeypatch, tmp_path):
     """The 80ecc20/6c840e9 regression end to end: a legit Cantonese option
-    question carrying 3+ spoken marks used to die as multi_question (style
-    gate) -> rewrite -> generic fallback. The softening runs before the gate,
-    so the FIRST model reply now reaches the parent with one trailing mark —
-    one LLM call total, no rewrite, no fallback."""
+    question carrying 3+ spoken marks. Wave 16 removed the multi_question
+    hard kill AND softened the marks into commas before the gate, so the
+    FIRST model reply reaches the parent — one LLM call, no rewrite, no
+    fallback."""
     raw = '幾大呀？上學未呀？定係讀緊書呀？'
-    # Without the softening the stage gate really does reject this line.
-    assert any(r == 'multi_question' for r in style_check(raw, 'zh-CN', stage=sm.STAGE_2)['reasons'])
 
     class _SpokenMarksHandler(_FakeLLMHandler):
         """Always answers with the 3-mark Cantonese option question."""
@@ -963,7 +1063,6 @@ def test_spoken_option_marks_survive_the_chat_pipeline(monkeypatch, tmp_path):
     softened = brain_mod._soften_excess_question_marks(raw, sm.STAGE_2, 'zh-CN')
     assert reply == softened
     assert reply.count('？') + reply.count('?') <= 2
-    assert brain_mod._pending_slot_asked(reply, sm.get_or_create(session), sm.STAGE_2) is True
     assert reply != stage_fallback(sm.STAGE_2, 'zh-CN')
     # Exactly ONE LLM call: the softened first reply passed both gates.
     assert len(_FakeLLMHandler.requests) == 1
@@ -987,7 +1086,8 @@ def test_stage_2_slot_fallbacks_are_slot_aware_and_trilingual():
             line = brain_mod._stage_2_fallback(state, lang)
             assert needle in line, (slot, lang, line)
             assert line != stage_fallback(sm.STAGE_2, lang), (slot, lang)
-            assert brain_mod._pending_slot_asked(line, state, sm.STAGE_2) is True, (slot, lang)
+            gate = style_check(line, lang, stage=sm.STAGE_2)
+            assert gate['passed'], (slot, lang, gate['reasons'])
     # Outside stage 2 (or nothing pending): the natural stage line stays.
     assert brain_mod._stage_2_fallback(None, 'yue') == stage_fallback(sm.STAGE_2, 'yue')
     full = _stage2_state('parent_readiness')
@@ -1088,13 +1188,14 @@ def test_sliding_window_prompt_stays_flat_over_twenty_turns(monkeypatch, tmp_pat
             assert res.status_code == 200
             history.append({'role': 'assistant', 'content': _sse_text(res)})
             request = _FakeLLMHandler.requests[-1]
-            # system + at most the 6-message window ever leaves to the LLM.
-            assert len(request['messages']) <= 7
+            # system + at most the Wave 16 16-message window (8 turns) ever
+            # leaves to the LLM.
+            assert len(request['messages']) <= 17
             body = ''.join(str(m['content']) for m in request['messages'][1:])
             prompt_sizes.append(len(body))
-    early = prompt_sizes[3]   # turn 4 (window already full: 4 user + ... )
-    late = prompt_sizes[19]   # turn 20 (42-message FE history)
-    # Same order of magnitude: the window never grows with the turn count.
+    early = prompt_sizes[3]   # turn 4
+    late = prompt_sizes[19]   # turn 20 (40-message FE history)
+    # Bounded: the 16-message x 400-char window never grows with the turn count.
     assert late <= max(early, 1) * 3 + 300
     assert len(prompt_sizes) == 20
 
@@ -1115,9 +1216,11 @@ def test_session_ttl_expiry_resets_state():
     state.updated_at = time.time() - (sm.SESSION_TTL_SECONDS + 1)
     fresh = sm.get_or_create(session)
     assert fresh is not state
-    assert fresh.stage == sm.STAGE_1
+    # Wave 16: a fresh session starts in the natural-opening lane.
+    assert fresh.stage == sm.STAGE_0
     assert fresh.child_age == '' and fresh.caregiver_role == ''
     assert fresh.empathy_turns == 0
+    assert fresh.memory.core_topic == '' and fresh.memory.key_facts == []
 
 
 def test_active_session_survives_the_sweep():
@@ -1141,12 +1244,21 @@ def test_style_check_stage_units():
     blocked = style_check('我理解你的辛苦。你可以试试睡前讲故事。', 'zh-CN', stage=sm.STAGE_1)
     assert blocked['passed'] is False
     assert any(r.startswith('advice_in_empathy') for r in blocked['reasons'])
-    # stage_2/3: single question required, stacked questions rejected.
+    # stage_0_open: light chat passes, advice cues do not.
+    assert style_check('哈喽，我在呢。今天过得怎么样？', 'zh-CN',
+                       stage=sm.STAGE_0)['passed'] is True
+    opening_advice = style_check('哈喽。你可以试试睡前讲故事。', 'zh-CN', stage=sm.STAGE_0)
+    assert opening_advice['passed'] is False
+    assert any(r.startswith('advice_in_opening') for r in opening_advice['reasons'])
+    # stage_2/3: one gentle question required; Wave 16 removed the stacked
+    # multi_question hard kill (the brain softens spoken option marks into
+    # commas before this gate instead of rejecting the line).
     assert style_check('那孩子几岁了？三岁还是刚上幼儿园？', 'zh-CN',
                        stage=sm.STAGE_2)['passed'] is True
     stacked = style_check('孩子几岁？试过什么？有思路吗？现在怎么样？', 'zh-CN',
                           stage=sm.STAGE_2)
-    assert any(r == 'multi_question' for r in stacked['reasons'])
+    assert all(r != 'multi_question' for r in stacked['reasons'])
+    assert all(not r.startswith('advice_in_discovery') for r in stacked['reasons'])
     assert style_check('那孩子的情况我们了解了。', 'zh-CN', stage=sm.STAGE_3)['passed'] is False
     # stage_4: zero mechanical citation surface + a closing question.
     assert style_check(CANNED[sm.STAGE_4], 'zh-CN', stage=sm.STAGE_4)['passed'] is True

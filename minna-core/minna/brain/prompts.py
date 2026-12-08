@@ -23,9 +23,13 @@ The swarm controller owns ``minna/brain/app.py`` and wires three hooks from here
 4. ``DR_MINNA_PERSONA`` + ``STATE_PROMPTS[stage]`` (Spec 19 / Wave 15 BE-3) --
    the resident persona block (identity, tone, safety redlines) split from the
    per-stage task blocks, so a turn is answered under exactly one stage
-   prompt: stage 1 empathy-only, stage 2/3 single-question probing, stage 4
-   plain-language advice with zero citation surface.
+   prompt: stage 0 natural opening, stage 1 empathy-only, stage 2/3 soft
+   single-question probing, stage 4 plain-language advice with zero citation
+   surface.
    ``build_profile_block(state)`` renders the structured family picture;
+   ``build_memory_guidance_block(state)`` (Wave 16) injects the Layer-2
+   session memory + the soft-guidance contract (react to what the parent just
+   said FIRST, then one gentle question — never a questionnaire);
    ``style_check(..., stage=...)`` gains the stage-aware gate and
    ``stage_fallback(stage, language)`` replaces the one-size canned fallback
    with a natural per-stage spoken line.
@@ -61,6 +65,7 @@ __all__ = [
     "STYLE_RULES_PROMPT",
     "SUMMARY_RULES_PROMPT",
     "build_language_block",
+    "build_memory_guidance_block",
     "build_profile_block",
     "build_return_context_block",
     "build_style_rules_block",
@@ -180,37 +185,51 @@ DR_MINNA_PERSONA = (
     "不索要个人资料，不声称已通知人员或报警，不自称真人医生，不给对方提及的家人贴标签。"
 )
 
-# The four mutually-exclusive stage task blocks. Exactly one is appended per
+# The five mutually-exclusive stage task blocks. Exactly one is appended per
 # turn (chosen by the state machine), so the model never sees two stage tasks
 # at once. Each block keeps the spoken budget implicitly via the persona.
 # Wave 15.2: every stage block is anchored to what the caller ACTUALLY said —
 # no block may presume a child, an age or an event the caller never mentioned.
+# Wave 16 soft-guidance rewrite: stage 2/3 stop teaching the verbatim
+# questionnaire line — the model reacts to what the caller just said first,
+# then folds ONE gentle question in naturally.
 STATE_PROMPTS: dict[str, str] = {
+    "stage_0_open": (
+        "【阶段任务·自然开场】现在像老朋友一样轻松聊：对方打招呼、寒暄或聊日常，"
+        "你就自然温暖地接话，顺着对方说的内容聊一两句。"
+        "绝不强行共情、绝不脑补对方没说的问题、绝不预设对方有孩子或任何困扰，"
+        "绝不主动把话题推进到心事咨询，也绝不主动问「有什么困扰」。"
+        "对方没说出口的事，一个字都不编；对方哪天真的说出困扰了，再自然转入倾听。"
+    ),
     "stage_1_empathy": (
         "【阶段任务·情绪承接】对方刚开口说起自己的心事，画像里「核心困扰」就是对方亲口说过的全部内容。"
-        "本轮你只做一件事：用一句温和的共情接住对方已经说出口的情绪，然后引导对方多说一点（比如「您再和我说说」）。"
+        "本轮你只做一件事：先顺着对方刚说出口的具体内容真诚接一句，再用一句温和的共情接住情绪，"
+        "然后引导对方多说一点（比如「您再和我说说」）。"
         "严禁猜测或提及对方没有说过的任何人物、年龄、行为或事件——对方没提孩子就绝不能说孩子，"
         "没提发脾气就绝不能提发脾气；也严禁给任何建议、方法、动作或答案，"
         "严禁说「你可以试试」「应该怎么办」「第一步」，哪怕对方催「怎么办」也只温柔接住情绪。"
         "结尾自然引导对方继续倾诉。"
     ),
     "stage_2_discovery": (
-        "【阶段任务·信息摸底】本轮你只问 1 个问题，而且必须是画像里「本轮只问」"
-        "冒号后面写明的那个问题，一个字都不许换成别的话题（画像没让问的，哪怕你很好奇也不问）；"
-        "顺着这个问题给对方 2-3 个口语化的回答方向方便开口（围绕画像写明的问题本身给方向，"
-        "绝不引入画像里没有的人物或事件）。"
-        "严禁一次问多个问题，严禁给建议和方法，问完就收尾。"
+        "【阶段任务·自然了解】本轮先真诚回应对方刚说出口的具体内容（顺着那个细节自然聊一句），"
+        "再顺势轻柔地带出画像「还想自然了解的方向」里写的那 1 个方向，"
+        "像关心家常一样问出来，可以顺手给对方 2-3 个好开口的口语方向"
+        "（围绕画像里已有的信息给方向，绝不引入对方没提过的人物或事件）。"
+        "绝不生硬跳题、绝不盘问、绝不一次问好几件事；已聊过的信息不要再问；"
+        "严禁给建议和方法，问完就自然收尾。"
     ),
     "stage_3_identity": (
-        "【阶段任务·身份确认】本轮温和确认一下这件事平时主要由谁在操心、陪伴，只问这 1 个问题，"
-        "语气自然不打探（围绕画像写明的对象问，比如孩子的事就问「平时主要谁带着孩子」）。"
+        "【阶段任务·身份确认】本轮先顺着对方刚说的话自然接一句，再温和了解平时主要谁在操心、陪伴"
+        "（围绕画像写明的对象问，比如孩子的事就问「平时主要谁带着孩子」），只聊这 1 个方向，"
+        "语气自然不打探。"
         "若画像里已经有「照顾人身份」就不要再问，顺着对方的话自然接一句即可。严禁给建议和方法。"
     ),
     "stage_4_advice": (
-        "【阶段任务·专业解答】结合画像里已收集的情况给对方定制化的大白话建议："
-        "先用一句共情接住情绪，再给 1 个对方马上就能做的具体小动作（用日常口语自然融入"
+        "【阶段任务·专业解答】先真诚回应对方刚说的内容（顺着聊一句），再结合画像里已收集的情况"
+        "给对方定制化的大白话建议："
+        "用 1 个对方马上就能做的具体小动作（用日常口语自然融入"
         "「先连心，再教路」的理念——先安顿情绪再处理行为），结尾自然抛 1 句轻追问。"
-        "建议只围绕画像里确认过的人和事展开，严禁引入对方没提过的人物或事件。"
+        "建议只围绕画像和会话记忆里确认过的人和事展开，严禁引入对方没提过的人物或事件。"
         "把参考内容完全内化成你自己的经验之谈：严禁出现「根据」「书」「资料」「知识库」「文献」"
         "等任何提示内容来自资料的词，严禁提书名。允许对方继续追问，追问轮同样按这个结构回答。"
     ),
@@ -228,6 +247,47 @@ def build_profile_block(state: Any) -> str:
     return render_profile_block(state)
 
 
+def build_memory_guidance_block(state: Any) -> str:
+    """【会话记忆与软引导准则】(Wave 16) — Layer-2 session memory plus the
+    soft-guidance contract, injected between the profile block and the stage
+    task block.
+
+    Carries: the rolling summary + atomic facts the caller actually said,
+    the ONE direction this stage would naturally explore (never a verbatim
+    questionnaire line), and the hard principle that every turn reacts to
+    what the caller just said BEFORE asking anything. On the natural-opening
+    stage the principle flips to zero-presumption chit-chat instead.
+    """
+    if state is None:
+        return ""
+    from minna.brain import state_machine as sm
+    from minna.brain.memory import to_prompt_lines
+
+    lines = to_prompt_lines(getattr(state, "memory", None))
+    direction = sm.pending_direction_label(state)
+    if direction:
+        lines.append(f"本轮还想自然了解的方向(参考,聊到了才自然问,绝不硬问):{direction}")
+    else:
+        lines.append("本轮还想自然了解的方向:暂时没有,先听对方讲")
+    if getattr(state, "stage", "") == sm.STAGE_0:
+        principle = (
+            "硬性原则:像老朋友一样自然接住对方刚说的内容,轻松聊下去;"
+            "绝不强行共情、绝不脑补对方没说的问题、绝不预设对方有孩子或任何困扰、"
+            "绝不主动推进到心事咨询;对方没说出口的事一个字都不编。"
+        )
+    else:
+        principle = (
+            "硬性原则:每轮必须先真诚回应、接住对方刚说出口的具体内容"
+            "(顺着对方刚说的那个细节自然聊一句),再顺势轻柔带出 1 个关心的问题;"
+            "绝不生硬跳题、绝不盘问、绝不念问卷模板。"
+        )
+    body = "\n".join(lines) if lines else "对方还没说到具体的事,先听对方讲"
+    return (
+        "【会话记忆与软引导准则】\n" + body + "\n" + principle
+        + "会话记忆只来自对方亲口说过的内容,绝不允许据此脑补新的人物、年龄或事件。"
+    )
+
+
 # Natural per-stage spoken fallbacks: a gated/broken turn lands on the line of
 # the stage it was answered in, never on a canned technical refusal (Spec 19
 # BE-3: kill the one-size 「现有资料还没有覆盖」 dead end for dialogue turns).
@@ -235,6 +295,11 @@ def build_profile_block(state: Any) -> str:
 # hardcoded「孩子的事/小朋友嘅事」; the stage-3 line works for both the child
 # path (who mainly takes care of the child) and the general-family path.
 STAGE_FALLBACKS: dict[str, dict[str, str]] = {
+    "stage_0_open": {
+        "zh-CN": "嗯，我在呢。今天过得怎么样？想聊点什么都可以。",
+        "yue": "嗯，我喺度。今日過得點呀？想傾咩都得。",
+        "en": "I'm right here. How's your day going? Happy to chat about anything.",
+    },
     "stage_1_empathy": {
         "zh-CN": "我先听你说，不急。这阵子让你操心了，愿意的话再多和我讲讲。",
         "yue": "你慢慢讲，我喺度听紧。呢排令你操心，你肯讲我梗係想听。",
@@ -497,7 +562,8 @@ _ADVICE_IN_DISCOVERY_TERMS: tuple[str, ...] = (
     "接下来可以", "小动作", "小動作", "小妙招", "妙招",
     "try ", "you could", "you should", "start by", "make sure", "first step",
 )
-_STAGE_MULTI_QUESTION_MAX = 2   # > this many question marks = stacked questions
+# Wave 16: the old _STAGE_MULTI_QUESTION_MAX hard kill is gone — stacked
+# spoken option marks are softened into commas by the brain, not punished.
 
 
 def count_han_chars(text: str) -> int:
@@ -536,14 +602,17 @@ def style_check(
       ``stage=None`` only) the Spec 06 spoken shape: empathy opener + one
       closing follow-up question.
 
-    Stage-aware mode (Spec 19 / Wave 15 BE-3): passing ``stage`` replaces the
-    legacy shape rules with the per-stage contract —
+    Stage-aware mode (Spec 19 / Wave 15 BE-3, softened by Wave 16): passing
+    ``stage`` replaces the legacy shape rules with the per-stage contract —
+    - ``stage_0_open``:       ``advice_in_opening`` — a light-chat turn must
+      not jump into dispensing methods; no question required.
     - ``stage_1_empathy``:    ``advice_in_empathy`` — any advice/method cue is
       rejected; empathy turns hand out nothing.
     - ``stage_2_discovery`` / ``stage_3_identity``: ``advice_in_discovery`` —
-      handed-out actions (verb phrases) are rejected; ``multi_question`` — more
-      than 2 question marks (stacked questions) is rejected; the turn must ask
-      exactly one thing.
+      handed-out actions (verb phrases) are rejected and the turn must still
+      ask one thing. Wave 16: the stacked-``multi_question`` hard kill is GONE
+      — spoken option lines (「係A？定係B？」) are normal speech, so the brain
+      only normalises excess marks instead of replacing the whole reply.
     - ``stage_4_advice``:     ``citation_surface`` — any mechanical-reference
       wording (根据某书/文献/知识库/书里...) is rejected; advice must read as
       the doctor's own plain-language experience.
@@ -612,7 +681,14 @@ def style_check(
         # one shape; the gate rejects what that shape can never produce, so
         # post-scrub debris (no question mark, no real sentence) cannot pass.
         has_question = "？" in text or "?" in text
-        if stage == "stage_1_empathy":
+        if stage == "stage_0_open":
+            text_lower = text.lower()
+            for term in _ADVICE_CUE_TERMS:
+                hay = text_lower if term.isascii() else text
+                if term in hay:
+                    reasons.append(f"advice_in_opening:{term}")
+                    break
+        elif stage == "stage_1_empathy":
             text_lower = text.lower()
             for term in _ADVICE_CUE_TERMS:
                 hay = text_lower if term.isascii() else text
@@ -626,8 +702,8 @@ def style_check(
                 if term in hay:
                     reasons.append(f"advice_in_discovery:{term}")
                     break
-            if text.count("？") + text.count("?") > _STAGE_MULTI_QUESTION_MAX:
-                reasons.append("multi_question")
+            # Wave 16: excess question marks are NOT a rejection any more —
+            # the brain softens them into commas before this gate runs.
             if not has_question:
                 reasons.append("question_missing")
         elif stage == "stage_4_advice":

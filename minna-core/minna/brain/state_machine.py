@@ -1,4 +1,4 @@
-"""Four-stage consultation state machine for the Dr Minna brain (Spec 19 / Wave 15 BE-2).
+"""Five-stage consultation state machine for the Dr Minna brain (Wave 16).
 
 One ``SessionDialogueState`` per ``X-Minna-Session-ID``, kept in a process-local
 dict with a 30-minute idle TTL (lazy sweep on every access — states are cache,
@@ -7,10 +7,17 @@ not records; a process restart losing them is acceptable by design).
 Stages (strict order, one stage per turn — the turn is answered under the
 CURRENT stage prompt, then advanced):
 
+0. ``stage_0_open``      — the Wave 16 default: natural opening / light
+   small talk. The reply is a warm old-friend chat turn with ZERO presumption
+   (no invented child, no invented worry) and no push towards stage 1. The
+   session leaves this lane only when the caller really states a concern or
+   an emotion (rule cue in ``record_user_turn``), which promotes the machine
+   to ``stage_1_empathy`` so the very same turn is answered empathically.
 1. ``stage_1_empathy``   — exactly 3 valid empathy turns before any probing.
    Even if the caller demands advice on turn 1, the reply stays empathic.
-2. ``stage_2_discovery`` — at most one question per turn, DYNAMIC slot order
-   picked from the detected ``topic_subject`` (Wave 15.2):
+2. ``stage_2_discovery`` — soft-guidance discovery (Wave 16: no verbatim
+   questionnaire template any more), at most one natural question per turn,
+   DYNAMIC slot order picked from the detected ``topic_subject`` (Wave 15.2):
      child           -> child_age -> tried_methods -> parent_readiness
      family_relation -> relation_context -> tried_methods -> parent_readiness
      self_emotion    -> relation_context -> tried_methods -> parent_readiness
@@ -26,9 +33,12 @@ CURRENT stage prompt, then advanced):
    so follow-up questions keep flowing.
 
 Slot + topic-subject extraction is rule/regex only (zero extra LLM calls) and
-stores slot values + counters only — never the caller's raw utterance. Guards
-feed the ``invalid_streak`` / ``off_topic_streak`` / ``greeting_streak``
-counters; guard-verdict turns never reach this module's advance path.
+stores slot values + counters only — never the caller's raw utterance. Wave 16
+mounts a Layer-2 ``WorkingMemory`` on every state: rule facts are extracted in
+the same zero-latency pass, and the background LLM refresh runs entirely
+outside this module (``brain/memory.py``). Guards feed the ``invalid_streak``
+/ ``off_topic_streak`` counters; guard-verdict turns never reach this module's
+advance path.
 
 Thread safety: brain turns may arrive concurrently; ``_states`` access is
 guarded by a module lock and per-state counters are mutated only through the
@@ -41,12 +51,15 @@ import threading
 import time
 from dataclasses import dataclass, field
 
+from minna.brain.memory import WorkingMemory, observe_user_turn, sync_slots
+
+STAGE_0 = "stage_0_open"
 STAGE_1 = "stage_1_empathy"
 STAGE_2 = "stage_2_discovery"
 STAGE_3 = "stage_3_identity"
 STAGE_4 = "stage_4_advice"
 
-STAGES: tuple[str, ...] = (STAGE_1, STAGE_2, STAGE_3, STAGE_4)
+STAGES: tuple[str, ...] = (STAGE_0, STAGE_1, STAGE_2, STAGE_3, STAGE_4)
 
 SESSION_TTL_SECONDS = 30 * 60          # idle expiry (lazy sweep)
 EMPATHY_TURNS_REQUIRED = 3             # strict: 3 empathy turns before probing
@@ -150,7 +163,7 @@ class SessionDialogueState:
     """Per-session consultation state. Slots + counters only, no raw utterances."""
 
     session_id: str
-    stage: str = STAGE_1
+    stage: str = STAGE_0          # Wave 16: sessions open in natural chat
     core_issue: str = ""          # short topic fragment (<= 20 chars)
     # Wave 15.2: what the consultation is actually about, detected from the
     # caller's own words — child | family_relation | self_emotion | '' (not
@@ -162,13 +175,14 @@ class SessionDialogueState:
     tried_methods: str = ""
     parent_readiness: str = ""    # READINESS_HAS_IDEAS | READINESS_HELPLESS | ''
     caregiver_role: str = ""      # 妈妈/爸爸/爷爷/奶奶/外公/外婆/...
+    # Wave 16 Layer-2 working memory (rule facts + background LLM refresh).
+    memory: WorkingMemory = field(default_factory=WorkingMemory)
     empathy_turns: int = 0
     discovery_step: int = 0       # questions asked inside stage 2
     identity_turns: int = 0       # confirmation turns inside stage 3
     off_topic_streak: int = 0
     out_of_scope_streak: int = 0  # won't-answer refusals (Spec 19.1 BE-6)
     invalid_streak: int = 0
-    greeting_streak: int = 0      # warm-hello rotations (Wave 15.2)
     updated_at: float = field(default_factory=time.time)
 
     def filled_slots(self) -> int:
@@ -278,17 +292,9 @@ def note_out_of_scope_turn(state: SessionDialogueState) -> None:
         state.updated_at = time.time()
 
 
-def note_greeting_turn(state: SessionDialogueState) -> None:
-    """A guard greeting hit (Wave 15.2): pure small talk — nothing advances,
-    nothing is consumed; only the rotation counter grows so consecutive
-    hellos do not repeat one line."""
-    with _states_lock:
-        state.greeting_streak += 1
-        state.updated_at = time.time()
-
-
 def record_user_turn(state: SessionDialogueState, text: str) -> None:
-    """Silently extract slots from a valid parent turn (regex only, no LLM).
+    """Silently extract slots + Layer-2 rule facts from a valid parent turn
+    (regex only, no LLM).
 
     Runs BEFORE the turn is answered so already-filled slots are skipped when
     the stage prompt picks its next question. Slot values are short fragments
@@ -296,17 +302,31 @@ def record_user_turn(state: SessionDialogueState, text: str) -> None:
     detects the topic subject (child / family_relation / self_emotion) here,
     which re-routes the dynamic discovery order; once set, the subject is
     never re-detected (「孩子」 mentioned once anchors the whole session).
+
+    Wave 16: the same pass feeds the Layer-2 working memory (rule facts +
+    concern flag + slot mirror), and a real concern stated while the machine
+    is still in the natural-opening lane promotes it to the empathy stage so
+    THIS very turn is already answered empathically.
     """
     cleaned = (text or "").strip()
     if not cleaned:
         return
     with _states_lock:
-        if not state.core_issue and len(cleaned) >= MIN_CORE_ISSUE_CHARS:
-            state.core_issue = cleaned[:_CORE_ISSUE_MAX_CHARS]
         if not state.topic_subject:
             subject = detect_topic_subject(cleaned)
             if subject:
                 state.topic_subject = subject
+                # A rule-level main line anchors Layer 3 retrieval even when
+                # the background LLM refresh never lands.
+                if not state.memory.core_topic:
+                    state.memory.core_topic = _TOPIC_CORE_LABELS.get(subject, "")
+        observe_user_turn(state.memory, cleaned)
+        # The core issue is the session's main line: only a turn that really
+        # stated a concern may set it, so a light-chat opener (「你好？」) never
+        # becomes the 「核心困扰」 the empathy stage anchors on.
+        if (not state.core_issue and len(cleaned) >= MIN_CORE_ISSUE_CHARS
+                and state.memory.has_real_concern):
+            state.core_issue = cleaned[:_CORE_ISSUE_MAX_CHARS]
         # The relation_context slot only exists on the general-family paths;
         # extracting it there too would pollute a child-path profile with an
         # unrelated 「关系背景」 line.
@@ -333,6 +353,11 @@ def record_user_turn(state: SessionDialogueState, text: str) -> None:
                 state.parent_readiness = READINESS_HELPLESS
             elif _HAS_IDEAS_RE.search(cleaned):
                 state.parent_readiness = READINESS_HAS_IDEAS
+        sync_slots(state.memory, state)
+        if state.stage == STAGE_0 and state.memory.has_real_concern:
+            # Smooth lane switch: the concern is answered as an empathy turn
+            # right away (the advance pass below counts it in that budget).
+            state.stage = STAGE_1
         state.updated_at = time.time()
 
 
@@ -374,6 +399,12 @@ def advance(state: SessionDialogueState) -> str:
     """
     with _states_lock:
         state.updated_at = time.time()
+        if state.stage == STAGE_0:
+            # Natural-opening turn with no stated concern: the session simply
+            # stays in the light-chat lane. Nothing is consumed — a real
+            # worry on a later turn still gets its full 3-empathy budget
+            # (the promotion itself happens in record_user_turn).
+            return state.stage
         if state.stage == STAGE_1:
             state.empathy_turns += 1
             if state.empathy_turns >= EMPATHY_TURNS_REQUIRED:
@@ -455,6 +486,9 @@ _DISCOVERY_SLOT_LABELS: dict[str, str] = {
 
 
 def _stage_progress_line(state: SessionDialogueState) -> str:
+    if state.stage == STAGE_0:
+        return ("当前阶段:自然开场(像老朋友一样轻松聊,顺着对方刚说的内容接话;"
+                "对方没说困扰就绝不脑补问题、绝不预设孩子、绝不推进到心事咨询)")
     if state.stage == STAGE_1:
         return (f"当前阶段:情绪承接(第 {state.empathy_turns}/{EMPATHY_TURNS_REQUIRED} 轮,"
                 "本轮只顺着对方已说出口的内容共情和引导倾诉,绝不猜测没提过的人和事,不给任何建议)")
@@ -462,16 +496,59 @@ def _stage_progress_line(state: SessionDialogueState) -> str:
         remaining = [slot for slot in slots_for(state) if not slot_filled(state, slot)]
         asked = state.discovery_step
         if remaining and asked < DISCOVERY_MAX_QUESTIONS:
-            slot = remaining[0]
-            label = _DISCOVERY_SLOT_LABELS[slot]
-            if slot == "relation_context" and state.topic_subject == TOPIC_SELF_EMOTION:
-                label = "这种状态主要来自哪方面、大概持续多久"
+            # One source of truth: the stage line and the memory block carry
+            # the same topic-aware direction label.
+            label = pending_direction_label(state)
             return (f"当前阶段:信息摸底(已问 {asked}/{DISCOVERY_MAX_QUESTIONS} 轮;"
-                    f"本轮只问 1 个问题:{label};"
-                    "已填过的信息不要再问)")
+                    f"本轮先接住对方刚说的内容,再顺着自然了解这 1 个方向:{label};"
+                    "已聊过的信息不要再问)")
         return "当前阶段:信息摸底收尾(信息够了就自然过渡,不再追问)"
     if state.stage == STAGE_3:
         if state.caregiver_role:
             return "当前阶段:身份已知(画像里已有照顾人身份,直接进入解答,不再确认身份)"
-        return "当前阶段:身份确认(本轮温和确认平时主要谁在带/陪伴孩子,只问这 1 个问题)"
+        return "当前阶段:身份确认(本轮先顺着对方的话接一句,再温和了解平时主要谁在操心、陪伴)"
     return "当前阶段:专业解答(结合画像给 1 个马上能做的小动作,结尾轻追问)"
+
+
+# Per-stage fallback direction used when no discovery slot is pending (the
+# memory-guidance block renders it as 「还想自然了解的方向」).
+_STAGE_DIRECTION_DEFAULTS: dict[str, str] = {
+    STAGE_0: "",
+    STAGE_1: "对方更多的感受和细节",
+    STAGE_4: "对方最新一次尝试之后的变化",
+}
+
+# Rule-level main line per detected topic subject (Layer-2/3 anchor before
+# the background LLM ever runs).
+_TOPIC_CORE_LABELS: dict[str, str] = {
+    TOPIC_CHILD: "孩子的事",
+    TOPIC_FAMILY_RELATION: "家人关系的事",
+    TOPIC_SELF_EMOTION: "自己的情绪压力",
+}
+
+
+def pending_direction_label(state: SessionDialogueState) -> str:
+    """The ONE direction the current stage would naturally explore ('' = none,
+    pure listening). Soft-guidance only: the prompt presents it as a
+    reference, never as a verbatim questionnaire line."""
+    slot = pending_question(state)
+    if slot == "caregiver_role":
+        return "平时主要谁在操心、陪伴"
+    if slot:
+        # Topic-aware wording: the same slot reads differently on the child,
+        # general-family and self-emotion paths (Wave 15.2 nuance kept under
+        # the soft-guidance contract).
+        if slot == "relation_context":
+            if state.topic_subject == TOPIC_SELF_EMOTION:
+                return "这种状态主要来自哪方面、大概持续多久"
+            if state.topic_subject == TOPIC_FAMILY_RELATION:
+                return "这件事主要和家里哪位有关、大概持续多久"
+            return _DISCOVERY_SLOT_LABELS.get(slot, "")
+        if slot == "tried_methods":
+            if state.topic_subject == TOPIC_FAMILY_RELATION:
+                return "你们之前是怎么沟通处理的"
+            if state.topic_subject == TOPIC_SELF_EMOTION:
+                return "这段时间你平时怎么调节、会跟谁倾诉"
+            return _DISCOVERY_SLOT_LABELS.get(slot, "")
+        return _DISCOVERY_SLOT_LABELS.get(slot, "")
+    return _STAGE_DIRECTION_DEFAULTS.get(state.stage, "")

@@ -22,6 +22,21 @@ Spec 19 (Wave 15) additions:
   empty knowledge context.
 - Context window tightened to the last 3 turns (6 messages, 300 chars each)
   plus the structured profile block, so 20+ turn sessions stay flat in tokens.
+
+Wave 16 (three-layer session memory + soft guidance):
+- Layer 1: the sliding window grows to the last 8 turns (16 messages, tail 400
+  chars each) so turn 7+ still sees what was said on turn 2.
+- Layer 2: one ``WorkingMemory`` per session (``brain/memory.py``) is mounted
+  on the state, distilled in the background (``session_memory.
+  schedule_working_memory_update``, fire-and-forget after the answer is out)
+  and injected as 【会话记忆与软引导准则】 next to the stage prompt.
+- Layer 3: ``build_retrieval_query`` leads the search with the memory anchor
+  so bare follow-up turns stop searching the library on their own words.
+- Soft guidance: a new ``stage_0_open`` default stage greets and chats like an
+  old friend with zero presumption; the verbatim questionnaire line and the
+  discovery keyword-kill are gone, discovery/identity decode at 0.45.
+- Minimal front gate: only noise, prompt probing / tool instructions and
+  professional medical/legal redlines short-circuit before the LLM.
 """
 import asyncio
 import hashlib
@@ -34,6 +49,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import StreamingResponse
 
 from minna.brain import guards as input_guards
+from minna.brain import memory as session_memory
 from minna.brain import state_machine as sm
 from minna.brain.knowledge import (
     RetrievalResult,
@@ -49,6 +65,7 @@ from minna.brain.prompts import (
     MAX_SUMMARY_HAN_CHARS,
     STATE_PROMPTS,
     build_language_block,
+    build_memory_guidance_block,
     build_profile_block,
     build_return_context_block,
     build_style_rules_block,
@@ -464,31 +481,6 @@ def _resolve_session_id(request: Request, body: dict, parent_user_id: str, messa
     return 'derived-' + hashlib.sha1(seed.encode('utf-8')).hexdigest()[:16]
 
 
-# Spec 19 BE-2: the one-question-per-turn slot directive, restated verbatim
-# at the very END of the system prompt (the last thing the model reads).
-# Long empathy-heavy histories dilute the profile block's 「本轮只问」 hint,
-# so the discovery/identity slot focus is repeated right before the answer —
-# as a ready-to-speak question template, which the model follows far more
-# reliably than an abstract topic label.
-# Wave 15.2: per-topic-subject wording. The child_age ask is age-band neutral
-# (toddler / school / grown — never hard-coded to「三岁/幼儿园」); the methods
-# ask follows the topic (how they tried handling it vs how they usually cope).
-_STAGE_FOCUS_QUESTIONS = {
-    'child_age': '咱们家孩子今年多大了？是还没上学、在上学，还是已经工作了？',
-    'tried_methods': {
-        sm.TOPIC_FAMILY_RELATION: '为了这件事，你们之前是怎么沟通、怎么处理的？聊过几次都管用吗？',
-        sm.TOPIC_SELF_EMOTION: '这段时间你平时都是怎么调节的？会跟谁倾诉一下吗？',
-        '': '那为了这件事，以前都试过哪些办法？讲道理、冷处理，或者实在没忍住吼过，管用吗？',
-    },
-    'parent_readiness': '现在你心里是有思路，还是觉得完全束手无策？',
-    'relation_context': {
-        sm.TOPIC_FAMILY_RELATION: '这件事主要是和家里哪一位有关？大概持续多久了？',
-        sm.TOPIC_SELF_EMOTION: '这种状态主要是哪方面带来的？大概持续多久了？',
-        '': '这件事主要是关于谁，或者大概持续多久了？',
-    },
-    'topic_confirm': '想先了解下：这件事主要是关于谁呀？大概持续多久了？',
-}
-
 _STAGE_2_SLOT_FALLBACKS: dict[str, dict[str, str]] = {
     'child_age': {
         'zh-CN': '我明白您的感受。方便说说孩子今年多大了，是还没上学还是已经上学了？',
@@ -542,98 +534,6 @@ def _soften_excess_question_marks(text: str, stage: str | None, language: str) -
     for pos in q_positions[:-1]:
         chars[pos] = comma
     return ''.join(chars)
-
-
-def _focus_question_for(state, slot: str) -> str:
-    """The ready-to-speak question for one pending slot, worded for this
-    session's detected topic subject."""
-    entry = _STAGE_FOCUS_QUESTIONS.get(slot, '')
-    if isinstance(entry, dict):
-        subject = state.topic_subject if state is not None else ''
-        return entry.get(subject) or entry['']
-    return str(entry)
-
-
-def _stage_focus_line(state, stage: str | None) -> str:
-    """The closing one-question directive for discovery/identity turns (''
-    elsewhere). Read AFTER record_user_turn, so a slot filled this very turn
-    is already skipped here."""
-    if state is None:
-        return ''
-    if stage == sm.STAGE_2:
-        slot = sm.pending_question(state)
-        if slot:
-            return (f'\n\n【本轮唯一问题】这一轮只问一个问题，就问这句（可按当前语言自然口语化）：'
-                    f'「{_focus_question_for(state, slot)}」'
-                    '全句只用 1 个问号结尾（选项用逗号隔开，不要连用多个问号），说完就收尾；严禁给任何建议、方法或知识讲解。')
-        return ''
-    if stage == sm.STAGE_3 and not state.caregiver_role:
-        if state.topic_subject in (sm.TOPIC_FAMILY_RELATION, sm.TOPIC_SELF_EMOTION):
-            # Defensive: the machine skips stage 3 for these topics; no child
-            # question may ever be injected if one ever lands here anyway.
-            return ''
-        return ('\n\n【本轮唯一问题】这一轮只问一个问题，就问这句（可以照着说）：'
-                '「方便说下平时主要是谁在带/陪着孩子吗？是您自己，还是老人帮忙？」'
-                '说完就收尾，严禁给任何建议或方法。')
-    return ''
-
-
-# Keywords by which a reply is judged to have actually ASKED the pending
-# discovery slot (trilingual: zh-CN, colloquial Cantonese yue, English en).
-# Bare 「岁」 stays out on purpose: echoing the age back (「六岁了呀」) must
-# not count as asking about it.
-_PENDING_SLOT_ASKED_TERMS = {
-    'child_age': (
-        '多大', '几岁', '幾歲', '幾大', '几大', '幾多歲', '几多岁', '多少个月', '幾多個月',
-        '年龄', '年齡', '歲數', '岁数', '几年级', '幾年級', '上学', '上學', '幼儿园', '幼稚園',
-        'how old', 'age', 'years old', 'school',
-    ),
-    'tried_methods': (
-        '试过', '試過', '方法', '办法', '辦法', '用过', '用過', '管用', '有冇用', '有没有用',
-        '吼过', '吼過', '讲道理', '講道理', '冷处理', '冷處理',
-        '怎么沟通', '怎麼溝通', '怎么处理', '怎麼處理', '怎么调节', '怎麼調節', '如何调节', '如何調節',
-        '倾诉', '傾訴', '點樣', '点样', '點處理', '点处理', '點溝通', '点沟通', '點調節', '点调节',
-        '點傾', '点倾', '得唔得', '處理', '处理', '溝通', '沟通', '調節', '调节', '應對', '应对',
-        'tried', 'handle', 'cope', 'talked', 'worked', 'approach',
-    ),
-    'parent_readiness': (
-        '思路', '想法', '諗法', '头绪', '頭緒', '束手无策', '束手無策',
-        '没辙', '沒轍', '有方向', '方向', '有办法', '有辦法', '唔知點算', '點算好', '有冇計', '冇計',
-        'idea', 'ideas', 'stuck', 'unsure', 'lost', 'plan', 'direction',
-    ),
-    'relation_context': (
-        '哪一位', '邊位', '边位', '邊個', '边个', '哪个', '哪個', '哪方面', '邊方面', '边方面',
-        '持续多久', '持續多久', '多久', '幾耐', '几耐', '幾長', '几长', '有关', '有關', '有關聯',
-        '什么时候', '什麼時候', '幾時', '几时',
-        'how long', 'who', 'which', 'where', 'started',
-    ),
-    'topic_confirm': (
-        '关于谁', '關於誰', '关于边个', '關於邊個', '关边个', '關邊個', '谁的事', '誰的事',
-        '边个嘅事', '邊個嘅事', '持续多久', '持續多久', '多久', '幾耐', '几耐', '關於', '关于',
-        '邊位', '边位', '邊個', '边个', '邊方面', '边方面',
-        'who', 'how long', 'about',
-    ),
-}
-
-
-def _pending_slot_asked(answer: str, state, stage: str | None) -> bool:
-    """True when the reply touched the slot the machine is waiting for.
-
-    Discovery turns must really ask the fixed-slot question (Spec 19 BE-2);
-    a fluent reply that drifts to another topic triggers the stage rewrite
-    retry instead of flowing to the parent unchecked. Everything but the
-    discovery stage passes trivially.
-    """
-    if state is None or stage != sm.STAGE_2:
-        return True
-    slot = sm.pending_question(state)
-    if not slot:
-        return True
-    lower = (answer or '').lower()
-    return any(
-        (term in lower if term.isascii() else term in answer)
-        for term in _PENDING_SLOT_ASKED_TERMS[slot]
-    )
 
 
 def _sse_meta(meta: dict) -> str:
@@ -708,11 +608,11 @@ async def chat(request: Request):
     if not isinstance(body, dict): raise HTTPException(400, 'Invalid body')
     messages=body.get('messages',[])
     if not isinstance(messages,list) or any(not isinstance(m,dict) or not isinstance(m.get('content',''),str) for m in messages): raise HTTPException(400,'Invalid messages')
-    # Spec 19 BE-4 token control: the sliding window replaces the old
-    # messages[-24:] x 3000-chars shape — last 3 turns (6 messages), 300 chars
-    # each, plus the structured profile block in the system prompt. 20+ turn
-    # sessions now send the same order of magnitude as turn 4.
-    conversation=[{'role':m['role'],'content':str(m.get('content',''))[:300]} for m in messages[-6:] if m.get('role') in ('user','assistant')]
+    # Spec 19 BE-4 token control, Wave 16 Layer 1: the sliding window grows
+    # from 3 turns to 8 turns (16 messages), each message tail-kept to 400
+    # chars, so turn 7+ still sees what was said on turn 2. Token cost stays
+    # bounded and the structured profile/memory blocks carry the distilled rest.
+    conversation=[{'role':m['role'],'content':str(m.get('content',''))[-400:]} for m in messages[-16:] if m.get('role') in ('user','assistant')]
     user=next((m['content'] for m in reversed(conversation) if m['role']=='user'),'')
     # Spec 17 BE-3: X-Minna-Language header wins, body language field is the
     # fallback; unknown/empty pins to zh-CN.
@@ -749,18 +649,9 @@ async def chat(request: Request):
         guard=input_guards.classify_input(
             user, stage=state.stage, pending_question=pending_slot, language=language,
             invalid_streak=state.invalid_streak, off_topic_streak=state.off_topic_streak,
-            out_of_scope_streak=state.out_of_scope_streak,
-            greeting_streak=state.greeting_streak)
-        if guard.verdict==input_guards.VERDICT_GREETING:
-            # Pure small talk (Wave 15.2 「你好？」): a rotating warm hello,
-            # zero LLM, zero retrieval, and the state machine is untouched —
-            # no core_issue, no empathy-turn cost, no stage advance.
-            sm.note_greeting_turn(state)
-            if body.get('stream') is False:
-                return {'choices': [{'index': 0, 'message': {'role': 'assistant', 'content': guard.reply},
-                                     'finish_reason': 'stop'}],
-                        'minna_meta': _citations_payload(RetrievalResult())}
-            return _sse_answer_stream(guard.reply, language)
+            out_of_scope_streak=state.out_of_scope_streak)
+        # Wave 16: greetings and light chit-chat PASS through here on purpose —
+        # stage_0_open answers them as an old friend, zero template gate.
         if guard.verdict==input_guards.VERDICT_CLARIFY:
             # Noise/ASR burst: rotating gentle prompt, zero LLM, zero retrieval,
             # stage untouched (invalid_streak grows for the escalation ladder).
@@ -795,7 +686,11 @@ async def chat(request: Request):
         sm.record_user_turn(state, user)
         stage=state.stage
 
-    query, rewritten = build_retrieval_query(conversation)
+    # Wave 16 Layer 3: the retrieval query leads with the session's core
+    # topic + key facts, so a bare follow-up (「讲道理，束手无策」) searches
+    # the library on the session main line instead of on its own words.
+    query, rewritten = build_retrieval_query(
+        conversation, memory=state.memory if state is not None else None)
     # Spec 19 BE-4 retrieval gate: ONLY the advice stage reaches OpenViking.
     # stage stays None on the summary leg, so both gates close there too.
     rag_allowed = stage == sm.STAGE_4
@@ -840,7 +735,7 @@ async def chat(request: Request):
                 system=(DR_MINNA_PERSONA+build_language_block(language)+return_block
                         +'\n\n'+build_profile_block(state)
                         +'\n\n'+STATE_PROMPTS[stage]
-                        +_stage_focus_line(state, stage))
+                        +'\n\n'+build_memory_guidance_block(state))
             if result.context_text: system+='\n\n'+KNOWLEDGE_INSTRUCTION+'\n\n'+result.context_text
 
             async def _ask_llm(prompt_system: str, temperature: float = 0.3) -> str:
@@ -852,10 +747,11 @@ async def chat(request: Request):
                     response.raise_for_status()
                     return response.json()['choices'][0]['message']['content']
 
-            # Spec 19 BE-2: discovery/identity turns ask a fixed-slot question
-            # — near-greedy decoding keeps the model on the given question
-            # template; empathy/advice turns keep the normal temperature.
-            turn_temperature=0.15 if stage in (sm.STAGE_2, sm.STAGE_3) else 0.3
+            # Wave 16 soft guidance: discovery/identity turns no longer read a
+            # verbatim questionnaire template, so the near-greedy 0.15 would
+            # only re-freeze the robotic shape — 0.45 keeps the question on the
+            # pending slot while letting the model answer like a person.
+            turn_temperature=0.45 if stage in (sm.STAGE_2, sm.STAGE_3) else 0.3
             answer=await _ask_llm(system, temperature=turn_temperature)
             llm_ok=True
             # Spec 17: scrub citations/Markdown/AI phrases BEFORE the style gate —
@@ -881,11 +777,11 @@ async def chat(request: Request):
                                          '严禁出现任何建议、方法、「你可以试试」「应该怎么办」这类内容。回复正文语言跟随上面的语言要求。'
             elif stage in ('stage_2_discovery', 'stage_3_identity'):
                 if language == 'en':
-                    retry_system=system+'\n[Rewrite (must follow strictly)] Ask EXACTLY ONE short question (the one named in the profile block), offer 2-3 spoken options, and stop. '\
+                    retry_system=system+'\n[Rewrite (must follow strictly)] First respond warmly to what the parent just said, then ask exactly ONE gentle question (the direction named in the memory block) and stop. '\
                                              'No extra questions, no advice. Reply in English words only.'
                 else:
-                    retry_system=system+'\n【重写（必须严格遵守）】只问画像块里「本轮只问」指明的那 1 个问题，全句只保留 1 个问号结尾（选项用逗号隔开，切勿出现 3 个以上问号），问完就收尾；'\
-                                         '严禁多问、严禁给任何建议。回复正文语言跟随上面的语言要求。'
+                    retry_system=system+'\n【重写（必须严格遵守）】先真诚接住对方刚说出口的内容，再顺势带出记忆块里「还想自然了解的方向」那 1 个关心的问题，全句只保留 1 个问号结尾（选项用逗号隔开），问完就收尾；'\
+                                         '严禁盘问、严禁给任何建议。回复正文语言跟随上面的语言要求。'
             elif language == 'en':
                 retry_system=system+'\n[Reply shape (must follow strictly)] Start with a short empathic line such as "I hear you" or "That sounds really hard"; '\
                                          'then give the everyday spoken version of one concrete action in your own words (no book titles, no sources, nothing like "according to"); '\
@@ -897,7 +793,7 @@ async def chat(request: Request):
             for _ in range(retry_budget):
                 gate_passed=style_check(answer, language, summary=summary,
                                         stage=None if summary else stage)['passed']
-                if gate_passed and _pending_slot_asked(answer, state, stage):
+                if gate_passed:
                     break
                 answer=_soften_excess_question_marks(
                     _sanitize_spoken_reply(await _ask_llm(retry_system, temperature=turn_temperature), language),
@@ -911,13 +807,11 @@ async def chat(request: Request):
             # shape rules are stage-aware on dialogue turns (stage gate) and
             # exempt on the summary card (Wave 14 settlement). Only gates
             # fresh LLM output.
+            # Wave 16: the discovery keyword-kill (_pending_slot_asked) is
+            # gone — the style_check advice/question底线 still holds, and a
+            # naturally worded question that misses a keyword list reaches the
+            # parent instead of being replaced by a canned line.
             if not style_check(answer, language, summary=summary, stage=None if summary else stage)['passed']: answer=fallback_answer
-            elif stage == sm.STAGE_2 and state is not None and not _pending_slot_asked(answer, state, stage):
-                # Spec 19 BE-2 final acceptance: a discovery reply that never
-                # touched the pending slot (often with a smuggled-in action
-                # suggestion) never reaches the parent — the natural
-                # stage-2 fallback line takes over.
-                answer=fallback_answer
             if _contains_ai_phrase(answer):
                 answer=fallback_answer
         if answer not in (fallback_answer, degraded_answer):
@@ -943,6 +837,9 @@ async def chat(request: Request):
         answer = await _generate_answer(result, summary=is_summary, stage=stage)
         if state is not None:
             sm.advance(state)
+            # Wave 16 Layer 2: fire-and-forget working-memory refresh AFTER the
+            # answer is out — zero first-token latency, failures swallowed.
+            session_memory.schedule_working_memory_update(state, user, answer)
         return {
             'choices': [{'index': 0, 'message': {'role': 'assistant', 'content': answer},
                          'finish_reason': 'stop'}],
@@ -968,6 +865,8 @@ async def chat(request: Request):
         # question really starts on the turn after the 3rd empathy turn.
         if state is not None:
             sm.advance(state)
+            # Wave 16 Layer 2: same fire-and-forget refresh on the streamed path.
+            session_memory.schedule_working_memory_update(state, user, answer)
         # Buffer and check before any audio downstream can be generated. Every
         # streamed sentence passes the same scrubber (Spec 17: sync + streamed).
         if is_summary:

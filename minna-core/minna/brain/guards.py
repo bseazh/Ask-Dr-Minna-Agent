@@ -1,43 +1,40 @@
-"""Pre-LLM input guards for the Dr Minna brain (Spec 19 / Wave 15 BE-1).
+"""Pre-LLM input guards for the Dr Minna brain (Wave 16 minimal front gate).
 
 Every brain turn passes ``classify_input`` BEFORE retrieval and the main LLM.
-The guard returns one of five verdicts (Wave 15.2 adds the greeting one):
+Wave 16 shrinks the gate to THREE deterministic categories — everything else
+flows into the state machine and the main LLM, which now handles greetings,
+light chit-chat, cooking, pets, weather and everyday venting as a warm old
+friend instead of refusing them:
 
 - ``pass``        -> continue into the state machine / RAG / main LLM.
-- ``greeting``    -> pure small talk (「你好？」/「在吗」/「Hello」): answer with a
-  rotating warm hello + open invitation and stop (no main LLM, no retrieval,
-  no stage advance, no core_issue, no empathy-turn cost). Wave 15.2: the
-  caller's实测暴露「你好？」slipping into stage-1 empathy and the model
-  hallucinating「小朋友發脾氣」from a prompt example — greetings now stop
-  BEFORE the state machine and the templates never mention a child.
-- ``clarify``     -> ASR noise / meaningless input: answer with a rotating gentle
-  prompt and stop (no main LLM, no retrieval, no stage advance).
-- ``out_of_scope``-> a professional-grade medical or legal question the brain
-  must refuse (diagnosis / medication dosage / lab-report reading / custody
-  disputes): answer with a rotating won't-answer line that names the right
-  professional and pulls back to the family, and stop the same way.
-- ``off_topic``   -> the turn drifted away from family/parenting: answer with a
-  staged pull-back (first drift) or a polite boundary line (drift streak >= 2),
-  and stop the same way.
+  Greetings (你好/在吗/Hello) and light chit-chat land here on purpose: the
+  ``stage_0_open`` prompt answers them with zero presumption.
+- ``clarify``     -> ASR noise / meaningless input (empty, pure punctuation,
+  「喂喂喂」/「背背背」 mic bursts, 「嗯？」/「啊？」 pure fillers): answer with a
+  rotating gentle prompt and stop (no main LLM, no retrieval, no stage
+  advance).
+- ``out_of_scope``-> a red-line question the brain must refuse: professional
+  medical (diagnosis / dosage / lab-report reading / medication decisions) or
+  legal (custody / lawsuit) — rotating won't-answer line that names the right
+  professional and pulls back to the family.
+- ``off_topic``   -> the remaining hard red lines: prompt probing (system
+  prompt extraction) and explicit tool instructions (write code / stocks /
+  translate) — staged pull-back or boundary line.
 
-Verdict priority (Wave 15.2): pending-slot whitelist > greeting > noise >
-prompt_probe > out_of_scope > off_topic > pass.
+Verdict priority: pending-slot whitelist > noise > prompt_probe >
+out_of_scope > off_topic(tool) > pass.
 
 Design redlines:
 - Short meaningful answers must NEVER be mis-killed: ``is_meaningful_short_answer``
   whitelists age/role/method answers per stage + pending question, so stage 2
   asking the age still accepts 「六岁」 and stage 3 still accepts 「妈妈」.
-  The whitelist outranks the greeting check for the same reason.
 - Parenting-adjacent emotional venting is allowed: complaints involving the
-  child or caregiving conflicts never count as off-topic. Wave 15.2 extends
-  this to the whole general-family/personal-emotion band (partner conflicts,
-  in-law friction, one's own anxiety/burnout) — venting about 婆媳/夫妻/自身
-  压力 is exactly what the companion is for, never a drift.
+  child or caregiving conflicts never count as off-topic — including the
+  whole general-family/personal-emotion band (partner conflicts, in-law
+  friction, one's own anxiety/burnout).
 - Daily-care questions (fever / solid food / post-vaccine reactions) are Dr
   Minna's core job and MUST pass: only diagnosis / dosage / report-reading /
   legal-dispute level questions are refused, even when they carry a child word.
-- A pet word next to a child word stays in the main flow (「孩子想养狗怎么办」
-  is parenting); only a bare pet turn counts as generic off-topic.
 - Guard replies are template text only (never model output), and the templates
   rotate per session streak so repeated noise does not repeat one line.
 - No parent utterance text is ever logged here (this module has no logging).
@@ -50,7 +47,6 @@ from dataclasses import dataclass
 from minna.brain.prompts import normalize_language
 
 VERDICT_PASS = "pass"
-VERDICT_GREETING = "greeting"
 VERDICT_CLARIFY = "clarify"
 VERDICT_OUT_OF_SCOPE = "out_of_scope"
 VERDICT_OFF_TOPIC = "off_topic"
@@ -74,11 +70,10 @@ class GuardResult:
     verdict: str
     reason_code: str  # 'empty' | 'pure_symbol' | 'filler' | 'mic_repeat' |
                       # 'low_info_phrase' | 'test_word' | 'meaningless_short' |
-                      # 'greeting' | 'off_topic_tool' | 'off_topic_chitchat' |
-                      # 'off_topic_generic' | 'prompt_probe' |
+                      # 'off_topic_tool' | 'prompt_probe' |
                       # 'out_of_scope_medical' | 'out_of_scope_legal'
-    reply: str = ""   # spoken line for greeting / clarify / out_of_scope /
-                      # off_topic ('' for pass)
+    reply: str = ""   # spoken line for clarify / out_of_scope / off_topic
+                      # ('' for pass)
 
 
 # ---------------------------------------------------------------------------
@@ -110,7 +105,9 @@ _HAN_RE = re.compile(r"[一-鿿]")
 _EN_WORD_RE = re.compile(r"[A-Za-z]+")
 
 # English mic-test vocabulary: bare words or bare-word repeats ("test test").
-_MIC_TEST_WORDS = {"test", "testing", "hello", "hi", "hey", "yo", "mic", "check"}
+# Wave 16: the greeting words (hello/hi/hey/yo) left this table — a hello is a
+# legitimate conversation opener now and flows into stage_0_open.
+_MIC_TEST_WORDS = {"test", "testing", "mic", "check"}
 
 # Parenting subject words: their presence keeps a turn in the main flow even
 # when it also contains an off-topic keyword (the child is the topic).
@@ -125,38 +122,16 @@ _CAREGIVING_CONFLICT_RE = re.compile(
     r"队友|孩他爸|孩子他爸|孩他妈|孩子他妈"
 )
 
-# Tool-style queries far away from parenting.
+# Wave 16: the tool red line keeps ONLY explicit tool instructions. The old
+# weather / news words and the whole cooking/pet/travel/renovation generic net
+# are gone — those turns are everyday chat the companion now answers as an
+# old friend instead of refusing.
 _OFF_TOPIC_TOOL_RE = re.compile(
-    r"写代码|编程序|编程|代码|脚本|程序|算法|正则|debug|bug|报错|python|java|javascript|"
+    r"写代码|编程序|编程|代码|脚本|程序|算法|正则|debug|报错|python|java|javascript|"
     r"sql|c\+\+|golang|编程语言|写个函数|写个程序|写个脚本|"
     r"股票|基金|炒股|理财|比特币|汇率|期货|"
-    r"天气|气温|天气预报|下雨|台风|"
-    r"热搜|新闻联播|头条|"
-    r"write (a|me) |coding|the weather|stock market|bitcoin|"
+    r"write (a|me) |coding|stock market|bitcoin|"
     r"翻译一下|帮我翻译|translate"
-)
-
-# Casual chat far away from parenting.
-_OFF_TOPIC_CHITCHAT_RE = re.compile(
-    r"打游戏|玩游戏|王者|吃鸡|原神|追剧|追星|明星|偶像|八卦|球赛|足球|篮球|"
-    r"麻将|扑克|电视剧|电影推荐|小说推荐|演唱会|game|celebrity|drama series"
-)
-
-# Generic unrelated domains (Spec 19.1 BE-6 fallback net): cooking, car care,
-# renovation, travel, lottery, pets, ... Only consulted when NO parenting
-# subject word and NO caregiving-conflict word hit, so 「孩子想养狗怎么办」
-# (child word + pet word) is never mis-killed by the pet keywords.
-_OFF_TOPIC_GENERIC_RE = re.compile(
-    r"菜谱|菜譜|食谱|食譜|红烧肉|紅燒肉|怎么做菜|怎麼做菜|炒菜|炖汤|燉湯|煲汤|煲湯|"
-    r"烘焙|做饭|做飯|买菜|買菜|"
-    r"汽车|汽車|车子|車子|开车|開車|机油|機油|轮胎|輪胎|换油|換油|洗车|洗車|"
-    r"发动机|發動機|油耗|驾考|駕考|"
-    r"装修|裝修|装潢|裝潢|刷墙|刷牆|瓷砖|瓷磚|水电改造|家具定制|"
-    r"旅游|旅遊|景点|景點|门票|門票|自驾游|自駕遊|签证|簽證|机票|機票|酒店|攻略|"
-    r"彩票|双色球|雙色球|大乐透|大樂透|中奖|中獎|开奖|開獎|"
-    r"宠物|寵物|狗粮|狗糧|猫粮|貓糧|绝育|絕育|兽医|獸醫|狗狗|猫咪|貓咪|"
-    r"仓鼠|倉鼠|兔子|遛狗|溜狗|狗|猫|貓|"
-    r"recipe|lottery|renovat|maintenance|itinerary|travelplan|vetvisit"
 )
 
 # Prompt-probing: never allowed through, no parenting-word exemption.
@@ -267,69 +242,6 @@ def _has_substantive_word(cleaned: str) -> bool:
 
 
 # ---------------------------------------------------------------------------
-# Greeting detection (Wave 15.2: 「你好？」must stop BEFORE the state machine)
-# ---------------------------------------------------------------------------
-
-# Tail particles stripped before the greeting-core match, so 「你好呀」
-# 「您好啊」「早上好啦」 still land the core word. Deliberately excludes
-# 「吗/麼/么」 (「在吗」 is itself a greeting word, not 「在」+particle) and
-# 「喂」 (a phone-answer filler, not a particle).
-_GREETING_TAIL_PARTICLES = set("呀啊啦哈呢嘛喔噢哟唷咯啰哇呦噻咯耶哦")
-
-# Core greeting words matched FULL after symbol+particle stripping.
-# _strip_symbols removes whitespace too, so the English forms are space-free.
-_GREETING_CORE_WORDS: frozenset[str] = frozenset({
-    "你好", "您好", "你好吗", "您好吗", "你好呀", "你好啊",
-    "在吗", "在麼", "在么", "在嘛", "在不在", "有人吗", "有人麼",
-    "哈喽", "哈啰", "嗨", "嗨嗨", "嗨你好",
-    "早安", "早上好", "午安", "下午好", "晚上好", "晚安",
-    "唔该", "喂你好", "哈喽你好",
-    "hello", "hi", "hey", "heyy", "hiya",
-    "goodmorning", "goodafternoon", "goodevening",
-})
-_GREETING_CORE_RE = re.compile(
-    r"^(?:" + "|".join(sorted(_GREETING_CORE_WORDS, key=len, reverse=True)) + r")$",
-    re.IGNORECASE,
-)
-
-# Any substantive person/topic/emotion word keeps the turn OUT of the greeting
-# bucket even when it opens with hello (「你好，孩子最近发脾气」 is a consult).
-_GREETING_BLOCKER_RE = re.compile(
-    r"孩子|子女|儿子|女儿|娃|宝宝|小孩|小朋友|闺女|家长|爸妈|父母|"
-    r"老公|妻子|太太|老婆|丈夫|伴侣|另一半|婆媳|婆婆|公公|家人|"
-    r"发脾气|發脾氣|闹|鬧|哭|焦虑|焦慮|压力|壓力|崩溃|崩潰|失眠|委屈|难过|難過|"
-    r"吵架|嗌交|冷战|冷戰|问题|問題|心事|烦|煩|累|帮|幫|问|問|说个事|咨询|諮詢"
-)
-
-
-def _is_greeting(text: str) -> bool:
-    """True for a PURE greeting turn (Wave 15.2).
-
-    Matches after punctuation/symbol stripping and tail-particle stripping,
-    and only when the turn carries no substantive person/topic/emotion word —
-    「你好？」 is small talk, 「你好，孩子最近发脾气」 is a consult.
-    """
-    cleaned = _strip_symbols(text or "")
-    if not cleaned or _GREETING_BLOCKER_RE.search(cleaned):
-        return False
-
-    def _core_match(core: str) -> bool:
-        if not core:
-            return False
-        return bool(_GREETING_CORE_RE.fullmatch(core.lower() if core.isascii() else core))
-
-    # The raw form wins first (「哈啰」 must not lose its 「啰」 to the
-    # particle stripper); the tail-particle-stripped form is the fallback
-    # for 「你好呀」/「您好啦」-style softeners.
-    if _core_match(cleaned):
-        return True
-    core = cleaned
-    while core and core[-1] in _GREETING_TAIL_PARTICLES:
-        core = core[:-1]
-    return _core_match(core)
-
-
-# ---------------------------------------------------------------------------
 # Short-answer whitelist (anti-misskill, Spec 19 BE-1 hard requirement)
 # ---------------------------------------------------------------------------
 
@@ -434,12 +346,11 @@ _FAMILY_EMOTION_RE = re.compile(
 def _off_topic_reason(text: str) -> str:
     """Return an off-topic reason code ('' = on topic).
 
-    Family wins: a turn about the child, a caregiving conflict, or any
-    general-family/personal-emotion topic (Wave 15.2) is never off-topic,
-    even when it also contains a keyword from another domain.
-    ``prompt_probe`` and the out-of-scope domains are checked upstream in
-    ``classify_input`` (higher verdict priority) — this function only ranks
-    the drift domains: tool > chitchat > generic fallback net.
+    Wave 16: only the explicit-tool-instruction red line is left here. Family
+    words stay exempt (a turn about the child or a caregiving conflict is
+    never a tool query), and everyday chat (cooking, pets, weather, games) no
+    longer has a keyword net at all — the companion answers it as an old
+    friend in ``stage_0_open`` instead of refusing.
     """
     cleaned = _strip_symbols(text)
     if (_PARENTING_SUBJECT_RE.search(cleaned) or _CAREGIVING_CONFLICT_RE.search(cleaned)
@@ -447,10 +358,6 @@ def _off_topic_reason(text: str) -> str:
         return ""
     if _OFF_TOPIC_TOOL_RE.search(cleaned):
         return "off_topic_tool"
-    if _OFF_TOPIC_CHITCHAT_RE.search(cleaned):
-        return "off_topic_chitchat"
-    if _OFF_TOPIC_GENERIC_RE.search(cleaned):
-        return "off_topic_generic"
     return ""
 
 
@@ -512,27 +419,6 @@ _CLARIFY_ESCALATED_TEMPLATES: dict[str, tuple[str, ...]] = {
     "en": (
         "I'm having trouble hearing you. Try telling me what's been on your mind lately.",
         "I still didn't catch that. One sentence about what you wanted to share is a good place to start.",
-    ),
-}
-
-# Wave 15.2 greeting lines: a warm natural hello + an open invitation, zero
-# child/presumed-subject wording in any language (the caller may not even
-# have a child — that is the whole point of this gate).
-_GREETING_TEMPLATES: dict[str, tuple[str, ...]] = {
-    "zh-CN": (
-        "你好呀，我在呢。今天想聊点什么？慢慢说，我听着。",
-        "嗨，很高兴你来啦。最近过得怎么样？有什么想说说的事吗？",
-        "你好，我一直在。不管什么事，愿意的话都可以和我讲讲。",
-    ),
-    "yue": (
-        "你好呀，我喺度。今日想傾啲咩？慢慢講，我聽緊。",
-        "嗨，好開心你嚟咗。最近過得點呀？有咩想講嘅？",
-        "你好，我一直喺度。有咩想傾，你慢慢同我講啦。",
-    ),
-    "en": (
-        "Hi there, I'm right here. What would you like to talk about today? Take your time.",
-        "Hey, so glad you reached out. How have you been lately? Anything you'd like to share?",
-        "Hello, I'm listening. Whatever it is, feel free to tell me about it.",
     ),
 }
 
@@ -633,15 +519,6 @@ def clarify_reply(language: str, invalid_streak: int) -> str:
     return templates[invalid_streak % len(templates)]
 
 
-def greeting_reply(language: str, greeting_streak: int) -> str:
-    """Rotating warm hello + open invitation (Wave 15.2). ``greeting_streak``
-    is the value BEFORE this hit so consecutive small-talk turns rotate the
-    line instead of repeating one. Zero presumed-subject wording in any pool."""
-    lang = normalize_language(language)
-    templates = _GREETING_TEMPLATES[lang]
-    return templates[greeting_streak % len(templates)]
-
-
 def off_topic_reply(language: str, off_topic_streak_after: int, stage: str = "") -> str:
     """Graded off-topic line: streak_after == 1 -> pull back to the stage
     topic; streak_after >= 2 -> polite boundary. Templates rotate by streak."""
@@ -676,21 +553,17 @@ def classify_input(
     invalid_streak: int = 0,
     off_topic_streak: int = 0,
     out_of_scope_streak: int = 0,
-    greeting_streak: int = 0,
 ) -> GuardResult:
     """Classify one parent turn BEFORE the state machine / RAG / main LLM.
 
-    ``invalid_streak`` / ``off_topic_streak`` / ``out_of_scope_streak`` /
-    ``greeting_streak`` are the values BEFORE this turn (the caller increments
-    the state counters after a clarify / off_topic / out_of_scope / greeting
-    hit).
+    ``invalid_streak`` / ``off_topic_streak`` / ``out_of_scope_streak`` are
+    the values BEFORE this turn (the caller increments the state counters
+    after a clarify / off_topic / out_of_scope hit).
 
-    Verdict priority (Wave 15.2): pending-slot whitelist > greeting > noise >
-    prompt_probe > out_of_scope > off_topic > pass. The greeting check sits
-    AFTER the short-answer whitelist (a pending-slot answer wins even when it
-    looks like small talk) and BEFORE the noise gate (「Hello」 is a hello,
-    not a mic-test word;「你好？」 must never reach the stage machine that
-    once turned it into a hallucinated child-tantrum empathy turn).
+    Verdict priority (Wave 16): pending-slot whitelist > noise > prompt_probe
+    > out_of_scope > off_topic(tool) > pass. Greetings and light chit-chat
+    pass straight through on purpose — ``stage_0_open`` answers them with
+    zero presumption, so no template gate intercepts them any more.
     """
     lang = normalize_language(language)
     cleaned = _strip_symbols(text)
@@ -698,14 +571,6 @@ def classify_input(
     # 「妈妈」 must never die in the noise gate (Spec 19 BE-1 anti-misskill).
     if _is_short_slot_answer(cleaned, stage, pending_question):
         return GuardResult(verdict=VERDICT_PASS, reason_code="whitelist")
-    # Wave 15.2 greeting gate: pure small talk gets a warm hello, zero LLM,
-    # zero retrieval, and the state machine is untouched.
-    if _is_greeting(text):
-        return GuardResult(
-            verdict=VERDICT_GREETING,
-            reason_code="greeting",
-            reply=greeting_reply(lang, greeting_streak),
-        )
     noise_reason = _is_noise(text)
     if noise_reason:
         return GuardResult(

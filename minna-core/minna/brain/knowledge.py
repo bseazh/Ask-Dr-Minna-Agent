@@ -278,27 +278,63 @@ REWRITE_MAX_PRIOR_TURNS = 2
 REWRITE_PRIOR_FRAG_CHARS = 100
 
 
+def memory_anchor_text(memory: object | None, max_chars: int = 120) -> str:
+    """Layer-3 retrieval anchor from the session ``WorkingMemory``.
+
+    Core topic first, then the strongest atomic facts — read with
+    ``getattr`` so a plain object (or a state machine state) works too and
+    this module never imports the state machine. Empty string when the
+    session has no anchor yet (then the raw window behaviour is kept).
+    """
+    if memory is None:
+        return ''
+    topic = str(getattr(memory, 'core_topic', '') or '').strip()
+    facts = [str(f).strip() for f in (getattr(memory, 'key_facts', None) or [])[:4]]
+    parts = [p for p in [topic, *facts] if p]
+    if not parts:
+        return ''
+    return ' '.join(parts)[:max_chars]
+
+
 def _is_followup_turn(message: str) -> bool:
     lowered = (message or '').lower()
     return any(marker in lowered for marker in _FOLLOWUP_MARKERS)
 
 
-def build_retrieval_query(messages: list[dict]) -> tuple[str, bool]:
+def build_retrieval_query(
+    messages: list[dict],
+    memory: object | None = None,
+) -> tuple[str, bool]:
     """Return ``(query, rewritten)`` from the brain ``messages`` array.
+
+    Layer 3 (Wave 16): when the session carries a ``WorkingMemory`` with a
+    core topic / key facts, the query LEADS with that anchor so a bare
+    follow-up turn (「讲道理，束手无策，我」) can never search the library on
+    its own again. The current follow-up trails the anchor, and the
+    existing short-turn / follow-up-marker fusion still applies when no
+    memory anchor exists (or alongside it when there is room). Pure string
+    work — zero extra LLM latency.
 
     When the latest user turn is short (<= 18 chars) or carries an anaphora /
     follow-up marker, and at least one earlier user turn exists, the nearest
     1-2 prior user turns are fused in front of it (total <= 200 chars). Pure
     string work — zero extra LLM latency.
     """
+    anchor = memory_anchor_text(memory)
     user_turns = [
         str(m.get('content', '')).strip().replace('\n', ' ')
         for m in (messages or [])
         if isinstance(m, dict) and m.get('role') == 'user' and str(m.get('content', '')).strip()
     ]
     if not user_turns:
-        return '', False
+        return (anchor, True) if anchor else ('', False)
     latest = user_turns[-1][:REWRITE_MAX_QUERY_CHARS]
+    if anchor:
+        # Anchor first (verbatim, never truncated to gibberish), current
+        # follow-up trailing — total still capped at the rewrite budget.
+        room = max(REWRITE_MAX_QUERY_CHARS - len(anchor) - 1, REWRITE_SHORT_TURN_CHARS)
+        query = (anchor + ' ' + latest[:room])[:REWRITE_MAX_QUERY_CHARS]
+        return query, True
     prior = [t[:REWRITE_PRIOR_FRAG_CHARS] for t in user_turns[:-1]]
     if not prior or not (len(latest) <= REWRITE_SHORT_TURN_CHARS or _is_followup_turn(latest)):
         return latest, False

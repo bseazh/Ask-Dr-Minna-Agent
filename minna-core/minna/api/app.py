@@ -63,16 +63,21 @@ def _sanitize_session_id(raw: str | None) -> str:
 
 
 def _sanitize_history(raw: list[dict[str, str]] | None) -> list[dict[str, str]]:
-    """Latest-4 user/assistant turns, 500 chars each — the brain retrieval
-    rewrite only needs short anaphora context, never full transcripts."""
+    """Latest-8 user/assistant turns (16 messages), tail 400 chars each.
+
+    Wave 16 Layer 1: the window matches the brain's sliding window and the
+    voice agent's ``MAX_CHAT_CTX_ITEMS`` so turn 7+ still carries what was
+    said on turn 2. Content is tail-kept (the most recent words win) and the
+    structured profile/memory blocks in the brain carry the distilled rest.
+    """
     turns: list[dict[str, str]] = []
-    for item in (raw or [])[-4:]:
+    for item in (raw or [])[-16:]:
         if not isinstance(item, dict):
             continue
         role = str(item.get("role", "")).strip().lower()
         content = str(item.get("content", "")).strip()
         if role in ("user", "assistant") and content:
-            turns.append({"role": role, "content": content[:500]})
+            turns.append({"role": role, "content": content[-400:]})
     return turns
 
 

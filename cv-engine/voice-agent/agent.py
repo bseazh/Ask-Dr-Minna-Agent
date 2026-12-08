@@ -297,10 +297,10 @@ def build_brain_llm(language: str, session_id: str, on_meta=None) -> openai.LLM:
 class MinnaVoiceAssistant(Agent):
     """Thin Agent wrapper; persona, retrieval, and language pinning live in Minna Brain."""
 
-    # Spec 19 BE-4: the local chat context window stays in lockstep with the
-    # brain's sliding window — the last 3 turns (6 messages). Long sessions
-    # no longer grow the prompt the agent sends to the brain.
-    MAX_CHAT_CTX_ITEMS = 6
+    # Wave 16 Layer 1: the local chat context window stays in lockstep with
+    # the brain's sliding window — the last 8 turns (16 messages). Long
+    # sessions no longer grow the prompt the agent sends to the brain.
+    MAX_CHAT_CTX_ITEMS = 16
 
     def __init__(self, language: str, on_assistant_chunk=None) -> None:
         super().__init__(

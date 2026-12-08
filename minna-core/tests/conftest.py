@@ -19,6 +19,17 @@ def reset_state():
     default_store.reset()
 
 
+@pytest.fixture(autouse=True)
+def no_background_memory_update(monkeypatch):
+    """Wave 16: keep the Layer-2 background memory refresh OFF by default.
+
+    The refresh is a fire-and-forget LLM call fired after the answer; leaving
+    it on would append extra requests to the fake LLM servers and break the
+    request-count assertions. ``test_brain_memory.py`` re-enables it.
+    """
+    monkeypatch.setenv("MINNA_MEMORY_UPDATE", "0")
+
+
 @pytest.fixture()
 def client() -> TestClient:
     return TestClient(create_app())
