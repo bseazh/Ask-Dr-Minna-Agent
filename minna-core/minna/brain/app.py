@@ -525,20 +525,40 @@ def _stage_focus_line(state, stage: str | None) -> str:
 
 
 # Keywords by which a reply is judged to have actually ASKED the pending
-# discovery slot. Bare 「岁」 stays out on purpose: echoing the age back
-# (「六岁了呀」) must not count as asking about it.
+# discovery slot (trilingual: zh-CN, colloquial Cantonese yue, English en).
+# Bare 「岁」 stays out on purpose: echoing the age back (「六岁了呀」) must
+# not count as asking about it.
 _PENDING_SLOT_ASKED_TERMS = {
-    'child_age': ('多大', '几岁', '幾歲', '多少个月', '年龄', '年齡'),
-    'tried_methods': ('试过', '試過', '方法', '办法', '辦法', '用过', '管用',
-                      '吼过', '吼過', '讲道理', '講道理', '冷处理', '冷處理',
-                      '怎么沟通', '怎麼溝通', '怎么处理', '怎麼處理', '怎么调节',
-                      '怎麼調節', '如何调节', '如何調節', '倾诉', '傾訴'),
-    'parent_readiness': ('思路', '想法', '头绪', '頭緒', '束手无策', '束手無策',
-                         '没辙', '沒轍', '有方向', '有办法', '有辦法'),
-    'relation_context': ('哪一位', '邊個', '哪个', '哪個', '哪方面', '哪方面',
-                         '持续多久', '持續多久', '多久', '有关', '有關'),
-    'topic_confirm': ('关于谁', '關於誰', '关于边个', '谁的事', '誰的事',
-                      '边个嘅事', '持续多久', '持續多久', '关于', '關於'),
+    'child_age': (
+        '多大', '几岁', '幾歲', '幾大', '几大', '幾多歲', '几多岁', '多少个月', '幾多個月',
+        '年龄', '年齡', '歲數', '岁数', '几年级', '幾年級', '上学', '上學', '幼儿园', '幼稚園',
+        'how old', 'age', 'years old', 'school',
+    ),
+    'tried_methods': (
+        '试过', '試過', '方法', '办法', '辦法', '用过', '用過', '管用', '有冇用', '有没有用',
+        '吼过', '吼過', '讲道理', '講道理', '冷处理', '冷處理',
+        '怎么沟通', '怎麼溝通', '怎么处理', '怎麼處理', '怎么调节', '怎麼調節', '如何调节', '如何調節',
+        '倾诉', '傾訴', '點樣', '点样', '點處理', '点处理', '點溝通', '点沟通', '點調節', '点调节',
+        '點傾', '点倾', '得唔得', '處理', '处理', '溝通', '沟通', '調節', '调节', '應對', '应对',
+        'tried', 'handle', 'cope', 'talked', 'worked', 'approach',
+    ),
+    'parent_readiness': (
+        '思路', '想法', '諗法', '头绪', '頭緒', '束手无策', '束手無策',
+        '没辙', '沒轍', '有方向', '方向', '有办法', '有辦法', '唔知點算', '點算好', '有冇計', '冇計',
+        'idea', 'ideas', 'stuck', 'unsure', 'lost', 'plan', 'direction',
+    ),
+    'relation_context': (
+        '哪一位', '邊位', '边位', '邊個', '边个', '哪个', '哪個', '哪方面', '邊方面', '边方面',
+        '持续多久', '持續多久', '多久', '幾耐', '几耐', '幾長', '几长', '有关', '有關', '有關聯',
+        '什么时候', '什麼時候', '幾時', '几时',
+        'how long', 'who', 'which', 'where', 'started',
+    ),
+    'topic_confirm': (
+        '关于谁', '關於誰', '关于边个', '關於邊個', '关边个', '關邊個', '谁的事', '誰的事',
+        '边个嘅事', '邊個嘅事', '持续多久', '持續多久', '多久', '幾耐', '几耐', '關於', '关于',
+        '邊位', '边位', '邊個', '边个', '邊方面', '边方面',
+        'who', 'how long', 'about',
+    ),
 }
 
 
@@ -555,7 +575,11 @@ def _pending_slot_asked(answer: str, state, stage: str | None) -> bool:
     slot = sm.pending_question(state)
     if not slot:
         return True
-    return any(term in answer for term in _PENDING_SLOT_ASKED_TERMS[slot])
+    lower = (answer or '').lower()
+    return any(
+        (term in lower if term.isascii() else term in answer)
+        for term in _PENDING_SLOT_ASKED_TERMS[slot]
+    )
 
 
 def _sse_meta(meta: dict) -> str:
