@@ -494,3 +494,178 @@ def test_schedule_is_silent_without_a_loop_or_env(monkeypatch):
     mem.schedule_working_memory_update(
         sm.SessionDialogueState(session_id="no-loop"), "  ", "好的")
     assert len(mem._BACKGROUND_TASKS) == before
+
+
+# ---------------------------------------------------------------------------
+# 7. Wave 16 E2E backstop: the 8-turn window must not forget the main line
+# ---------------------------------------------------------------------------
+
+
+SCREENSHOT_WINDOW_TURNS = (
+    "我家小孩比较厌食，只肯吃肯德基炸鸡薯条",
+    "讲道理完全没用",
+    "他今年6岁",
+    "我现在束手无策",
+    "他吃饭的时候还要看着电视",
+    "平时就我看着他吃饭",
+    "零食也不敢让他多吃",
+    "晚上也不肯好好吃",
+    "你说我该怎么办",
+    "我",
+)
+
+
+def test_eight_turn_window_still_anchors_the_first_topic():
+    """The Wave 16 regression this whole layer exists for: after 8+ turns the
+    Layer-1 sliding window (``[-16:]``) has already dropped the first turn,
+    yet the stage-4 retrieval query must still search on「厌食/炸鸡」 — the
+    bare「我」follow-up never searches the library on its own words again."""
+    state = sm.get_or_create("memory-window")
+    conversation: list[dict] = []
+    for text in SCREENSHOT_WINDOW_TURNS:
+        sm.record_user_turn(state, text)
+        conversation.append({"role": "user", "content": text})
+        conversation.append({"role": "assistant", "content": "好的，我先听你说。"})
+    assert len(conversation) > 16
+    window = conversation[-16:]
+    window_text = " ".join(str(m.get("content", "")) for m in window)
+    # Layer 1 really did forget: the first turn is out of the window.
+    assert "厌食" not in window_text and "炸鸡" not in window_text
+    # Layer 2/3 carry it instead: the anchor leads the retrieval query.
+    assert state.memory.core_topic == "孩子的事"
+    assert any("厌食" in f for f in state.memory.key_facts)
+    query, rewritten = build_retrieval_query(window, memory=state.memory)
+    assert rewritten is True
+    assert "厌食" in query
+    assert "炸鸡" in query or "肯德基" in query
+    # The anchor LEADS — the topic sits in the first half of the query.
+    assert query.index("厌食") < len(query) // 2
+    assert "比赛" not in query
+    # A mocked background delta naming the main line explicitly keeps the
+    # same shape: the merged core topic becomes the head of the query.
+    assert state.memory.merge_llm({"core_topic": "孩子厌食，只肯吃炸鸡"}) is True
+    query2, rewritten2 = build_retrieval_query(window, memory=state.memory)
+    assert rewritten2 is True
+    assert query2.startswith("孩子厌食，只肯吃炸鸡")
+    assert "厌食" in query2
+
+
+# ---------------------------------------------------------------------------
+# 8. background refresh: delta merge + exception silence (task-level units)
+# ---------------------------------------------------------------------------
+
+
+def test_schedule_update_merges_delta_and_swallows_a_raising_llm(monkeypatch):
+    """``schedule_working_memory_update`` merges a mocked JSON delta into the
+    working memory and NEVER lets an extraction failure touch the answer-path
+    state (stage / counters / already-merged memory stay exactly as they were)."""
+    state = sm.get_or_create("memory-schedule")
+    sm.record_user_turn(state, "孩子六岁了，只肯吃肯德基炸鸡薯条，讲道理没用")
+    stage_before, empathy_before = state.stage, state.empathy_turns
+
+    async def _good(_state, _user, _reply):
+        return {"core_topic": "孩子厌食，只肯吃肯德基炸鸡",
+                "key_facts": ["家长觉得束手无策"],
+                "has_real_concern": True,
+                "slots": {"tried_methods": "讲道理"}}
+
+    monkeypatch.setenv("MINNA_MEMORY_UPDATE", "1")
+    monkeypatch.setattr(mem, "_ask_memory_llm", _good)
+
+    async def _drive():
+        mem.schedule_working_memory_update(state, "孩子六岁了", "好的")
+        pending = [t for t in list(mem._BACKGROUND_TASKS) if not t.done()]
+        if pending:
+            await asyncio.gather(*pending, return_exceptions=True)
+
+    asyncio.run(_drive())
+    assert state.memory.core_topic == "孩子厌食，只肯吃肯德基炸鸡"
+    assert "家长觉得束手无策" in state.memory.key_facts
+    assert state.memory.slots[mem.SLOT_TRIED_METHODS] == "讲道理"
+    assert state.memory.has_real_concern is True
+    # The conversation state the reply path owns is untouched.
+    assert (state.stage, state.empathy_turns) == (stage_before, empathy_before)
+
+    async def _boom(_state, _user, _reply):
+        raise RuntimeError("memory llm exploded")
+
+    monkeypatch.setattr(mem, "_ask_memory_llm", _boom)
+    frozen = state.memory.snapshot()
+    asyncio.run(_drive())
+    assert all(t.done() for t in mem._BACKGROUND_TASKS)
+    assert state.memory.snapshot() == frozen
+    assert (state.stage, state.empathy_turns) == (stage_before, empathy_before)
+
+
+def test_stage_0_memory_block_keeps_the_zero_presumption_principle():
+    """The natural-opening turn injects NO soft-guidance direction and the
+    light-chat principle instead of the react-then-ask contract; a stated
+    concern flips both in the same turn the machine promotes."""
+    from minna.brain.prompts import build_memory_guidance_block
+
+    state = sm.get_or_create("memory-block-open")
+    sm.record_user_turn(state, "你好呀，今天天气不错")
+    block = build_memory_guidance_block(state)
+    assert "先听对方讲" in block
+    assert "绝不预设对方有孩子" in block
+    assert "先真诚回应" not in block
+
+    sm.record_user_turn(state, "最近有点烦，睡不好")
+    block2 = build_memory_guidance_block(state)
+    assert "先真诚回应、接住对方刚说出口的具体内容" in block2
+    assert "绝不预设对方有孩子" not in block2
+    assert "对方更多的感受和细节" in block2
+
+
+# ---------------------------------------------------------------------------
+# 9. child-age containment: a relationship duration is never a child age
+# ---------------------------------------------------------------------------
+
+
+def test_family_duration_is_never_mined_as_a_child_age():
+    """「冷战快两个月了」 used to plant 「孩子年龄:两个月」 into the slot, the
+    key facts and the profile — the advice then invented a baby the caller
+    never mentioned. On the family/self paths the age rule stays silent, the
+    child path keeps mining normally, and the merge boundary refuses a
+    hallucinated child age as well."""
+    state = sm.get_or_create("memory-family-age")
+    sm.record_user_turn(state, "最近和老公冷战快两个月了")
+    sm.record_user_turn(state, "试过好好聊，结果越聊越僵")
+    sm.record_user_turn(state, "完全没辙了")
+    assert state.child_age == ""
+    assert state.memory.slots.get(mem.SLOT_CHILD_AGE, "") == ""
+    assert all(not f.startswith(mem.CHILD_AGE_FACT_PREFIX) for f in state.memory.key_facts)
+    assert "孩子年龄" not in sm.render_profile_block(state)
+    query, _ = build_retrieval_query(
+        [{"role": "user", "content": "那你说我该怎么办"}], memory=state.memory
+    )
+    assert "孩子年龄" not in query
+
+    # The child path still mines the age from the very same regex.
+    child = sm.get_or_create("memory-child-age")
+    sm.record_user_turn(child, "我家小孩比较厌食")
+    sm.record_user_turn(child, "今年6岁")
+    assert child.child_age == "6岁"
+    assert "孩子年龄:6岁" in child.memory.key_facts
+
+    # Belt-and-braces: an extractor delta that hallucinates a child age is
+    # refused once the mirrored subject says the session is not about a child.
+    state.memory.slots[mem.SLOT_TOPIC_SUBJECT] = "family_relation"
+    frozen = state.memory.snapshot()
+    assert state.memory.merge_llm({"key_facts": ["孩子年龄:两个月"]}) is False
+    assert state.memory.snapshot() == frozen
+
+    # The rule pass keeps working for family sessions (methods / readiness).
+    assert "家长状态:觉得束手无策" in state.memory.key_facts
+
+
+def test_child_age_rule_facts_respect_the_child_context_flag():
+    """``extract_rule_facts`` / ``observe_user_turn`` carry the same switch so
+    any future caller (not just the state machine) stays safe."""
+    assert any(f.startswith(mem.CHILD_AGE_FACT_PREFIX)
+               for f in mem.extract_rule_facts("冷战快两个月了，孩子6岁"))
+    assert all(not f.startswith(mem.CHILD_AGE_FACT_PREFIX)
+               for f in mem.extract_rule_facts("冷战快两个月了", child_context=False))
+    m = mem.WorkingMemory()
+    assert mem.observe_user_turn(m, "和婆婆冷战三个月了", child_context=False) is True
+    assert m.slots == {} and m.key_facts == []

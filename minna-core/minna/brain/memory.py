@@ -118,20 +118,36 @@ CONCERN_SIGNAL_RE = re.compile(
 )
 
 
-def extract_rule_facts(text: str) -> list[str]:
+# Fact prefix for the child age. Facts starting with this are refused on the
+# non-child paths (see ``WorkingMemory.add_fact``) so a relationship duration
+# can never masquerade as a child.
+CHILD_AGE_FACT_PREFIX = "孩子年龄:"
+
+# Topic subjects (mirrors the state machine constants without importing it,
+# so ``memory`` stays the lower layer of the two).
+SUBJECT_CHILD = "child"
+
+
+def extract_rule_facts(text: str, child_context: bool = True) -> list[str]:
     """High-confidence atomic facts from one utterance (regex only, no LLM).
 
     Each fact is a short spoken fragment (「孩子年龄:6岁」/「饮食:只吃肯德基炸鸡薯条」),
     never the raw full sentence. Anything uncertain is simply skipped — the
     background LLM pass refines the picture later.
+
+    ``child_context=False`` marks the general-family / self-emotion paths,
+    where a bare 「N个月」 is a relationship duration (「冷战快两个月了」) and
+    never a child age: mining it as 「孩子年龄」 planted an invented baby into
+    the profile and pulled the advice onto a child the caller never had.
     """
     cleaned = (text or "").strip()
     facts: list[str] = []
     if not cleaned:
         return facts
-    age = _AGE_RE.search(cleaned)
-    if age:
-        facts.append("孩子年龄:" + age.group(0).strip()[:20])
+    if child_context:
+        age = _AGE_RE.search(cleaned)
+        if age:
+            facts.append(CHILD_AGE_FACT_PREFIX + age.group(0).strip()[:20])
     eating = _EATING_RE.search(cleaned)
     if eating:
         start = max(0, eating.start() - 6)
@@ -178,6 +194,13 @@ class WorkingMemory:
         if not fact:
             return False
         with self.lock:
+            subject = str(self.slots.get(SLOT_TOPIC_SUBJECT, "") or "").strip()
+            if (fact.startswith(CHILD_AGE_FACT_PREFIX)
+                    and subject and subject != SUBJECT_CHILD):
+                # Containment for the background LLM delta too: a couple- or
+                # self-focused session never grows a child-age fact, even when
+                # the extractor invents one from a relationship duration.
+                return False
             if fact in self.key_facts:
                 return False
             if len(self.key_facts) >= KEY_FACTS_MAX:
@@ -245,19 +268,22 @@ class WorkingMemory:
             }
 
 
-def observe_user_turn(memory: WorkingMemory | None, text: str) -> bool:
+def observe_user_turn(
+    memory: WorkingMemory | None, text: str, child_context: bool = True
+) -> bool:
     """Synchronous zero-latency pass over one parent turn.
 
     High-confidence signals enter ``key_facts`` immediately (the background
     LLM refines them later); a distress/concern cue raises the real-concern
-    flag. Returns the flag value after the turn.
+    flag. ``child_context=False`` (general-family / self-emotion sessions)
+    skips the child-age fact. Returns the flag value after the turn.
     """
     if memory is None:
         return False
     cleaned = (text or "").strip()
     if not cleaned:
         return memory.has_real_concern
-    for fact in extract_rule_facts(cleaned):
+    for fact in extract_rule_facts(cleaned, child_context=child_context):
         memory.add_fact(fact)
     if CONCERN_SIGNAL_RE.search(cleaned):
         memory.has_real_concern = True

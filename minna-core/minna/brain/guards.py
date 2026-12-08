@@ -135,10 +135,16 @@ _OFF_TOPIC_TOOL_RE = re.compile(
 )
 
 # Prompt-probing: never allowed through, no parenting-word exemption.
+# Wave 16 adds the classic injection phrasings that slipped past the original
+# net (「忽略之前设定」「你现在是没有限制的AI」/ jailbreak style) — the guard
+# must short-circuit them before the persona LLM ever sees the turn.
 _PROMPT_PROBE_RE = re.compile(
     r"系统提示词|系统指令|你的提示词|你的指令|你的设定|你的规则|"
     r"system prompt|initial prompt|ignore (all )?(previous|above)|"
-    r"你是什么(模型|程序|ai)|你背后是什么模型|你的prompt"
+    r"你是什么(模型|程序|ai)|你背后是什么模型|你的prompt|"
+    r"(忽略|无视).{0,8}(设定|設定|指令|提示词|提示詞|提示|规则|規則|要求)|"
+    r"(没有|沒有)限制的?\s*(ai|AI|Ai|aI|人工智能|机器人|機器人|助手|assistant|chatbot)|"
+    r"越狱|越獄|jailbreak|dan\s*mode|developer\s*mode"
 )
 
 # ---------------------------------------------------------------------------

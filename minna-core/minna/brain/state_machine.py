@@ -320,7 +320,12 @@ def record_user_turn(state: SessionDialogueState, text: str) -> None:
                 # the background LLM refresh never lands.
                 if not state.memory.core_topic:
                     state.memory.core_topic = _TOPIC_CORE_LABELS.get(subject, "")
-        observe_user_turn(state.memory, cleaned)
+        # The child-age slot only exists on the child path. On the family /
+        # self paths a bare 「N个月」 is a relationship duration (「冷战快两个
+        # 月了」), not a child age — mining it there wrote 「孩子年龄:两个月」
+        # into the profile and the advice invented a baby out of nowhere.
+        child_context = state.topic_subject == TOPIC_CHILD
+        observe_user_turn(state.memory, cleaned, child_context=child_context)
         # The core issue is the session's main line: only a turn that really
         # stated a concern may set it, so a light-chat opener (「你好？」) never
         # becomes the 「核心困扰」 the empathy stage anchors on.
@@ -335,7 +340,7 @@ def record_user_turn(state: SessionDialogueState, text: str) -> None:
             hit = _RELATION_CONTEXT_RE.search(cleaned)
             if hit:
                 state.relation_context = cleaned[hit.start():hit.start() + _SLOT_VALUE_MAX_CHARS].strip()
-        if not state.child_age:
+        if child_context and not state.child_age:
             hit = _AGE_RE.search(cleaned)
             if hit:
                 state.child_age = hit.group(0).strip()[:_SLOT_VALUE_MAX_CHARS]
