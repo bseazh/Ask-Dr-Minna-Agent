@@ -474,20 +474,74 @@ def _resolve_session_id(request: Request, body: dict, parent_user_id: str, messa
 # (toddler / school / grown — never hard-coded to「三岁/幼儿园」); the methods
 # ask follows the topic (how they tried handling it vs how they usually cope).
 _STAGE_FOCUS_QUESTIONS = {
-    'child_age': '咱们家孩子今年多大了，是还没上学、在上学，还是已经工作了？',
+    'child_age': '咱们家孩子今年多大了？是还没上学、在上学，还是已经工作了？',
     'tried_methods': {
-        sm.TOPIC_FAMILY_RELATION: '为了这件事，你们之前试过怎么沟通或处理，管用吗？',
-        sm.TOPIC_SELF_EMOTION: '这段时间你平时都是怎么调节的，会跟谁倾诉一下吗？',
-        '': '那为了这件事，以前都试过哪些办法，比如讲道理、冷处理或者实在没忍住吼过，管用吗？',
+        sm.TOPIC_FAMILY_RELATION: '为了这件事，你们之前是怎么沟通、怎么处理的？聊过几次都管用吗？',
+        sm.TOPIC_SELF_EMOTION: '这段时间你平时都是怎么调节的？会跟谁倾诉一下吗？',
+        '': '那为了这件事，以前都试过哪些办法？讲道理、冷处理，或者实在没忍住吼过，管用吗？',
     },
     'parent_readiness': '现在你心里是有思路，还是觉得完全束手无策？',
     'relation_context': {
-        sm.TOPIC_FAMILY_RELATION: '这件事主要是和家里哪一位有关，大概持续多久了？',
-        sm.TOPIC_SELF_EMOTION: '这种状态主要是哪方面带来的，大概持续多久了？',
-        '': '这件事主要是关于谁，大概持续多久了？',
+        sm.TOPIC_FAMILY_RELATION: '这件事主要是和家里哪一位有关？大概持续多久了？',
+        sm.TOPIC_SELF_EMOTION: '这种状态主要是哪方面带来的？大概持续多久了？',
+        '': '这件事主要是关于谁，或者大概持续多久了？',
     },
-    'topic_confirm': '想先了解下，这件事主要是关于谁、大概持续多久了？',
+    'topic_confirm': '想先了解下：这件事主要是关于谁呀？大概持续多久了？',
 }
+
+_STAGE_2_SLOT_FALLBACKS: dict[str, dict[str, str]] = {
+    'child_age': {
+        'zh-CN': '我明白您的感受。方便说说孩子今年多大了，是还没上学还是已经上学了？',
+        'yue': '我明你嘅感受呀。方唔方便講下小朋友今年幾多歲，係未返學定已經讀緊書呀？',
+        'en': 'I hear you. Could you tell me how old your child is, and whether they are in school yet?',
+    },
+    'tried_methods': {
+        'zh-CN': '我听明白了。为了这件事，您之前试过怎么沟通或处理，管用吗？',
+        'yue': '我聽明啦。為咗呢件事，你之前試過點樣溝通或者處理，有冇用呀？',
+        'en': 'I hear you. What have you tried so far to handle this, and did any of it help?',
+    },
+    'parent_readiness': {
+        'zh-CN': '辛苦您了。那现在您心里是有一些思路，还是觉得完全束手无策？',
+        'yue': '辛苦晒你啦。而家你心入面係有啲諗法，定係覺得完全唔知點算好呀？',
+        'en': 'That sounds exhausting. Do you have a few ideas in mind right now, or do you feel completely stuck?',
+    },
+    'relation_context': {
+        'zh-CN': '我听到了。方便说说这件事主要是和哪位家人有关，大概持续多久了吗？',
+        'yue': '我聽到啦。方唔方便講下呢件事主要係關邊位屋企人事，大概持續咗幾耐呀？',
+        'en': 'I hear you. Who is this mainly about, and roughly how long has it been going on?',
+    },
+    'topic_confirm': {
+        'zh-CN': '我在这儿听着呢。方便说说这件事主要是关于谁，大概持续多久了吗？',
+        'yue': '我喺度聽緊呀。方唔方便講下呢件事主要係關於邊個，大概持續咗幾耐呀？',
+        'en': 'I am listening. Could you tell me who this is mainly about, and how long it has been going on?',
+    },
+}
+
+
+def _stage_2_fallback(state, language: str) -> str:
+    """Natural trilingual Stage-2 fallback that still asks the pending slot."""
+    if state is not None:
+        slot = sm.pending_question(state)
+        lines = _STAGE_2_SLOT_FALLBACKS.get(slot)
+        if lines:
+            return lines.get(language) or lines['zh-CN']
+    return stage_fallback(sm.STAGE_2, language)
+
+
+def _soften_excess_question_marks(text: str, stage: str | None, language: str) -> str:
+    """In Stage 2/3, Cantonese/Mandarin spoken options often use 3+ '？' as
+    pauses (e.g. '係A？定係B？'). Soften earlier '？' to commas so a single
+    logical question isn't falsely rejected as multi_question."""
+    if stage not in (sm.STAGE_2, sm.STAGE_3) or not text:
+        return text
+    q_positions = [i for i, ch in enumerate(text) if ch in ('？', '?')]
+    if len(q_positions) <= 2:
+        return text
+    chars = list(text)
+    comma = ',' if language == 'en' else '，'
+    for pos in q_positions[:-1]:
+        chars[pos] = comma
+    return ''.join(chars)
 
 
 def _focus_question_for(state, slot: str) -> str:
@@ -765,7 +819,10 @@ async def chat(request: Request):
         # Spec 19 BE-4 layered fallbacks: dialogue turns land on the natural
         # line of the stage they were answered in; the summary card keeps the
         # Wave 14 fallback wording.
-        fallback_answer=FALLBACKS[language] if summary else stage_fallback(stage, language)
+        fallback_answer=(
+            FALLBACKS[language] if summary
+            else (_stage_2_fallback(state, language) if stage == sm.STAGE_2 else stage_fallback(stage, language))
+        )
         degraded_answer=DEGRADES[language]
         llm_ok=False
         try:
@@ -804,7 +861,7 @@ async def chat(request: Request):
             # Spec 17: scrub citations/Markdown/AI phrases BEFORE the style gate —
             # a good answer that merely carried a citation tail must survive the
             # scrub, not the FALLBACK. Then re-check the cleaned shape.
-            answer=_sanitize_spoken_reply(answer, language)
+            answer=_soften_excess_question_marks(_sanitize_spoken_reply(answer, language), stage, language)
             # Shaped retry before giving up to the stage fallback. Wave 14
             # summary keeps its two retries restating the three-line card;
             # dialogue turns get ONE stage-shaped rewrite (Spec 19: a gated
@@ -842,8 +899,9 @@ async def chat(request: Request):
                                         stage=None if summary else stage)['passed']
                 if gate_passed and _pending_slot_asked(answer, state, stage):
                     break
-                answer=_sanitize_spoken_reply(
-                    await _ask_llm(retry_system, temperature=turn_temperature), language)
+                answer=_soften_excess_question_marks(
+                    _sanitize_spoken_reply(await _ask_llm(retry_system, temperature=turn_temperature), language),
+                    stage, language)
         except Exception:
             # Keep the voice turn alive with a spoken line instead of failing the pipeline.
             answer=degraded_answer
