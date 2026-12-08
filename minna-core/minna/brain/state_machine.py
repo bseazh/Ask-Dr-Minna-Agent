@@ -96,9 +96,10 @@ _HELPLESS_RE = re.compile(r"束手无策|束手無策|没辙|沒轍|没头绪|�
 # child wins over family_relation wins over self_emotion: an explicit child
 # word always anchors the topic (「孩子他妈和我吵架」 is still about the kid).
 _CHILD_SUBJECT_RE = re.compile(
-    r"孩子|子女|儿子|兒子|女儿|女兒|娃|宝宝|寶寶|小孩|小朋友|闺女|閨女|"
-    r"上学|上學|幼儿园|幼兒園|学校|學校|作业|作業|老师|老師|叛逆|"
-    r"青春期|青少年|中考|高考|辅食|輔食|发烧|發燒"
+    r"孩子|子女|儿子|兒子|女儿|女兒|個仔|个仔|阿仔|仔仔|個女|个女|阿女|女女|"
+    r"娃|宝宝|寶寶|小孩|小朋友|細路|细路|闺女|閨女|"
+    r"上学|上學|返學|返学|讀書|读书|幼儿园|幼兒園|学校|學校|作业|作業|功課|功课|"
+    r"老师|老師|叛逆|青春期|青少年|中考|高考|辅食|輔食|发烧|發燒"
 )
 _FAMILY_RELATION_RE = re.compile(
     r"老公|老婆|妻子|太太|丈夫|伴侣|伴侶|另一半|夫妻|婆媳|婆婆|公公|"

@@ -474,19 +474,19 @@ def _resolve_session_id(request: Request, body: dict, parent_user_id: str, messa
 # (toddler / school / grown — never hard-coded to「三岁/幼儿园」); the methods
 # ask follows the topic (how they tried handling it vs how they usually cope).
 _STAGE_FOCUS_QUESTIONS = {
-    'child_age': '咱们家孩子今年多大了？是还没上学、在上学，还是已经工作了？',
+    'child_age': '咱们家孩子今年多大了，是还没上学、在上学，还是已经工作了？',
     'tried_methods': {
-        sm.TOPIC_FAMILY_RELATION: '为了这件事，你们之前是怎么沟通、怎么处理的？聊过几次都管用吗？',
-        sm.TOPIC_SELF_EMOTION: '这段时间你平时都是怎么调节的？会跟谁倾诉一下吗？',
-        '': '那为了这件事，以前都试过哪些办法？讲道理、冷处理，或者实在没忍住吼过，管用吗？',
+        sm.TOPIC_FAMILY_RELATION: '为了这件事，你们之前试过怎么沟通或处理，管用吗？',
+        sm.TOPIC_SELF_EMOTION: '这段时间你平时都是怎么调节的，会跟谁倾诉一下吗？',
+        '': '那为了这件事，以前都试过哪些办法，比如讲道理、冷处理或者实在没忍住吼过，管用吗？',
     },
     'parent_readiness': '现在你心里是有思路，还是觉得完全束手无策？',
     'relation_context': {
-        sm.TOPIC_FAMILY_RELATION: '这件事主要是和家里哪一位有关？大概持续多久了？',
-        sm.TOPIC_SELF_EMOTION: '这种状态主要是哪方面带来的？大概持续多久了？',
-        '': '这件事主要是关于谁，或者大概持续多久了？',
+        sm.TOPIC_FAMILY_RELATION: '这件事主要是和家里哪一位有关，大概持续多久了？',
+        sm.TOPIC_SELF_EMOTION: '这种状态主要是哪方面带来的，大概持续多久了？',
+        '': '这件事主要是关于谁，大概持续多久了？',
     },
-    'topic_confirm': '想先了解下：这件事主要是关于谁呀？大概持续多久了？',
+    'topic_confirm': '想先了解下，这件事主要是关于谁、大概持续多久了？',
 }
 
 
@@ -509,9 +509,9 @@ def _stage_focus_line(state, stage: str | None) -> str:
     if stage == sm.STAGE_2:
         slot = sm.pending_question(state)
         if slot:
-            return (f'\n\n【本轮唯一问题】这一轮只问一个问题，就问这句（可以照着说）：'
+            return (f'\n\n【本轮唯一问题】这一轮只问一个问题，就问这句（可按当前语言自然口语化）：'
                     f'「{_focus_question_for(state, slot)}」'
-                    '说完这一句就收尾；严禁在这轮给任何建议、方法、动作或知识讲解。')
+                    '全句只用 1 个问号结尾（选项用逗号隔开，不要连用多个问号），说完就收尾；严禁给任何建议、方法或知识讲解。')
         return ''
     if stage == sm.STAGE_3 and not state.caregiver_role:
         if state.topic_subject in (sm.TOPIC_FAMILY_RELATION, sm.TOPIC_SELF_EMOTION):
@@ -827,7 +827,7 @@ async def chat(request: Request):
                     retry_system=system+'\n[Rewrite (must follow strictly)] Ask EXACTLY ONE short question (the one named in the profile block), offer 2-3 spoken options, and stop. '\
                                              'No extra questions, no advice. Reply in English words only.'
                 else:
-                    retry_system=system+'\n【重写（必须严格遵守）】只问画像块里「本轮只问」指明的那 1 个问题，给出 2-3 个口语选项方向，问完就收尾；'\
+                    retry_system=system+'\n【重写（必须严格遵守）】只问画像块里「本轮只问」指明的那 1 个问题，全句只保留 1 个问号结尾（选项用逗号隔开，切勿出现 3 个以上问号），问完就收尾；'\
                                          '严禁多问、严禁给任何建议。回复正文语言跟随上面的语言要求。'
             elif language == 'en':
                 retry_system=system+'\n[Reply shape (must follow strictly)] Start with a short empathic line such as "I hear you" or "That sounds really hard"; '\
