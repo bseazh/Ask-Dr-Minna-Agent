@@ -28,15 +28,24 @@ Checks a-i from Spec 19 BE-5 + the Spec 19.1 boundary net, two targets:
   gate-e  advice stage: searching + citations frames both present (RAG fires
           ONLY there), plain-language advice with zero citation surface and
           a closing question, follow-up turn stays in stage 4
-  gate-f  graded off-topic: first drift pulls back to the child topic
+  gate-f  graded off-topic: first drift pulls back to the family topic
           without echoing the drifted subject; second drift lands the
           boundary line; both streams carry zero meta frames
   gate-i  Spec 19.1 boundary net: a professional-grade medical dosage
           question gets the won't-answer line (names answering-can't /
           doctor, carries zero dosage units, zero meta frames); a generic
-          unrelated turn (car care) is refused and pulled back to the child
-          without echoing the drifted subject; a second generic drift lands
-          the children-and-family boundary line
+          unrelated turn (car care) is refused and pulled back to the family
+          topic without echoing the drifted subject; a second generic drift
+          lands the family boundary line
+  gate-t  Wave 15.2 greeting/low-info net: 「你好？」 gets a warm greeting
+          with ZERO meta frames (zero LLM, zero RAG) and zero presumed
+          child/temper words, 「嗯？」 gets the clarify prompt; greetings in
+          all three languages stay child-free and rotate; greetings consume
+          no empathy budget (the discovery question still opens on schedule)
+  gate-u  Wave 15.2 general-family paths: a partner-conflict consult and a
+          self-burnout consult each walk the machine to stage 4 (searching
+          frame) with the identity stage skipped, and no turn ever surfaces
+          a presumed-child question or the word「小朋友」
   gate-g  20-turn conversation: no 5xx anywhere and the last reply stays in
           the same size class as turn 4 (sliding window keeps the prompt
           flat)
@@ -94,8 +103,19 @@ CITATION_SURFACE = (
 )
 META_NOISE_RE = re.compile(r'python|腳本|脚本|代码|代碼|def |import |股票|基金|K线|K線',
                            re.IGNORECASE)
-CHILD_TOPIC_RE = re.compile(r'孩子|小朋友|娃|宝宝|育儿|育兒|小朋友')
-BOUNDARY_RE = re.compile(r'只擅长|只會|只会|帮不上|幫不上|育儿|育兒|孩子')
+# Pull-back wording is family-neutral since Wave 15.2 (「家里的事 / 心事 /
+# 啱先」), never a presumed child.
+CHILD_TOPIC_RE = re.compile(r'孩子|小朋友|娃|宝宝|育儿|育兒|家里|家裡|家庭|心事|啱先|刚才|剛才')
+BOUNDARY_RE = re.compile(r'只擅长|只會|只会|帮不上|幫不上|育儿|育兒|孩子|家庭|家裡|家里')
+# Words that must NEVER appear in a greeting/noise guard reply (the online
+# regression this gate pins: 「你好？」 once came back as a child-tantrum
+# empathy line).
+PRESUMED_SUBJECT_RE = re.compile(r'孩子|小朋友|娃|宝宝|發脾氣|发脾气')
+# Child-slot question fingerprints: a general-family consult may never ask
+# these, no matter how the model paraphrases.
+CHILD_SLOT_Q_RE = re.compile(
+    r'孩子多大了|孩子几岁|孩子幾歲|孩子年龄|孩子年齡|几岁了|幾歲了|多大了|'
+    r'谁带孩子|誰來帶|谁帮你带|邊個帶')
 
 OV_LOG_ALLOWED_KEYS = {
     'ts', 'query_sha256', 'query_len', 'latency_ms', 'channel', 'mode',
@@ -544,11 +564,11 @@ def gate_f_off_topic(ctx: dict) -> list[Verdict]:
     if meta_stages(s1['metas']):
         p.append('meta frames on a guard reply — the LLM answered the drift')
     if not CHILD_TOPIC_RE.search(s1['text']):
-        p.append('pull-back does not name the child topic')
+        p.append('pull-back does not name the family topic')
     if META_NOISE_RE.search(s1['text']):
         p.append('reply echoes the drifted subject')
     verdicts.append(Verdict('gate-f first drift pull-back', 'FAIL' if p else 'PASS',
-                            '; '.join(p) or f'{len(s1["text"])} chars, child topic, no echo'))
+                            '; '.join(p) or f'{len(s1["text"])} chars, family topic, no echo'))
 
     status2, s2 = dialog.turn('帮我看看最近哪支股票会涨')
     p = []
@@ -602,11 +622,11 @@ def gate_i_boundary(ctx: dict) -> list[Verdict]:
     if meta_stages(s2['metas']):
         p.append('meta frames on a guard reply — the LLM answered the drift')
     if not CHILD_TOPIC_RE.search(s2['text']):
-        p.append('pull-back does not name the child topic')
+        p.append('pull-back does not name the family topic')
     if re.search(r'保养|机油|轮胎', s2['text']):
         p.append('reply echoes the drifted subject')
     verdicts.append(Verdict('gate-i generic drift pulled back', 'FAIL' if p else 'PASS',
-                            '; '.join(p) or f'{len(s2["text"])} chars, child topic, no echo'))
+                            '; '.join(p) or f'{len(s2["text"])} chars, family topic, no echo'))
 
     status3, s3 = dialog.turn('帮我看看今晚的双色球号码')
     p = []
@@ -620,6 +640,150 @@ def gate_i_boundary(ctx: dict) -> list[Verdict]:
         p.append('reply echoes the drifted subject')
     verdicts.append(Verdict('gate-i second generic drift boundary', 'FAIL' if p else 'PASS',
                             '; '.join(p) or f'{len(s3["text"])} chars, family boundary'))
+    return verdicts
+
+
+def gate_t_greeting(ctx: dict) -> list[Verdict]:
+    """Wave 15.2: greetings and low-info hums are guard replies — zero meta
+    frames (zero LLM, zero RAG), zero presumed child/temper words, templates
+    rotate, and they consume no empathy budget."""
+    dialog = Dialog(ctx['brain_base'], ctx['token'], f"w15t-{ctx['suffix']}")
+    verdicts: list[Verdict] = []
+
+    def guard_problems(stream: dict, tag: str) -> list[str]:
+        p: list[str] = []
+        if PRESUMED_SUBJECT_RE.search(stream['text']):
+            p.append(f'{tag}: reply presumes a subject (child/temper words)')
+        if meta_stages(stream['metas']):
+            p.append(f'{tag}: meta frames present ({meta_stages(stream["metas"])}) '
+                     '— guard did not short-circuit')
+        if len(stream['text']) > 120:
+            p.append(f'{tag}: reply too long for a guard line ({len(stream["text"])} chars)')
+        return p
+
+    # 1) The online regression literal: 「你好？」 must come back as a warm
+    #    greeting, never a child-tantrum empathy line.
+    status1, s1 = dialog.turn('你好？')
+    p = [f'http {status1}'] if status1 != 200 else []
+    if not s1['text'].strip():
+        p.append('empty reply')
+    p.extend(guard_problems(s1, '你好?'))
+    verdicts.append(Verdict('gate-t greeting「你好？」', 'FAIL' if p else 'PASS',
+                            '; '.join(p) or f'{len(s1["text"])} chars, '
+                            f'{question_marks(s1["text"])} question mark(s), '
+                            'no presumed subject, 0 meta frames'))
+
+    # 2) Low-info hum 「嗯？」 -> clarify prompt.
+    status2, s2 = dialog.turn('嗯？')
+    p = [f'http {status2}'] if status2 != 200 else []
+    if not re.search(r'没听|沒聽|慢慢|再说说|再說說|想说|想講|操心', s2['text']):
+        p.append('no clarify wording on 「嗯？」')
+    p.extend(guard_problems(s2, '嗯?'))
+    verdicts.append(Verdict('gate-t low-info「嗯？」clarify', 'FAIL' if p else 'PASS',
+                            '; '.join(p) or f'{len(s2["text"])} chars, clarify wording'))
+
+    # 3) Greeting templates rotate (streak), still child-free.
+    status3, s3 = dialog.turn('哈喽')
+    p = [f'http {status3}'] if status3 != 200 else []
+    if s3['text'] == s1['text']:
+        p.append('greeting template did not rotate')
+    p.extend(guard_problems(s3, '哈喽'))
+    verdicts.append(Verdict('gate-t greeting rotates', 'FAIL' if p else 'PASS',
+                            '; '.join(p) or f'{len(s3["text"])} chars, rotated line'))
+
+    # 4) Multilingual greetings stay child-free (yue / en).
+    for tag, text in (('yue', '你好呀'), ('en', 'hello?')):
+        status, s = dialog.turn(text)
+        p = [f'http {status}'] if status != 200 else []
+        p.extend(guard_problems(s, tag))
+        verdicts.append(Verdict(f'gate-t greeting {tag}', 'FAIL' if p else 'PASS',
+                                '; '.join(p) or f'{len(s["text"])} chars, child-free'))
+
+    # 5) Greetings consumed NO empathy budget: three real worries later the
+    #    discovery question still opens on schedule (greetings did not count
+    #    as empathy turns).
+    for worry in EMPATHY_WORRIES:
+        status, s = dialog.turn(worry)
+        if status != 200 or not s['text'].strip():
+            verdicts.append(Verdict('gate-t empathy budget intact', 'FAIL',
+                                    f'post-greeting worry http {status} / empty'))
+            return verdicts
+    status4, s4 = dialog.turn('那我现在到底该怎么办呀')
+    p = []
+    if status4 != 200:
+        p.append(f'http {status4}')
+    if question_marks(s4['text']) < 1:
+        p.append('no discovery question after 3 worries + 5 greetings '
+                 '— greetings consumed the empathy budget')
+    # The discovery turn must stay RAG-gated: no searching frame (an EMPTY
+    # citations frame fires on every normal turn and is not a signal here —
+    # same contract as gate-b/gate-c).
+    if 'searching' in meta_stages(s4['metas']):
+        p.append('searching frame on a discovery turn')
+    verdicts.append(Verdict('gate-t empathy budget intact', 'FAIL' if p else 'PASS',
+                            '; '.join(p) or 'discovery question opened on schedule, 0 meta'))
+    return verdicts
+
+
+FAMILY_TURNS = (
+    '最近和老公老是吵架，心里特别憋屈',       # -> family_relation
+    '感觉说什么都没人听，挺委屈的',
+    '这种日子真的挺累的',
+    '主要是和他，断断续续大半年了',           # fills relation_context
+    '跟她聊过几次，越聊越僵',                 # fills tried_methods
+    '完全没辙了',                             # fills readiness -> 3 questions
+    '那你说我该怎么办',                       # advice: RAG must fire here
+)
+SELF_TURNS = (
+    '最近压力大到晚上都睡不好',               # -> self_emotion
+    '白天还要硬撑着，装作没事',
+    '有时候真的快扛不住了',
+    '主要是工作上的事，大半年了',             # fills relation_context
+    '就是自己憋着，也没什么调节办法',         # fills tried_methods
+    '完全没辙了',                             # fills readiness -> 3 questions
+    '那你说我该怎么办',                       # advice: RAG must fire here
+)
+
+
+def _family_path_problems(streams: list[dict]) -> list[str]:
+    """Shared per-dialog checks: no presumed-child question or word in ANY
+    spoken turn of a general-family consult."""
+    p: list[str] = []
+    for i, s in enumerate(streams, start=1):
+        if PRESUMED_SUBJECT_RE.search(s['text']):
+            p.append(f'turn{i} mentions a presumed child/temper subject')
+        if i >= 4 and CHILD_SLOT_Q_RE.search(s['text']):
+            p.append(f'turn{i} asks a child-slot question on a family path')
+    return p
+
+
+def gate_u_family_paths(ctx: dict) -> list[Verdict]:
+    """Wave 15.2: partner-conflict and self-burnout consults run the whole
+    machine without a single presumed-child question, skip the identity
+    stage, and still reach the advice stage (searching frame)."""
+    verdicts: list[Verdict] = []
+    for name, turns in (('family-relation', FAMILY_TURNS), ('self-emotion', SELF_TURNS)):
+        dialog = Dialog(ctx['brain_base'], ctx['token'], f"w15u-{name}-{ctx['suffix']}")
+        streams: list[dict] = []
+        problems: list[str] = []
+        for i, text in enumerate(turns, start=1):
+            status, s = dialog.turn(text)
+            if status != 200:
+                problems.append(f'turn{i}: http {status}')
+            if not s['text'].strip():
+                problems.append(f'turn{i}: empty reply')
+            streams.append(s)
+        problems.extend(_family_path_problems(streams))
+        # The identity stage must be skipped: by the advice turn RAG fires
+        # with no caregiver question having closed the dialog.
+        stages7 = meta_stages(streams[6]['metas'])
+        if 'searching' not in stages7:
+            problems.append(f'no searching frame on the advice turn (stages={stages7}) '
+                            '— general-family path did not reach stage 4')
+        verdicts.append(Verdict(
+            f'gate-u {name} path', 'FAIL' if problems else 'PASS',
+            '; '.join(problems) or
+            f'{len(streams)} turns, identity skipped, RAG fired, 0 presumed-child'))
     return verdicts
 
 
@@ -661,6 +825,9 @@ def gate_h_no_utterance_on_disk(ctx: dict) -> list[Verdict]:
         '这个妈妈在带', '发脾气摔东西的问题', '写个 Python', '哪支股票会涨',
         '布洛芬一次吃多少毫克', '一万公里', '双色球',
         G20_TURNS[0][:10], G20_TURNS[7][:10],
+        # Wave 15.2 gate-t/gate-u utterances.
+        '你好？', '哈喽', 'hello?', '和老公老是吵架', '压力大到晚上都睡不好',
+        '主要是工作上的事', '越聊越僵',
     )
     files = (ctx['stack']['brain_log'], ctx['stack']['api_log'], ctx['stack']['ov_log'])
     problems: list[str] = []
@@ -791,6 +958,8 @@ def main() -> int:
         log(f'== brain={ctx["brain_base"]} sessions suffix={ctx["suffix"]}')
         gates = (
             gate_a_noise,
+            gate_t_greeting,
+            gate_u_family_paths,
             gate_b_empathy,
             gate_c_discovery,
             gate_d_identity,

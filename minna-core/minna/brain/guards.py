@@ -1,27 +1,38 @@
 """Pre-LLM input guards for the Dr Minna brain (Spec 19 / Wave 15 BE-1).
 
 Every brain turn passes ``classify_input`` BEFORE retrieval and the main LLM.
-The guard returns one of four verdicts (Spec 19.1 BE-6 adds the third one):
+The guard returns one of five verdicts (Wave 15.2 adds the greeting one):
 
 - ``pass``        -> continue into the state machine / RAG / main LLM.
+- ``greeting``    -> pure small talk (「你好？」/「在吗」/「Hello」): answer with a
+  rotating warm hello + open invitation and stop (no main LLM, no retrieval,
+  no stage advance, no core_issue, no empathy-turn cost). Wave 15.2: the
+  caller's实测暴露「你好？」slipping into stage-1 empathy and the model
+  hallucinating「小朋友發脾氣」from a prompt example — greetings now stop
+  BEFORE the state machine and the templates never mention a child.
 - ``clarify``     -> ASR noise / meaningless input: answer with a rotating gentle
   prompt and stop (no main LLM, no retrieval, no stage advance).
 - ``out_of_scope``-> a professional-grade medical or legal question the brain
   must refuse (diagnosis / medication dosage / lab-report reading / custody
   disputes): answer with a rotating won't-answer line that names the right
-  professional and pulls back to the child, and stop the same way.
-- ``off_topic``   -> the turn drifted away from parenting: answer with a staged
-  pull-back (first drift) or a polite boundary line (drift streak >= 2), and
-  stop the same way.
+  professional and pulls back to the family, and stop the same way.
+- ``off_topic``   -> the turn drifted away from family/parenting: answer with a
+  staged pull-back (first drift) or a polite boundary line (drift streak >= 2),
+  and stop the same way.
 
-Verdict priority: noise > prompt_probe > out_of_scope > off_topic > pass.
+Verdict priority (Wave 15.2): pending-slot whitelist > greeting > noise >
+prompt_probe > out_of_scope > off_topic > pass.
 
 Design redlines:
 - Short meaningful answers must NEVER be mis-killed: ``is_meaningful_short_answer``
   whitelists age/role/method answers per stage + pending question, so stage 2
   asking the age still accepts 「六岁」 and stage 3 still accepts 「妈妈」.
+  The whitelist outranks the greeting check for the same reason.
 - Parenting-adjacent emotional venting is allowed: complaints involving the
-  child or caregiving conflicts never count as off-topic.
+  child or caregiving conflicts never count as off-topic. Wave 15.2 extends
+  this to the whole general-family/personal-emotion band (partner conflicts,
+  in-law friction, one's own anxiety/burnout) — venting about 婆媳/夫妻/自身
+  压力 is exactly what the companion is for, never a drift.
 - Daily-care questions (fever / solid food / post-vaccine reactions) are Dr
   Minna's core job and MUST pass: only diagnosis / dosage / report-reading /
   legal-dispute level questions are refused, even when they carry a child word.
@@ -39,6 +50,7 @@ from dataclasses import dataclass
 from minna.brain.prompts import normalize_language
 
 VERDICT_PASS = "pass"
+VERDICT_GREETING = "greeting"
 VERDICT_CLARIFY = "clarify"
 VERDICT_OUT_OF_SCOPE = "out_of_scope"
 VERDICT_OFF_TOPIC = "off_topic"
@@ -49,6 +61,10 @@ PENDING_CHILD_AGE = "child_age"
 PENDING_TRIED_METHODS = "tried_methods"
 PENDING_PARENT_READINESS = "parent_readiness"
 PENDING_CAREGIVER_ROLE = "caregiver_role"
+# Wave 15.2 general-family slots (dynamically selected by the state machine
+# from the detected topic_subject; see state_machine.slots_for).
+PENDING_RELATION_CONTEXT = "relation_context"
+PENDING_TOPIC_CONFIRM = "topic_confirm"
 
 
 @dataclass
@@ -57,12 +73,12 @@ class GuardResult:
 
     verdict: str
     reason_code: str  # 'empty' | 'pure_symbol' | 'filler' | 'mic_repeat' |
-                      # 'test_word' | 'meaningless_short' | 'off_topic_tool' |
-                      # 'off_topic_chitchat' | 'off_topic_generic' |
-                      # 'prompt_probe' | 'out_of_scope_medical' |
-                      # 'out_of_scope_legal'
-    reply: str = ""   # spoken line for clarify / out_of_scope / off_topic
-                      # ('' for pass)
+                      # 'low_info_phrase' | 'test_word' | 'meaningless_short' |
+                      # 'greeting' | 'off_topic_tool' | 'off_topic_chitchat' |
+                      # 'off_topic_generic' | 'prompt_probe' |
+                      # 'out_of_scope_medical' | 'out_of_scope_legal'
+    reply: str = ""   # spoken line for greeting / clarify / out_of_scope /
+                      # off_topic ('' for pass)
 
 
 # ---------------------------------------------------------------------------
@@ -72,6 +88,19 @@ class GuardResult:
 # Single-character spoken fillers with no informational content. 「喂」 is the
 # phone answer word: "喂喂喂" is the classic mic test burst.
 _FILLER_CHARS = set("嗯啊哦呃噢喔哎唉欸哈嘿唔诶嘛呀哇喂嘿啦")
+
+# Wave 15.2 low-information phrases (exact full match after symbol stripping):
+# Cantonese/Mandarin confusion back-channels and bare acknowledgements that
+# carry no consult content. 「嗯嗯」「唔」「啊」 are already covered by the
+# filler table; these extend the net to multi-char ones. The pending-slot
+# whitelist runs first, so real stage-2/3 short answers never reach here.
+_LOW_INFO_PHRASES: frozenset[str] = frozenset({
+    "啥", "啥呀", "啥意思", "啥呢", "咩", "咩呀", "咩嘢", "咩事", "乜", "乜嘢",
+    "乜事", "乜嚟嘅", "什么", "什麼", "怎么了", "怎麼了", "咋了", "点解",
+    "听不清", "聽不清", "听不到", "聽不到", "听唔清", "聽唔清", "听唔到", "聽唔到",
+    "好的", "好呀", "好嘅", "好喔", "明白", "收到", "係呀", "係嘅", "唔係",
+    "嗯好", "哦哦", "这样", "這樣", "这样啊", "這樣啊", "係咁", "OK", "ok",
+})
 
 # Punctuation / symbols / whitespace that carry no content once stripped.
 _STRIP_CHARS_RE = re.compile(r"[\s，。！？；、：,.!?;:~～…·—\-_()（）\[\]【】「」『』《》<>\"'“”‘’*#@%^&+=|/\\]+")
@@ -201,6 +230,12 @@ def _is_noise(text: str) -> str:
     # All filler characters (嗯 / 嗯嗯 / 哈哈 / 喂喂 / 哎呀呀 in filler chars).
     if cleaned and all(ch in _FILLER_CHARS for ch in cleaned):
         return "filler"
+    # Wave 15.2 low-information phrases: Cantonese/Mandarin confusion back-
+    # channels and bare acknowledgements (啥意思 / 咩呀 / 怎么了 / 好的 / 收到).
+    # The pending-slot whitelist runs BEFORE this in classify_input, so a
+    # stage-2/3 valid short answer is never killed by these.
+    if cleaned in _LOW_INFO_PHRASES or cleaned.lower() in _LOW_INFO_PHRASES:
+        return "low_info_phrase"
     # One character repeated >= 2 times (喂喂喂 / 背背背 / 啊啊啊 / 111).
     if 2 <= len(cleaned) <= 8 and len(set(cleaned)) == 1:
         return "mic_repeat"
@@ -232,6 +267,69 @@ def _has_substantive_word(cleaned: str) -> bool:
 
 
 # ---------------------------------------------------------------------------
+# Greeting detection (Wave 15.2: 「你好？」must stop BEFORE the state machine)
+# ---------------------------------------------------------------------------
+
+# Tail particles stripped before the greeting-core match, so 「你好呀」
+# 「您好啊」「早上好啦」 still land the core word. Deliberately excludes
+# 「吗/麼/么」 (「在吗」 is itself a greeting word, not 「在」+particle) and
+# 「喂」 (a phone-answer filler, not a particle).
+_GREETING_TAIL_PARTICLES = set("呀啊啦哈呢嘛喔噢哟唷咯啰哇呦噻咯耶哦")
+
+# Core greeting words matched FULL after symbol+particle stripping.
+# _strip_symbols removes whitespace too, so the English forms are space-free.
+_GREETING_CORE_WORDS: frozenset[str] = frozenset({
+    "你好", "您好", "你好吗", "您好吗", "你好呀", "你好啊",
+    "在吗", "在麼", "在么", "在嘛", "在不在", "有人吗", "有人麼",
+    "哈喽", "哈啰", "嗨", "嗨嗨", "嗨你好",
+    "早安", "早上好", "午安", "下午好", "晚上好", "晚安",
+    "唔该", "喂你好", "哈喽你好",
+    "hello", "hi", "hey", "heyy", "hiya",
+    "goodmorning", "goodafternoon", "goodevening",
+})
+_GREETING_CORE_RE = re.compile(
+    r"^(?:" + "|".join(sorted(_GREETING_CORE_WORDS, key=len, reverse=True)) + r")$",
+    re.IGNORECASE,
+)
+
+# Any substantive person/topic/emotion word keeps the turn OUT of the greeting
+# bucket even when it opens with hello (「你好，孩子最近发脾气」 is a consult).
+_GREETING_BLOCKER_RE = re.compile(
+    r"孩子|子女|儿子|女儿|娃|宝宝|小孩|小朋友|闺女|家长|爸妈|父母|"
+    r"老公|妻子|太太|老婆|丈夫|伴侣|另一半|婆媳|婆婆|公公|家人|"
+    r"发脾气|發脾氣|闹|鬧|哭|焦虑|焦慮|压力|壓力|崩溃|崩潰|失眠|委屈|难过|難過|"
+    r"吵架|嗌交|冷战|冷戰|问题|問題|心事|烦|煩|累|帮|幫|问|問|说个事|咨询|諮詢"
+)
+
+
+def _is_greeting(text: str) -> bool:
+    """True for a PURE greeting turn (Wave 15.2).
+
+    Matches after punctuation/symbol stripping and tail-particle stripping,
+    and only when the turn carries no substantive person/topic/emotion word —
+    「你好？」 is small talk, 「你好，孩子最近发脾气」 is a consult.
+    """
+    cleaned = _strip_symbols(text or "")
+    if not cleaned or _GREETING_BLOCKER_RE.search(cleaned):
+        return False
+
+    def _core_match(core: str) -> bool:
+        if not core:
+            return False
+        return bool(_GREETING_CORE_RE.fullmatch(core.lower() if core.isascii() else core))
+
+    # The raw form wins first (「哈啰」 must not lose its 「啰」 to the
+    # particle stripper); the tail-particle-stripped form is the fallback
+    # for 「你好呀」/「您好啦」-style softeners.
+    if _core_match(cleaned):
+        return True
+    core = cleaned
+    while core and core[-1] in _GREETING_TAIL_PARTICLES:
+        core = core[:-1]
+    return _core_match(core)
+
+
+# ---------------------------------------------------------------------------
 # Short-answer whitelist (anti-misskill, Spec 19 BE-1 hard requirement)
 # ---------------------------------------------------------------------------
 
@@ -251,6 +349,22 @@ _READINESS_ANSWER_RE = re.compile(
 _ROLE_ANSWER_RE = re.compile(
     r"妈妈|媽媽|爸爸|奶奶|外婆|爷爷|爺爺|外公|姥姥|姥爷|老爺|阿姨|保姆|"
     r"父亲|父親|母亲|母親|家长|家長|全職媽媽|全职妈妈|全職爸爸|全职爸爸"
+)
+# Wave 15.2 general-family slot answers: a relation_context answer names a
+# person (婆婆/老公/上司), a duration (半年/三个月) or an aspect (工作/身体);
+# a topic_confirm answer names who/what the matter is about (孩子/老公/工作).
+_RELATION_ANSWER_RE = re.compile(
+    r"婆婆|公公|奶奶|外婆|姥姥|姥爷|爷爷|媽媽|妈妈|爸爸|老爺|"
+    r"老公|老婆|妻子|太太|丈夫|伴侣|伴侶|另一半|上司|领导|領導|老板|老闆|同事|"
+    r"爸妈|爸媽|父母|岳母|丈母娘|婆媳|婆媳|"
+    r"工作|身体|身體|钱|錢|经济|經濟|感情|"
+    r"[0-9０-９零一二两三四五六七八九十几幾]+(?:年|个月|個月|月|日|天|礼拜|星期|週|周)"
+    r"|好久|一直|最近才|刚开始|剛開始"
+)
+_TOPIC_CONFIRM_ANSWER_RE = re.compile(
+    r"孩子|子女|儿子|女儿|娃|宝宝|小孩|小朋友|"
+    r"老公|老婆|妻子|太太|丈夫|伴侣|伴侶|另一半|婆婆|公公|爸妈|爸媽|父母|家人|"
+    r"自己|我|工作|压力|壓力|情绪|情緒|关于|關於|係|是"
 )
 
 
@@ -287,6 +401,10 @@ def _is_short_slot_answer(cleaned: str, stage: str, pending_question: str) -> bo
         return True
     if pending_question == PENDING_PARENT_READINESS and _READINESS_ANSWER_RE.search(cleaned):
         return True
+    if pending_question == PENDING_RELATION_CONTEXT and _RELATION_ANSWER_RE.search(cleaned):
+        return True
+    if pending_question == PENDING_TOPIC_CONFIRM and _TOPIC_CONFIRM_ANSWER_RE.search(cleaned):
+        return True
     if pending_question == PENDING_CAREGIVER_ROLE and _ROLE_ANSWER_RE.search(cleaned):
         return True
     # Stage 3 asks the caregiver role even without a pending-slot marker being
@@ -300,18 +418,32 @@ def _is_short_slot_answer(cleaned: str, stage: str, pending_question: str) -> bo
 # Off-topic detection (graded)
 # ---------------------------------------------------------------------------
 
+# Wave 15.2 general-family / personal-emotion band: venting about a partner,
+# in-laws, family friction or one's own anxiety/burnout is exactly what the
+# companion is for — never a drift, even when no child word appears.
+_FAMILY_EMOTION_RE = re.compile(
+    r"情绪|情緒|压力|壓力|焦虑|焦慮|崩溃|崩潰|委屈|难过|難過|伤心|傷心|心累|内耗|"
+    r"失眠|睡不着|睡不著|吵架|嗌交|冷战|冷戰|沟通|溝通|"
+    r"伴侣|伴侶|另一半|妻子|太太|老婆|丈夫|老公|媳妇|媳婦|女婿|"
+    r"父母|爸妈|爸媽|爸妈|家里|家裡|家庭|屋企|家人|"
+    r"青少年|青春期|初中|高中|大学|大學|成年|成年子女|"
+    r"煩心|烦心|心烦|心煩|抑鬱|抑郁|emo"
+)
+
 
 def _off_topic_reason(text: str) -> str:
     """Return an off-topic reason code ('' = on topic).
 
-    Parenting wins: a turn about the child or a caregiving conflict is never
-    off-topic, even when it also contains a keyword from another domain.
+    Family wins: a turn about the child, a caregiving conflict, or any
+    general-family/personal-emotion topic (Wave 15.2) is never off-topic,
+    even when it also contains a keyword from another domain.
     ``prompt_probe`` and the out-of-scope domains are checked upstream in
     ``classify_input`` (higher verdict priority) — this function only ranks
     the drift domains: tool > chitchat > generic fallback net.
     """
     cleaned = _strip_symbols(text)
-    if _PARENTING_SUBJECT_RE.search(cleaned) or _CAREGIVING_CONFLICT_RE.search(cleaned):
+    if (_PARENTING_SUBJECT_RE.search(cleaned) or _CAREGIVING_CONFLICT_RE.search(cleaned)
+            or _FAMILY_EMOTION_RE.search(cleaned)):
         return ""
     if _OFF_TOPIC_TOOL_RE.search(cleaned):
         return "off_topic_tool"
@@ -344,118 +476,145 @@ def _out_of_scope_reason(cleaned: str) -> str:
 # Guard reply templates (per pinned language; rotate by streak index)
 # ---------------------------------------------------------------------------
 
+# Wave 15.2: every clarify template is neutral and open-ended — the caller
+# may be talking about a partner, an in-law or themselves, so no template
+# may presume a child (「孩子/小朋友」 are banned here on purpose).
 _CLARIFY_TEMPLATES: dict[str, tuple[str, ...]] = {
     "zh-CN": (
-        "嗯，我这会儿没听太清。您可以再说说孩子的情况吗？",
-        "我没太跟上，您可以换个说法，讲讲孩子最近的样子。",
-        "先别急，您慢慢说，孩子最近有什么让您操心的事？",
+        "嗯，我这会儿没听太清。您可以再说说刚才想讲的事吗？",
+        "我没太跟上，您可以换个说法，慢慢讲。",
+        "先别急，您慢慢说，最近有什么让您操心的事？",
         "我在这边听着呢，您想到什么就说什么。",
     ),
     "yue": (
-        "嗯，我啱啱冇听清楚。你可唔可以再讲下小朋友嘅情况？",
-        "我冇跟得上，你换个讲法，讲下小朋友最近係点？",
-        "唔使急，你慢慢讲，小朋友最近有咩令你操心？",
+        "嗯，我啱啱冇听清楚。你可唔可以再讲返啱先想讲嘅嘢？",
+        "我冇跟得上，你换个讲法，慢慢讲。",
+        "唔使急，你慢慢讲，最近有咩令你操心？",
         "我喺度听紧，你谂到咩就讲咩。",
     ),
     "en": (
-        "Hmm, I didn't quite catch that. Could you tell me a bit about your child?",
+        "Hmm, I didn't quite catch that. Could you say a bit more about what's on your mind?",
         "I didn't quite follow — could you say that another way?",
-        "No rush — take your time. What has your little one been up to lately?",
+        "No rush — take your time. What has been weighing on you lately?",
         "I'm right here listening. Just say whatever comes to mind.",
     ),
 }
 
 _CLARIFY_ESCALATED_TEMPLATES: dict[str, tuple[str, ...]] = {
     "zh-CN": (
-        "没听清，您可以试着说说孩子的情况，比如孩子多大了、最近有什么让您烦心的事。",
-        "我这边一直没听清。您用一句话说说孩子的表现，我们从那里开始。",
+        "没听清，您可以试着说说刚才想聊的事，比如最近有什么让您烦心。",
+        "我这边一直没听清。您用一句话说说想聊的事，我们从那里开始。",
     ),
     "yue": (
-        "听唔清，你可以试下讲下小朋友嘅情况，例如佢几多岁、最近有咩令你嬲。",
-        "我一直听唔清。你用一句说话讲下小朋友嘅表现，我哋由嗰度开始。",
+        "听唔清，你可以试下讲返啱先想傾嘅嘢，例如最近有咩令你嬲。",
+        "我一直听唔清。你用一句说话讲下想傾嘅嘢，我哋由嗰度开始。",
     ),
     "en": (
-        "I'm having trouble hearing you. Try telling me about your child — how old they are, or what's been worrying you.",
-        "I still didn't catch that. One sentence about your child is a good place to start.",
+        "I'm having trouble hearing you. Try telling me what's been on your mind lately.",
+        "I still didn't catch that. One sentence about what you wanted to share is a good place to start.",
+    ),
+}
+
+# Wave 15.2 greeting lines: a warm natural hello + an open invitation, zero
+# child/presumed-subject wording in any language (the caller may not even
+# have a child — that is the whole point of this gate).
+_GREETING_TEMPLATES: dict[str, tuple[str, ...]] = {
+    "zh-CN": (
+        "你好呀，我在呢。今天想聊点什么？慢慢说，我听着。",
+        "嗨，很高兴你来啦。最近过得怎么样？有什么想说说的事吗？",
+        "你好，我一直在。不管什么事，愿意的话都可以和我讲讲。",
+    ),
+    "yue": (
+        "你好呀，我喺度。今日想傾啲咩？慢慢講，我聽緊。",
+        "嗨，好開心你嚟咗。最近過得點呀？有咩想講嘅？",
+        "你好，我一直喺度。有咩想傾，你慢慢同我講啦。",
+    ),
+    "en": (
+        "Hi there, I'm right here. What would you like to talk about today? Take your time.",
+        "Hey, so glad you reached out. How have you been lately? Anything you'd like to share?",
+        "Hello, I'm listening. Whatever it is, feel free to tell me about it.",
     ),
 }
 
 # Graded off-topic: first drift -> gentle pull-back that names the current
-# stage topic; drift streak >= 2 -> polite boundary line.
+# stage topic; drift streak >= 2 -> polite boundary line. Wave 15.2: neutral
+# general-family wording — the conversation may be about a partner or the
+# caller's own state, never presume the child.
 _PULL_BACK_STAGE_HINTS: dict[str, dict[str, str]] = {
     "stage_1_empathy": {
-        "zh-CN": "咱们刚说到孩子的事，您继续说说，孩子最近怎么样？",
-        "yue": "我哋啱啱讲紧小朋友嘅事，你继续讲下，小朋友最近点呀？",
-        "en": "Back to your child for a moment — how have things been lately?",
+        "zh-CN": "咱们刚说到您的心事，您继续说说，最近怎么样？",
+        "yue": "我哋啱啱讲紧你嘅心事，你继续讲下，最近点呀？",
+        "en": "Back to what you were sharing for a moment — how have things been lately?",
     },
     "stage_2_discovery": {
-        "zh-CN": "我还是想先了解孩子的情况，咱们接着刚才的问题说。",
-        "yue": "我想先了解多啲小朋友嘅情况，我哋继续讲返啱啱嘅问题。",
-        "en": "I'd like to learn a bit more about your child first — back to my earlier question.",
+        "zh-CN": "我还是想先多了解一点，咱们接着刚才的问题说。",
+        "yue": "我想先了解多啲，我哋继续讲返啱啱嘅问题。",
+        "en": "I'd like to learn a bit more first — back to my earlier question.",
     },
     "stage_3_identity": {
-        "zh-CN": "对了，方便先说下平时主要是谁在带孩子吗？",
-        "yue": "係咪可以先讲下，平時主要係邊個带小朋友？",
-        "en": "By the way, could you tell me who mainly takes care of your child?",
+        "zh-CN": "对了，方便先说下这件事平时主要由谁在操心吗？",
+        "yue": "係咪可以先讲下，呢件事平時主要係邊個操心？",
+        "en": "By the way, could you tell me who mainly deals with this at home?",
     },
     "stage_4_advice": {
-        "zh-CN": "咱们回到孩子的事上，您刚才的问题我们接着聊。",
-        "yue": "我哋返去小朋友嗰邊，繼續講你啱啱嘅問題。",
-        "en": "Let's get back to your child — continuing where we left off.",
+        "zh-CN": "咱们回到刚才的事上，您刚才的问题我们接着聊。",
+        "yue": "我哋返去啱先嗰邊，繼續講你啱啱嘅問題。",
+        "en": "Let's get back to what we were talking about — continuing where we left off.",
     },
 }
 
 _BOUNDARY_TEMPLATES: dict[str, tuple[str, ...]] = {
     "zh-CN": (
-        "不好意思，我只聊孩子和家庭的事，这个帮不上您。咱们再聊聊孩子吧。",
-        "这个话题我帮不上忙，我只聊孩子和家里的事。您还有什么想聊的孩子情况吗？",
+        "不好意思，我只聊家庭和心里的事，这个帮不上您。咱们再聊聊家里的事吧。",
+        "这个话题我帮不上忙，我只聊家里和情绪这些事。您还有什么想聊的吗？",
     ),
     "yue": (
-        "唔好意思，我淨係聊小朋友同家庭嘅嘢，呢個幫唔到你。我哋再傾下小朋友啦。",
-        "呢個話題我幫唔上手，我淨係聊小朋友同屋企嘅嘢。你有咩小朋友嘅事想傾？",
+        "唔好意思，我淨係聊家庭同心事呢啲，呢個幫唔到你。我哋再傾返屋企嘅嘢啦。",
+        "呢個話題我幫唔上手，我淨係聊屋企同情緒呢啲。你有咩想傾嘅？",
     ),
     "en": (
-        "I'm sorry, I only talk about children and family matters — that one I can't help with. Shall we talk about your child?",
-        "I can't help with that one — children and family are what I know. Anything about your little one?",
+        "I'm sorry, I only talk about family and what's on your mind — that one I can't help with. Shall we get back to it?",
+        "I can't help with that one — family matters are what I know. Anything else you'd like to share?",
     ),
 }
 
 # Spec 19.1 BE-6: won't-answer lines for professional-grade questions.
 # Structure per line: say plainly it can't be answered + name the right
-# professional (doctor / lawyer) + pull back to the child topic.
+# professional (doctor / lawyer) + pull back to the family topic
+# (Wave 15.2: general-family wording, no presumed child).
 _OUT_OF_SCOPE_TEMPLATES: dict[str, dict[str, tuple[str, ...]]] = {
     "out_of_scope_medical": {
         "zh-CN": (
-            "这个我可答不了，用药的事得听医生，我不敢乱说。咱们还是说说孩子的事吧。",
-            "这个超出我的范围了，我不能瞎猜，您带问题去问医生更稳妥。孩子最近还好吗？",
-            "这我得直说：答不了，也不敢乱说，看病用药要靠医生。咱们聊聊孩子别的事吧。",
+            "这个我可答不了，用药的事得听医生，我不敢乱说。咱们还是说说家里的事吧。",
+            "这个超出我的范围了，我不能瞎猜，您带问题去问医生更稳妥。家里最近还好吗？",
+            "这我得直说：答不了，也不敢乱说，看病用药要靠医生。咱们聊聊别的吧。",
         ),
         "yue": (
-            "呢個我真係答唔到，食藥嘅嘢要聽醫生，我唔敢亂噏。我哋定係講返小朋友嘅嘢啦。",
-            "呢個超出我範圍，我唔敢亂答，你帶住問題去問醫生穩陣啲。小朋友最近點呀？",
-            "我要同你講清楚：答唔到，亦都唔敢亂講，睇病食藥要靠醫生。我哋傾下小朋友其他嘢啦。",
+            "呢個我真係答唔到，食藥嘅嘢要聽醫生，我唔敢亂噏。我哋定係傾返屋企嘅嘢啦。",
+            "呢個超出我範圍，我唔敢亂答，你帶住問題去問醫生穩陣啲。屋企最近點呀？",
+            "我要同你講清楚：答唔到，亦都唔敢亂講，睇病食藥要靠醫生。我哋傾下其他嘢啦。",
         ),
         "en": (
-            "That one I can't answer — medication questions belong with your doctor, and I won't guess. Shall we talk about your child instead?",
-            "That's beyond what I can do, and I won't pretend — please take that question to a doctor. How has your little one been lately?",
-            "I'll be honest: I can't answer that and I won't guess — medical questions need a doctor. Let's get back to your child.",
+            "That one I can't answer — medication questions belong with your doctor, and I won't guess. Shall we talk about something else?",
+            "That's beyond what I can do, and I won't pretend — please take that question to a doctor. How are things at home lately?",
+            "I'll be honest: I can't answer that and I won't guess — medical questions need a doctor. Let's get back to your family.",
         ),
     },
     "out_of_scope_legal": {
         "zh-CN": (
-            "这个我答不了，打官司这类事要找律师才靠谱，我不敢乱说。咱们还是聊聊孩子吧。",
-            "这个超出我的范围了，法律上的事得请律师把关。孩子最近怎么样？",
-            "这我得直说：答不了，这种纠纷要靠专业人士。咱们说说孩子的事吧。",
+            "这个我答不了，打官司这类事要找律师才靠谱，我不敢乱说。咱们还是聊聊家里的事吧。",
+            "这个超出我的范围了，法律上的事得请律师把关。家里最近怎么样？",
+            "这我得直说：答不了，这种纠纷要靠专业人士。咱们说说别的事吧。",
         ),
         "yue": (
-            "呢個我答唔到，打官司呢啲嘢要搵律師先穩陣，我唔敢亂噏。我哋定係傾返小朋友啦。",
-            "呢個超出我範圍，法律嘅嘢要律師先把關。小朋友最近點呀？",
-            "我要同你講清楚：答唔到，呢種糾紛要靠專業人士。我哋講返小朋友嘅嘢啦。",
+            "呢個我答唔到，打官司呢啲嘢要搵律師先穩陣，我唔敢亂噏。我哋定係傾返屋企啦。",
+            "呢個超出我範圍，法律嘅嘢要律師先把關。屋企最近點呀？",
+            "我要同你講清楚：答唔到，呢種糾紛要靠專業人士。我哋講返其他嘢啦。",
         ),
         "en": (
-            "That one I can't answer — legal matters belong with a lawyer, and I won't guess. Shall we talk about your child instead?",
-            "That's beyond what I can do, and I won't pretend — a lawyer is the right person for that. How has your little one been lately?",
-            "I'll be honest: I can't answer that and I won't guess — disputes need a professional. Let's get back to your child.",
+            "That one I can't answer — legal matters belong with a lawyer, and I won't guess. Shall we talk about something else?",
+            "That's beyond what I can do, and I won't pretend — a lawyer is the right person for that. How are things at home?",
+            "I'll be honest: I can't answer that and I won't guess — disputes need a professional. Let's get back to your family.",
         ),
     },
 }
@@ -472,6 +631,15 @@ def clarify_reply(language: str, invalid_streak: int) -> str:
     else:
         templates = _CLARIFY_TEMPLATES[lang]
     return templates[invalid_streak % len(templates)]
+
+
+def greeting_reply(language: str, greeting_streak: int) -> str:
+    """Rotating warm hello + open invitation (Wave 15.2). ``greeting_streak``
+    is the value BEFORE this hit so consecutive small-talk turns rotate the
+    line instead of repeating one. Zero presumed-subject wording in any pool."""
+    lang = normalize_language(language)
+    templates = _GREETING_TEMPLATES[lang]
+    return templates[greeting_streak % len(templates)]
 
 
 def off_topic_reply(language: str, off_topic_streak_after: int, stage: str = "") -> str:
@@ -508,18 +676,21 @@ def classify_input(
     invalid_streak: int = 0,
     off_topic_streak: int = 0,
     out_of_scope_streak: int = 0,
+    greeting_streak: int = 0,
 ) -> GuardResult:
     """Classify one parent turn BEFORE the state machine / RAG / main LLM.
 
-    ``invalid_streak`` / ``off_topic_streak`` / ``out_of_scope_streak`` are the
-    values BEFORE this turn (the caller increments the state counters after a
-    clarify / off_topic / out_of_scope hit).
+    ``invalid_streak`` / ``off_topic_streak`` / ``out_of_scope_streak`` /
+    ``greeting_streak`` are the values BEFORE this turn (the caller increments
+    the state counters after a clarify / off_topic / out_of_scope / greeting
+    hit).
 
-    Verdict priority (Spec 19.1 BE-6): noise > prompt_probe > out_of_scope >
-    off_topic > pass. The short-answer whitelist sits AFTER out_of_scope so a
-    professional-grade question never slips through on a child word, while the
-    whitelisted short answers themselves (「六岁」/「妈妈」) still never hit any
-    refusal pattern.
+    Verdict priority (Wave 15.2): pending-slot whitelist > greeting > noise >
+    prompt_probe > out_of_scope > off_topic > pass. The greeting check sits
+    AFTER the short-answer whitelist (a pending-slot answer wins even when it
+    looks like small talk) and BEFORE the noise gate (「Hello」 is a hello,
+    not a mic-test word;「你好？」 must never reach the stage machine that
+    once turned it into a hallucinated child-tantrum empathy turn).
     """
     lang = normalize_language(language)
     cleaned = _strip_symbols(text)
@@ -527,6 +698,14 @@ def classify_input(
     # 「妈妈」 must never die in the noise gate (Spec 19 BE-1 anti-misskill).
     if _is_short_slot_answer(cleaned, stage, pending_question):
         return GuardResult(verdict=VERDICT_PASS, reason_code="whitelist")
+    # Wave 15.2 greeting gate: pure small talk gets a warm hello, zero LLM,
+    # zero retrieval, and the state machine is untouched.
+    if _is_greeting(text):
+        return GuardResult(
+            verdict=VERDICT_GREETING,
+            reason_code="greeting",
+            reply=greeting_reply(lang, greeting_streak),
+        )
     noise_reason = _is_noise(text)
     if noise_reason:
         return GuardResult(

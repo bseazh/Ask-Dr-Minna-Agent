@@ -8,19 +8,27 @@ Stages (strict order, one stage per turn — the turn is answered under the
 CURRENT stage prompt, then advanced):
 
 1. ``stage_1_empathy``   — exactly 3 valid empathy turns before any probing.
-   Even if the parent demands advice on turn 1, the reply stays empathic.
-2. ``stage_2_discovery`` — at most one question per turn, fixed slot order
-   (child_age -> tried_methods -> parent_readiness), slots silently filled on
-   earlier turns are skipped; 3 slots filled or 3 questions asked -> next stage.
+   Even if the caller demands advice on turn 1, the reply stays empathic.
+2. ``stage_2_discovery`` — at most one question per turn, DYNAMIC slot order
+   picked from the detected ``topic_subject`` (Wave 15.2):
+     child           -> child_age -> tried_methods -> parent_readiness
+     family_relation -> relation_context -> tried_methods -> parent_readiness
+     self_emotion    -> relation_context -> tried_methods -> parent_readiness
+     ""(unclear)     -> topic_confirm (who is this about? how long?) first,
+                        then re-routed by the answer.
+   Slots silently filled on earlier turns are skipped; 3 slots filled or
+   3 questions asked -> next stage.
 3. ``stage_3_identity``  — gentle caregiver-role confirmation; skipped entirely
-   when the role was already picked up from earlier turns.
+   when the role was already picked up from earlier turns, and skipped for the
+   general-family paths (family_relation / self_emotion — asking who takes
+   care of the child there would be jarring, Wave 15.2).
 4. ``stage_4_advice``    — plain-language tailored advice; the stage persists
    so follow-up questions keep flowing.
 
-Slot extraction is rule/regex only (zero extra LMM calls) and stores slot
-values + counters only — never the parent's raw utterance. Guards feed the
-``invalid_streak`` / ``off_topic_streak`` counters; guard-verdict turns never
-reach this module's advance path.
+Slot + topic-subject extraction is rule/regex only (zero extra LLM calls) and
+stores slot values + counters only — never the caller's raw utterance. Guards
+feed the ``invalid_streak`` / ``off_topic_streak`` / ``greeting_streak``
+counters; guard-verdict turns never reach this module's advance path.
 
 Thread safety: brain turns may arrive concurrently; ``_states`` access is
 guarded by a module lock and per-state counters are mutated only through the
@@ -46,8 +54,14 @@ DISCOVERY_MAX_QUESTIONS = 3            # 3 slots -> at most 3 questions
 IDENTITY_TURNS_REQUIRED = 1            # one gentle confirmation when not skipped
 MIN_CORE_ISSUE_CHARS = 2               # a theme fragment shorter than this is noise
 
-# Fixed discovery order (Spec 19 BE-2).
+# Default discovery order (Spec 19 BE-2, the child path). The LIVE order is
+# dynamic per topic_subject — see ``slots_for``.
 DISCOVERY_SLOTS: tuple[str, ...] = ("child_age", "tried_methods", "parent_readiness")
+
+# Wave 15.2 topic subjects detected from the caller's own words (regex, zero LLM).
+TOPIC_CHILD = "child"
+TOPIC_FAMILY_RELATION = "family_relation"
+TOPIC_SELF_EMOTION = "self_emotion"
 
 READINESS_HAS_IDEAS = "有思路"
 READINESS_HELPLESS = "束手无策"
@@ -72,10 +86,59 @@ _AGE_RE = re.compile(
 )
 _I_AM_RE = re.compile(r"我是|我係|我是他|我是她|孩子是我|由我帶|由我带")
 _METHOD_RE = re.compile(r"试过|試過|讲过道理|講過道理|讲道理|講道理|吼过|吼過|罚过|罰過|"
-                        r"骂过|罵過|奖励|獎勵|绘本|繪本|冷处理|冷處理|讲绘本|講繪本")
+                        r"骂过|罵過|奖励|獎勵|绘本|繪本|冷处理|冷處理|讲绘本|講繪本|"
+                        r"沟通过|溝通過|聊过|傾過|谈过|談過|倾诉|傾訴|调节|調節|深呼吸|运动|運動")
 _HAS_IDEAS_RE = re.compile(r"有思路|有想法|有方向|有头绪|有頭緒|有点思路|有些想法")
 _HELPLESS_RE = re.compile(r"束手无策|束手無策|没辙|沒轍|没头绪|沒頭緒|不知道怎么办|"
                           r"不知道怎麼辦|唔知點算|完全没办法|完全沒辦法|毫无办法")
+
+# --- Wave 15.2 topic-subject detection (rule/regex, zero delay) -----------
+# child wins over family_relation wins over self_emotion: an explicit child
+# word always anchors the topic (「孩子他妈和我吵架」 is still about the kid).
+_CHILD_SUBJECT_RE = re.compile(
+    r"孩子|子女|儿子|兒子|女儿|女兒|娃|宝宝|寶寶|小孩|小朋友|闺女|閨女|"
+    r"上学|上學|幼儿园|幼兒園|学校|學校|作业|作業|老师|老師|叛逆|"
+    r"青春期|青少年|中考|高考|辅食|輔食|发烧|發燒"
+)
+_FAMILY_RELATION_RE = re.compile(
+    r"老公|老婆|妻子|太太|丈夫|伴侣|伴侶|另一半|夫妻|婆媳|婆婆|公公|"
+    r"岳母|丈母娘|翁婿|妯娌|继父|繼父|继母|繼母|"
+    r"父母|爸妈|爸媽|爸爸媽媽|家人|家里人|长辈|長輩|"
+    r"和.{0,6}吵架|同.{0,6}嗌交|跟.{0,6}吵架|和.{0,6}冷战|跟.{0,6}冷战"
+)
+_SELF_EMOTION_RE = re.compile(
+    r"压力|壓力|焦虑|焦慮|崩溃|崩潰|失眠|睡不着|睡不著|抑鬱|抑郁|emo|"
+    r"烦|煩|心累|内耗|撐不住|撑不住|撑不下去|撐不下去|喘不过气|喘不過氣|"
+    r"不开心|不開心|唔開心|难受|難受|情绪低落|情緒低落"
+)
+# relation_context slot answer: names a person, a duration or a life aspect.
+_RELATION_CONTEXT_RE = re.compile(
+    r"婆婆|公公|奶奶|外婆|姥姥|姥爷|爷爷|妈妈|媽媽|爸爸|老公|老婆|妻子|太太|"
+    r"丈夫|伴侣|伴侶|另一半|上司|领导|領導|老板|老闆|同事|父母|爸妈|爸媽|家人|"
+    r"工作|身体|身體|钱|錢|经济|經濟|感情|孩子|"
+    r"[0-9０-９零一二两三四五六七八九十几幾]+\s*(?:年|个月|個月|月|日|天|礼拜|星期|週|周)"
+    r"|好久|一直|最近才|刚开始|剛開始"
+)
+
+
+def detect_topic_subject(text: str) -> str:
+    """Rule/regex topic-subject detection ('' = not yet clear), zero LLM.
+
+    Priority child > family_relation > self_emotion keeps an explicit child
+    word dominant; self_emotion additionally requires no family-relation word
+    so 「最近工作和家里压力太大」 (家里 here is a place, not a person) still
+    lands as the caller's own state via the aspect words (工作/压力/崩溃).
+    """
+    cleaned = (text or "").strip()
+    if not cleaned:
+        return ""
+    if _CHILD_SUBJECT_RE.search(cleaned):
+        return TOPIC_CHILD
+    if _FAMILY_RELATION_RE.search(cleaned):
+        return TOPIC_FAMILY_RELATION
+    if _SELF_EMOTION_RE.search(cleaned):
+        return TOPIC_SELF_EMOTION
+    return ""
 
 _states_lock = threading.Lock()
 _states: dict[str, "SessionDialogueState"] = {}
@@ -88,6 +151,12 @@ class SessionDialogueState:
     session_id: str
     stage: str = STAGE_1
     core_issue: str = ""          # short topic fragment (<= 20 chars)
+    # Wave 15.2: what the consultation is actually about, detected from the
+    # caller's own words — child | family_relation | self_emotion | '' (not
+    # clear yet). Drives the dynamic discovery slot order and the stage-3
+    # identity skip; never presumed for the caller.
+    topic_subject: str = ""
+    relation_context: str = ""    # who/what aspect + how long (family/self paths)
     child_age: str = ""           # e.g. 「三岁」
     tried_methods: str = ""
     parent_readiness: str = ""    # READINESS_HAS_IDEAS | READINESS_HELPLESS | ''
@@ -98,10 +167,44 @@ class SessionDialogueState:
     off_topic_streak: int = 0
     out_of_scope_streak: int = 0  # won't-answer refusals (Spec 19.1 BE-6)
     invalid_streak: int = 0
+    greeting_streak: int = 0      # warm-hello rotations (Wave 15.2)
     updated_at: float = field(default_factory=time.time)
 
     def filled_slots(self) -> int:
-        return sum(1 for slot in DISCOVERY_SLOTS if getattr(self, slot))
+        return sum(1 for slot in slots_for(self) if slot_filled(self, slot))
+
+
+# ---------------------------------------------------------------------------
+# Wave 15.2 dynamic discovery slots (per detected topic_subject)
+# ---------------------------------------------------------------------------
+
+def slots_for(state: SessionDialogueState) -> tuple[str, ...]:
+    """The discovery slot order for THIS session's detected topic.
+
+    child           -> age, methods, readiness (the Spec 19 fixed order)
+    family_relation -> relation_context (which family member, how long),
+                       methods (how they tried talking it through), readiness
+    self_emotion    -> relation_context (which life aspect, how long),
+                       methods (how they usually cope / vent), readiness
+    '' (unclear)    -> a gentle who-is-this-about confirmation first, then the
+    order re-routes the moment the answer names a subject.
+    """
+    if state.topic_subject == TOPIC_CHILD:
+        return ("child_age", "tried_methods", "parent_readiness")
+    if state.topic_subject in (TOPIC_FAMILY_RELATION, TOPIC_SELF_EMOTION):
+        return ("relation_context", "tried_methods", "parent_readiness")
+    return ("topic_confirm", "tried_methods", "parent_readiness")
+
+
+def slot_filled(state: SessionDialogueState, slot: str) -> bool:
+    """True when the slot already carries its answer. ``topic_confirm`` counts
+    as filled the moment any subject was detected (the confirmation question
+    did its job), so it is never asked twice."""
+    if slot == "topic_confirm":
+        return bool(state.topic_subject)
+    if slot == "relation_context":
+        return bool(state.relation_context)
+    return bool(getattr(state, slot, ""))
 
 
 # ---------------------------------------------------------------------------
@@ -174,12 +277,24 @@ def note_out_of_scope_turn(state: SessionDialogueState) -> None:
         state.updated_at = time.time()
 
 
+def note_greeting_turn(state: SessionDialogueState) -> None:
+    """A guard greeting hit (Wave 15.2): pure small talk — nothing advances,
+    nothing is consumed; only the rotation counter grows so consecutive
+    hellos do not repeat one line."""
+    with _states_lock:
+        state.greeting_streak += 1
+        state.updated_at = time.time()
+
+
 def record_user_turn(state: SessionDialogueState, text: str) -> None:
     """Silently extract slots from a valid parent turn (regex only, no LLM).
 
     Runs BEFORE the turn is answered so already-filled slots are skipped when
     the stage prompt picks its next question. Slot values are short fragments
-    (theme/method names), never a full utterance transcript.
+    (theme/method names), never a full utterance transcript. Wave 15.2 also
+    detects the topic subject (child / family_relation / self_emotion) here,
+    which re-routes the dynamic discovery order; once set, the subject is
+    never re-detected (「孩子」 mentioned once anchors the whole session).
     """
     cleaned = (text or "").strip()
     if not cleaned:
@@ -187,6 +302,18 @@ def record_user_turn(state: SessionDialogueState, text: str) -> None:
     with _states_lock:
         if not state.core_issue and len(cleaned) >= MIN_CORE_ISSUE_CHARS:
             state.core_issue = cleaned[:_CORE_ISSUE_MAX_CHARS]
+        if not state.topic_subject:
+            subject = detect_topic_subject(cleaned)
+            if subject:
+                state.topic_subject = subject
+        # The relation_context slot only exists on the general-family paths;
+        # extracting it there too would pollute a child-path profile with an
+        # unrelated 「关系背景」 line.
+        if (not state.relation_context
+                and state.topic_subject in (TOPIC_FAMILY_RELATION, TOPIC_SELF_EMOTION)):
+            hit = _RELATION_CONTEXT_RE.search(cleaned)
+            if hit:
+                state.relation_context = cleaned[hit.start():hit.start() + _SLOT_VALUE_MAX_CHARS].strip()
         if not state.child_age:
             hit = _AGE_RE.search(cleaned)
             if hit:
@@ -222,15 +349,17 @@ def _match_role(text: str) -> str:
 def pending_question(state: SessionDialogueState) -> str:
     """The slot the current stage would ask about next ('' outside stage 2/3).
 
-    Stage 2 walks the fixed slot order skipping filled slots; stage 3 pends the
-    caregiver role only when it is still unknown (otherwise it is skipped).
+    Stage 2 walks the DYNAMIC slot order (Wave 15.2, per topic_subject)
+    skipping filled slots; stage 3 pends the caregiver role only when it is
+    still unknown AND the topic is the child path (general-family paths skip
+    the stage whole).
     """
     if state.stage == STAGE_2:
-        for slot in DISCOVERY_SLOTS:
-            if not getattr(state, slot):
+        for slot in slots_for(state):
+            if not slot_filled(state, slot):
                 return slot
         return ""
-    if state.stage == STAGE_3 and not state.caregiver_role:
+    if state.stage == STAGE_3 and not state.caregiver_role and state.topic_subject != TOPIC_FAMILY_RELATION and state.topic_subject != TOPIC_SELF_EMOTION:
         return "caregiver_role"
     return ""
 
@@ -250,11 +379,22 @@ def advance(state: SessionDialogueState) -> str:
                 state.stage = STAGE_2
         elif state.stage == STAGE_2:
             state.discovery_step += 1
-            if state.filled_slots() >= len(DISCOVERY_SLOTS) or state.discovery_step >= DISCOVERY_MAX_QUESTIONS:
-                state.stage = STAGE_4 if state.caregiver_role else STAGE_3
+            slots = slots_for(state)
+            if state.filled_slots() >= len(slots) or state.discovery_step >= DISCOVERY_MAX_QUESTIONS:
+                # Wave 15.2: the general-family paths skip the caregiver
+                # confirmation entirely (asking who takes care of the child
+                # when the matter is a partner or one's own burnout would be
+                # jarring); the child path confirms unless the role is known.
+                if (state.caregiver_role
+                        or state.topic_subject in (TOPIC_FAMILY_RELATION, TOPIC_SELF_EMOTION)):
+                    state.stage = STAGE_4
+                else:
+                    state.stage = STAGE_3
         elif state.stage == STAGE_3:
-            if state.caregiver_role:
-                # Role already known -> identity confirmation is skipped whole.
+            if (state.caregiver_role
+                    or state.topic_subject in (TOPIC_FAMILY_RELATION, TOPIC_SELF_EMOTION)):
+                # Role already known / non-child topic -> identity confirmation
+                # is skipped whole.
                 state.stage = STAGE_4
             else:
                 state.identity_turns += 1
@@ -274,42 +414,63 @@ def render_profile_block(state: SessionDialogueState) -> str:
     parent has not given yet are simply absent; stage line names what is still
     being collected so the model never re-asks a filled slot."""
     lines: list[str] = []
+    if state.topic_subject:
+        lines.append("话题对象:" + _TOPIC_SUBJECT_LABELS.get(state.topic_subject, state.topic_subject)
+                     + "(只围绕这个对象回应,绝不引入对方没提过的人)")
     if state.core_issue:
         lines.append(f"核心困扰:{state.core_issue}")
     if state.child_age:
         lines.append(f"孩子年龄:{state.child_age}")
+    if state.relation_context:
+        lines.append(f"关系背景:{state.relation_context}")
     if state.tried_methods:
         lines.append(f"已试过的方法:{state.tried_methods}")
     if state.parent_readiness:
-        lines.append(f"家长状态:{state.parent_readiness}")
+        lines.append(f"对方状态:{state.parent_readiness}")
     if state.caregiver_role:
         lines.append(f"照顾人身份:{state.caregiver_role}")
     if not lines:
-        lines.append("核心困扰:(家长还没说到,先听家长讲)")
+        lines.append("核心困扰:(对方还没说到,先听对方讲,绝不猜测话题对象)")
     stage_line = _stage_progress_line(state)
     lines.append(stage_line)
     return "【家庭画像】\n" + "\n".join(lines)
 
 
+_TOPIC_SUBJECT_LABELS = {
+    TOPIC_CHILD: "孩子",
+    TOPIC_FAMILY_RELATION: "家人关系(伴侣/长辈等)",
+    TOPIC_SELF_EMOTION: "自身情绪压力",
+}
+
+# Human labels per slot; the relation_context wording follows the topic so a
+# partner conflict asks「和哪位家人」, a burnout asks「哪方面带来的」.
+_DISCOVERY_SLOT_LABELS: dict[str, str] = {
+    "child_age": "孩子年龄",
+    "tried_methods": "以前试过什么方法",
+    "parent_readiness": "现在是有思路还是束手无策",
+    "relation_context": "这件事主要和谁有关、大概持续多久",
+    "topic_confirm": "这件事主要是关于谁、大概持续多久",
+}
+
+
 def _stage_progress_line(state: SessionDialogueState) -> str:
     if state.stage == STAGE_1:
         return (f"当前阶段:情绪承接(第 {state.empathy_turns}/{EMPATHY_TURNS_REQUIRED} 轮,"
-                "本轮只共情和引导倾诉,不给任何建议)")
+                "本轮只顺着对方已说出口的内容共情和引导倾诉,绝不猜测没提过的人和事,不给任何建议)")
     if state.stage == STAGE_2:
-        remaining = [slot for slot in DISCOVERY_SLOTS if not getattr(state, slot)]
+        remaining = [slot for slot in slots_for(state) if not slot_filled(state, slot)]
         asked = state.discovery_step
         if remaining and asked < DISCOVERY_MAX_QUESTIONS:
-            labels = {
-                "child_age": "孩子年龄",
-                "tried_methods": "以前试过什么方法",
-                "parent_readiness": "现在是有思路还是束手无策",
-            }
+            slot = remaining[0]
+            label = _DISCOVERY_SLOT_LABELS[slot]
+            if slot == "relation_context" and state.topic_subject == TOPIC_SELF_EMOTION:
+                label = "这种状态主要来自哪方面、大概持续多久"
             return (f"当前阶段:信息摸底(已问 {asked}/{DISCOVERY_MAX_QUESTIONS} 轮;"
-                    f"本轮只问 1 个问题:{labels[remaining[0]]};"
+                    f"本轮只问 1 个问题:{label};"
                     "已填过的信息不要再问)")
         return "当前阶段:信息摸底收尾(信息够了就自然过渡,不再追问)"
     if state.stage == STAGE_3:
         if state.caregiver_role:
             return "当前阶段:身份已知(画像里已有照顾人身份,直接进入解答,不再确认身份)"
-        return "当前阶段:身份确认(本轮温和确认平时主要谁在带孩子,只问这 1 个问题)"
+        return "当前阶段:身份确认(本轮温和确认平时主要谁在带/陪伴孩子,只问这 1 个问题)"
     return "当前阶段:专业解答(结合画像给 1 个马上能做的小动作,结尾轻追问)"
