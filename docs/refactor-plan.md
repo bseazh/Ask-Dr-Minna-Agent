@@ -215,14 +215,14 @@ Reviewed by: 小白（待审） · Accepted by: 尚无
 
 ### 第 6 阶段：语音合一
 
-> 状态：进行中（2026-12-10，免费语音半边落地）。6.1/6.2 已完成并有本机测试证据；6.3/6.4 依赖真机（LiveKit + 百度数字人 + MiniMax 实时栈），6.5 按「最险的一步」的既定顺序必须等 6.1–6.4 全部通过后再做，本机一律不动。语音接待程序新增 `ledger_client.py`：计费钟（首语启钟/暂停剔除/进位取整）镜像引擎 `minna_core_hooks.go`；账本目标会话号 = 房间元数据 `conversation_id`（页面 admit 的会话中心会话号，经引擎透传进 LiveKit token 元数据），owner 查证通过才生效，查证不过整链路静默；同一会话号同时作为大脑 `X-Minna-Session-ID`（跨通道同一场对话的服务端半边）。浏览器按 FR-027 不再上报时长；开场白改走 `/internal/spoken-copy` 确认稿，拉取失败降级旧三语文案。
+> 状态：已完成（2026-12-10，6.1–6.6 全部打勾）。6.1/6.2 免费语音半边落地（提交 `440ebd8`）；6.3 数字人迁线本机全链路跑通（提交 `3201690`：家长 token 元数据携带 conversation_id、agent 侧等待条件修复、账本 admit→join→finish→ended 探针闭环、gate2 真实 MiniMax TTFA 329–442ms/打断止损 2ms）；6.4 并发基线回填 AGENTS.md（提交 `46d08e7`，5–6 路稳定并发，目标服务器需重测）；6.5 引擎侧识别/合成退役（提交 `7917d60`，FR-005 身份契约拆至 `minna_core_identity.go` 保留）。语音接待程序 `ledger_client.py`：计费钟（首语启钟/暂停剔除/进位取整）；账本目标会话号 = 页面 admit 的会话中心会话号（经引擎透传进 LiveKit token 元数据），owner 查证通过才生效，查证不过整链路静默；同一会话号同时作为大脑 `X-Minna-Session-ID`。浏览器按 FR-027 不再上报时长；开场白走 `/internal/spoken-copy` 确认稿。真机项（口型/画面渲染、断页真机复验）随部署验收。
 
 - [x] 6.1 语音接待程序通知业务 API。先只做免费语音，验证账本记录完整。验收：页面中途关闭后，账本记录仍然完整。（代码与测试完成：first-utterance/tick/finish 三接口接线 + 新增内部 tick 端点；真机断页验证随部署）
 - [x] 6.2 语音接待程序播放固定文案。验收：剩两分钟时口播一次提醒，文案逐字一致。（代码与测试完成：提醒判定/文案/latch 单源在服务端 `_evaluate_usage_tick`，接待程序按 tick 结果口播一次；免费语音开场白改确认稿，`test_greeting_baseline.py` 钉住逐字文案与降级路径；真机口播随部署）
 - [x] 6.3 数字人通话迁到语音接待程序。验收：`cv-engine/scripts/e2e_livekit_voice_verify.py` 通过；首响不超过 2.0 秒，打断响应不超过 500 毫秒；数字人有画面和口型。（本机栈跑通：gate1 会话契约 3/3、gate2 真实 MiniMax 双向 WS（TTFA 329–442ms ≤2.0s、打断止损 2ms ≤500ms）、gate3 15 轮结构钉住全过（yue/en 汇总标记项受 Wave15 阶段门对无上下文轮次闸「advice_in_opening」影响 3–4/5，HEAD 预存行为、非 6.3 引入）；探针链 admit→家长进房→conversation/owner 解析→账本→挂断 finish→ended 全通；口型/画面真机项随部署验收）
 - [x] 6.4 实测这台服务器能同时带几路数字人通话。把结果写进 `AGENTS.md`。（本机基线已回填 AGENTS.md「数字人通话并发承载」：无真实音频 K 路基线，单 worker 阈值 0.7 下 5–6 路稳定并发、更高并发为调度排队非故障；瓶颈=job 初始化 CPU 尖峰触发负载阈值，扩容走多 worker 副本；目标服务器需按同脚本重测更新）
 - [x] 6.5 下线引擎侧的识别和合成，删除 `minna_core_hooks.go` 和两个对应的插件测试文件。验收：`cd cv-engine && make build && make test` 通过；`git grep -n "minimax_tts_plugin\|qwen_asr_plugin"` 没有输出。（提交 `7917d60`：已删 minimax_tts/qwen_asr 插件及其测试、qwen 清单、归档探针与四个账本 hook；FR-005 身份绑定契约拆到 `minna_core_identity.go` 保留；gRPC 传输壳保留支撑旧管线与离线视频。make build EXIT=0、make test-go 全绿；make test-py 被沙盒 python 缺 pytest 阻塞（HEAD 预存环境缺口），以 venv pytest 190 passed/5 failed 代跑——5 个失败与 HEAD worktree 完全一致（litellm×4+openai_realtime×1），另有 4 个收集错误文件同为 HEAD 预存；验收 grep 在代码与配置零命中，剩余提及均为退役说明注释与历史文档）
-- [ ] 6.6 清理引擎配置，回填文档。
+- [x] 6.6 清理引擎配置，回填文档。（随 6.5 提交 `7917d60`：deploy/tencent-voice.yaml 移除退役插件引用；跟踪的 infra/config/cyberverse.yaml 本就无插件引用；AGENTS.md/claude.md 语音栈表与 devpack 文件地图同步指向 voice-agent；本轮 docs/13 文件地图两处行更新（插件行、语音参数行，VAD 基线按 voice-agent 实码 0.65s 核对）；本地 e2e scratch（config/cyberverse-e2e.yaml、server/bin/cyberverse-server-e2e）已删）
 
 ## Risks and mitigations
 

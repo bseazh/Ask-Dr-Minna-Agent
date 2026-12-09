@@ -52,8 +52,23 @@ def test_business_api_keeps_product_domain_routers():
 
 
 def test_deployed_voice_defaults_are_not_changed_by_config_cleanup():
-    source = VOICE_YAML.read_text(encoding="utf-8")
+    """Phase 6 (6.5) port: the deployed voice defaults moved off the engine.
 
-    assert "voice: minna_cn_clone03" in source
-    assert "speech_rate: 1.0" in source
-    assert "transport: bidi" in source
+    The guard's intent is unchanged — config cleanup must not silently drift
+    the deployed voice behaviour — but its subject moved: the MiniMax bidi
+    TTS (clone voices, speech-rate 1.0 baseline) now lives in the voice-agent,
+    and deploy/tencent-voice.yaml must keep only the surviving providers and
+    the retirement notes."""
+    deploy = VOICE_YAML.read_text(encoding="utf-8")
+    assert "inference.plugins.tts.minimax_tts_plugin" not in deploy
+    assert "inference.plugins.asr.qwen_asr_plugin" not in deploy
+    assert "default: whisper" in deploy  # legacy direct-pipeline ASR fallback
+    assert "default: qwen" in deploy  # TTS default
+
+    voice_agent = (
+        REPO_ROOT / "cv-engine" / "voice-agent" / "minimax_tts.py"
+    ).read_text(encoding="utf-8")
+    assert 'VOICE_CN = "minna_cn_clone03"' in voice_agent
+    assert 'VOICE_YUE = "minna_yue_clone01"' in voice_agent
+    assert "t2a_v2_bidi" in voice_agent  # bidi transport unchanged
+    assert 'os.getenv("MINIMAX_TTS_SPEED", "1.0")' in voice_agent  # 语速基线 1.0
