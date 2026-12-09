@@ -250,3 +250,29 @@ func TestMinnaCoreFirstUtteranceHookIsIdempotent(t *testing.T) {
 		t.Fatalf("first-utterance must fire once, got %d", firstUtteranceCalls)
 	}
 }
+
+// Phase 6 (FR-026/FR-027): LiveKit funnels are served by the voice-agent,
+// which reports the ledger lifecycle against the page-admitted session-center
+// conversation. The engine must stay out entirely — no admit, no first
+// utterance, no finish — or it would fork an orphaned duplicate row.
+func TestMinnaCoreHooksSkipLivekitSessionsToVoiceAgent(t *testing.T) {
+	fake := newFakeMinnaCore(t)
+	t.Setenv(minnaCoreTokenEnv, "wave3-test-token")
+	t.Setenv(minnaCoreBaseURLEnv, fake.srv.URL)
+	t.Setenv(minnaCoreParentUserEnv, "user-pilot")
+	t.Setenv(minnaCoreParentSchoolEnv, "sz_pilot")
+
+	orch, _, session, _ := newHookTestRig(t, character.AvatarBackendBaiduXiling)
+	session.StreamingMode = "livekit"
+
+	orch.minnaCoreHookAdmitSync(session)
+	orch.minnaCoreHookFirstUtteranceSync(session)
+	orch.minnaCoreTimerEventSync(session, false)
+	orch.minnaCoreTimerEventSync(session, true)
+	orch.minnaCoreHookFinishSync(session, minnaCoreEndReasonHangup)
+	time.Sleep(150 * time.Millisecond)
+
+	if got := len(fake.snapshot()); got != 0 {
+		t.Fatalf("livekit sessions must stay out of the engine ledger, got %d calls: %+v", got, fake.snapshot())
+	}
+}

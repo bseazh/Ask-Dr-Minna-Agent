@@ -13,6 +13,9 @@ export interface SessionLaunchState {
   streaming_mode: string
   return_path?: string
   avatar_enabled?: boolean
+  /** Phase 6 (FR-019): the page-admitted session-center conversation id —
+   * the ledger row AND the brain dialogue key the voice-agent reports against. */
+  conversation_id?: string
   idle_strategy?: AvatarIdleStrategy
   audio_input?: SessionAudioInputConfig
   baidu_xiling?: BaiduXilingSessionConfig
@@ -76,6 +79,7 @@ export function buildSessionLaunchState(
   characterId: string,
   fallbackMode: PipelineMode,
   returnPath?: string,
+  conversationId?: string,
 ): SessionLaunchState {
   return {
     session_id: response.session_id,
@@ -84,6 +88,7 @@ export function buildSessionLaunchState(
     streaming_mode: response.streaming_mode || 'direct',
     return_path: returnPath ? normalizeReturnPath(returnPath) : undefined,
     avatar_enabled: response.avatar_enabled,
+    conversation_id: conversationId?.trim() || undefined,
     idle_strategy: normalizeIdleStrategy(response.idle_strategy || ''),
     audio_input: response.audio_input,
     baidu_xiling: response.baidu_xiling,

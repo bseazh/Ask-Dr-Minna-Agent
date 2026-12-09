@@ -14,7 +14,7 @@ from ws_bridge import (
     format_transcript_event,
     map_agent_state_to_avatar_status,
 )
-from agent import extract_session_meta
+from agent import extract_session_meta, needs_participant_metadata
 
 
 class TestLanguageRouting:
@@ -150,3 +150,31 @@ class TestConversationIdExtraction:
             participant_metadata=None,
         )
         assert meta["conversation_id"] == ""
+
+
+class TestParticipantMetadataWaitCondition:
+    """Phase 6 (FR-019): the engine room metadata always carries language but
+    NEVER carries conversation_id (the hint rides the parent's token). The
+    entry wait must therefore trigger whenever the conversation hint is
+    missing — otherwise the parent's token metadata is never read and the
+    ledger goes silent for every live room (probe regression 6.3)."""
+
+    def test_room_language_without_conversation_id_waits_for_parent(self):
+        # 房间元数据只有 language（引擎现状）→ 必须等家长取 conversation_id
+        assert needs_participant_metadata({"session_id": "engine-1", "language": "zh-CN"}) is True
+
+    def test_room_language_and_conversation_id_skip_wait(self):
+        # 房间元数据已含 conversation_id（hint 齐全）→ 不必等
+        assert (
+            needs_participant_metadata(
+                {"session_id": "engine-2", "language": "zh-CN", "conversation_id": "ses-biz-2"}
+            )
+            is False
+        )
+
+    def test_room_missing_language_waits_for_parent(self):
+        # 旧路径：房间缺 language → 等（沿用 6.1 行为）
+        assert needs_participant_metadata({"session_id": "engine-3"}) is True
+
+    def test_empty_room_metadata_waits_for_parent(self):
+        assert needs_participant_metadata({}) is True

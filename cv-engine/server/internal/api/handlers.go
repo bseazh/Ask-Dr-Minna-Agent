@@ -797,6 +797,13 @@ func (r *Router) handleWebSocket(w http.ResponseWriter, req *http.Request) {
 						}
 					}()
 				}
+			case "ledger_pause", "ledger_resume":
+				// Phase 6 (FR-027 hook ③): toolbox pause/resume travels to the
+				// voice-agent, which owns the ledger lifecycle for LiveKit
+				// funnels. The engine never auto-resumes; the parent does.
+				if r.agentHub != nil && r.agentHub.HasAgent(sessionID) {
+					r.agentHub.SendJSON(sessionID, msg)
+				}
 			case "webrtc_ready", "webrtc_answer", "ice_candidate", "av_calibration_config", "av_sync_feedback", "direct_media_reset_request":
 				if r.orch != nil {
 					r.orch.HandleSignaling(sessionID, msg)

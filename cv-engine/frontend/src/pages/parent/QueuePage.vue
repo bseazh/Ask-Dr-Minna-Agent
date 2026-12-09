@@ -12,7 +12,6 @@ import { getParentToken } from '../../services/parentAuth'
 import {
   admitL3Call,
   cancelMyQueueEntry,
-  finishL3Call,
   getMyQueueStatus,
   startEngineL3Call,
   type ParentApiError,
@@ -53,13 +52,14 @@ function friendlyError(error: unknown): string {
 }
 
 async function handOff(sessionId: string) {
-  // Same handoff as the prep page: release the prep row at 0 seconds so the
-  // engine's own admit clears the M9 check, then mint the engine room.
   // Wave 10 M-E2: hand off to the cream parent call stage.
+  // Phase 6 (FR-026/FR-027): the session-center row stays ACTIVE and rides
+  // the LiveKit room as conversation_id — the voice-agent reports the ledger
+  // lifecycle against it (first utterance / pause / tick / finish). Finishing
+  // it here would leave the call with no ledger target.
   stopPolling()
   starting.value = true
-  await finishL3Call(sessionId, 0, 'prep_gate').catch(() => {})
-  const call = await startEngineL3Call('/parent')
+  const call = await startEngineL3Call('/parent', sessionId)
   router.push(`/parent/avatar-call/${call.engine_session_id}`)
 }
 

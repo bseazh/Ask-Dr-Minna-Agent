@@ -475,6 +475,15 @@ server = AgentServer(
 )
 
 
+def needs_participant_metadata(room_meta: dict) -> bool:
+    """Phase 6 (FR-019): the engine always stamps language into room metadata,
+    but the session-center conversation hint rides the parent's TOKEN metadata
+    (participant side). Wait for the parent whenever the hint is missing —
+    otherwise the ledger surface goes silent for every room whose parent
+    joins after the agent (the normal browser flow)."""
+    return not room_meta.get("language") or not room_meta.get("conversation_id")
+
+
 @server.rtc_session()
 async def minna_voice(ctx: JobContext) -> None:
     await ctx.connect()
@@ -485,8 +494,9 @@ async def minna_voice(ctx: JobContext) -> None:
         logger.info("ignoring non-minna room: %s", room_name)
         return
 
+    room_meta = parse_json_metadata(ctx.room.metadata)
     participant_meta = None
-    if not parse_json_metadata(ctx.room.metadata).get("language"):
+    if needs_participant_metadata(room_meta):
         try:
             participant = await asyncio.wait_for(ctx.wait_for_participant(), timeout=5.0)
             participant_meta = getattr(participant, "metadata", None)

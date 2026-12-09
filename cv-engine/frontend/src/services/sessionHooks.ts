@@ -206,18 +206,32 @@ export function readParentIdentity(): { userId: string; schoolId: string } | nul
   }
 }
 
-export async function startEngineL3Call(returnPath: string): Promise<EngineL3Call> {
+export async function startEngineL3Call(
+  returnPath: string,
+  conversationId?: string,
+): Promise<EngineL3Call> {
   const characters = await getCharacters()
   const avatar = characters.find(c => c.avatar_backend === 'baidu_xiling')
   if (!avatar) throw new Error('Baidu Xiling avatar character missing')
   // Wave 12 (Spec 17 FE-2): the stored three-language choice pins the session
   // language BEFORE the call starts, so brain prompts and TTS voice routing
   // follow the same普通话/粵語/English selection as the voice page.
-  const session = await createSession(avatar.id, 'standard', storedVoiceLanguage(), undefined, undefined, readParentIdentity() ?? undefined)
+  // Phase 6 (FR-026/FR-027): the avatar call rides the LiveKit room — the
+  // voice-agent owns ASR/brain/TTS and the ledger lifecycle, so the room rides
+  // the page-admitted session-center conversation id (pointer, not identity).
+  const session = await createSession(
+    avatar.id,
+    'standard',
+    storedVoiceLanguage(),
+    undefined,
+    undefined,
+    readParentIdentity() ?? undefined,
+    { streamingMode: 'livekit', conversationId: conversationId?.trim() || undefined },
+  )
   if (!session.baidu_xiling) {
     await deleteSession(session.session_id).catch(() => {})
     throw new Error('Avatar room unavailable')
   }
-  saveSessionLaunchState(buildSessionLaunchState(session, avatar.id, 'standard', returnPath))
+  saveSessionLaunchState(buildSessionLaunchState(session, avatar.id, 'standard', returnPath, conversationId))
   return { engine_session_id: session.session_id }
 }

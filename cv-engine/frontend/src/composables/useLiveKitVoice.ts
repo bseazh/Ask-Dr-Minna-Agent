@@ -76,6 +76,14 @@ export function useLiveKitVoice(options: LiveKitVoiceOptions = {}) {
   const turns = ref<LiveKitTurn[]>([])
   /** Mic RMS 0-1 for the animated voice orb. */
   const micLevel = ref(0)
+  /** True while the parent muted their own mic in the room. */
+  const micMuted = ref(false)
+  /**
+   * The agent's remote audio track, exposed raw so the avatar stage can tap
+   * it (WebAudio) and feed the digital-human renderer instead of — or on top
+   * of — plain playback (FR-026: 声音由浏览器喂给百度数字人).
+   */
+  const remoteAudioTrack = ref<MediaStreamTrack | null>(null)
   /** True while the room is reconnecting after a network hiccup. */
   const reconnecting = ref(false)
   /** Autoplay policy blocked the remote audio; one tap resumes playback. */
@@ -93,6 +101,7 @@ export function useLiveKitVoice(options: LiveKitVoiceOptions = {}) {
   let ws: WebSocket | null = null
   let engineSessionId = ''
   let localStream: MediaStream | null = null
+  let localMicTrack: MediaStreamTrack | null = null
   let remoteAudioEl: HTMLAudioElement | null = null
   let connectTimer: ReturnType<typeof setTimeout> | null = null
   let disposed = false
@@ -147,6 +156,7 @@ export function useLiveKitVoice(options: LiveKitVoiceOptions = {}) {
   }
 
   function attachRemoteTrack(track: RemoteAudioTrack): void {
+    remoteAudioTrack.value = track.mediaStreamTrack
     if (!remoteAudioEl) {
       remoteAudioEl = document.createElement('audio')
       remoteAudioEl.autoplay = true
@@ -484,6 +494,8 @@ export function useLiveKitVoice(options: LiveKitVoiceOptions = {}) {
         await nextRoom.localParticipant.publishTrack(track, {
           source: Track.Source.Microphone,
         })
+        localMicTrack = track
+        micMuted.value = false
       }
     } catch {
       failWith('room_connect_failed')
@@ -496,6 +508,13 @@ export function useLiveKitVoice(options: LiveKitVoiceOptions = {}) {
     // Ask the engine to start the proactive greeting now that audio is up.
     wsSend({ type: 'client_media_ready' })
     return true
+  }
+
+  /** Toggle the parent's own mic without leaving the room. */
+  function toggleMicMuted(): void {
+    if (!localMicTrack) return
+    localMicTrack.enabled = !localMicTrack.enabled
+    micMuted.value = !localMicTrack.enabled
   }
 
   /** Manual barge-in: stop the doctor mid-sentence and listen again. */
@@ -602,6 +621,9 @@ export function useLiveKitVoice(options: LiveKitVoiceOptions = {}) {
     sendTextInput,
     clearTranscript,
     setRemoteAudioElement,
+    remoteAudioTrack,
+    micMuted,
+    toggleMicMuted,
     resumePlayback,
   }
 }

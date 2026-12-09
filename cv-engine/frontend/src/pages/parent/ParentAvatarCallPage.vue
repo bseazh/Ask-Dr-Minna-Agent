@@ -1,31 +1,25 @@
 <script setup lang="ts">
-// Parent face-to-face avatar call page (Spec 16 M-E2). Replaces the old
-// CyberVerse dark /session/:id surface for the parent flow: a warm cream
-// stage with the Baidu Xiling real-time avatar in a large rounded card, a
-// cream conversation panel beside it, and a full commercial timer loop —
-// welcome greeting never billed, markFirstUtterance starts the clock, the
-// in-call toolbox drawer pauses/resumes it, a golden banner at two minutes
-// left, a gentle hand-off card to the free voice stage at zero, and the
-// hangup that releases the Baidu room and lands on the call summary.
-// The old /session/:id route stays for the /minna/baidu vendor smoke only.
+// Parent face-to-face avatar call page (Spec 16 M-E2). A warm cream stage
+// with the Baidu Xiling real-time avatar in a large rounded card, a cream
+// conversation panel beside it, and the full commercial loop. The call rides
+// the LiveKit room (Phase 6 / FR-026): the parent mic publishes into the room,
+// the voice-agent does ASR / brain / TTS, and the browser taps the agent's
+// audio track (WebAudio) to feed the Baidu player — picture + lip-sync render
+// locally while the ledger lifecycle (first utterance / pause / tick / finish)
+// is reported by the voice-agent against the session-center conversation
+// (FR-027). The browser never reports duration; the two-minute reminder is
+// spoken by the agent from the server-side copy (FR-028).
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import ParentHeader from '../../components/parent/ParentHeader.vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import BaiduXilingPlayer from '../../components/BaiduXilingPlayer.vue'
 import { useChat, type BaiduXilingAudioEvent } from '../../composables/useChat'
-import { useDirectWebRTC } from '../../composables/useDirectWebRTC'
+import { useLiveKitVoice } from '../../composables/useLiveKitVoice'
 import { deleteSession } from '../../services/api'
 import { getParentToken } from '../../services/parentAuth'
 import { VOICE_LANGUAGES, storedVoiceLanguage } from '../../constants/voiceLanguages'
-import {
-  finishL3Call,
-  getMyLedger,
-  markFirstUtterance,
-  pauseL3Timer,
-  resumeL3Timer,
-  tickL3Session,
-} from '../../services/sessionHooks'
+import { getMyLedger, getMyQueueStatus } from '../../services/sessionHooks'
 import {
   clearSessionLaunchState,
   loadSessionLaunchState,
@@ -56,8 +50,11 @@ const baiduConfig = computed<BaiduXilingSessionConfig | null>(() => launchState.
 const characterId = computed(() => launchState.value?.character_id || '')
 
 // --- engine wiring ----------------------------------------------------------
-const dp = useDirectWebRTC()
-const isMuted = dp.isMuted
+// Phase 6 (FR-026): the parent mic publishes into the LiveKit room and the
+// voice-agent answers over the same room's audio track; the engine keeps only
+// the WS relay (transcripts, avatar status, interrupt, ledger pause/resume).
+const lk = useLiveKitVoice()
+const isMuted = lk.micMuted
 
 const {
   messages,
@@ -68,12 +65,9 @@ const {
   connect: chatConnect,
   disconnect: chatDisconnect,
   loadHistory,
-  registerSignalingHandler,
-  registerBaiduXilingAudioHandler,
-  sendSignaling,
   sendWSMessage,
   interrupt: interruptDoctor,
-} = useChat(() => sessionId.value, undefined, onParentSpeech)
+} = useChat(() => sessionId.value)
 
 // The parent mic is captured through the direct WebRTC peer; on a Baidu
 // session the engine ASR listens to that track.
@@ -102,68 +96,53 @@ const baiduAvatarReady = computed(() =>
 )
 const baiduVoiceFallbackActive = computed(() => !!baiduConfig.value && !!baiduAvatarError.value)
 
-// --- minute-ledger mirror (Spec 05 step 3, same contract as SessionPage) ----
-const ledgerEnabled = computed(() => !!getParentToken())
-const ledgerFirstUtteranceAtMs = ref(0)
-const ledgerPausedAccumMs = ref(0)
-const ledgerPausedAtMs = ref(0)
-const ledgerPaused = ref(false)
-const ledgerReminder = ref('')
-const ledgerDegrade = ref(false)
+// --- greeting stage (FR-028: the agent speaks the server-side welcome copy
+// into the room; the browser only tracks whether it already started) ----------
+const greetingSeen = ref(false)
+const callStartedAt = ref(0)
+
+// --- ledger mirror (Phase 6 / FR-027: read-only) ----------------------------
+// The voice-agent owns the ledger lifecycle against the session-center
+// conversation (admit → first utterance → pause/resume → tick → finish). The
+// browser only READS: the minutes badge from ledger/me and the degrade signal
+// from queue/me. It never reports duration (FR-027) and never speaks the
+// reminder — the agent 口播 the server-side copy once (FR-028).
 const ledgerRemainingSeconds = ref<number | null>(null)
-let ledgerTickTimer: ReturnType<typeof setInterval> | null = null
-let ledgerReminderTimer: ReturnType<typeof setTimeout> | null = null
+const ledgerDegrade = ref(false)
+const ledgerPaused = ref(false)
+let ledgerPollTimer: ReturnType<typeof setInterval> | null = null
 
-const clockStarted = computed(() => ledgerFirstUtteranceAtMs.value > 0)
-const REMINDER_FALLBACK_ZH = '这个月我们还能面对面聊两分钟。你可以慢慢说，之后我们还可以用语音接着聊。'
+const LEDGER_POLL_MS = 10_000
 
-function onParentSpeech() {
-  if (!ledgerEnabled.value || ledgerFirstUtteranceAtMs.value > 0) return
-  ledgerFirstUtteranceAtMs.value = Date.now()
-  void markFirstUtterance(sessionId.value).catch(() => {})
-  ledgerTickTimer = setInterval(() => {
-    void tickLedgerClock()
-  }, 10000)
-}
-
-function ledgerElapsedSeconds(): number {
-  if (!ledgerFirstUtteranceAtMs.value) return 0
-  const now = Date.now()
-  const pausedMs = ledgerPausedAccumMs.value + (ledgerPausedAtMs.value ? now - ledgerPausedAtMs.value : 0)
-  return Math.max(0, Math.floor((now - ledgerFirstUtteranceAtMs.value - pausedMs) / 1000))
-}
-
-async function tickLedgerClock() {
-  if (!ledgerEnabled.value || ledgerDegrade.value || ledgerFirstUtteranceAtMs.value === 0) return
+async function pollLedgerState() {
   try {
-    const result = await tickL3Session(sessionId.value, ledgerElapsedSeconds())
-    if (typeof result.projected_remaining_seconds === 'number') {
-      ledgerRemainingSeconds.value = result.projected_remaining_seconds
+    const [ledger, queue] = await Promise.all([
+      getMyLedger(),
+      getMyQueueStatus().catch(() => null),
+    ])
+    if (typeof ledger.remaining_seconds === 'number') {
+      ledgerRemainingSeconds.value = ledger.remaining_seconds
     }
-    if (result.two_minute_reminder) {
-      ledgerReminder.value = result.two_minute_reminder || REMINDER_FALLBACK_ZH
-      if (ledgerReminderTimer) clearTimeout(ledgerReminderTimer)
-      ledgerReminderTimer = setTimeout(() => {
-        ledgerReminder.value = ''
-      }, 14000)
-    }
-    if (result.degrade_to_audio) {
+    if (queue && queue.status === 'degraded_audio') {
       ledgerDegrade.value = true
-      ledgerReminder.value = ''
     }
   } catch {
-    // Reminder/degrade evaluation is advisory only.
+    // Display-only: the call keeps working when the read fails.
   }
+}
+
+function startLedgerPolling() {
+  if (ledgerPollTimer) return
+  void pollLedgerState()
+  ledgerPollTimer = setInterval(() => {
+    void pollLedgerState()
+  }, LEDGER_POLL_MS)
 }
 
 function stopLedgerWatchers() {
-  if (ledgerTickTimer) {
-    clearInterval(ledgerTickTimer)
-    ledgerTickTimer = null
-  }
-  if (ledgerReminderTimer) {
-    clearTimeout(ledgerReminderTimer)
-    ledgerReminderTimer = null
+  if (ledgerPollTimer) {
+    clearInterval(ledgerPollTimer)
+    ledgerPollTimer = null
   }
 }
 
@@ -172,7 +151,7 @@ const statusPill = computed<'connecting' | 'welcome' | 'listening' | 'replying' 
   if (baiduAvatarError.value) return 'error'
   if (toolboxOpen.value) return 'toolbox'
   if (!baiduAvatarReady.value) return 'connecting'
-  if (!clockStarted.value) return 'welcome'
+  if (!greetingSeen.value) return 'welcome'
   if (avatarStatus.value === 'speaking' || avatarStatus.value === 'processing') return 'replying'
   return 'listening'
 })
@@ -291,7 +270,57 @@ async function flushBaiduVoiceFallbackAudio() {
   }
 }
 
-registerBaiduXilingAudioHandler((event) => {
+// --- LiveKit audio tap (FR-026: 声音由浏览器喂给百度数字人) -----------------
+// The voice-agent publishes the synthesized reply into the room. The browser
+// taps that remote track through WebAudio, decimates it to the Baidu render
+// rate, and streams PCM16 frames to the player as AUDIO_STREAM_RENDER events
+// — the avatar renders picture + lip-sync from exactly the audio the parent
+// hears. A muted <audio> keeps the raw playback silent so nothing double-plays.
+const METERED_ELEMENT_FALLBACK_RATE = 16000
+const TAP_FRAME_SAMPLES = 1600 // 100 ms of PCM16 @16k per Baidu event
+
+let tapCtx: AudioContext | null = null
+let tapSource: MediaStreamAudioSourceNode | null = null
+let tapProcessor: ScriptProcessorNode | null = null
+let tapSilentGain: GainNode | null = null
+let tapSampleRate = METERED_ELEMENT_FALLBACK_RATE
+let tapPending: number[] = []
+let replyRequestId = ''
+let replyFirstChunkPending = false
+let replyTurnSeq = 0
+
+function ensureMutedRemoteElement(): HTMLAudioElement {
+  const el = document.createElement('audio')
+  el.autoplay = true
+  el.muted = true
+  el.setAttribute('playsinline', '')
+  return el
+}
+
+function downsampleToInt16(input: Float32Array, ratio: number): number[] {
+  const out: number[] = []
+  for (let i = 0; i < input.length; i += ratio) {
+    const s = Math.max(-1, Math.min(1, input[i]))
+    out.push(Math.round(s * 32767))
+  }
+  return out
+}
+
+function pcm16ToBase64(samples: number[]): string {
+  const bytes = new Uint8Array(samples.length * 2)
+  const view = new DataView(bytes.buffer)
+  for (let i = 0; i < samples.length; i++) {
+    view.setInt16(i * 2, samples[i], true)
+  }
+  let binary = ''
+  const CHUNK = 0x8000
+  for (let i = 0; i < bytes.length; i += CHUNK) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + CHUNK))
+  }
+  return window.btoa(binary)
+}
+
+function feedReplyAudioEvent(event: BaiduXilingAudioEvent) {
   if (baiduVoiceFallbackActive.value) {
     void playBaiduVoiceFallbackEvent(event)
     return
@@ -303,6 +332,88 @@ registerBaiduXilingAudioHandler((event) => {
     return
   }
   player.sendAudioEvent(event)
+}
+
+function startReplyUtterance() {
+  replyTurnSeq += 1
+  replyRequestId = globalThis.crypto?.randomUUID?.() || `reply-${Date.now()}`
+  replyFirstChunkPending = true
+}
+
+function finishReplyUtterance() {
+  if (!replyRequestId) return
+  feedReplyAudioEvent({ requestId: replyRequestId, audio: '', first: false, last: true, turnSeq: replyTurnSeq })
+  replyRequestId = ''
+  replyFirstChunkPending = false
+}
+
+function handleTappedAudio(input: Float32Array) {
+  if (!replyRequestId) return
+  const ratio = Math.max(1, Math.round(tapSampleRate / METERED_ELEMENT_FALLBACK_RATE))
+  tapPending.push(...downsampleToInt16(input, ratio))
+  while (tapPending.length >= TAP_FRAME_SAMPLES) {
+    const frame = tapPending.splice(0, TAP_FRAME_SAMPLES)
+    feedReplyAudioEvent({
+      requestId: replyRequestId,
+      audio: pcm16ToBase64(frame),
+      first: replyFirstChunkPending,
+      last: false,
+      turnSeq: replyTurnSeq,
+    })
+    replyFirstChunkPending = false
+  }
+}
+
+function stopAudioTap() {
+  try {
+    tapProcessor?.disconnect()
+    tapSource?.disconnect()
+    tapSilentGain?.disconnect()
+  } catch {}
+  tapProcessor = null
+  tapSource = null
+  tapSilentGain = null
+  if (tapCtx && tapCtx.state !== 'closed') void tapCtx.close().catch(() => {})
+  tapCtx = null
+  tapPending = []
+}
+
+watch(lk.remoteAudioTrack, (track) => {
+  if (!track) return
+  stopAudioTap()
+  const AudioContextCtor = window.AudioContext
+    || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
+  if (!AudioContextCtor) return
+  const ctx = new AudioContextCtor()
+  tapCtx = ctx
+  tapSampleRate = ctx.sampleRate
+  tapSource = ctx.createMediaStreamSource(new MediaStream([track]))
+  tapProcessor = ctx.createScriptProcessor(2048, 1, 1)
+  tapProcessor.onaudioprocess = (ev) => {
+    handleTappedAudio(new Float32Array(ev.inputBuffer.getChannelData(0)))
+  }
+  // A zero-gain tail keeps the processing graph pulling (muted output).
+  tapSilentGain = ctx.createGain()
+  tapSilentGain.gain.value = 0
+  tapSource.connect(tapProcessor)
+  tapProcessor.connect(tapSilentGain)
+  tapSilentGain.connect(ctx.destination)
+}, { immediate: true })
+
+lk.setRemoteAudioElement(ensureMutedRemoteElement())
+
+// Utterance boundaries ride the agent state the engine relays: speaking starts
+// a fresh Baidu render request, leaving speaking closes it (last=true).
+watch(avatarStatus, (status, prev) => {
+  if (status === 'speaking' && prev !== 'speaking') {
+    greetingSeen.value = true
+    startReplyUtterance()
+  } else if (prev === 'speaking' && status !== 'speaking') {
+    finishReplyUtterance()
+  }
+  if (status === 'speaking') {
+    greetingSeen.value = true
+  }
 })
 
 watch(baiduPlayerRef, (player) => {
@@ -381,8 +492,8 @@ function sendChatText() {
 }
 
 // --- controls ---------------------------------------------------------------
-async function toggleMic() {
-  await dp.toggleMute()
+function toggleMic() {
+  lk.toggleMicMuted()
 }
 
 function interruptSpeaking() {
@@ -420,12 +531,12 @@ async function loadToolbox() {
 function openToolbox() {
   toolboxOpen.value = true
   toolboxNote.value = t('parent.avatarCall.toolboxPausedNote')
-  // Pause the paid clock while the parent reads/downloads; a not-yet-started
-  // clock stays untouched (welcome stage is free anyway).
-  if (clockStarted.value && !ledgerDegrade.value && !ledgerPaused.value) {
+  // Pause the paid clock via the voice-agent (FR-027 hook ③): the WS message
+  // reaches the agent bridge, which reports ledger_pause server-side. A
+  // not-yet-started clock stays untouched (welcome stage is free anyway).
+  if (lk.active.value && !ledgerPaused.value) {
     ledgerPaused.value = true
-    ledgerPausedAtMs.value = Date.now()
-    void pauseL3Timer(sessionId.value).catch(() => {})
+    sendWSMessage({ type: 'ledger_pause' })
   }
 }
 
@@ -435,11 +546,7 @@ function closeToolbox() {
   // Resume WITHOUT touching the mic: the call stage stays exactly as it was.
   if (ledgerPaused.value) {
     ledgerPaused.value = false
-    if (ledgerPausedAtMs.value) {
-      ledgerPausedAccumMs.value += Date.now() - ledgerPausedAtMs.value
-      ledgerPausedAtMs.value = 0
-    }
-    void resumeL3Timer(sessionId.value).catch(() => {})
+    sendWSMessage({ type: 'ledger_resume' })
   }
 }
 
@@ -475,16 +582,15 @@ let ended = false
 async function endCall() {
   if (ended) return
   ended = true
-  dp.disconnect()
+  lk.stop()
+  stopAudioTap()
   chatDisconnect()
   stopLedgerWatchers()
-  const durationSeconds = ledgerElapsedSeconds()
+  const durationSeconds = callStartedAt.value
+    ? Math.max(0, Math.floor((Date.now() - callStartedAt.value) / 1000))
+    : 0
   if (sessionId.value) {
     await deleteSession(sessionId.value, false).catch(() => {})
-    // Zero-second backstop: the engine hook owns the real deduction.
-    if (ledgerEnabled.value) {
-      await finishL3Call(sessionId.value, 0, 'user_hangup').catch(() => {})
-    }
     clearSessionLaunchState(sessionId.value)
   }
   void router.push({
@@ -519,12 +625,7 @@ onMounted(async () => {
   }
   launchState.value = state
   void loadToolbox()
-  try {
-    const ledger = await getMyLedger()
-    ledgerRemainingSeconds.value = ledger.remaining_seconds
-  } catch {
-    ledgerRemainingSeconds.value = null
-  }
+  startLedgerPolling()
   if (baiduConfig.value) {
     clearBaiduAvatarReadyTimer()
     baiduAvatarReadyTimer = window.setTimeout(() => {
@@ -535,12 +636,12 @@ onMounted(async () => {
   // mounted sequence: the stage still shows the connecting veil + controls.
   await chatConnect().catch(() => {})
   if (characterId.value) loadHistory(characterId.value)
-  registerSignalingHandler((data: unknown) => dp.handleSignaling(data))
+  // Phase 6 (FR-026): join the LiveKit room with the session-center
+  // conversation id — the voice-agent serves ASR/brain/TTS and the ledger.
+  const language = storedVoiceLanguage()
+  callStartedAt.value = Date.now()
   try {
-    await dp.connect((msg: unknown) => sendSignaling(msg), {
-      dedicatedAudioOutput: launchState.value?.avatar_enabled === false,
-    })
-    micReady.value = true
+    await lk.start(language, state.conversation_id)
   } catch {
     micReady.value = false
   }
@@ -551,7 +652,8 @@ onUnmounted(() => {
   clearBaiduAvatarReadyTimer()
   resetBaiduVoiceFallbackPlayback(true)
   stopLedgerWatchers()
-  dp.disconnect()
+  stopAudioTap()
+  lk.stop()
   chatDisconnect()
 })
 </script>
@@ -586,11 +688,6 @@ onUnmounted(() => {
           {{ t('parent.avatarCall.minutesLeft') }}
           <strong>{{ remainingBadge }}</strong>
         </span>
-      </div>
-
-      <!-- Two-minute golden banner (verbatim Dr Minna wording). -->
-      <div v-if="ledgerReminder" class="reminder-banner" role="status" data-testid="avatar-call-reminder">
-        {{ ledgerReminder }}
       </div>
 
       <div class="call-layout">

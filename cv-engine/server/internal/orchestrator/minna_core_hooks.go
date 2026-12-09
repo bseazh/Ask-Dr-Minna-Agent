@@ -209,6 +209,14 @@ func (o *Orchestrator) minnaCoreEligible(session *Session) bool {
 	if o == nil || session == nil || o.charStore == nil || strings.TrimSpace(session.CharacterID) == "" {
 		return false
 	}
+	// Phase 6 (FR-026/FR-027): LiveKit funnels are served by the voice-agent,
+	// which owns the ledger lifecycle against the page-admitted session-center
+	// conversation. An engine-side admit would fork a second, orphaned ledger
+	// row (hook ②/③ never fire because the engine no longer runs the audio
+	// pipeline), so stay out entirely.
+	if strings.TrimSpace(session.StreamingMode) == "livekit" {
+		return false
+	}
 	ch, err := o.charStore.Get(session.CharacterID)
 	if err != nil || ch == nil {
 		return false
