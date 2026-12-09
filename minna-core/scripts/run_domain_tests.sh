@@ -6,7 +6,7 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
-PYTEST_BIN="${ROOT_DIR}/../cv-engine/.venv/bin/pytest"
+PYTEST_BIN="${PYTEST_BIN:-${ROOT_DIR}/../cv-engine/.venv/bin/pytest}"
 if [[ ! -x "$PYTEST_BIN" ]]; then
   PYTEST_BIN="pytest"
 fi
@@ -15,7 +15,12 @@ TARGET="${1:-all}"
 export PYTHONPATH="${ROOT_DIR}"
 
 case "$TARGET" in
-  brain)           "$PYTEST_BIN" -v "${ROOT_DIR}/tests/domains/test_brain_guardrails.py" ;;
+  brain)           "$PYTEST_BIN" -v "${ROOT_DIR}/tests/domains/test_brain_guardrails.py" \
+    "${ROOT_DIR}/tests/domains/test_brain_knowledge_deep.py" \
+    "${ROOT_DIR}/tests/domains/test_brain_leak_redline.py" \
+    "${ROOT_DIR}/tests/domains/test_brain_memory.py" \
+    "${ROOT_DIR}/tests/domains/test_brain_state_machine.py" \
+    "${ROOT_DIR}/tests/domains/test_brain_summary_channel.py" ;;
   auth_consent)    "$PYTEST_BIN" -v "${ROOT_DIR}/tests/domains/test_auth_consent.py" ;;
   catalog)         "$PYTEST_BIN" -v "${ROOT_DIR}/tests/domains/test_catalog.py" ;;
   knowledge)       "$PYTEST_BIN" -v "${ROOT_DIR}/tests/domains/test_knowledge.py" ;;

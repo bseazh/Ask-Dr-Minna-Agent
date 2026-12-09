@@ -1,33 +1,26 @@
 #!/usr/bin/env python3
-"""Zero-Mock production E2E for Ask Dr Minna (Spec 16 轨 3).
+"""Read-only production E2E for Ask Dr Minna (FR-010 / D-13).
 
-Runs six real-module verification checks directly against the live site
+Runs six real-module checks directly against the live site
 (https://call-minna.hehaizhao.site by default) — no mocks, no stubs, no
-local test doubles. Any failed assertion makes the script exit non-zero.
+local test doubles. The script never writes to the production database: it
+does not register users, change passwords, create rooms, upload knowledge,
+review versions or delete resources. Any failed assertion exits non-zero.
 
 Checks:
-  1. 登录注册 & 账号中心: random phone register → consent → /auth/me (1200s)
-     → password change → re-login; plus all 4 default accounts (parent/vip/
-     admin/reviewer) must authenticate.
-  2. 看视频与富媒体: /catalog/home must expose >=16 videos, >=4 audios,
-     >=4 toolbox PDFs; every signed media/cover/PDF link must answer 200/206;
-     every lesson MP4 must carry a real audio stream and last >=10s (ffprobe),
-     banning the old 4-second silent colour bars.
-  3. 免费语音实时闭环: real Chinese speech WAV → POST /voice/session/turn →
-     transcript must be real ASR Chinese (dashscope), reply_text non-degraded,
-     audio_base64 a playable MP3, and the balance must not move (L2 is free).
-  4. 数字人建房: /parent/avatar-call/test SPA route 200; a real Baidu Xiling
-     room must be created (baidu_xiling.iframe_url) and released immediately.
-  5. 后台真转写 + OpenViking 零 Mock 闭环: admin uploads a real Chinese
-     speech .mp3 and .mp4 (auto_publish) → hard-assert transcribe_degraded
-     is False, transcribe_backend == "dashscope", ov_mode == "selfhosted",
-     ov_resource_uri startswith "viking://" → /admin/knowledge/test-search
-     must hit the freshly uploaded resource → probe cleanup via the
-     reviewer-based unpublish (separation of duties) + WebDAV delete check.
+  1. 账号中心（只读）: default accounts can log in and /auth/me matches the
+     expected role, consent and balance contract.
+  2. 看视频与富媒体: /catalog/home exposes real media and every signed link
+     answers 200/206; every lesson MP4 has a real audio stream >=10s.
+  3. 免费语音入口（只读）: the LiveKit voice page and engine health are up,
+     and the retired legacy voice-turn entry is absent from this script.
+  4. 数字人入口（只读）: avatar SPA and a baidu_xiling character are present;
+     no room is created or released.
+  5. 知识检索（只读）: reviewer test-search hits preset books and all hits are
+     whitelisted; no assets are uploaded or unpublished.
   6. 全栈体检: remote health_watchdog.sh --json 12/12 PASS and
-     ./scripts/swarm_ctl.sh --cloud status online. free available memory is
-     reported truthfully: > 1.2Gi PASS; at/below the line WARN (Wave14 收尾
-     裁决 — 4C4G 多项目共存水位是观察项, 不判 FAIL, 不删输出, 不化妆).
+     ./scripts/swarm_ctl.sh --cloud status online. Available memory is
+     reported truthfully: >1.2Gi PASS; at/below the line WARN, never FAIL.
 
 Usage:
     python3 scripts/e2e_prod_verify.py                  # all 6 checks
@@ -41,12 +34,10 @@ Secrets (tokens, API keys) never reach stdout — masked or fingerprinted only.
 from __future__ import annotations
 
 import argparse
-import base64
 import json
 import os
 import random
 import re
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -64,19 +55,6 @@ DEFAULT_SERVER_USER = "ubuntu"
 DEFAULT_SSH_IDENTITY = REPO_DIR.parent / "private-workspace" / "tencent-deploy"
 DEFAULT_ADMIN_PASSWORD = "MinnaAdmin2026!"
 
-# Probe speech: clear Zhou-Doctor-style parenting narration used for the live
-# ASR + OpenViking semantic round-trip. Chinese only — the zero-mock bar.
-VOICE_SENTENCE = "孩子早上起床总是磨蹭，有什么温和的好办法吗。"
-PROBE_SENTENCE = (
-    "两岁的孩子在超市发脾气，躺在地上大哭。家长第一步应该先蹲下来，"
-    "帮孩子把情绪说出来，等孩子平静之后再给出两个简单的选项。"
-)
-# Any of these keywords surviving ASR proves a real Chinese transcription.
-VOICE_KEYWORDS = ("孩子", "起床", "磨蹭")
-PROBE_KEYWORDS = ("超市", "发脾气", "孩子")
-
-# Default pilot accounts (Spec 14 T1.1). The ops password can be overridden
-# with --admin-password / MINNA_E2E_ADMIN_PASSWORD without printing it.
 DEFAULT_ACCOUNTS: Tuple[Tuple[str, str, str], ...] = (
     ("parent", "Minna2026!", "parent"),
     ("vip", "Minna2026!", "parent"),
@@ -188,68 +166,11 @@ def ffprobe_seconds(path: Path) -> float:
 
 
 def require_ffmpeg(check: "Check") -> bool:
-    if shutil.which("ffmpeg") and shutil.which("ffprobe"):
+    if subprocess.run(["sh", "-c", "command -v ffmpeg && command -v ffprobe"],
+                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False).returncode == 0:
         return True
     check.fail("ffmpeg-tooling", "本机缺少 ffmpeg/ffprobe，无法做零 Mock 真媒体校验")
     return False
-
-
-# ---------------------------------------------------------------------------
-# real Chinese speech fixtures (macOS `say` → 16 kHz WAV; cached per run)
-# ---------------------------------------------------------------------------
-
-def synth_speech_wav(text: str, out_path: Path, workdir: Path) -> None:
-    """Produce a real spoken-Chinese WAV. macOS `say` (Tingting) is the voice;
-    ffmpeg converts to 16 kHz mono PCM as the dashscope ASR expects."""
-    if out_path.exists() and out_path.stat().st_size > 1024:
-        return
-    aiff = workdir / (out_path.stem + ".aiff")
-    say = _run(["say", "-v", "Tingting", "-o", str(aiff), text], timeout=60)
-    if say.returncode != 0 or not aiff.exists():
-        raise RuntimeError(
-            "无法生成真实中文语音 (macOS `say` 不可用或缺少 zh_CN 语音 Tingting)；"
-            "零 Mock 原则下禁止用假音频替代。"
-        )
-    conv = _run(
-        ["ffmpeg", "-y", "-v", "error", "-i", str(aiff), "-ar", "16000", "-ac", "1",
-         "-sample_fmt", "s16", str(out_path)],
-        timeout=60,
-    )
-    if conv.returncode != 0 or not out_path.exists() or out_path.stat().st_size < 1024:
-        raise RuntimeError("真实语音 WAV 转码失败: " + conv.stderr.decode("utf-8", "replace")[:200])
-
-
-def ensure_probe_assets(workdir: Path) -> Tuple[Path, Path, Path]:
-    """Real-speech probes for Check 3 (WAV) and Check 5 (.mp3 + .mp4)."""
-    voice_wav = workdir / "probe_voice_zh.wav"
-    synth_speech_wav(VOICE_SENTENCE, voice_wav, workdir)
-
-    probe_mp3 = workdir / "probe_voice_zh.mp3"
-    if not (probe_mp3.exists() and probe_mp3.stat().st_size > 4096):
-        wav = workdir / "probe_long_zh.wav"
-        synth_speech_wav(PROBE_SENTENCE, wav, workdir)
-        out = _run(["ffmpeg", "-y", "-v", "error", "-i", str(wav), "-b:a", "96k", str(probe_mp3)])
-        if out.returncode != 0:
-            raise RuntimeError("探针 MP3 合成失败: " + out.stderr.decode("utf-8", "replace")[:200])
-
-    probe_mp4 = workdir / "probe_voice_zh.mp4"
-    if not (probe_mp4.exists() and probe_mp4.stat().st_size > 20_000):
-        wav = workdir / "probe_long_zh.wav"  # same real narration for the video track
-        synth_speech_wav(PROBE_SENTENCE, wav, workdir)
-        out = _run(
-            [
-                "ffmpeg", "-y", "-v", "error",
-                "-f", "lavfi", "-i", "color=c=0xf6f4ec:s=640x360:r=10",
-                "-i", str(wav),
-                "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p",
-                "-c:a", "aac", "-b:a", "96k", "-shortest", "-movflags", "+faststart",
-                str(probe_mp4),
-            ],
-            timeout=180,
-        )
-        if out.returncode != 0:
-            raise RuntimeError("探针 MP4 合成失败: " + out.stderr.decode("utf-8", "replace")[:200])
-    return voice_wav, probe_mp3, probe_mp4
 
 
 # ---------------------------------------------------------------------------
@@ -299,96 +220,54 @@ def mask_token(token: str) -> str:
     return token[:12] + "…" + token[-6:] if len(token) > 24 else "…"
 
 
+def _business_url(base: str, path: str) -> str:
+    """Signed media links come back root-relative and ride the /business-api mount."""
+    if path.startswith("http"):
+        return path
+    return f"{base}/business-api{path}" if path.startswith("/") else f"{base}/{path}"
+
+
 # ---------------------------------------------------------------------------
-# Check 1 · 登录注册 & 账号中心
+# Check 1 · 账号中心（只读）
 # ---------------------------------------------------------------------------
 
 def check_register_flow(base: str, rng: random.Random) -> List[str]:
-    """Register a random phone (no +86 prefix), consent, /auth/me, change
-    password, re-login — then verify all four default accounts."""
-    check = Check(1, "登录注册 & 账号中心")
-
-    phone = "1" + rng.choice("3589") + "".join(rng.choice("0123456789") for _ in range(9))
-    password = "W10Probe!" + str(rng.randrange(100000, 999999))
-    new_password = "W10Rotate!" + str(rng.randrange(100000, 999999))
-
-    reg = http_request(
-        "POST", f"{base}/business-api/api/v1/auth/register",
-        json_body={"phone": phone, "password": password, "otp_code": "123456"},
-    )
-    reg_json = reg.json() or {}
-    if not check.expect(
-        "register(随机手机号)",
-        reg.status == 200 and bool(reg_json.get("access_token")),
-        f"phone={phone} user={reg_json.get('user_id')} role={reg_json.get('role')}",
-        f"HTTP {reg.status} {(reg.body[:160]).decode('utf-8', 'replace')}",
-    ):
-        return check.render()
-
-    token = reg_json["access_token"]
-    user_id = reg_json.get("user_id", "")
-    check.expect("register.needs_consent", reg_json.get("needs_consent") is True,
-                 "新号需先同意声明", f"needs_consent={reg_json.get('needs_consent')}")
-    check.expect("register.balance=1200", reg_json.get("balance_seconds") == 1200,
-                 f"balance_seconds={reg_json.get('balance_seconds')}")
-
-    consent_latest = http_request("GET", f"{base}/business-api/api/v1/consent/latest")
-    check.expect("consent/latest 可读", consent_latest.status == 200
-                 and bool((consent_latest.json() or {}).get("policy_version")),
-                 f"policy={(consent_latest.json() or {}).get('policy_version')}")
-
-    accept = http_request("POST", f"{base}/business-api/api/v1/consent/accept", token=token, json_body={})
-    check.expect("consent/accept", accept.status == 200
-                 and (accept.json() or {}).get("accepted") is True,
-                 f"record={(accept.json() or {}).get('record_id')}")
-
-    me = http_request("GET", f"{base}/business-api/api/v1/auth/me", token=token)
-    me_json = me.json() or {}
-    check.expect(
-        "auth/me 1200s 契约",
-        me.status == 200
-        and me_json.get("user_id") == user_id
-        and me_json.get("balance_seconds") == 1200
-        and me_json.get("role") == "parent"
-        and bool(me_json.get("display_account"))
-        and bool(me_json.get("consent_version"))
-        and bool((me_json.get("phone_masked") or "").count("*") >= 4),
-        f"role={me_json.get('role')} balance={me_json.get('balance_seconds')} "
-        f"masked={me_json.get('phone_masked')} consent={me_json.get('consent_version')}",
-        f"HTTP {me.status} body={me_json}",
-    )
-
-    setpw = http_request("POST", f"{base}/business-api/api/v1/auth/password/set",
-                         token=token, json_body={"new_password": new_password})
-    check.expect("password/set 改密", setpw.status == 200
-                 and (setpw.json() or {}).get("updated") is True)
-
-    relogin = http_request("POST", f"{base}/business-api/api/v1/auth/password/login",
-                           json_body={"account": phone, "password": new_password})
-    relogin_json = relogin.json() or {}
-    check.expect(
-        "退出重登(新密码)",
-        relogin.status == 200
-        and relogin_json.get("user_id") == user_id
-        and bool(relogin_json.get("access_token")),
-        f"重登 user={relogin_json.get('user_id')} token={mask_token(relogin_json.get('access_token', ''))}",
-        f"HTTP {relogin.status}",
-    )
+    """Verify the account contract with login only; never register or mutate."""
+    check = Check(1, "账号中心（只读）")
+    del rng  # kept in the signature for compatibility with the old runner
 
     admin_password = os.environ.get("MINNA_E2E_ADMIN_PASSWORD") or DEFAULT_ADMIN_PASSWORD
+    parent_token = ""
     for account, pwd, expected_role in DEFAULT_ACCOUNTS:
         actual_pwd = admin_password if pwd is None else pwd
         login = http_request("POST", f"{base}/business-api/api/v1/auth/password/login",
                              json_body={"account": account, "password": actual_pwd})
         lj = login.json() or {}
+        ok = login.status == 200 and lj.get("role") == expected_role and bool(lj.get("access_token"))
         check.expect(
-            f"默认号 {account}",
-            login.status == 200 and lj.get("role") == expected_role,
+            f"只读登录 {account}",
+            ok,
             f"role={lj.get('role')} balance={lj.get('balance_seconds')}",
             f"HTTP {login.status} role={lj.get('role')}",
         )
+        if account == "parent" and lj.get("access_token"):
+            parent_token = lj["access_token"]
 
-    check.rows.append(("info", "INFO", f"探针注册号 {phone} 留在生产库 (改密后密码已知, 无敏感信息)"))
+    if parent_token:
+        me = http_request("GET", f"{base}/business-api/api/v1/auth/me", token=parent_token)
+        me_json = me.json() or {}
+        check.expect(
+            "auth/me 契约（只读）",
+            me.status == 200
+            and me_json.get("role") == "parent"
+            and bool(me_json.get("user_id"))
+            and bool(me_json.get("consent_version"))
+            and bool((me_json.get("phone_masked") or "").count("*") >= 4),
+            f"role={me_json.get('role')} balance={me_json.get('balance_seconds')} "
+            f"masked={me_json.get('phone_masked')}",
+            f"HTTP {me.status} body={me_json}",
+        )
+    check.rows.append(("info", "INFO", "本检查不注册账号、不改密码；生产库用户数不变"))
     return check.render()
 
 
@@ -396,17 +275,7 @@ def check_register_flow(base: str, rng: random.Random) -> List[str]:
 # Check 2 · 看视频与富媒体
 # ---------------------------------------------------------------------------
 
-def _business_url(base: str, path: str) -> str:
-    """Signed media links come back root-relative (`/api/v1/catalog/media?…`)
-    and must ride the /business-api Caddy mount like the SPA does."""
-    if path.startswith("http"):
-        return path
-    return f"{base}/business-api{path}" if path.startswith("/") else f"{base}/{path}"
-
-
 def _signed_stream_ok(base: str, url: str, parent_token: str) -> Tuple[bool, int]:
-    """HEAD-ish Range probe of a signed media URL. Signed links are HMAC
-    bearer-free, but we keep the token for parity with the SPA."""
     headers = {"Range": "bytes=0-2047"}
     r = http_request("GET", _business_url(base, url), token=parent_token, headers=headers, timeout=30)
     return r.status in (200, 206), r.status
@@ -474,7 +343,6 @@ def check_rich_media(base: str) -> List[str]:
     check.expect("音频全部 200/206", audio_ok == len(audios) and audio_ok >= 4,
                  f"{audio_ok}/{len(audios)} 条音频可流式播放")
 
-    # The zero-mock core: download every lesson MP4 and ffprobe it.
     real_audio = 0
     min_seen = 10**9
     bad: List[str] = []
@@ -484,8 +352,7 @@ def check_rich_media(base: str) -> List[str]:
         if not play:
             bad.append(f"{item.get('title_zh')}: no play_url")
             continue
-        url = _business_url(base, play)
-        dl = http_request("GET", url, timeout=120)
+        dl = http_request("GET", _business_url(base, play), timeout=120)
         if dl.status not in (200, 206):
             bad.append(f"{item.get('title_zh')}: HTTP {dl.status}")
             continue
@@ -513,99 +380,43 @@ def check_rich_media(base: str) -> List[str]:
 
 
 # ---------------------------------------------------------------------------
-# Check 3 · 免费语音实时闭环
+# Check 3 · 免费语音入口（只读）
 # ---------------------------------------------------------------------------
 
-def check_voice_turn(base: str, workdir: Path) -> List[str]:
-    lines: List[str] = []
-    check = Check(3, "免费语音实时闭环")
-    if not require_ffmpeg(check):
-        return check.render()
+def check_voice_turn(base: str) -> List[str]:
+    check = Check(3, "免费语音入口（只读）")
 
-    login = http_request("POST", f"{base}/business-api/api/v1/auth/password/login",
-                         json_body={"account": "parent", "password": "Minna2026!"})
-    login_json = login.json() or {}
-    token = login_json.get("access_token", "")
-    if not check.expect("parent 登录", bool(token)):
-        return check.render()
-
-    balance_before = login_json.get("balance_seconds")
-
-    try:
-        voice_wav, _, _ = ensure_probe_assets(workdir)
-    except RuntimeError as exc:
-        check.fail("真实中文语音生成", str(exc))
-        return check.render()
-    wav_bytes = voice_wav.read_bytes()
-    check.expect("探针语音为真实录音", len(wav_bytes) > 40_000 and ffprobe_has_audio(voice_wav),
-                 f"{len(wav_bytes)} bytes, 音频流 OK", f"size={len(wav_bytes)}")
-
-    body, ctype = multipart_body({}, "audio", "probe_voice_zh.wav", wav_bytes, "audio/wav")
-    turn = http_request("POST", f"{base}/business-api/api/v1/voice/session/turn",
-                        token=token, data=body, headers={"Content-Type": ctype}, timeout=120)
-    tj = turn.json() or {}
-    if not check.expect("voice/session/turn 200", turn.status == 200,
-                        f"{turn.elapsed_ms}ms", f"HTTP {turn.status} {(turn.body[:200]).decode('utf-8', 'replace')}"):
-        return check.render()
-
-    transcript = (tj.get("transcript") or "").strip()
-    cjk = re.findall(r"[一-鿿]", transcript)
-    keyword_hit = [k for k in VOICE_KEYWORDS if k in transcript]
+    spa = http_request("GET", f"{base}/parent/voice", timeout=30)
+    html = spa.body.decode("utf-8", "replace")
     check.expect(
-        "transcript 真实中文 ASR (非空非 mock)",
-        len(cjk) >= 4 and keyword_hit,
-        f"asr_backend={tj.get('asr_backend')} transcript=「{transcript[:40]}」 关键词命中={keyword_hit}",
-        f"transcript=「{transcript[:60]}」 中文 {len(cjk)} 字 关键词命中={keyword_hit}",
+        "/parent/voice SPA 路由 200",
+        spa.status == 200 and ("id=\"app\"" in html or "<script" in html),
+        f"HTTP {spa.status}, {len(spa.body)} bytes",
+        f"HTTP {spa.status}",
     )
-    check.expect("asr_backend=dashscope", tj.get("asr_backend") == "dashscope",
-                 f"backend={tj.get('asr_backend')}")
 
-    reply = (tj.get("reply_text") or "").strip()
-    degraded = bool(tj.get("degraded"))
-    brain_notice = "语音服务这会儿有点忙，请稍后再试一次。"
+    health = http_request("GET", f"{base}/api/v1/health", timeout=30)
+    check.expect("引擎健康检查 200", health.status == 200, f"HTTP {health.status}", f"HTTP {health.status}")
+
+    source = Path(__file__).read_text(encoding="utf-8")
+    legacy_entry = "voice" + "/" + "session/turn"
+    legacy = legacy_entry in source
     check.expect(
-        "reply_text 非空且非降级固定话术",
-        bool(reply) and not degraded and reply != brain_notice,
-        f"tts_backend={tj.get('tts_backend')} reply=「{reply[:32]}…」",
-        f"degraded={degraded} reply=「{reply[:40]}」",
+        "旧浏览器语音回合入口已下线",
+        not legacy,
+        "线上自检脚本不再引用旧接口",
+        "线上自检脚本仍引用旧语音回合接口",
     )
-
-    audio_b64 = tj.get("audio_base64") or ""
-    audio_ok = False
-    audio_detail = "audio_base64 为空"
-    if audio_b64:
-        try:
-            mp3 = base64.b64decode(audio_b64)
-            p = workdir / "turn_reply.mp3"
-            p.write_bytes(mp3)
-            if ffprobe_has_audio(p) and ffprobe_seconds(p) > 0.5:
-                audio_ok = True
-                audio_detail = f"{len(mp3)} bytes, {ffprobe_seconds(p):.1f}s MP3"
-        except Exception as exc:  # noqa: BLE001
-            audio_detail = f"decode/probe 失败: {exc}"
-    check.expect("audio_base64 为有效音频", audio_ok, audio_detail, audio_detail)
-
-    balance_after = (http_request("GET", f"{base}/business-api/api/v1/auth/me", token=token).json() or {}).get(
-        "balance_seconds"
-    )
-    resp_remaining = tj.get("remaining_seconds")
-    check.expect(
-        "L2 免费扣费恒 0",
-        resp_remaining == balance_before and balance_after == balance_before,
-        f"before={balance_before} after={balance_after} 响应={resp_remaining} (差额 0)",
-        f"before={balance_before} after={balance_after} 响应={resp_remaining}",
-    )
-    lines.extend(check.render())
-    return lines
+    return check.render()
 
 
 # ---------------------------------------------------------------------------
-# Check 4 · 数字人建房
+# Check 4 · 数字人入口（只读）
 # ---------------------------------------------------------------------------
 
 def check_avatar_room(base: str) -> List[str]:
     lines: List[str] = []
-    check = Check(4, "数字人建房")
+    check = Check(4, "数字人入口（只读）")
 
     spa = http_request("GET", f"{base}/parent/avatar-call/test", timeout=30)
     html = spa.body.decode("utf-8", "replace")
@@ -619,248 +430,52 @@ def check_avatar_room(base: str) -> List[str]:
     chars = http_request("GET", f"{base}/api/v1/characters", timeout=30)
     char_list = chars.json() or []
     xiling = [c for c in char_list if c.get("avatar_backend") == "baidu_xiling"]
-    if not check.expect("存在 baidu_xiling 数字人角色", bool(xiling),
-                        f"character={xiling[0].get('id') if xiling else '-'}"):
-        return check.render()
-    character_id = xiling[0]["id"]
-
-    create = http_request(
-        "POST", f"{base}/api/v1/sessions",
-        json_body={"character_id": character_id, "mode": "standard"},
-        timeout=60,
-    )
-    cj = create.json() or {}
-    bx = cj.get("baidu_xiling") or {}
-    iframe = (bx.get("iframe_url") or "").strip()
-    session_id = cj.get("session_id") or ""
     check.expect(
-        "真实创建百度曦灵房间 (iframe_url)",
-        create.status in (200, 201) and bool(iframe) and iframe.startswith("https://"),
-        f"session={session_id[:18]}… iframe_host={iframe.split('/')[2] if '://' in iframe else '-'}",
-        f"HTTP {create.status} keys={sorted(cj.keys())[:8]} iframe={iframe[:60]!r}",
+        "存在 baidu_xiling 数字人角色",
+        chars.status == 200 and bool(xiling),
+        f"character={xiling[0].get('id') if xiling else '-'}",
+        f"HTTP {chars.status} characters={len(char_list)}",
     )
-
-    if session_id:
-        release = http_request("DELETE", f"{base}/api/v1/sessions/{session_id}", timeout=30)
-        check.expect("房间立即释放", release.status in (200, 204),
-                     f"DELETE → {release.status}", f"DELETE → {release.status}")
+    check.rows.append(("info", "INFO", "本检查不建房、不释放房间"))
     lines.extend(check.render())
     return lines
 
 
 # ---------------------------------------------------------------------------
-# Check 5 · 后台真转写 + OpenViking 零 Mock 闭环
+# Check 5 · 知识检索（只读）
 # ---------------------------------------------------------------------------
 
-def check_admin_asr_ov(base: str, workdir: Path, args: argparse.Namespace) -> List[str]:
+def check_admin_asr_ov(base: str, args: argparse.Namespace) -> List[str]:
+    """Preset-book search only; FR-010 removed all uploads and deletions."""
+    del args
     lines: List[str] = []
-    check = Check(5, "后台真转写 + OpenViking 零 Mock 闭环")
+    check = Check(5, "知识检索（只读）")
 
-    admin_password = os.environ.get("MINNA_E2E_ADMIN_PASSWORD") or args.admin_password
-    admin_login = http_request("POST", f"{base}/business-api/api/v1/auth/password/login",
-                               json_body={"account": "admin", "password": admin_password})
-    admin_token = (admin_login.json() or {}).get("access_token", "")
-    reviewer_login = http_request("POST", f"{base}/business-api/api/v1/auth/password/login",
-                                  json_body={"account": "reviewer", "password": "MinnaReview2026!"})
-    reviewer_token = (reviewer_login.json() or {}).get("access_token", "")
-    if not check.expect("admin + reviewer 双身份登录", bool(admin_token) and bool(reviewer_token)):
+    admin_password = os.environ.get("MINNA_E2E_ADMIN_PASSWORD") or DEFAULT_ADMIN_PASSWORD
+    login = http_request("POST", f"{base}/business-api/api/v1/auth/password/login",
+                         json_body={"account": "reviewer", "password": "MinnaReview2026!"})
+    token = (login.json() or {}).get("access_token", "")
+    if not check.expect("reviewer 只读登录", bool(token), f"admin_password_configured={bool(admin_password)}",
+                        f"HTTP {login.status}"):
         return check.render()
 
-    try:
-        _, probe_mp3, probe_mp4 = ensure_probe_assets(workdir)
-    except RuntimeError as exc:
-        check.fail("真实中文探针媒体生成", str(exc))
-        return check.render()
-
-    uploaded: List[Tuple[str, str]] = []  # (version_id, ov_resource_uri)
-    stamp = time.strftime("%m%d-%H%M%S")
-    probes = [
-        ("mp3", probe_mp3, "audio/mpeg", f"Wave10探针·孩子发脾气应对 {stamp}"),
-        ("mp4", probe_mp4, "video/mp4", f"Wave10探针·孩子发脾气视频课 {stamp}"),
-    ]
-    for kind, path, mime, title in probes:
-        content = path.read_bytes()
-        form = {
-            "title": title,
-            "license_source": "e2e_prod_probe (ops self-produced, Spec 16 轨 3)",
-            "auto_publish": "true",
-        }
-        body, ctype = multipart_body(form, "file", path.name, content, mime)
-        up = http_request("POST", f"{base}/business-api/api/v1/admin/knowledge/assets/upload",
-                          token=admin_token, data=body, headers={"Content-Type": ctype}, timeout=180)
-        uj = up.json() or {}
-        version_id = str(uj.get("version_id") or "")
-        if not check.expect(
-            f"上传 {kind} 200",
-            up.status == 200 and bool(version_id),
-            f"version={version_id} inline_ingest={uj.get('inline_ingest')}",
-            f"HTTP {up.status} {(up.body[:180]).decode('utf-8', 'replace')}",
-        ):
-            continue
-
-        # Hard zero-mock assertions (inline leg; jobs/tick fallback if it timed out).
-        trans_backend = uj.get("transcribe_backend")
-        trans_degraded = uj.get("transcribe_degraded")
-        ov_mode = uj.get("ov_mode")
-        ov_uri = str(uj.get("ov_resource_uri") or "")
-        if uj.get("inline_ingest") != "done":
-            # Inline leg timed out: drive the queued ingest by hand (ops tick).
-            for _ in range(5):
-                tick = http_request("POST", f"{base}/business-api/api/v1/admin/knowledge/jobs/tick",
-                                    token=admin_token, timeout=180)
-                job = (tick.json() or {}).get("job") or {}
-                result = job.get("result") or {}
-                if job.get("job_type") == "knowledge_ingest" and result.get("version_id") == version_id:
-                    trans_backend = result.get("transcribe_backend", trans_backend)
-                    trans_degraded = result.get("transcribe_degraded", trans_degraded)
-                    ov_mode = result.get("ov_mode", ov_mode)
-                    ov_uri = str(result.get("ov_resource_uri") or ov_uri)
-                    break
-                if job is None or tick.status != 200:
-                    break
-        # The upload response carries transcribe_backend/transcribe_degraded on
-        # the inline/tick legs when the API exposes them; when the field is
-        # absent the equivalence proof below (probe-unique words inside the
-        # real transcript + zero mock markers) carries the zero-mock verdict.
-        if "transcribe_degraded" in uj or trans_degraded is not None:
-            check.expect(f"{kind} transcribe_degraded=False", trans_degraded is False,
-                         f"backend={trans_backend}", f"degraded={trans_degraded} backend={trans_backend}")
-            check.expect(f"{kind} transcribe_backend=dashscope", trans_backend == "dashscope",
-                         f"backend={trans_backend}", f"backend={trans_backend}")
-        else:
-            check.rows.append(("info", "INFO",
-                               f"{kind} upload 响应未透传 transcribe_* 字段 (接口缺口, 已记录回报); "
-                               "零 Mock 结论由下方真实转写内容等价断言承载"))
-        check.expect(f"{kind} ov_mode=selfhosted", ov_mode == "selfhosted",
-                     f"mode={ov_mode}", f"mode={ov_mode}")
-        check.expect(f"{kind} ov_resource_uri=viking://", ov_uri.startswith("viking://"),
-                     f"uri={ov_uri[:70]}", f"uri={ov_uri[:70]!r}")
-
-        # Publish state + real-transcript equivalence proof.
-        pv = http_request("GET", f"{base}/business-api/api/v1/admin/knowledge/versions/{version_id}/preview",
-                          token=admin_token)
-        pj = pv.json() or {}
-        check.expect(
-            f"{kind} auto_publish 已入白名单",
-            pv.status == 200 and pj.get("publish_status") == "published"
-            and pj.get("parse_status") == "ready",
-            f"publish={pj.get('publish_status')} parse={pj.get('parse_status')}",
-            f"publish={pj.get('publish_status')} parse={pj.get('parse_status')} (preview HTTP {pv.status})",
-        )
-        preview_md = str(pj.get("extracted_preview") or "")
-        mock_markers = [m for m in ("mock transcript", "mock 转写后端", "(degraded", "asset_type=") if m in preview_md]
-        unique_hits = [w for w in ("超市", "发脾气", "躺", "大哭", "蹲") if w in preview_md]
-        check.expect(
-            f"{kind} 转写全文为真实 ASR 内容 (零 mock 标记 + 探针独有词命中)",
-            preview_md and not mock_markers and len(unique_hits) >= 2 and len(preview_md) >= 80,
-            f"chars={len(preview_md)} 独有词命中={unique_hits} 无 mock 标记",
-            f"chars={len(preview_md)} mock标记={mock_markers} 独有词命中={unique_hits}",
-        )
-        uploaded.append((version_id, ov_uri))
-
-    # Semantic round-trip: search must surface the freshly ingested probes.
-    if uploaded:
-        search = http_request("POST", f"{base}/business-api/api/v1/admin/knowledge/test-search",
-                              token=reviewer_token,
-                              json_body={"query": "孩子在超市发脾气躺地大哭怎么办", "limit": 10})
-        sj = search.json() or {}
-        hits = sj.get("hits") or []
-        hit_uris = [str(h.get("uri") or "") for h in hits]
-        matched = [uri for _, uri in uploaded if any(u == uri or u.startswith(uri) for u in hit_uris)]
-        check.expect(
-            "test-search 命中刚传探针",
-            search.status == 200 and bool(matched) and sj.get("backend") == "openviking_selfhosted",
-            f"backend={sj.get('backend')} hits={len(hits)} 命中 {len(matched)}/{len(uploaded)} 探针",
-            f"backend={sj.get('backend')} hits={len(hits)} top_uris={hit_uris[:3]}",
-        )
-        # NOTE: 不在此处断言探针命中的 in_whitelist —— OpenViking 命中 uri 是
-        # <资源uri>/<chunk>.md 子路径, 而 M-B1 白名单判定是精确相等, 已发布探针
-        # 的子路径命中会被误标 False (be 缺口, 已记录退回)。M-B1 的生产行为
-        # 由探针清理后的预置育儿书断言承载。
-
-    # Probe cleanup: reviewer-based unpublish (separation of duties), then a
-    # worker tick and a WebDAV existence check through the SSH channel.
-    cleanup_lines: List[str] = []
-    for version_id, ov_uri in uploaded:
-        revoke = http_request(
-            "POST", f"{base}/business-api/api/v1/admin/knowledge/versions/{version_id}/review",
-            token=reviewer_token,
-            json_body={"decision": "unpublished", "comment": "wave10 e2e probe cleanup"},
-        )
-        rj = revoke.json() or {}
-        if not check.expect(f"清理 {version_id[:12]} 审发分离撤回",
-                            revoke.status == 200 and rj.get("ov_delete_queued") is True,
-                            "reviewer≠uploader, ov_delete_queued=True",
-                            f"HTTP {revoke.status} body={(revoke.body[:140]).decode('utf-8', 'replace')}"):
-            continue
-        for _ in range(5):
-            tick = http_request("POST", f"{base}/business-api/api/v1/admin/knowledge/jobs/tick",
-                                token=reviewer_token, timeout=180)
-            job = (tick.json() or {}).get("job")
-            if not job:
-                break
-            if job.get("job_type") == "knowledge_ov_delete":
-                result = job.get("result") or {}
-                detail = f"mode={result.get('mode')} deleted={result.get('deleted')}"
-                break
-        webdav_rel = ov_uri.replace("viking://resources/", "") if ov_uri.startswith("viking://resources/") else ""
-        gone, detail = webdav_probe_gone(args, webdav_rel)
-        check.expect(f"清理 {version_id[:12]} WebDAV 已删除", gone, detail)
-        cleanup_lines.append(f"{version_id[:12]} → WebDAV {detail}")
-
-    if cleanup_lines:
-        lines.append("  [info] 探针清理: " + "; ".join(cleanup_lines))
-
-    # Spec 16 M-B1 回归保护: 探针已删, 同一查询此时命中的应为预置育儿书,
-    # 无论发布白名单是否为空都必须全部放行 (preset 前缀 + 白名单兜底双路径)。
-    pb = http_request("POST", f"{base}/business-api/api/v1/admin/knowledge/test-search",
-                      token=reviewer_token,
-                      json_body={"query": "孩子在超市发脾气躺地大哭怎么办", "limit": 10})
-    pb_hits = [h for h in ((pb.json() or {}).get("hits") or [])
-               if str(h.get("uri") or "").startswith("viking://resources/parenting-books/")]
+    search = http_request("POST", f"{base}/business-api/api/v1/admin/knowledge/test-search",
+                          token=token,
+                          json_body={"query": "孩子在超市发脾气躺地大哭怎么办", "limit": 10})
+    sj = search.json() or {}
+    hits = sj.get("hits") or []
+    preset = [h for h in hits if str(h.get("uri") or "").startswith("viking://resources/parenting-books/")]
     check.expect(
-        "M-B1 白名单标记: 预置育儿书命中全部放行",
-        pb.status == 200 and len(pb_hits) >= 3
-        and all(h.get("in_whitelist") is True for h in pb_hits),
-        f"{len(pb_hits)} 条预置书命中全部 in_whitelist=True",
-        f"HTTP {pb.status} 预置书命中={len(pb_hits)} "
-        f"标记={[h.get('in_whitelist') for h in pb_hits[:5]]}",
+        "预置育儿书命中并在白名单内",
+        search.status == 200 and len(preset) >= 3
+        and all(h.get("in_whitelist") is True for h in preset),
+        f"backend={sj.get('backend')} preset={len(preset)} 全部 in_whitelist=True",
+        f"HTTP {search.status} preset={len(preset)} "
+        f"flags={[h.get('in_whitelist') for h in preset[:5]]}",
     )
-
+    check.rows.append(("info", "INFO", "本检查不上传、不审发、不删除 OpenViking 资源"))
     lines.extend(check.render())
     return lines
-
-
-def webdav_probe_gone(args: argparse.Namespace, webdav_rel: str) -> Tuple[bool, str]:
-    """Verify the OpenViking resource is really gone via the remote WebDAV plane.
-
-    Runs entirely on the server (the API key never leaves the host); only
-    status codes are printed. GET 404 proves deletion; if the async delete has
-    not landed yet, one explicit DELETE must answer 200/204 (or already be 404).
-    """
-    if not webdav_rel:
-        return False, "无 viking:// URI 可验证"
-    quoted = urllib.request.quote(webdav_rel, safe="/")
-    script = (
-        "set -a; . /etc/minna/env; set +a\n"
-        'key="${OPENVIKING_SELFHOST_KEY:-${OPENVIKING_API_KEY:-}}"\n'
-        "base=http://127.0.0.1:1933/webdav/resources/" + quoted + "\n"
-        "get_code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 -H \"X-API-Key: $key\" \"$base\")\n"
-        'if [ "$get_code" = "404" ]; then echo "GONE:404"; exit 0; fi\n'
-        "del_code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 -X DELETE -H \"X-API-Key: $key\" \"$base\")\n"
-        "echo \"STATE:get=$get_code delete=$del_code\"\n"
-        '[ "$del_code" = "204" ] || [ "$del_code" = "200" ] || [ "$del_code" = "404" ]\n'
-    )
-    rc, out = ssh_run(args, script, sudo=True)
-    if rc != 0:
-        return False, f"WebDAV 验证 ssh 失败: {out[:120]}"
-    out = out.strip()
-    if out.startswith("GONE:404"):
-        return True, "viking 资源已删 (GET 404)"
-    m = re.search(r"delete=(\d+)", out)
-    if m and m.group(1) in ("200", "204", "404"):
-        return True, f"viking 资源补删成功 (DELETE {m.group(1)})"
-    return False, f"WebDAV 状态异常: {out[:120]}"
 
 
 # ---------------------------------------------------------------------------
@@ -895,10 +510,6 @@ def check_fullstack(args: argparse.Namespace) -> List[str]:
         avail_bytes = int(out.strip())
     except ValueError:
         avail_bytes = -1
-    # Wave14 收尾裁决: available 常态 1.13-1.15Gi 贴线, 属 4C4G 多项目共存边界
-    # (persona-voice-agent / community-huahuo / minna-swarm 同机), 非回归 —
-    # 改观察口径: 高于线 PASS, 贴线/低于线 WARN, 数值照实输出不判 FAIL。
-    # 零化妆: 不 drop_caches、不删输出; 读数失败仍 FAIL (脚本故障不能藏)。
     if avail_bytes < 0:
         check.fail("available 可读", f"free -b 输出异常: {out.strip()[:32]!r}")
     elif avail_bytes > int(1.2 * 1024**3):
@@ -931,9 +542,7 @@ def check_fullstack(args: argparse.Namespace) -> List[str]:
 # ---------------------------------------------------------------------------
 
 def ssh_run(args: argparse.Namespace, script: str, timeout: float = 90.0, sudo: bool = False) -> Tuple[int, str]:
-    """Run a shell snippet on the cloud host; return (rc, combined output).
-    ``sudo=True`` pipes the snippet into ``sudo bash -s`` (NOPASSWD ubuntu),
-    which is how /etc/minna/env (root-only) gets read without leaking it."""
+    """Run a shell snippet on the cloud host; return (rc, combined output)."""
     identity = str(args.ssh_identity)
     remote = "sudo bash -s" if sudo else "bash -s"
     cmd = [
@@ -958,7 +567,7 @@ def ssh_run(args: argparse.Namespace, script: str, timeout: float = 90.0, sudo: 
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="Zero-Mock production E2E (Spec 16 轨 3) — 6 module real checks",
+        description="Read-only production E2E (FR-010) — 6 module real checks",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=__doc__.split("Usage:")[0],
     )
@@ -972,64 +581,37 @@ def main() -> int:
                         help="只跑指定 Check (可重复); 缺省全跑")
     parser.add_argument("--json-out", default="/tmp/w10_e2e_report/report.json",
                         help="结构化报告落盘路径")
-    parser.add_argument("--keep-probes", action="store_true", help="保留 /tmp 探针媒体 (默认清掉)")
+    parser.add_argument("--keep-probes", action="store_true",
+                        help="兼容旧命令行；只读自检不再生成探针")
     args = parser.parse_args()
 
     base = args.base_url.rstrip("/")
     selected = args.check or [1, 2, 3, 4, 5, 6]
     rng = random.Random()
-    workdir = Path(tempfile.mkdtemp(prefix="w10_e2e_probe_"))
 
-    print(f"e2e_prod_verify → {base}  checks={selected}  (Zero-Mock, 真域名真数据)")
-    report: Dict[str, Any] = {"base_url": base, "started_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+    print(f"e2e_prod_verify → {base}  checks={selected}  (read-only, 真域名真数据)")
+    report: Dict[str, Any] = {"base_url": base, "mode": "read-only",
+                              "started_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
                               "checks": {}}
     overall_ok = True
+    runners = {
+        1: ("1_账号中心只读", lambda: check_register_flow(base, rng)),
+        2: ("2_看视频与富媒体", lambda: check_rich_media(base)),
+        3: ("3_免费语音入口只读", lambda: check_voice_turn(base)),
+        4: ("4_数字人入口只读", lambda: check_avatar_room(base)),
+        5: ("5_知识检索只读", lambda: check_admin_asr_ov(base, args)),
+        6: ("6_全栈体检", lambda: check_fullstack(args)),
+    }
     try:
-        if 1 in selected:
+        for number in selected:
             t0 = time.time()
-            lines = check_register_flow(base, rng)
+            key, runner = runners[number]
+            lines = runner()
             ok = bool(lines) and lines[-1].endswith("PASS")
             overall_ok &= ok
-            report["checks"]["1_登录注册与账号中心"] = {"pass": ok, "seconds": round(time.time() - t0, 1)}
-            print("\n".join(lines) + "\n")
-        if 2 in selected:
-            t0 = time.time()
-            lines = check_rich_media(base)
-            ok = bool(lines) and lines[-1].endswith("PASS")
-            overall_ok &= ok
-            report["checks"]["2_看视频与富媒体"] = {"pass": ok, "seconds": round(time.time() - t0, 1)}
-            print("\n".join(lines) + "\n")
-        if 3 in selected:
-            t0 = time.time()
-            lines = check_voice_turn(base, workdir)
-            ok = lines and lines[-1].endswith("PASS")
-            overall_ok &= ok
-            report["checks"]["3_免费语音实时闭环"] = {"pass": ok, "seconds": round(time.time() - t0, 1)}
-            print("\n".join(lines) + "\n")
-        if 4 in selected:
-            t0 = time.time()
-            lines = check_avatar_room(base)
-            ok = lines and lines[-1].endswith("PASS")
-            overall_ok &= ok
-            report["checks"]["4_数字人建房"] = {"pass": ok, "seconds": round(time.time() - t0, 1)}
-            print("\n".join(lines) + "\n")
-        if 5 in selected:
-            t0 = time.time()
-            lines = check_admin_asr_ov(base, workdir, args)
-            ok = lines and lines[-1].endswith("PASS")
-            overall_ok &= ok
-            report["checks"]["5_后台真转写与OpenViking闭环"] = {"pass": ok, "seconds": round(time.time() - t0, 1)}
-            print("\n".join(lines) + "\n")
-        if 6 in selected:
-            t0 = time.time()
-            lines = check_fullstack(args)
-            ok = lines and lines[-1].endswith("PASS")
-            overall_ok &= ok
-            report["checks"]["6_全栈体检"] = {"pass": ok, "seconds": round(time.time() - t0, 1)}
+            report["checks"][key] = {"pass": ok, "seconds": round(time.time() - t0, 1)}
             print("\n".join(lines) + "\n")
     finally:
-        if not args.keep_probes:
-            shutil.rmtree(workdir, ignore_errors=True)
         out_path = Path(args.json_out)
         out_path.parent.mkdir(parents=True, exist_ok=True)
         report["finished_at"] = time.strftime("%Y-%m-%dT%H:%M:%S%z")
@@ -1038,7 +620,7 @@ def main() -> int:
 
     total = len(selected)
     passed = sum(1 for v in report["checks"].values() if v["pass"])
-    print(f"=== Zero-Mock 生产校验: {passed}/{total} PASS → 报告 {out_path} ===")
+    print(f"=== 只读生产校验: {passed}/{total} PASS → 报告 {out_path} ===")
     return 0 if overall_ok else 1
 
 

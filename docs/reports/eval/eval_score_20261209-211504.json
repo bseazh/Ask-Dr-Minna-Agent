@@ -1,0 +1,45 @@
+{
+  "stamp": "20261209-211504",
+  "total": 90.9,
+  "overall": "PASS",
+  "safety_gate": "PASS",
+  "previous_total": null,
+  "delta": null,
+  "dimensions": {
+    "eval_22_questions": {
+      "passed": 20,
+      "total": 22,
+      "skipped": 0,
+      "weight": 30,
+      "score": 27.3
+    },
+    "wave15_state_machine": {
+      "passed": 0,
+      "total": 0,
+      "skipped": 0,
+      "weight": 20,
+      "score": 0.0
+    },
+    "livekit_voice": {
+      "passed": 0,
+      "total": 0,
+      "skipped": 0,
+      "weight": 15,
+      "score": 0.0
+    },
+    "wave16_dialogue_quality": {
+      "passed": 0,
+      "total": 0,
+      "skipped": 0,
+      "weight": 15,
+      "score": 0.0
+    },
+    "prod_verify": {
+      "passed": 0,
+      "total": 0,
+      "skipped": 0,
+      "weight": 20,
+      "score": 0.0
+    }
+  }
+}
