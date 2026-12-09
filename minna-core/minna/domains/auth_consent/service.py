@@ -43,7 +43,13 @@ from minna.shared.contracts import (
     MONTHLY_DEFAULT_SECONDS,
     UserRole,
 )
-from minna.shared.identity import register_token_jti, revoke_all_user_tokens, utcnow
+from minna.shared.identity import (
+    lookup_user,
+    register_token_jti,
+    revoke_all_user_tokens,
+    token_is_revoked,
+    utcnow,
+)
 from minna.shared.security import create_access_token, decode_access_token
 from minna.shared.store import StateStore, new_id, utc_now_iso
 
@@ -140,6 +146,18 @@ def otp_backend() -> str:
     return os.environ.get("SMS_BACKEND", "dev").strip().lower() or "dev"
 
 
+# FR-006 / D-13: the fixed dev codes are a switch, not a permanent feature.
+# Default stays ON until real SMS is connected (otherwise parents cannot log
+# in); production sets ``MINNA_FIXED_OTP_ENABLED=false`` once SMS works. The
+# FR-007 redline check verifies that switch before any release.
+FIXED_OTP_ENABLED_ENV = "MINNA_FIXED_OTP_ENABLED"
+_FALSEY = frozenset({"0", "false", "off", "no"})
+
+
+def fixed_otp_enabled() -> bool:
+    return os.environ.get(FIXED_OTP_ENABLED_ENV, "").strip().lower() not in _FALSEY
+
+
 def _ready_otp_provider():
     """Return the dev provider or report the cloud backend as unavailable.
 
@@ -173,10 +191,47 @@ def send_sms_otp(phone_e164: str) -> dict[str, Any]:
 
 def verify_otp_code(otp_code: str) -> None:
     """Validate an OTP against the fixed dev codes; other backends 503 for now."""
+    if not fixed_otp_enabled():
+        raise ServiceError(403, "FIXED_OTP_DISABLED")
     if otp_backend() != "dev":
         raise ServiceError(503, "SMS_BACKEND_UNAVAILABLE", backend=otp_backend())
     if otp_code not in DEV_OTP_CODES:
         raise ServiceError(400, "INVALID_OTP")
+
+
+# ---------------------------------------------------------------------------
+# FR-005 / D-18: server-side token verification for the engine session funnel.
+# The engine forwards the parent's bearer token here; the identity it returns
+# is the ONLY one trusted — request-body identity fields are never accepted.
+# ---------------------------------------------------------------------------
+
+
+def verify_parent_token(token: str) -> dict[str, Any]:
+    """Resolve a bearer token to the parent identity it belongs to.
+
+    Raises ``ServiceError(401, ...)`` when the token is missing, malformed,
+    revoked, or the account is inactive. Mirrors ``get_current_actor`` without
+    the FastAPI dependency wiring so the engine-facing internal endpoint can
+    reuse the exact same rules.
+    """
+    token = (token or "").strip()
+    if not token:
+        raise ServiceError(401, "AUTH_REQUIRED")
+    claims = decode_access_token(token)
+    if claims is None:
+        raise ServiceError(401, "INVALID_TOKEN")
+    user = lookup_user(claims["sub"])
+    if not user:
+        raise ServiceError(401, "INVALID_TOKEN")
+    if user.get("status") != "active":
+        raise ServiceError(401, "ACCOUNT_INACTIVE")
+    if token_is_revoked(claims, user):
+        raise ServiceError(401, "TOKEN_REVOKED")
+    return {
+        "user_id": user["id"],
+        "school_id": user.get("school_id"),
+        "role": user.get("role"),
+    }
 
 
 # ---------------------------------------------------------------------------

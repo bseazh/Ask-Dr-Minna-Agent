@@ -169,6 +169,28 @@ func minnaCoreBaseURL() string {
 	return strings.TrimRight(base, "/")
 }
 
+// MinnaCoreBaseURL / MinnaCoreInternalToken are exported for the api package's
+// parent-identity verification (FR-005): the engine forwards the bearer token
+// to the business API and binds ONLY the identity the verification returns.
+// Keeping the accessors here means one source of truth for the env names and
+// the loopback default.
+func MinnaCoreBaseURL() string { return minnaCoreBaseURL() }
+
+func MinnaCoreInternalToken() string {
+	return strings.TrimSpace(os.Getenv(minnaCoreTokenEnv))
+}
+
+// MinnaCoreIdentityFor exposes the ledger identity bound to an engine session
+// so the api package's identity-verification tests (FR-005) can assert that
+// the VERIFIED identity — not the request-body one — was bound.
+func MinnaCoreIdentityFor(sessionID string) (userID, schoolID string, ok bool) {
+	identity, found := minnaCoreIdentityFor(sessionID)
+	if !found {
+		return "", "", false
+	}
+	return identity.userID, identity.schoolID, true
+}
+
 // minnaCoreHookPayload is the single body shape shared by all five endpoints
 // (mirrors minna-core /api/v1/internal/sessions/*).
 type minnaCoreHookPayload struct {

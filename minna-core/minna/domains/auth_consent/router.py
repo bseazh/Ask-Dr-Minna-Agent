@@ -15,6 +15,7 @@ from minna.domains.admin_users import service as admin_users_service
 from minna.domains.auth_consent import service
 from minna.shared.contracts import CURRENT_CONSENT_VERSION, ActorContext, UserRole
 from minna.shared.deps import get_current_actor, get_store
+from minna.domains.sessions_ledger.router import require_internal_token
 from minna.shared.store import StateStore
 
 router = APIRouter(tags=["domain:auth_consent"])
@@ -62,6 +63,12 @@ class WeChatLoginRequest(BaseModel):
 class MergePhoneRequest(BaseModel):
     phone_e164: str
     otp_code: str = "000000"
+
+
+class InternalIdentityVerifyRequest(BaseModel):
+    """Engine->business API token check (FR-005). Bare bearer token, no PII."""
+
+    token: str
 
 
 class ConsentAcceptRequest(BaseModel):
@@ -380,3 +387,21 @@ def withdraw_consent(
     """Withdraw consent -> cascade delete user messages/plans and revoke active tokens."""
     result = service.withdraw_consent(store, actor.user_id, actor.school_id)
     return {"withdrawn": True, "deletion_request_id": result["deletion_request_id"]}
+
+
+# ---------------------------------------------------------------------------
+# FR-005 / D-18: engine-facing identity verification (transition design).
+# The engine forwards the parent bearer token here when an avatar session is
+# created; the returned identity is the only one it may bind to the ledger.
+# Same shared-secret gate as the sessions ledger internal surface.
+# ---------------------------------------------------------------------------
+
+
+@router.post(
+    "/api/v1/internal/identity/verify",
+    summary="引擎侧只读：校验家长令牌，返回可信身份（请求体身份一律不采信）",
+    dependencies=[Depends(require_internal_token)],
+)
+@_api
+def internal_verify_identity(req: InternalIdentityVerifyRequest):
+    return service.verify_parent_token(req.token)

@@ -372,6 +372,33 @@ func (r *Router) handleCreateSession(w http.ResponseWriter, req *http.Request) {
 		}
 	}
 
+	// FR-005 (decision D-18, transition design): the parent funnel proves WHO
+	// it is server-side. The engine forwards the bearer token to the business
+	// API and binds ONLY the identity the verification returns; parent identity
+	// fields in the request body are never trusted. Gated on requests that
+	// present themselves as the parent funnel (any parent identity field or an
+	// Authorization header) — legacy/upstream funnels stay token-free so the
+	// existing pages and tests keep working, and they carry no ledger identity
+	// (hooks stay silent). The residual hole — an anonymous direct engine call
+	// for the paid avatar character — closes when the engine stops offering a
+	// public create-session entry in Phase 6 (voice unification).
+	authzHeader := strings.TrimSpace(req.Header.Get("Authorization"))
+	claimsParentFunnel := body.ParentUserID != "" || body.ParentSchoolID != "" || authzHeader != ""
+	if claimsParentFunnel {
+		userID, schoolID, idErr := r.verifyParentIdentity(authzHeader)
+		if idErr != nil {
+			var idErrHTTP *identityVerifyHTTPError
+			status := http.StatusUnauthorized
+			if errors.As(idErr, &idErrHTTP) {
+				status = idErrHTTP.status
+			}
+			log.Printf("[identity] parent identity verification failed for character %s: %v", body.CharacterID, idErr)
+			writeJSON(w, status, ErrorResponse{Error: "parent identity verification failed"})
+			return
+		}
+		body.ParentUserID, body.ParentSchoolID = userID, schoolID
+	}
+
 	if sessionCharacter != nil && sessionCharacter.AvatarBackend == character.AvatarBackendBaiduXiling {
 		if sessionCharacter.BaiduXiling == nil || strings.TrimSpace(sessionCharacter.BaiduXiling.FigureID) == "" {
 			writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: "Baidu Xiling figure_id is required"})

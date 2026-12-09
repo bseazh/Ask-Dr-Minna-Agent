@@ -1,4 +1,5 @@
 import type { AvatarModelInfo, BaiduXilingCharacterConfig, Character, CharacterForm, ComponentsResponse, ImageInfo, KnowledgeSource, KnowledgeUploadSkippedFile, OfflineVideoJob, Settings, LaunchConfig, LaunchConfigUpdate, PipelineMode } from '../types'
+import { getParentToken } from './parentAuth'
 
 const API_BASE = import.meta.env.VITE_API_BASE || '/api/v1'
 
@@ -120,8 +121,13 @@ export async function createSession(
   parentIdentity?: { userId: string; schoolId: string },
   transport?: { audioOnly?: boolean; streamingMode?: string },
 ): Promise<CreateSessionResponse> {
+  // FR-005: the parent bearer token rides the create-session call so the
+  // engine can verify the identity server-side; the body identity fields are
+  // informational only and the verified identity wins.
+  const parentToken = getParentToken()
   return request('/sessions', {
     method: 'POST',
+    headers: parentToken ? { Authorization: `Bearer ${parentToken}` } : {},
     body: JSON.stringify({
       character_id: characterId,
       mode,
