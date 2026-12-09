@@ -185,14 +185,21 @@ Reviewed by: 小白（待审） · Accepted by: 尚无
 
 ### 第 4 阶段：数据层
 
-- [ ] 4.1 修改 `conftest.py`，测试连测试库。验收：`MINNA_STORE_BACKEND=postgres ./scripts/run_domain_tests.sh all` 通过，没有默认跳过的数据库测试。
-- [ ] 4.2 新增一个数据库迁移，让数据库结构和模型一致。先在测试库上验证。
-- [ ] 4.3 逐个业务域删除内存那一条路，顺序是：分钟与计时、计划与小结、知识、用户管理、告警与后台、登录与同意、内容库。每改完一个域就跑一次该域的测试。
-- [ ] 4.4 删除后台任务和公共模块里的内存路。
-- [ ] 4.5 验收：`git grep -n "is_pg_enabled()"` 没有输出；全部测试通过。
-- [ ] 4.6 任务队列合成一套。验收：`git grep -n "def claim_next"` 只命中 `minna-core/minna/worker/queue.py`。
-- [ ] 4.7 小结改为挂断时当场生成。验收：`git grep -n "enqueue_report_job"` 没有输出；`./scripts/run_domain_tests.sh plans_reports` 通过。
-- [ ] 4.8 把 `scripts/check_all.sh` 改成只跑数据库方式。
+> 状态：已完成（2026-12-10）。PostgreSQL 成为唯一存储后端：`is_pg_enabled()`、`MINNA_STORE_BACKEND` 及相关分支全部删除，`StateStore` 只剩离线账本审计脚本用的空壳。验收方式是在**只跑过 `alembic upgrade head` 的干净库**上跑全量测试（19 张表，412 passed / 6 skipped，跳过项是本机缺 books manifest 与本地 OpenViking 未起）。
+
+- [x] 4.1 修改 `conftest.py`，测试连测试库。验收：`./scripts/run_domain_tests.sh all` 通过，没有默认跳过的数据库测试。做法：`reset_state` 每个用例 `TRUNCATE` 17 张业务表 + 重灌 `schools` 种子 + 重新 seed 内容库，测试库由 `run_domain_tests.sh` 默认指向 `minna_test`。
+- [x] 4.2 新增一个数据库迁移，让数据库结构和模型一致。先在测试库上验证。迁移：`alembic/versions/20261210_0002_align_core_schema.py`，收编三处运行时 `ADD COLUMN IF NOT EXISTS`（`chat_sessions.warning_2min_sent`/`started_at`、`safety_alerts.source`/`acknowledged_by`/`handled_note`、`payment_proofs.checksum_sha256`/`note_fp`、`media_catalog_items.cover_key`/`summary_zh`/`summary_en`），补 26 个 `NOT NULL`（先回填再约束），并把 4 个性能索引补进模型声明。`alembic check` 干净，`downgrade -1` + `upgrade head` 往返通过。
+- [x] 4.3 逐个业务域删除内存那一条路，顺序是：分钟与计时、计划与小结、知识、用户管理、告警与后台、登录与同意、内容库。每改完一个域就跑一次该域的测试。七个域全部单路径（`sessions_ledger`、`plans_reports`、`knowledge`、`admin_users`、`safety_admin`、`auth_consent`、`catalog`）。
+- [x] 4.4 删除后台任务和公共模块里的内存路。`worker/queue.py`、`worker/report_gen.py`、`worker/data_purge.py`、`shared/identity.py`、`shared/ledger.py`、`shared/store.py`、`api/app.py` 全部单路径。
+- [x] 4.5 验收：`git grep -n "is_pg_enabled()"` 没有输出（只剩本文件里的表述）；全部测试通过（412 passed / 6 skipped）。
+- [x] 4.6 任务队列合成一套。验收：`git grep -n "def claim_next"` 只命中 `minna-core/minna/worker/queue.py`。做法：删掉 `report_gen` 里的第二套队列（`enqueue_report_job`/`claim_next_report_job`/`complete_report_job`/`fail_report_job`/`pending_report_jobs`/`_memory_jobs`），入队、领取、完成、失败、待处理计数五处定义各只剩一处。
+- [x] 4.7 小结改为挂断时当场生成。验收：`git grep -n "enqueue_report_job"` 没有输出（只剩本文件）；`./scripts/run_domain_tests.sh plans_reports` 通过（22 passed）。挂断响应当场返回 `summary_zh`/`core_concern`/`empathy_affirmation`/`next_step_try`/`style_check_passed`，管理员手动触发接口 `/api/v1/internal/reports/tick` 已删除。
+- [x] 4.8 把 `scripts/check_all.sh` 改成只跑数据库方式。内存后端那一步删除，数据库一步改为唯一入口且保留 `MINNA_DATABASE_URL` 未设时的跳过提示。
+
+顺带修掉三处只有数据库才会暴露的缺陷（均为内存后端掩盖过的）：
+- **并发准入没有互斥**：`admit_session` 的「数活跃会话 → 插行」是 check-then-act，20 并发在 `cap=1` 下放行了 11 个。内存后端有进程锁，数据库没有。改为 `persistence.admit_avatar_session()` 在单个事务内用 `pg_advisory_xact_lock` 串行化「重复判定 → 容量判定 → 排队/晋升/插入」，并把排队号在同一事务里算好返回，20 并发恢复为严格 1 通过 + 19 排队。
+- **注入手机号直接 500**：`users.phone_e164` 是 `VARCHAR(20)`，超长/注入串在 `login_with_phone` 直接撞数据库报错。改为入库前 `is_valid_e164` 校验，返回 400 `INVALID_PHONE_FORMAT`；同时按 Spec 14 把「默认大陆区号 + 裸 8 位数字」规范成 `+852`，香港号码才真正能登录。
+- **超长计划标题被静默截断**：`create_plan`/`update_plan` 把标题砍到 120 字符再落库，家长看到的是被改写过的标题。改为接口层直接拒绝 400 `TITLE_TOO_LONG`。
 
 ### 第 5 阶段：会话中心
 
