@@ -669,11 +669,8 @@ func New(inferenceClient inference.InferenceService, hub *ws.Hub, sessionMgr *Se
 	if o.streamingMode == "" {
 		o.streamingMode = "direct"
 	}
-	// Wave 3 hook ① (Spec 05 Step 3): report engine session admission to the
-	// minna-core minute ledger. No-op unless MINNA_CORE_INTERNAL_TOKEN is set.
-	if sessionMgr != nil && sessionMgr.OnSessionCreated == nil {
-		sessionMgr.OnSessionCreated = o.hookMinnaCoreSessionCreated
-	}
+	// Phase 6 (6.5): the Wave 3 ledger admit hook is retired — the voice-agent
+	// owns the ledger lifecycle (FR-026/027); engine-side admission is gone.
 	return o
 }
 
@@ -3181,9 +3178,6 @@ func (o *Orchestrator) runStandardASRLoop(ctx context.Context, session *Session,
 			}
 
 			log.Printf("ASR_FINAL session=%s", sessionID)
-			// Wave 3 hook ②: the parent's first valid ASR result starts the
-			// minute-ledger clock (async, welcome greeting stays free).
-			o.minnaCoreHookFirstUtteranceAsync(session)
 			o.stopPipelineAndWait(session, sessionID, false)
 			turnSeq := session.MarkTurnStarted()
 			o.advancePlaybackEpoch(sessionID, turnSeq)
@@ -3964,10 +3958,6 @@ func (o *Orchestrator) runVoiceLLMPipelineWithConfig(
 			}
 
 			if userText := strings.TrimSpace(output.GetUserTranscript()); userText != "" {
-				// Wave 3 hook ②: first valid parent utterance in the omni
-				// pipeline (L3 Baidu relay path) starts the billing clock.
-				// Async + idempotent; the transcript itself is never logged.
-				o.minnaCoreHookFirstUtteranceAsync(session)
 				if suppressUserTranscript {
 					if pendingUserFinalAt.IsZero() {
 						pendingUserFinalAt = time.Now()
@@ -4205,8 +4195,23 @@ func (o *Orchestrator) runVoiceLLMPipelineWithConfig(
 // FR-003: BOTH pipelines greet now — the omni pipeline keeps its LLM-driven
 // startup greeting, and the standard pipeline (the Baidu Xiling parent funnel)
 // speaks the confirmed welcome copy verbatim via SpeakAssistantText, without
-// the Brain. The greeting never bills: the first-utterance ledger hook fires
-// on user speech only (see minna_core_hooks.go).
+// the Brain. Phase 6 (6.5): the ledger hooks are retired — the greeting stays
+// free by construction (nothing bills from the engine any more).
+func (o *Orchestrator) avatarGreetingEligible(session *Session) bool {
+	if o == nil || session == nil || o.charStore == nil || strings.TrimSpace(session.CharacterID) == "" {
+		return false
+	}
+	// Phase 6 (FR-026): LiveKit funnels greet from the voice-agent side; the
+	// engine-side greeting only applies to the legacy direct pipeline.
+	if strings.TrimSpace(session.StreamingMode) == "livekit" {
+		return false
+	}
+	ch, err := o.charStore.Get(session.CharacterID)
+	if err != nil || ch == nil {
+		return false
+	}
+	return ch.AvatarBackend == character.AvatarBackendBaiduXiling
+}
 func (o *Orchestrator) HandleClientMediaReady(ctx context.Context, sessionID string) error {
 	if o == nil || o.sessionMgr == nil {
 		return errors.New("orchestrator is not configured")
@@ -4226,7 +4231,7 @@ func (o *Orchestrator) HandleClientMediaReady(ctx context.Context, sessionID str
 		// the first-utterance ledger hook fires on user speech only.
 		// Eligibility gates FIRST so legacy standard sessions keep the exact
 		// old behaviour (no guard, no greeting).
-		if !o.minnaCoreEligible(session) {
+		if !o.avatarGreetingEligible(session) {
 			log.Printf("startup greeting ignored for non-omni session %s mode=%s", sessionID, modeStringForLog(session.Mode))
 			return nil
 		}
@@ -4317,7 +4322,7 @@ func (o *Orchestrator) TeardownSession(sessionID string) error {
 	if err != nil {
 		return err
 	}
-	return o.teardownSessionResources(sessionID, session, minnaCoreEndReasonHangup)
+	return o.teardownSessionResources(sessionID, session)
 }
 
 // TeardownEndedSession cleans up resources for a session that has already been
@@ -4327,8 +4332,8 @@ func (o *Orchestrator) TeardownEndedSession(session *Session) error {
 		return ErrSessionNotFound
 	}
 	// Reached from OnSessionEnd, i.e. the 300s engine idle close (Spec 05
-	// redline 7) or any late eviction — settle the ledger with idle_timeout.
-	return o.teardownSessionResources(session.ID, session, minnaCoreEndReasonIdle)
+	// redline 7) or any late eviction.
+	return o.teardownSessionResources(session.ID, session)
 }
 
 // TeardownSessionRuntimes stops avatar runtimes registered for a session even
@@ -4346,7 +4351,7 @@ func (o *Orchestrator) TeardownSessionRuntimes(sessionID string) bool {
 	return stopped
 }
 
-func (o *Orchestrator) teardownSessionResources(sessionID string, session *Session, endReason string) error {
+func (o *Orchestrator) teardownSessionResources(sessionID string, session *Session) error {
 	o.cancelPipeline(session)
 
 	// Wait for pipeline goroutine to finish storing messages (up to 3s)
@@ -4377,12 +4382,9 @@ func (o *Orchestrator) teardownSessionResources(sessionID string, session *Sessi
 
 	session.SetState(StateClosed)
 
-	// Wave 3 hook ④ (Spec 05 Step 3): settle the minute ledger with the real
-	// billable seconds (first utterance -> now minus pause intervals). The
-	// hook is idempotent, so the hangup teardown and the follow-up
-	// SessionManager.Delete -> OnSessionEnd -> TeardownEndedSession pass only
-	// ever post once. Async: never blocks teardown.
-	go o.minnaCoreHookFinishSync(session, endReason)
+	// Phase 6 (6.5): the Wave 3 ledger finish hook is retired — the
+	// voice-agent settles the ledger on room close (FR-027); the engine no
+	// longer posts anything.
 	return nil
 }
 

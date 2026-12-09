@@ -70,8 +70,9 @@ backend 常量、**部分更新保留逻辑**（防 PUT 清空 backend/voice_typ
 | 路径 | 功能 | 状态 |
 | --- | --- | --- |
 | server.py | gRPC 服务入口（插件注册/白名单） | ✅ |
-| plugins/asr/qwen_asr_plugin.py | 百炼 ASR（VAD 2500ms） | ✅ |
-| plugins/tts/minimax_tts_plugin.py | MiniMax TTS（bidi WS、hex、自动情感、language_boost、clone02） | ✅核心 |
+| plugins/asr/whisper_plugin.py | 本地 Whisper ASR（legacy 备用） | ✅ |
+| plugins/tts/qwen_tts_plugin.py | 千问 TTS（DashScope WS，备用） | ✅ |
+| ~~plugins/asr/qwen_asr_plugin.py~~ ~~plugins/tts/minimax_tts_plugin.py~~ | Phase 6 (6.5) 已下线：引擎侧识别/合成退役，语音走 voice-agent | 🗄已删除 |
 | plugins/llm/* | LLM 客户端插件（实际 LLM 走 brain，这里为直连备用） | 🔧 |
 | plugins/whisper_plugin.py / doubao/openai_tts | 备用插件 | 🗄 |
 | rag/engine.py + vector_store.py | chunk(900/120)/pgvector 检索引擎 | 📦一期备用（检索走 OpenViking） |

@@ -20,18 +20,22 @@ warmup:
 inference:
   avatar:
     enabled: false
+  # Phase 6 (6.5): engine-side ASR (qwen_asr_plugin) and MiniMax TTS
+  # (minimax_tts_plugin) are retired — voice funnels run on the voice-agent.
+  # Local whisper stays available for the legacy direct pipeline; the live
+  # vad_silence_duration_ms=1200 tuning (Spec 17) lived in the retired qwen
+  # block and now applies to the voice-agent's VAD config instead.
   asr:
-    default: qwen
-    qwen:
-      plugin_class: inference.plugins.asr.qwen_asr_plugin.QwenASRPlugin
-      api_key: ${DASHSCOPE_API_KEY}
-      # Wave 12: 2500 -> 1200ms for real conversation rhythm (Spec 17 gate).
-      vad_silence_duration_ms: 1200
+    default: whisper
+    whisper:
+      plugin_class: inference.plugins.asr.whisper_plugin.WhisperASRPlugin
+      model_size: base
+      language: auto
+      device: cpu
   tts:
-    # Wave 12 (Spec 17): minimax bidi remains the only TTS transport. Voices are
-    # per-language clones routed by the session: minna_cn_clone03 (zh-CN/en),
-    # minna_yue_clone01 (yue). The plugin default below is the zh-CN/en voice.
-    default: minimax
+    # Phase 6 (6.5): minimax bidi (minna_cn_clone03 / minna_yue_clone01
+    # per-language clones) moved to the voice-agent (voice-agent/minimax_tts.py).
+    default: qwen
     qwen:
       plugin_class: inference.plugins.tts.qwen_tts_plugin.QwenTTSPlugin
       api_key: ${DASHSCOPE_API_KEY}
@@ -41,14 +45,6 @@ inference:
       # 作为未知字段曾被服务端拒绝并导致每次合成报错 (会话 2a1bf6fb)。
       target_sample_rate: 16000
       rechunk_samples: 3200
-    minimax:
-      plugin_class: inference.plugins.tts.minimax_tts_plugin.MiniMaxTTSPlugin
-      api_key: ${MINIMAX_API_KEY}
-      model: speech-2.8-hd
-      voice: minna_cn_clone03
-      transport: bidi
-      speech_rate: 1.0  # 2026-11-18 定版 1.0（勿随意改动）
-      sample_rate: 16000
   llm:
     default: openai
     openai:

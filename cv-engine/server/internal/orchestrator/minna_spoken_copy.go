@@ -52,7 +52,7 @@ func fetchWelcomeText() string {
 
 	ctx, cancel := context.WithTimeout(context.Background(), spokenCopyTimeout)
 	defer cancel()
-	url := minnaCoreBaseURL() + spokenCopyPath
+	url := MinnaCoreBaseURL() + spokenCopyPath
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		log.Printf("[spoken-copy] build request failed: %v", err)

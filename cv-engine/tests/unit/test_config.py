@@ -58,7 +58,9 @@ def test_load_config_basic():
     assert cheaperinference["base_url"] == "https://api.cheaperinference.com/v1"
     assert cheaperinference["model"] == "gpt-5.4-mini"
     assert "ws_url" not in config["inference"]["tts"]["qwen"]
-    assert "ws_url" not in config["inference"]["asr"]["qwen"]
+    # Phase 6 (6.5): qwen_asr_plugin is retired; the surviving asr model is
+    # whisper — the manifest-shape guard (no ws_url on asr models) follows it.
+    assert "ws_url" not in config["inference"]["asr"]["whisper"]
 
 
 def test_env_var_substitution():

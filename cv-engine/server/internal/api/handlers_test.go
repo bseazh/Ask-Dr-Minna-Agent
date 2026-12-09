@@ -63,9 +63,12 @@ func newTestRouterWithMgrAndInference(mgr *orchestrator.SessionManager, inf *fak
 }
 
 // newTestRouterWithTTSConfig builds a router with a resolved yaml that
-// explicitly registers qwen and minimax TTS (tts.default=minimax, the
-// product-final provider), instead of relying on the no-config fallback
+// explicitly registers qwen TTS, instead of relying on the no-config fallback
 // pseudo option. Use it for tests exercising explicit provider requests.
+// Phase 6 (6.5): the fixture previously registered minimax (then the default
+// provider); minimax_tts_plugin is retired, so the surviving qwen provider
+// is both the default and the explicitly-requested one — assertions pin the
+// requested provider, not the fixture default.
 func newTestRouterWithTTSConfig(t *testing.T, inf *fakeInferenceService) *Router {
 	t.Helper()
 	if inf.avatarInfo == nil {
@@ -75,14 +78,11 @@ func newTestRouterWithTTSConfig(t *testing.T, inf *fakeInferenceService) *Router
 	configPath := filepath.Join(dir, "cyberverse.yaml")
 	yamlBody := `inference:
   tts:
-    default: minimax
+    default: qwen
     qwen:
       plugin_class: inference.plugins.tts.qwen_tts_plugin.QwenTTSPlugin
       model: qwen3-tts-flash-realtime
       voice: Maia
-    minimax:
-      plugin_class: inference.plugins.tts.minimax_tts_plugin.MiniMaxTTSPlugin
-      voice: minna_cn_clone03
 `
 	if err := os.WriteFile(configPath, []byte(yamlBody), 0644); err != nil {
 		t.Fatal(err)

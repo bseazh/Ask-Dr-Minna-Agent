@@ -112,9 +112,6 @@ type Session struct {
 	// RecordingDir is the absolute path where recordings for this session are saved.
 	// Set by the orchestrator when the first recording turn begins.
 	RecordingDir string `json:"-"`
-	// minnaCore carries the Wave 3 minute-ledger hook state (Spec 05 Step 3).
-	// Owned by minna_core_hooks.go; nil for sessions that never touch the hooks.
-	minnaCore  *minnaCoreHookState
 	Visual     VisualState `json:"-"`
 	visualSubs map[chan VisualFrame]struct{}
 	mu         sync.RWMutex
