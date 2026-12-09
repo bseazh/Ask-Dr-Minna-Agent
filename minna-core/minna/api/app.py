@@ -20,6 +20,7 @@ from minna.domains.catalog.router import router as catalog_router
 from minna.domains.knowledge.router import router as knowledge_router
 from minna.domains.plans_reports.router import router as plans_reports_router
 from minna.domains.safety_admin.router import router as safety_admin_router
+from minna.domains.session_center.router import router as session_center_router
 from minna.domains.sessions_ledger.router import require_internal_token, router as sessions_ledger_router
 from minna.shared.deps import require_consented_parent
 from minna.shared.contracts import ActorContext
@@ -29,6 +30,7 @@ DOMAINS = [
     "auth_consent",
     "catalog",
     "knowledge",
+    "session_center",
     "sessions_ledger",
     "plans_reports",
     "safety_admin",
@@ -127,6 +129,7 @@ def create_app() -> FastAPI:
     app.include_router(auth_consent_router)
     app.include_router(catalog_router)
     app.include_router(knowledge_router)
+    app.include_router(session_center_router)
     app.include_router(sessions_ledger_router)
     app.include_router(plans_reports_router)
     app.include_router(safety_admin_router)

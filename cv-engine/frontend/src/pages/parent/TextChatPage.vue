@@ -13,6 +13,7 @@ import ParentHeader from '../../components/parent/ParentHeader.vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import { streamChatText, type ParentApiError } from '../../services/parentAuth'
+import { admitSession } from '../../services/sessions'
 import { buildHistoryWindow } from '../../services/knowledge'
 import {
   VOICE_LANGUAGES,
@@ -41,11 +42,22 @@ function pickLanguage(code: VoiceLanguage) {
   saveVoiceLanguage(code)
 }
 
-// Wave 15 (Spec 19): every page entry mints one stable session id that rides
-// every /chat/text call in the body, so brain can key the shared 4-stage
-// dialogue state machine for this conversation across all turns. In-memory
-// only — a fresh page load intentionally starts a fresh conversation state.
-const sessionId = crypto.randomUUID()
+// Phase 5 (FR-019): the conversation id comes from the backend session
+// center, not from this page. Admit a text session on entry; within the
+// 2-hour window the center returns the parent's ONGOING conversation, so a
+// return visit continues the same dialogue (and a cross-channel switch keeps
+// the same id server-side). If the admit fails, the page degrades to no id —
+// the brain then answers each turn on a one-off number instead of erroring.
+const sessionId = ref<string | undefined>(undefined)
+
+async function openConversation() {
+  try {
+    const admitted = await admitSession('text')
+    sessionId.value = admitted.session_id
+  } catch {
+    sessionId.value = undefined
+  }
+}
 
 interface ChatBubble {
   id: number
@@ -135,7 +147,7 @@ async function send(text: string) {
     }, {
       language: language.value,
       history,
-      sessionId,
+      sessionId: sessionId.value,
     })
   } catch (error) {
     errorMessage.value = friendlyError(error)
@@ -166,6 +178,7 @@ function onSend() {
 // Spec 16 M-A2: arriving from the home quick-ask box with ?q=... starts the
 // conversation immediately, then cleans the URL so a refresh stays blank.
 onMounted(() => {
+  void openConversation()
   const seeded = typeof route.query.q === 'string' ? route.query.q.trim() : ''
   if (!seeded) return
   void router.replace({ path: '/parent/chat' })

@@ -174,6 +174,15 @@ class ChatSession(Base):
     warning_2min_sent: Mapped[bool] = mapped_column(
         Boolean, default=False, server_default=sa_text("false")
     )
+    # Phase 5 (FR-019): the session center owns the conversation. ``channel``
+    # is where the parent currently is (text / voice / avatar) and moves on a
+    # cross-channel switch; ``last_active_at`` drives the 2-hour idle end
+    # (D-06) and ``end_reason`` records WHY a session ended (user_hangup /
+    # engine_teardown / idle_timeout). All three are additive: existing rows
+    # keep NULL until the session center touches them.
+    channel: Mapped[str | None] = mapped_column(String(20))
+    last_active_at: Mapped[object | None] = mapped_column(DateTime(timezone=True))
+    end_reason: Mapped[str | None] = mapped_column(String(40))
 
 
 class ChatMessage(Base):
@@ -186,6 +195,39 @@ class ChatMessage(Base):
     role: Mapped[str] = mapped_column(String(20))  # parent / minna
     content: Mapped[str] = mapped_column(Text)
     created_at: Mapped[object] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    # Phase 5 (FR-022) session-archive fields, written server-side via the
+    # internal messages interface. Timing/citation columns stay nullable so
+    # legacy rows and channels without the metric keep inserting fine.
+    turn_no: Mapped[int | None] = mapped_column(Integer)
+    asr_ms: Mapped[int | None] = mapped_column(Integer)
+    first_token_ms: Mapped[int | None] = mapped_column(Integer)
+    tts_first_chunk_ms: Mapped[int | None] = mapped_column(Integer)
+    total_ms: Mapped[int | None] = mapped_column(Integer)
+    citations: Mapped[dict | None] = mapped_column(JSONB)
+    model_version: Mapped[str | None] = mapped_column(String(80))
+    language: Mapped[str | None] = mapped_column(String(20))
+
+
+class SessionMemory(Base):
+    """Durable conversation memory (FR-021 / D-21): the brain's dialogue stage
+    and distilled facts survive a process restart. One row per session,
+    written through the business API's internal interface only — the table is
+    never touched by the engine or other services. ``expires_at`` slides
+    forward on every write and the retention purge deletes expired rows."""
+
+    __tablename__ = "session_memory"
+
+    session_id: Mapped[str] = mapped_column(
+        String(40), ForeignKey("chat_sessions.id"), primary_key=True
+    )
+    school_id: Mapped[str] = mapped_column(String(40), default="sz_pilot")
+    stage: Mapped[str | None] = mapped_column(String(40))
+    facts: Mapped[dict] = mapped_column(JSONB, default=dict)
+    summary: Mapped[str] = mapped_column(Text, default="")
+    updated_at: Mapped[object] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    expires_at: Mapped[object] = mapped_column(DateTime(timezone=True))
 
 
 class ActionPlan(Base):
@@ -313,3 +355,7 @@ Index("ix_chat_sessions_user_mode", ChatSession.user_id, ChatSession.mode)
 Index("ix_minute_ledger_user_created", MinuteLedger.user_id, MinuteLedger.created_at)
 Index("ix_knowledge_versions_publish_status", KnowledgeVersion.publish_status)
 Index("ix_job_queue_claim", JobQueue.status, JobQueue.created_at)
+# FR-021/FR-022: the retention purge deletes expired memory and >90-day
+# archive rows by these columns on every worker tick.
+Index("ix_session_memory_expires", SessionMemory.expires_at)
+Index("ix_chat_messages_session_created", ChatMessage.session_id, ChatMessage.created_at)

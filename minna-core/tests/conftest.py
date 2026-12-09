@@ -25,6 +25,7 @@ BUSINESS_TABLES = (
     "payment_proofs",
     "safety_alerts",
     "minute_ledger",
+    "session_memory",
     "session_reports",
     "action_plans",
     "chat_messages",

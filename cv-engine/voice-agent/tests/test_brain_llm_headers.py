@@ -1,16 +1,16 @@
-"""Phase 5 baseline (FR-020): the voice agent's brain-request headers BEFORE
-the session-center refactor.
+"""Voice agent brain-request headers (FR-020 contract).
 
-Frozen BEFORE Phase 5 lands so the identity change is a deliberate diff:
+This file froze the PRE-refactor headers first (commit 78924e9: no parent
+identity at all) and was then deliberately updated to the Phase 5 contract:
 
-- the brain LLM client currently pins ``X-Minna-Language`` /
-  ``X-Minna-Session-ID`` / ``X-Minna-Channel`` and forwards the internal
-  token when configured, but carries NO parent identity header —
-  FR-020 makes the agent resolve the parent server-side and send
-  ``X-Parent-User-Id`` on every brain call;
-- the parent id may come from room/participant metadata (forward-compatible
-  with the Phase 6 room contract) or from a session-center owner lookup;
-  today ``extract_session_meta`` returns neither field.
+- the agent now sends ``X-Parent-User-Id`` on every brain call WHEN the
+  identity was resolved server-side (room metadata hint, then the session
+  center owner lookup);
+- with no resolvable owner the header stays OFF — degraded continuity,
+  never a forged identity;
+- ``extract_session_meta`` parses the ``parent_user_id`` hint from
+  room/participant metadata (forward-compatible with the Phase 6 room
+  contract).
 """
 import sys
 from pathlib import Path
@@ -48,8 +48,17 @@ def test_headers_pin_language_session_and_channel(recorder_llm):
     assert headers["X-Minna-Channel"] == "voice"
 
 
-def test_no_parent_identity_header_yet(recorder_llm):
-    agent_module.build_brain_llm(language="zh-CN", session_id="sess-abc-2")
+def test_parent_identity_rides_when_resolved(recorder_llm):
+    # Phase 5 (FR-020): the resolved parent identity travels on every call.
+    agent_module.build_brain_llm(language="zh-CN", session_id="sess-abc-2", parent_user_id="usr_7")
+    assert recorder_llm.last_kwargs["extra_headers"]["X-Parent-User-Id"] == "usr_7"
+
+
+def test_no_identity_header_when_owner_unresolved(recorder_llm):
+    # Degraded, never forged: no resolvable owner -> no identity header.
+    agent_module.build_brain_llm(language="zh-CN", session_id="sess-abc-2b")
+    assert "X-Parent-User-Id" not in recorder_llm.last_kwargs["extra_headers"]
+    agent_module.build_brain_llm(language="zh-CN", session_id="sess-abc-2c", parent_user_id="")
     assert "X-Parent-User-Id" not in recorder_llm.last_kwargs["extra_headers"]
 
 
@@ -65,11 +74,29 @@ def test_no_internal_token_header_when_unset(monkeypatch, recorder_llm):
     assert "X-Minna-Internal-Token" not in recorder_llm.last_kwargs["extra_headers"]
 
 
-def test_session_meta_has_no_parent_field_yet():
+def test_session_meta_parses_parent_hint_from_metadata():
+    # Phase 5 (FR-020): the room contract may carry a parent_user_id hint;
+    # the trusted value still comes from the session center owner lookup.
     meta = extract_session_meta(
         "minna-voice-sess-9",
-        room_metadata='{"session_id": "sess-9", "language": "zh-CN"}',
+        room_metadata='{"session_id": "sess-9", "language": "zh-CN", '
+                      '"parent_user_id": "usr_hint"}',
         participant_metadata=None,
     )
     assert meta["session_id"] == "sess-9"
-    assert "parent_user_id" not in meta
+    assert meta["parent_user_id"] == "usr_hint"
+    absent = extract_session_meta(
+        "minna-voice-sess-10",
+        room_metadata='{"session_id": "sess-10"}',
+        participant_metadata=None,
+    )
+    assert absent["parent_user_id"] == ""
+
+
+def test_resolve_parent_identity_prefers_metadata_and_fails_soft(monkeypatch):
+    # The owner lookup is server-side and best effort: no token -> no lookup.
+    import asyncio
+
+    monkeypatch.delenv("MINNA_CORE_INTERNAL_TOKEN", raising=False)
+    assert asyncio.run(agent_module.resolve_parent_identity("sess-x")) == ""
+

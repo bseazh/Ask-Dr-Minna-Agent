@@ -5,8 +5,9 @@ Coverage map (Spec 19 BE-5 checklist):
 1. noise turns return ``clarify`` and never reach the main LLM (zero calls);
 2. short meaningful answers are whitelisted per stage + pending slot and fill
    the slot (「六岁」/「妈妈」/「试过没用」 are never mis-killed);
-3. three strict empathy turns: turns 1-3 answer under the empathy prompt with
-   no advice; turn 4 is the first discovery turn;
+3. one strict empathy turn (FR-024 pacing, customer-confirmed): turn 1
+   answers under the empathy prompt with no advice; turn 2 is the first
+   discovery turn;
 4. silent slot extraction + skip: a first turn carrying age + role means
    stage 2 never re-asks the age and stage 3 is skipped entirely;
 5. graded off-topic: first drift pulls back gently, drift streak >= 2 lands
@@ -20,7 +21,7 @@ Coverage map (Spec 19 BE-5 checklist):
 6. retrieval is gated to the advice stage (stages 1-3 make zero search calls;
    the entry-point assertion refuses other stages);
 7. the sliding window keeps the prompt to the LLM flat across 20 turns;
-8. session TTL expiry resets the state (30-minute idle sweep).
+8. session TTL expiry resets the state (2-hour idle sweep, FR-021).
 
 Plus the Spec 19 contract wiring: ``X-Minna-Session-ID`` through the
 minna-core text-chat proxy (body ``session_id`` -> header) and the
@@ -341,10 +342,11 @@ def test_clarify_hit_does_not_poison_later_valid_turns(monkeypatch, tmp_path):
         res = _post_brain(monkeypatch, tmp_path, llm_base, ov_base,
                           [{'role': 'user', 'content': '孩子不爱吃饭，我很着急'}], session)
     assert res.status_code == 200
-    # The valid turn reached the LLM exactly once and advanced one empathy turn.
+    # The valid turn reached the LLM exactly once, answered as the single
+    # empathy turn, and FR-024 pacing already moved the machine to discovery.
     assert len(_FakeLLMHandler.requests) == 1
     assert state.empathy_turns == 1
-    assert state.stage == sm.STAGE_1
+    assert state.stage == sm.STAGE_2
 
 
 # ---------------------------------------------------------------------------
@@ -396,38 +398,34 @@ def test_age_and_role_short_answers_pass_and_fill_slots(monkeypatch, tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# 3. three strict empathy turns before the first discovery question
+# 3. one strict empathy turn (FR-024) before the first discovery question
 # ---------------------------------------------------------------------------
 
 
-def test_three_empathy_turns_then_discovery_on_turn_four(monkeypatch, tmp_path):
+def test_one_empathy_turn_then_discovery_on_turn_two(monkeypatch, tmp_path):
     session = 'empathy-strict'
     state = _park(session, sm.STAGE_1)
-    worries = ['孩子不爱吃饭急死我了', '每顿饭都要追着喂', '说他也听不进去，我真的没办法了']
     with _fake_server(_FakeLLMHandler) as llm_base, _fake_server(_FakeOVHandler) as ov_base:
-        stage_markers = []
-        for text in worries:
-            res = _post_brain(monkeypatch, tmp_path, llm_base, ov_base,
-                              [{'role': 'user', 'content': text}], session)
-            assert res.status_code == 200
-            assert _sse_text(res) == CANNED[sm.STAGE_1]
-            stage_markers.append(_system_prompt_of(_FakeLLMHandler.requests[-1]))
-        # Turn 4: the first discovery turn.
-        res4 = _post_brain(monkeypatch, tmp_path, llm_base, ov_base,
+        res1 = _post_brain(monkeypatch, tmp_path, llm_base, ov_base,
+                           [{'role': 'user', 'content': '孩子不爱吃饭急死我了'}], session)
+        assert res1.status_code == 200
+        assert _sse_text(res1) == CANNED[sm.STAGE_1]
+        system1 = _system_prompt_of(_FakeLLMHandler.requests[-1])
+        # Turn 2: the first discovery turn.
+        res2 = _post_brain(monkeypatch, tmp_path, llm_base, ov_base,
                            [{'role': 'user', 'content': '我现在该怎么办呀'}], session)
-    # Turns 1-3 all answered under the empathy prompt with zero advice surface.
-    for idx, system in enumerate(stage_markers, start=1):
-        assert '情绪承接' in system
-        assert '信息摸底' not in system and '专业解答' not in system
-    # Retrieval never fired on empathy turns.
+    # Turn 1 answered under the empathy prompt with zero advice surface.
+    assert '情绪承接' in system1
+    assert '信息摸底' not in system1 and '专业解答' not in system1
+    # Retrieval never fired on the empathy turn.
     assert _FakeOVHandler.search_calls == []
     assert state.stage == sm.STAGE_2
-    assert state.empathy_turns == 3
-    # Turn 4 asks the FIRST unfilled slot (age) under the discovery prompt.
-    system4 = _system_prompt_of(_FakeLLMHandler.requests[-1])
-    assert '信息摸底' in system4
-    assert '自然了解这 1 个方向:孩子年龄' in system4
-    assert _sse_text(res4) == CANNED_AGE_Q
+    assert state.empathy_turns == 1
+    # Turn 2 asks the FIRST unfilled slot (age) under the discovery prompt.
+    system2 = _system_prompt_of(_FakeLLMHandler.requests[-1])
+    assert '信息摸底' in system2
+    assert '自然了解这 1 个方向:孩子年龄' in system2
+    assert _sse_text(res2) == CANNED_AGE_Q
 
 
 def test_empathy_turn_ignores_a_begging_parent(monkeypatch, tmp_path):
@@ -494,17 +492,17 @@ def test_stage3_confirms_identity_when_role_unknown(monkeypatch, tmp_path):
             assert res.status_code == 200
             return _system_prompt_of(_FakeLLMHandler.requests[-1])
 
-        for text in ('孩子写作业磨蹭', '一提醒就发脾气', '每天都要拖到十点'):
-            turn(text)
-        system4 = turn('试过讲绘本，没什么用')
-        system5 = turn('挺有想法的，就是坚持不下来')
-        system6 = turn('嗯，是的')            # 3rd discovery turn -> stage 3 next
-        system7 = turn('好的谢谢')            # identity confirmation turn
-        system8 = turn('那就按你说的试试')     # advice already
+        system1 = turn('孩子写作业磨蹭')       # FR-024: the single empathy turn
+        system2 = turn('一提醒就发脾气')        # discovery q1 (age)
+        system3 = turn('每天都要拖到十点')      # discovery q2 (still age)
+        system4 = turn('试过讲绘本，没什么用')  # fills methods -> readiness ask -> stage 3 next
+        system5 = turn('挺有想法的，就是坚持不下来')  # identity confirmation turn
+        system6 = turn('那就按你说的试试')     # advice already
+    assert '情绪承接' in system1
     assert state.stage == sm.STAGE_4
     assert state.identity_turns == 1
-    assert '身份确认' in system7
-    assert '专业解答' in system8
+    assert '身份确认' in system5
+    assert '专业解答' in system6
 
 
 # ---------------------------------------------------------------------------
@@ -787,8 +785,8 @@ def test_greeting_multilingual_opening_replies(monkeypatch, tmp_path):
 
 def test_opening_turn_never_consumes_empathy_budget(monkeypatch, tmp_path):
     """A light-chat opener on a fresh session stays in stage_0_open and costs
-    nothing; the 3-empathy contract still needs three full worry turns, and
-    the first worry promotes the lane to empathy inside that very turn."""
+    nothing; the FR-024 empathy contract needs ONE full worry turn, and the
+    first worry promotes the lane to empathy inside that very turn."""
     session = 'opening-budget'
     state = sm.get_or_create(session)
     with _fake_server(_FakeLLMHandler) as llm_base, _fake_server(_FakeOVHandler) as ov_base:
@@ -799,7 +797,9 @@ def test_opening_turn_never_consumes_empathy_budget(monkeypatch, tmp_path):
         for text in ('孩子不爱吃饭急死我了', '每顿饭都要追着喂', '说他也听不进去'):
             _post_brain(monkeypatch, tmp_path, llm_base, ov_base,
                         [{'role': 'user', 'content': text}], session)
-    assert state.empathy_turns == 3
+    # The single empathy turn was consumed by the first worry turn; the two
+    # follow-ups are already discovery turns under the FR-024 pacing.
+    assert state.empathy_turns == 1
     assert state.stage == sm.STAGE_2
 
 
@@ -823,7 +823,9 @@ def test_vague_emotion_never_presumes_child(monkeypatch, tmp_path):
     # no child topic was injected into the profile.
     assert '严禁脑补' in system
     assert '孩子年龄' not in system and '话题对象:孩子' not in system
-    assert state.stage == sm.STAGE_1
+    # FR-024: the turn was answered under the empathy prompt, then the
+    # machine already moved on to discovery.
+    assert state.stage == sm.STAGE_2
 
 
 def test_family_relation_path_never_asks_child_questions(monkeypatch, tmp_path):
@@ -842,43 +844,40 @@ def test_family_relation_path_never_asks_child_questions(monkeypatch, tmp_path):
             return _system_prompt_of(_FakeLLMHandler.requests[-1]), _sse_text(res)
 
         system1, reply1 = turn('我最近和家里长辈有些矛盾，心里特别堵')
-        system2, _ = turn('感觉说话没人听，挺委屈的')
-        system3, _ = turn('这种日子过得好累')
         # Q1 (relation_context): the vague answer fills nothing, so the
         # family-worded relation question is really asked.
-        system4, reply4 = turn('就那样吧，一时也说不好')
+        system2, reply2 = turn('就那样吧，一时也说不好')
         # Q2: this answer fills relation_context -> the directive already
         # points at the family-worded methods ask.
-        system5, reply5 = turn('主要是和我婆婆，断断续续大半年了')
-        # Q3: fills tried_methods -> directive points at readiness.
-        system6, reply6 = turn('跟她聊过几次，越聊越僵')
-        system7, _ = turn('那你说我该怎么办')
+        system3, reply3 = turn('主要是和我婆婆，断断续续大半年了')
+        # Q3: fills tried_methods -> directive points at readiness, and the
+        # 3-question budget closes discovery (FR-024: empathy was turn 1).
+        system4, reply4 = turn('跟她聊过几次，越聊越僵')
+        system5, _ = turn('那你说我该怎么办')
     assert state.topic_subject == sm.TOPIC_FAMILY_RELATION
     assert state.relation_context.startswith('婆婆')
     assert '聊过' in state.tried_methods
     assert state.stage == sm.STAGE_4
     assert state.caregiver_role == ''
-    # Turns 1-3 stay empathy turns anchored to what was said.
-    for system in (system1, system2, system3):
-        assert '情绪承接' in system
-        assert '话题对象:家人关系' in system
+    # Turn 1 stays the single empathy turn anchored to what was said.
+    assert '情绪承接' in system1
+    assert '话题对象:家人关系' in system1
     # Stage 2 walks the family slot order: relation_context first, then the
     # family-worded methods ask, then readiness.
-    assert _direction_line('这件事主要和家里哪位有关、大概持续多久') in system4
-    assert reply4 == CANNED_RELATION_FAMILY_Q
-    assert _direction_line('你们之前是怎么沟通处理的') in system5
-    assert reply5 == CANNED_METHODS_FAMILY_Q
-    assert _direction_line('现在是有思路还是束手无策') in system6 and reply6 == CANNED_READINESS_Q
+    assert _direction_line('这件事主要和家里哪位有关、大概持续多久') in system2
+    assert reply2 == CANNED_RELATION_FAMILY_Q
+    assert _direction_line('你们之前是怎么沟通处理的') in system3
+    assert reply3 == CANNED_METHODS_FAMILY_Q
+    assert _direction_line('现在是有思路还是束手无策') in system4 and reply4 == CANNED_READINESS_Q
     # NO child SLOT question anywhere (the anti-presumption bans inside the
     # stage prompt may mention the words; a slot directive may not), and no
     # child/presumption word in any SPOKEN reply.
-    for system, reply in ((system1, reply1), (system2, ''), (system3, ''),
-                          (system4, reply4), (system5, reply5), (system6, reply6),
-                          (system7, '')):
+    for system, reply in ((system1, reply1), (system2, reply2), (system3, reply3),
+                          (system4, reply4), (system5, '')):
         assert not re.search(r'孩子年龄|带孩子|谁带', system), system[-200:]
         assert not re.search(r'孩子|小朋友|發脾氣|发脾气', reply), reply
     # The general-family path skips the identity stage entirely.
-    assert '身份确认' not in system7 and '专业解答' in system7
+    assert '身份确认' not in system5 and '专业解答' in system5
 
 
 def test_self_emotion_path_never_asks_child_questions(monkeypatch, tmp_path):
@@ -895,27 +894,30 @@ def test_self_emotion_path_never_asks_child_questions(monkeypatch, tmp_path):
             assert res.status_code == 200
             return _system_prompt_of(_FakeLLMHandler.requests[-1]), _sse_text(res)
 
-        turn('最近压力太大快撑不住了，晚上都睡不好')
-        turn('白天还要装作没事，真的好累')
-        turn('有时候情绪上来自己都怕')
-        system4, reply4 = turn('就那样，说不上来')
-        system5, reply5 = turn('主要是工作上的事，大半年了')
-        system6, reply6 = turn('就是自己憋着，也没什么调节办法')
-        system7, _ = turn('那你说我该怎么办')
+        system1, _ = turn('最近压力太大快撑不住了，晚上都睡不好')
+        # Q1: the self-worded relation question (nothing filled yet).
+        system2, reply2 = turn('就那样，说不上来')
+        # Q2: this answer fills relation_context -> the coping ask.
+        system3, reply3 = turn('主要是工作上的事，大半年了')
+        # Q3: fills tried_methods -> readiness ask; the 3-question budget
+        # closes discovery (FR-024: empathy was turn 1).
+        system4, reply4 = turn('就是自己憋着，也没什么调节办法')
+        system5, _ = turn('那你说我该怎么办')
     assert state.topic_subject == sm.TOPIC_SELF_EMOTION
+    assert '情绪承接' in system1
     assert state.stage == sm.STAGE_4
     # Stage 2 asks the self-worded relation question, then the coping ask,
     # then readiness (each answered slot is skipped by the NEXT directive).
-    assert _direction_line('这种状态主要来自哪方面、大概持续多久') in system4
-    assert reply4 == CANNED_RELATION_SELF_Q
-    assert _direction_line('这段时间你平时怎么调节、会跟谁倾诉') in system5
-    assert reply5 == CANNED_METHODS_SELF_Q
-    assert _direction_line('现在是有思路还是束手无策') in system6
+    assert _direction_line('这种状态主要来自哪方面、大概持续多久') in system2
+    assert reply2 == CANNED_RELATION_SELF_Q
+    assert _direction_line('这段时间你平时怎么调节、会跟谁倾诉') in system3
+    assert reply3 == CANNED_METHODS_SELF_Q
+    assert _direction_line('现在是有思路还是束手无策') in system4
     # No child SLOT question anywhere in the directives (the stage prompt's
     # anti-presumption bans may name the words; slot lines may not).
-    for system in (system4, system5, system6, system7):
+    for system in (system1, system2, system3, system4, system5):
         assert not re.search(r'孩子年龄|带孩子|谁带', system), system[-200:]
-    assert '身份确认' not in system7 and '专业解答' in system7
+    assert '身份确认' not in system5 and '专业解答' in system5
 
 
 def test_unclear_topic_confirms_then_routes(monkeypatch, tmp_path):
@@ -931,29 +933,30 @@ def test_unclear_topic_confirms_then_routes(monkeypatch, tmp_path):
             assert res.status_code == 200
             return _system_prompt_of(_FakeLLMHandler.requests[-1]), _sse_text(res)
 
-        turn('心里堵得慌，说不上来')
-        turn('就是觉得闷闷的')
-        turn('自己也说不清楚')
+        system1, _ = turn('心里堵得慌，说不上来')
         # Q1: the vague answer names no subject -> the who/long confirmation
         # is really asked.
-        system4, reply4 = turn('嗯，是的，有一段时间了')
+        system2, reply2 = turn('就是觉得闷闷的')
         # Q2: this answer names the child -> the child slot order takes over
         # within the very same turn.
-        system5, reply5 = turn('是我和儿子的事，快一年了')
-        system6, _ = turn('他七岁了')
-        system7, _ = turn('吼过也罚过，没用')
-        system8, _ = turn('嗯，是的')
+        system3, reply3 = turn('是我和儿子的事，快一年了')
+        # Q3: fills the age -> the methods ask; the 3-question budget closes
+        # discovery and the child path lands the identity check (FR-024:
+        # empathy was turn 1, caregiver role still unknown).
+        system4, _ = turn('他七岁了')
+        system5, _ = turn('吼过也罚过，没用')
+        system6, _ = turn('嗯，是的')
     assert state.topic_subject == sm.TOPIC_CHILD
+    assert '情绪承接' in system1
     # The unclear-topic first question is the who/long confirmation.
-    assert _direction_line('这件事主要是关于谁、大概持续多久') in system4
-    assert reply4 == CANNED_CONFIRM_Q
+    assert _direction_line('这件事主要是关于谁、大概持续多久') in system2
+    assert reply2 == CANNED_CONFIRM_Q
     # After the answer names the child, the child slot order takes over.
-    assert _direction_line('孩子年龄') in system5 and reply5 == CANNED_AGE_Q
+    assert _direction_line('孩子年龄') in system3 and reply3 == CANNED_AGE_Q
     assert state.child_age == '七岁'
-    # The confirmation turn counts as one discovery question, so the
-    # 3-question budget lands the identity check on turn 7 (child path,
-    # caregiver role still unknown).
-    assert '身份确认' in system7
+    assert '身份确认' in system5
+    assert state.stage == sm.STAGE_4
+    assert '专业解答' in system6
 
 
 def test_general_family_emotion_never_off_topic():

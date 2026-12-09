@@ -44,6 +44,7 @@ import json
 import os
 import re
 import time
+import uuid
 import httpx
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import StreamingResponse
@@ -455,30 +456,35 @@ def _normalize_channel(raw: str) -> str:
 # Spec 19 contract: X-Minna-Session-ID is 1-128 chars of [A-Za-z0-9._-].
 _SESSION_ID_RE = re.compile(r'^[A-Za-z0-9._-]{1,128}$')
 
+# FR-019: the brain no longer GUESSES conversation keys. Every real
+# conversation id is issued by the minna-core session center (parent admit /
+# engine admit / voice-agent room id) and rides the header. A request without
+# a usable session id gets a ONE-OFF number: its dialogue state is never
+# shared with any other request, and nothing persists for it (no ledger row,
+# no memory, no archive — the one-off id cannot resolve to a conversation).
+_ONEOFF_SESSION_PREFIX = 'oneoff-'
+
+
+def _is_oneoff_session(session_id: str) -> bool:
+    return session_id.startswith(_ONEOFF_SESSION_PREFIX)
+
 
 def _resolve_session_id(request: Request, body: dict, parent_user_id: str, messages: list) -> str:
-    """One stable conversation key per parent channel (Spec 19 contract).
+    """The conversation key issued by the session center (FR-019 contract).
 
-    Priority: ``X-Minna-Session-ID`` header -> body ``session_id`` -> derived
-    key. The derived key hashes the parent id, the FIRST message of the
-    request history and an hour bucket — stable across the turns of one
-    conversation (its first message never changes), but distinct across
-    different conversations from the same caller. No utterance text is ever
-    logged; the hash is used only in-memory. An invalid header/body value
-    falls through to the derived key instead of erroring: degraded behaviour,
-    never a failed turn.
+    Priority: ``X-Minna-Session-ID`` header -> body ``session_id``. The old
+    「first message + hour bucket」 derived key is gone (Spec FR-019: the
+    brain stops guessing); a request without a usable id gets a one-off
+    number so its state can never bleed into another conversation. An
+    invalid header/body value degrades to a one-off id too — never a failed
+    turn, never a shared state.
     """
     raw = (request.headers.get('x-minna-session-id') or '').strip()
     if not _SESSION_ID_RE.fullmatch(raw):
         raw = str(body.get('session_id') or '').strip()
     if raw and _SESSION_ID_RE.fullmatch(raw):
         return raw
-    first = ''
-    if isinstance(messages, list) and messages and isinstance(messages[0], dict):
-        first = str(messages[0].get('content', ''))[:120]
-    bucket = time.strftime('%Y%m%d%H', time.gmtime())
-    seed = f'{parent_user_id}|{hashlib.sha1(first.encode("utf-8")).hexdigest()[:12]}|{bucket}'
-    return 'derived-' + hashlib.sha1(seed.encode('utf-8')).hexdigest()[:16]
+    return _ONEOFF_SESSION_PREFIX + uuid.uuid4().hex
 
 
 _STAGE_2_SLOT_FALLBACKS: dict[str, dict[str, str]] = {
@@ -597,6 +603,105 @@ async def _report_internal_alert(parent_user_id: str, session_id: str) -> None:
         pass
 
 
+# ---------------------------------------------------------------------------
+# FR-021 / FR-022: durable dialogue memory + server-side archive, both via
+# the business API's internal interfaces (D-21 — table structures never
+# leave minna-core). Every call is best-effort fire-and-forget AFTER the
+# answer is out: a persistence failure never breaks the conversation, and
+# without MINNA_CORE_INTERNAL_TOKEN the whole surface stays off (local dev,
+# tests). One-off conversations have no ledger row to persist against and
+# skip everything.
+# ---------------------------------------------------------------------------
+
+_PERSIST_TASKS: set = set()
+
+
+def _core_internal_headers() -> dict:
+    token = os.environ.get('MINNA_CORE_INTERNAL_TOKEN', '')
+    return {'X-Internal-Token': token} if token else {}
+
+
+async def _fetch_session_memory(session_id: str) -> dict | None:
+    """Read the durable memory at turn start (cache miss on a keyed session,
+    e.g. after a brain restart). Returns None on ANY failure."""
+    if _is_oneoff_session(session_id) or not _core_internal_headers():
+        return None
+    try:
+        async with httpx.AsyncClient(timeout=3, trust_env=False) as client:
+            r = await client.get(
+                f'{CORE_BASE}/api/v1/internal/sessions/{session_id}/memory',
+                headers=_core_internal_headers(),
+            )
+            r.raise_for_status()
+            payload = r.json()
+        return payload if payload.get('found') else None
+    except Exception:
+        return None
+
+
+async def _put_session_memory(session_id: str, payload: dict) -> None:
+    """Write the durable memory after the answer is out. Swallows everything."""
+    try:
+        async with httpx.AsyncClient(timeout=3, trust_env=False) as client:
+            await client.put(
+                f'{CORE_BASE}/api/v1/internal/sessions/{session_id}/memory',
+                headers=_core_internal_headers(),
+                json=payload,
+            )
+    except Exception:
+        pass
+
+
+async def _post_archive_turn(session_id: str, user_text: str, answer: str,
+                             citations: dict | None, language: str, total_ms: int) -> None:
+    """Archive one dialogue turn (parent line + minna line, same turn_no).
+    Spec 边界条件: an archive write failure must never affect the call —
+    every error degrades to a content-free skip."""
+    try:
+        async with httpx.AsyncClient(timeout=4, trust_env=False) as client:
+            r = await client.post(
+                f'{CORE_BASE}/api/v1/internal/sessions/{session_id}/messages',
+                headers=_core_internal_headers(),
+                json={'role': 'parent', 'content': user_text[:2000], 'language': language,
+                      'total_ms': total_ms},
+            )
+            r.raise_for_status()
+            turn_no = r.json().get('turn_no')
+            await client.post(
+                f'{CORE_BASE}/api/v1/internal/sessions/{session_id}/messages',
+                headers=_core_internal_headers(),
+                json={'role': 'minna', 'content': answer[:2000], 'turn_no': turn_no,
+                      'total_ms': total_ms, 'citations': citations,
+                      'model_version': os.environ.get('LLM_MODEL', 'qwen-plus'),
+                      'language': language},
+            )
+    except Exception:
+        pass
+
+
+def _schedule_turn_persistence(session_id: str, state, user_text: str, answer: str,
+                               citations: dict | None, language: str, total_ms: int) -> None:
+    """Fire-and-forget memory + archive writes AFTER the answer is out."""
+    if _is_oneoff_session(session_id) or not _core_internal_headers():
+        return
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return
+    memory_payload = sm.snapshot_memory(state)
+    memory_payload['summary'] = state.memory.running_summary
+    async def _both() -> None:
+        await _put_session_memory(session_id, {
+            'stage': memory_payload.get('stage'),
+            'facts': memory_payload.get('facts') or {},
+            'summary': memory_payload.get('summary') or '',
+        })
+        await _post_archive_turn(session_id, user_text, answer, citations, language, total_ms)
+    task = loop.create_task(_both())
+    _PERSIST_TASKS.add(task)
+    task.add_done_callback(_PERSIST_TASKS.discard)
+
+
 @app.post('/v1/chat/completions')
 async def chat(request: Request):
     if request.headers.get('authorization') != 'Bearer '+os.environ['BRAIN_INTERNAL_TOKEN']:
@@ -606,6 +711,7 @@ async def chat(request: Request):
     except ValueError:
         raise HTTPException(400, 'Invalid JSON') from None
     if not isinstance(body, dict): raise HTTPException(400, 'Invalid body')
+    turn_started=time.time()
     messages=body.get('messages',[])
     if not isinstance(messages,list) or any(not isinstance(m,dict) or not isinstance(m.get('content',''),str) for m in messages): raise HTTPException(400,'Invalid messages')
     # Spec 19 BE-4 token control, Wave 16 Layer 1: the sliding window grows
@@ -644,7 +750,16 @@ async def chat(request: Request):
     state=None
     stage=None
     if not is_summary:
+        # FR-021: a keyed session the process has never seen (brain restart,
+        # another worker) hydrates its stage + facts from the durable
+        # session_memory before the turn runs. One-off sessions skip the
+        # lookup — there is nothing to restore from.
+        state_known=sm.known_session(session_id)
         state=sm.get_or_create(session_id)
+        if not state_known:
+            restored=await _fetch_session_memory(session_id)
+            if restored:
+                sm.restore_memory(state, restored)
         pending_slot=sm.pending_question(state)
         guard=input_guards.classify_input(
             user, stage=state.stage, pending_question=pending_slot, language=language,
@@ -840,6 +955,10 @@ async def chat(request: Request):
             # Wave 16 Layer 2: fire-and-forget working-memory refresh AFTER the
             # answer is out — zero first-token latency, failures swallowed.
             session_memory.schedule_working_memory_update(state, user, answer)
+            # FR-021/FR-022: durable memory + archive, same fire-and-forget contract.
+            _schedule_turn_persistence(session_id, state, user, answer,
+                                       _citations_payload(result), language,
+                                       int((time.time()-turn_started)*1000))
         return {
             'choices': [{'index': 0, 'message': {'role': 'assistant', 'content': answer},
                          'finish_reason': 'stop'}],
@@ -867,6 +986,10 @@ async def chat(request: Request):
             sm.advance(state)
             # Wave 16 Layer 2: same fire-and-forget refresh on the streamed path.
             session_memory.schedule_working_memory_update(state, user, answer)
+            # FR-021/FR-022: durable memory + archive on the streamed path too.
+            _schedule_turn_persistence(session_id, state, user, answer,
+                                       _citations_payload(result), language,
+                                       int((time.time()-turn_started)*1000))
         # Buffer and check before any audio downstream can be generated. Every
         # streamed sentence passes the same scrubber (Spec 17: sync + streamed).
         if is_summary:

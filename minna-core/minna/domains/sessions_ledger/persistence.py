@@ -24,6 +24,7 @@ from sqlalchemy.exc import IntegrityError
 
 from minna.db.models import ChatMessage, ChatSession, MinuteLedger
 from minna.db.session import get_engine, get_session_factory
+from minna.domains.session_center.service import CHANNEL_AVATAR
 from minna.shared.contracts import InteractionStage, SessionStatus
 from minna.shared.ledger import resolve_balance_seconds
 from minna.shared.store import new_id
@@ -35,7 +36,8 @@ ACTIVE_AVATAR_STATUSES = ("ready", "active", "paused")
 
 _SESSION_COLUMNS = (
     "id, school_id, user_id, mode, status, queued_position, first_utterance_at, "
-    "started_at, ended_at, billable_seconds, warning_2min_sent, free_audio_offered, created_at"
+    "started_at, ended_at, billable_seconds, warning_2min_sent, free_audio_offered, "
+    "channel, last_active_at, end_reason, created_at"
 )
 _SESSION_SELECT = text(
     f"SELECT {_SESSION_COLUMNS} FROM chat_sessions WHERE id = :sid"
@@ -50,6 +52,10 @@ _UPDATABLE_COLUMNS = frozenset(
         "billable_seconds",
         "warning_2min_sent",
         "free_audio_offered",
+        # Phase 5 (FR-019): session-center conversation bookkeeping.
+        "channel",
+        "last_active_at",
+        "end_reason",
     }
 )
 
@@ -81,6 +87,10 @@ def session_from_row(row: Any) -> dict[str, Any]:
         "billable_seconds": int(row["billable_seconds"] or 0),
         "warning_2min_sent": bool(row["warning_2min_sent"]),
         "free_audio_offered": bool(row["free_audio_offered"]),
+        # Phase 5 (FR-019): session-center conversation bookkeeping.
+        "channel": row["channel"],
+        "last_active_at": _iso(row["last_active_at"]),
+        "end_reason": row["end_reason"],
         "created_at": _iso(row["created_at"]),
     }
 
@@ -210,8 +220,9 @@ def admit_avatar_session(
                 return ADMIT_QUEUED, str(existing), _queue_rank(conn, str(existing))
             conn.execute(
                 text(
-                    "INSERT INTO chat_sessions (id, school_id, user_id, mode, status) "
-                    "VALUES (:sid, :school, :uid, :mode, :queued)"
+                    "INSERT INTO chat_sessions (id, school_id, user_id, mode, status, "
+                    "channel, last_active_at) "
+                    "VALUES (:sid, :school, :uid, :mode, :queued, :channel, now())"
                 ),
                 {
                     "sid": session_id,
@@ -219,6 +230,7 @@ def admit_avatar_session(
                     "uid": user_id,
                     "mode": mode,
                     "queued": queued,
+                    "channel": CHANNEL_AVATAR,
                 },
             )
             # ``queued_position`` is an admission-order token, not the number we
@@ -259,8 +271,9 @@ def admit_avatar_session(
 
         conn.execute(
             text(
-                "INSERT INTO chat_sessions (id, school_id, user_id, mode, status) "
-                "VALUES (:sid, :school, :uid, :mode, :ready)"
+                "INSERT INTO chat_sessions (id, school_id, user_id, mode, status, "
+                "channel, last_active_at) "
+                "VALUES (:sid, :school, :uid, :mode, :ready, :channel, now())"
             ),
             {
                 "sid": session_id,
@@ -268,6 +281,7 @@ def admit_avatar_session(
                 "uid": user_id,
                 "mode": mode,
                 "ready": ready,
+                "channel": CHANNEL_AVATAR,
             },
         )
         return ADMIT_READY, session_id, None

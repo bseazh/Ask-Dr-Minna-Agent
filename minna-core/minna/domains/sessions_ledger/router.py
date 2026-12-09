@@ -18,6 +18,7 @@ from typing import Any, Literal
 from fastapi import APIRouter, Depends, Header, HTTPException
 from pydantic import BaseModel
 
+from minna.domains.session_center import service as center
 from minna.domains.sessions_ledger import persistence as pg
 from minna.shared.contracts import (
     AUDIO_CONTINUE_COPY,
@@ -231,18 +232,19 @@ def admit_session(
                 "timer_started": False,
             }
 
-    sid = new_id("ses")
-    pg.insert_session(
-        session_id=sid,
-        school_id=actor.school_id,
+    # FR-019 / D-04: free text/audio conversations come from the session
+    # center — within the 2-hour window the parent's ongoing conversation is
+    # reused (its id travels across channel switches), otherwise a fresh id
+    # is minted here. Avatar admissions never take this path.
+    conversation = center.open_conversation(
         user_id=actor.user_id,
+        school_id=actor.school_id,
         mode=req.mode.value,
-        status=SessionStatus.READY.value,
     )
     response = {
-        "session_id": sid,
+        "session_id": conversation["session_id"],
         "mode": req.mode.value,
-        "status": SessionStatus.READY.value,
+        "status": conversation["status"],
         "remaining_seconds": balance,
         "timer_started": False,
     }
@@ -436,6 +438,9 @@ def finish_session(
         status=SessionStatus.ENDED.value,
         ended_at=_utcnow(),
         billable_seconds=deduct,
+        # FR-019: WHY the conversation ended decides whether the next admit
+        # continues it (ended conversations never continue).
+        end_reason=req.end_reason,
     )
     if deduct > 0:
         ledger_row = pg.append_session_deduct(
@@ -484,6 +489,8 @@ def append_session_message(
         role=req.role,
         content=content,
     )
+    # FR-019/D-06: a persisted turn keeps the conversation alive.
+    center.touch_conversation(session_id)
     message_id = persisted["id"]
     created_at = persisted["created_at"]
     return {
@@ -765,6 +772,7 @@ def internal_finish_session(
         status=SessionStatus.ENDED.value,
         ended_at=_utcnow(),
         billable_seconds=deduct,
+        end_reason=req.end_reason,
     )
     if deduct > 0:
         ledger_row = pg.append_session_deduct(

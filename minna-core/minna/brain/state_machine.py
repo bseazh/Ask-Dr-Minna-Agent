@@ -1,8 +1,12 @@
 """Five-stage consultation state machine for the Dr Minna brain (Wave 16).
 
 One ``SessionDialogueState`` per ``X-Minna-Session-ID``, kept in a process-local
-dict with a 30-minute idle TTL (lazy sweep on every access — states are cache,
-not records; a process restart losing them is acceptable by design).
+dict with a 2-hour idle TTL (FR-021 / D-06: a parent who detours to the toolbox
+— or across town — and comes back within 2 hours continues the same
+conversation; the lazy sweep runs on every access). States are cache, not
+records: the durable copy lives in the ``session_memory`` table through the
+business API (``brain/app.py``), so a process restart restores stage + facts
+from the database instead of losing the conversation.
 
 Stages (strict order, one stage per turn — the turn is answered under the
 CURRENT stage prompt, then advanced):
@@ -13,8 +17,9 @@ CURRENT stage prompt, then advanced):
    session leaves this lane only when the caller really states a concern or
    an emotion (rule cue in ``record_user_turn``), which promotes the machine
    to ``stage_1_empathy`` so the very same turn is answered empathically.
-1. ``stage_1_empathy``   — exactly 3 valid empathy turns before any probing.
-   Even if the caller demands advice on turn 1, the reply stays empathic.
+1. ``stage_1_empathy``   — exactly ONE valid empathy turn before probing
+   (FR-024, the customer-confirmed pacing: 共情一句后即可提问). Even if the
+   caller demands advice on turn 1, the reply stays empathic.
 2. ``stage_2_discovery`` — soft-guidance discovery (Wave 16: no verbatim
    questionnaire template any more), at most one natural question per turn,
    DYNAMIC slot order picked from the detected ``topic_subject`` (Wave 15.2):
@@ -51,7 +56,13 @@ import threading
 import time
 from dataclasses import dataclass, field
 
-from minna.brain.memory import WorkingMemory, observe_user_turn, sync_slots
+from minna.brain.memory import (
+    CORE_TOPIC_MAX_CHARS,
+    SLOT_KEYS,
+    WorkingMemory,
+    observe_user_turn,
+    sync_slots,
+)
 
 STAGE_0 = "stage_0_open"
 STAGE_1 = "stage_1_empathy"
@@ -61,8 +72,8 @@ STAGE_4 = "stage_4_advice"
 
 STAGES: tuple[str, ...] = (STAGE_0, STAGE_1, STAGE_2, STAGE_3, STAGE_4)
 
-SESSION_TTL_SECONDS = 30 * 60          # idle expiry (lazy sweep)
-EMPATHY_TURNS_REQUIRED = 3             # strict: 3 empathy turns before probing
+SESSION_TTL_SECONDS = 2 * 60 * 60      # idle expiry (FR-021/D-06: 2 hours)
+EMPATHY_TURNS_REQUIRED = 1             # FR-024: one empathy turn, then probing
 DISCOVERY_MAX_QUESTIONS = 3            # 3 slots -> at most 3 questions
 IDENTITY_TURNS_REQUIRED = 1            # one gentle confirmation when not skipped
 MIN_CORE_ISSUE_CHARS = 2               # a theme fragment shorter than this is noise
@@ -250,6 +261,87 @@ def get_or_create(session_id: str) -> SessionDialogueState:
         return state
 
 
+def known_session(session_id: str) -> bool:
+    """True when this process already holds a live state for the key.
+
+    ``brain/app.py`` consults this BEFORE ``get_or_create``: a cache miss on a
+    keyed session means the durable copy may exist in ``session_memory`` (a
+    brain restart or another worker), so the caller hydrates from the business
+    API before the turn runs. Keyless/one-off sessions never hit the database.
+    """
+    sweep_expired()
+    with _states_lock:
+        return session_id in _states
+
+
+def snapshot_memory(state: SessionDialogueState) -> dict:
+    """The durable picture of one session: stage + distilled facts (never raw
+    utterances). This is the JSON body persisted into ``session_memory`` via
+    the business API's internal interface (D-21)."""
+    snap = state.memory.snapshot()
+    return {
+        "stage": state.stage,
+        "facts": {
+            "core_topic": snap["core_topic"],
+            "key_facts": snap["key_facts"],
+            "running_summary": snap["running_summary"],
+            "has_real_concern": snap["has_real_concern"],
+            "slots": snap["slots"],
+        },
+    }
+
+
+def restore_memory(state: SessionDialogueState, payload: dict) -> bool:
+    """Hydrate a freshly created state from a ``session_memory`` payload
+    (``snapshot_memory`` shape, tolerating partial/absent fields).
+
+    Only trusted stage names are applied; counters (empathy/discovery steps)
+    restart from zero — the stage prompt's progress line recomputes from the
+    restored slots, and a session continuing mid-stage re-derives its next
+    question from what is already filled. Returns True when anything applied.
+    """
+    if not isinstance(payload, dict):
+        return False
+    applied = False
+    stage = payload.get("stage")
+    if stage in STAGES and state.stage != stage:
+        state.stage = stage
+        applied = True
+    facts = payload.get("facts")
+    if isinstance(facts, dict):
+        memory = state.memory
+        topic = str(facts.get("core_topic") or "").strip()
+        if topic and not memory.core_topic:
+            memory.core_topic = topic[:CORE_TOPIC_MAX_CHARS]
+            applied = True
+        key_facts = facts.get("key_facts")
+        if isinstance(key_facts, list):
+            for fact in key_facts:
+                if isinstance(fact, str) and fact.strip() and memory.add_fact(fact.strip()):
+                    applied = True
+        summary = str(facts.get("running_summary") or "").strip()
+        if summary and not memory.running_summary:
+            memory.running_summary = summary
+            applied = True
+        if facts.get("has_real_concern") is True and not memory.has_real_concern:
+            memory.has_real_concern = True
+            applied = True
+        slots = facts.get("slots")
+        if isinstance(slots, dict):
+            for key, value in slots.items():
+                if key in SLOT_KEYS and isinstance(value, str) and value.strip():
+                    current = getattr(state, key, "")
+                    if not current:
+                        setattr(state, key, value.strip()[:_SLOT_VALUE_MAX_CHARS])
+                        state.memory.slots[key] = value.strip()[:_SLOT_VALUE_MAX_CHARS]
+                        applied = True
+        # A restored concern keeps the empathy lane from re-asking stage 0.
+        if memory.has_real_concern and state.stage == STAGE_0:
+            state.stage = STAGE_1
+            applied = True
+    return applied
+
+
 def stage_of(session_id: str) -> str:
     return get_or_create(session_id).stage
 
@@ -398,7 +490,7 @@ def pending_question(state: SessionDialogueState) -> str:
 def advance(state: SessionDialogueState) -> str:
     """Advance the machine after the CURRENT-stage reply finished (Spec 19:
     the reply is generated under the current stage, then the state moves —
-    so 「3 empathy turns」 really means the probing starts on turn 4).
+    so 「共情一句」 really means the probing starts on turn 2).
 
     Returns the stage the NEXT turn will be answered under.
     """
@@ -407,7 +499,7 @@ def advance(state: SessionDialogueState) -> str:
         if state.stage == STAGE_0:
             # Natural-opening turn with no stated concern: the session simply
             # stays in the light-chat lane. Nothing is consumed — a real
-            # worry on a later turn still gets its full 3-empathy budget
+            # worry on a later turn still gets its full empathy turn
             # (the promotion itself happens in record_user_turn).
             return state.stage
         if state.stage == STAGE_1:

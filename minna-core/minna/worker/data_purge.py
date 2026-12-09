@@ -5,14 +5,19 @@ leaves a ``deletion_requests`` row behind; this worker drains the *pending*
 requests that other flows (batch import cleanup, retroactive withdrawal) leave
 behind, so nothing waits on a human to forget.
 
-Each run physically DELETEs ``chat_messages`` / ``chat_sessions`` /
-``action_plans`` / ``session_reports`` / ``payment_proofs`` for the user, flips
-the request to ``purged`` and writes one ``audit_logs`` row (row counts only,
-never content).
+Each run physically DELETEs ``session_memory`` / ``chat_messages`` /
+``chat_sessions`` / ``action_plans`` / ``session_reports`` / ``payment_proofs``
+for the user (Phase 5 / FR-023: the durable dialogue memory goes with the
+archive), flips the request to ``purged`` and writes one ``audit_logs`` row
+(row counts only, never content).
 
 It also deletes the user's stored payment-proof *files* via the storage adapter
 (M2: withdrawing consent must clear the uploaded screenshots, not just the
 metadata rows); the summary reports ``proof_files_removed``.
+
+Phase 5 (FR-022 / D-11): every tick also sweeps the retention windows —
+expired ``session_memory`` rows and conversation-archive turns past the 90-day
+retention (``session_center.service.purge_expired_records``).
 
 Idempotent by construction: each run only looks at ``status = 'pending'`` and
 moves it forward exactly once, so re-running after a crash (or twice in a row)
@@ -26,10 +31,20 @@ from typing import Any
 
 from minna.db.adapters import get_storage
 from minna.domains.safety_admin import persistence
+from minna.domains.session_center import service as session_center
 
 logger = logging.getLogger("minna.worker.data_purge")
 
-PURGE_TABLES = ("chat_messages", "chat_sessions", "action_plans", "session_reports", "payment_proofs")
+# FK order: session_memory and chat_messages both reference chat_sessions,
+# so they go first. Phase 5 added session_memory (FR-023).
+PURGE_TABLES = (
+    "session_memory",
+    "chat_messages",
+    "chat_sessions",
+    "action_plans",
+    "session_reports",
+    "payment_proofs",
+)
 MAX_ERROR_CHARS = 200
 
 
@@ -50,9 +65,17 @@ def process_pending_once(worker_id: str = "purge_worker", limit: int = 50) -> di
     """Purge every pending deletion request; returns a sanitized run summary.
 
     Content never appears in logs or the summary: only row counts and ids.
+    Every tick also sweeps the retention windows (expired dialogue memory +
+    archive turns past 90 days, FR-022); a sweep failure never blocks the
+    withdrawal drain.
     """
     processed = []
     failed = []
+    retention: dict[str, int] = {}
+    try:
+        retention = session_center.purge_expired_records()
+    except Exception as exc:  # noqa: BLE001 - retention sweep must not block the drain
+        logger.warning("retention purge failed reason=%s", str(exc)[:MAX_ERROR_CHARS])
     requests = persistence.fetch_pending_deletion_requests(limit=max(1, int(limit)))
     for request in requests:
         try:
@@ -75,7 +98,13 @@ def process_pending_once(worker_id: str = "purge_worker", limit: int = 50) -> di
             logger.warning("data_purge failed request=%s reason=%s", request["id"], str(exc)[:120])
             failed.append({"request_id": request["id"], "error": str(exc)[:MAX_ERROR_CHARS]})
     remaining = len(persistence.fetch_pending_deletion_requests(limit=max(1, int(limit))))
-    return {"backend": "postgres", "processed": processed, "failed": failed, "remaining": remaining}
+    return {
+        "backend": "postgres",
+        "processed": processed,
+        "failed": failed,
+        "remaining": remaining,
+        "retention_purge": retention,
+    }
 
 
 def pending_count() -> int:

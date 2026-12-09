@@ -24,10 +24,10 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any
 
-from sqlalchemy import delete, text
+from sqlalchemy import delete, select, text
 from sqlalchemy.exc import IntegrityError
 
-from minna.db.models import AuditLog, ChatMessage, ChatSession, ActionPlan, MinuteLedger, PaymentProof, SessionReport
+from minna.db.models import AuditLog, ChatMessage, ChatSession, ActionPlan, MinuteLedger, PaymentProof, SessionMemory, SessionReport
 from minna.db.session import get_engine, get_session_factory
 from minna.shared.contracts import hash_text
 from minna.shared.store import new_id
@@ -535,6 +535,20 @@ def purge_user_rows(user_id: str) -> dict[str, int]:
     with get_session_factory()() as session:
         counts["chat_messages"] = int(
             session.execute(delete(ChatMessage).where(ChatMessage.user_id == user_id)).rowcount or 0
+        )
+        # Phase 5 (FR-023): the durable dialogue memory goes with the archive.
+        # session_memory carries no user_id (one row per conversation), so it
+        # is deleted through the user's chat_sessions ids — before the
+        # sessions themselves (FK order).
+        counts["session_memory"] = int(
+            session.execute(
+                delete(SessionMemory).where(
+                    SessionMemory.session_id.in_(
+                        select(ChatSession.id).where(ChatSession.user_id == user_id)
+                    )
+                )
+            ).rowcount
+            or 0
         )
         counts["chat_sessions"] = int(
             session.execute(delete(ChatSession).where(ChatSession.user_id == user_id)).rowcount or 0

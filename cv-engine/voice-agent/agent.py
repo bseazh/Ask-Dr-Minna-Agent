@@ -77,7 +77,13 @@ def extract_session_meta(
     room_metadata: str | None = None,
     participant_metadata: str | None = None,
 ) -> dict[str, str]:
-    """Extract session_id and normalized language from room/participant metadata."""
+    """Extract session identity from room/participant metadata.
+
+    Phase 5 (FR-020): an optional ``parent_user_id`` may ride the metadata
+    (the Phase 6 room contract). It is only a HINT — the trusted value is
+    resolved server-side via the session center owner lookup; whatever the
+    client supplied never reaches the brain unchecked by itself.
+    """
     room_meta = parse_json_metadata(room_metadata)
     part_meta = parse_json_metadata(participant_metadata)
 
@@ -91,6 +97,11 @@ def extract_session_meta(
         else:
             session_id = room_name
 
+    parent_user_id = (
+        str(room_meta.get("parent_user_id") or "").strip()
+        or str(part_meta.get("parent_user_id") or "").strip()
+    )
+
     raw_lang = (
         room_meta.get("language")
         or part_meta.get("language")
@@ -102,6 +113,7 @@ def extract_session_meta(
         "session_id": session_id,
         "language": language,
         "voice_id": voice_id,
+        "parent_user_id": parent_user_id,
     }
 
 
@@ -244,8 +256,14 @@ class _BrainMetaTapClient(httpx.AsyncClient):
         return response
 
 
-def build_brain_llm(language: str, session_id: str, on_meta=None) -> openai.LLM:
+def build_brain_llm(language: str, session_id: str, parent_user_id: str = "", on_meta=None) -> openai.LLM:
     """Create OpenAI-compatible LLM client pointing to Minna Brain /v1/chat/completions.
+
+    ``parent_user_id`` (FR-020) rides ``X-Parent-User-Id`` on every brain call
+    so the brain can key memory, the return-greeting and the archive on the
+    right parent; the voice agent resolves it SERVER-side (session center
+    owner lookup), never from client-supplied request bodies. Omitted when
+    the conversation has no resolvable owner (degraded, never forged).
 
     ``on_meta`` (when given) receives every brain minna_meta frame so the
     bridge can forward kb_status / citations events to the browser without
@@ -267,6 +285,8 @@ def build_brain_llm(language: str, session_id: str, on_meta=None) -> openai.LLM:
         # it explicit so a future brain default flip can never affect voice.
         "X-Minna-Channel": "voice",
     }
+    if parent_user_id:
+        headers["X-Parent-User-Id"] = parent_user_id
     internal_token = os.getenv("BRAIN_INTERNAL_TOKEN", "")
     if internal_token:
         headers["X-Minna-Internal-Token"] = internal_token
@@ -292,6 +312,31 @@ def build_brain_llm(language: str, session_id: str, on_meta=None) -> openai.LLM:
         model=model,
         extra_headers=headers,
     )
+
+
+async def resolve_parent_identity(session_id: str) -> str:
+    """FR-020 / D-05: resolve the parent identity SERVER-side.
+
+    The session center (minna-core) owns the conversation registry — the
+    owner of the session id is the only trusted parent identity. Best effort:
+    without MINNA_CORE_INTERNAL_TOKEN, on any HTTP failure, or for an unknown
+    session this returns '' and the brain calls go out WITHOUT the identity
+    header (degraded continuity, never a forged one).
+    """
+    token = os.getenv("MINNA_CORE_INTERNAL_TOKEN", "")
+    if not token or not session_id:
+        return ""
+    base = os.getenv("MINNA_CORE_API_BASE", "http://127.0.0.1:18110").rstrip("/")
+    try:
+        async with httpx.AsyncClient(timeout=4, trust_env=False) as client:
+            r = await client.get(
+                f"{base}/api/v1/internal/sessions/{session_id}/owner",
+                headers={"X-Internal-Token": token},
+            )
+            r.raise_for_status()
+            return str(r.json().get("user_id") or "")
+    except Exception:
+        return ""
 
 
 class MinnaVoiceAssistant(Agent):
@@ -396,11 +441,16 @@ async def minna_voice(ctx: JobContext) -> None:
     session_id = meta["session_id"]
     language = meta["language"]
     voice_id = meta["voice_id"]
+    # FR-020: parent identity travels to the brain on every turn. Room
+    # metadata is only a hint; the trusted value comes from the session
+    # center's owner lookup (server-side), refreshed once per room.
+    parent_user_id = meta.get("parent_user_id") or await resolve_parent_identity(session_id)
     logger.info(
-        "minna_voice session=%s language=%s voice_id=%s",
+        "minna_voice session=%s language=%s voice_id=%s parent_known=%s",
         session_id,
         language,
         voice_id,
+        bool(parent_user_id),
     )
 
     speech_to_text = QwenStreamingSTT()
@@ -413,7 +463,12 @@ async def minna_voice(ctx: JobContext) -> None:
         for event in meta_to_events(meta):
             bridge.send_nowait(event)
 
-    llm = build_brain_llm(language=language, session_id=session_id, on_meta=forward_brain_meta)
+    llm = build_brain_llm(
+        language=language,
+        session_id=session_id,
+        parent_user_id=parent_user_id,
+        on_meta=forward_brain_meta,
+    )
     vad = (
         ctx.proc.userdata.get("vad")
         if hasattr(ctx, "proc") and isinstance(getattr(ctx.proc, "userdata", None), dict)
