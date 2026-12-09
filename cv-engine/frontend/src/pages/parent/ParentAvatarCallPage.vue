@@ -71,6 +71,7 @@ const {
   registerSignalingHandler,
   registerBaiduXilingAudioHandler,
   sendSignaling,
+  sendWSMessage,
   interrupt: interruptDoctor,
 } = useChat(() => sessionId.value, undefined, onParentSpeech)
 
@@ -332,6 +333,11 @@ function handleBaiduStateChanged(state: BaiduXilingConnectionState) {
     clearBaiduVoiceFallbackBuffer()
     resetBaiduVoiceFallbackPlayback(true)
     clearBaiduAvatarReadyTimer()
+    // FR-003: the avatar media path is up — tell the engine to start the
+    // one-time server-side welcome greeting. The engine speaks the confirmed
+    // copy verbatim (no Brain, no billing); a duplicate signal is harmless
+    // because the engine keeps a one-shot guard per session.
+    void sendWSMessage({ type: 'client_media_ready' })
     return
   }
   if (state.wsReadyState === WebSocket.CLOSED) {

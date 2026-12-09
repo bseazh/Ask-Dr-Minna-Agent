@@ -4212,31 +4212,57 @@ func (o *Orchestrator) runVoiceLLMPipelineWithConfig(
 	}
 }
 
-// HandleClientMediaReady starts the one-time proactive greeting for omni sessions
-// after the browser confirms that realtime media is connected.
+// HandleClientMediaReady starts the one-time proactive greeting after the
+// browser confirms that realtime media is connected.
+//
+// FR-003: BOTH pipelines greet now — the omni pipeline keeps its LLM-driven
+// startup greeting, and the standard pipeline (the Baidu Xiling parent funnel)
+// speaks the confirmed welcome copy verbatim via SpeakAssistantText, without
+// the Brain. The greeting never bills: the first-utterance ledger hook fires
+// on user speech only (see minna_core_hooks.go).
 func (o *Orchestrator) HandleClientMediaReady(ctx context.Context, sessionID string) error {
 	if o == nil || o.sessionMgr == nil {
 		return errors.New("orchestrator is not configured")
-	}
-	if o.inference == nil {
-		return errors.New("inference service is not configured")
 	}
 	session, err := o.sessionMgr.Get(sessionID)
 	if err != nil {
 		return err
 	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+
 	if session.Mode != ModeOmni {
-		log.Printf("startup greeting ignored for non-omni session %s mode=%s", sessionID, modeStringForLog(session.Mode))
-		return nil
+		// FR-003: standard-pipeline parent funnel (the Baidu Xiling paid
+		// avatar) speaks the confirmed welcome copy verbatim via
+		// SpeakAssistantText, without the Brain. The greeting never bills:
+		// the first-utterance ledger hook fires on user speech only.
+		// Eligibility gates FIRST so legacy standard sessions keep the exact
+		// old behaviour (no guard, no greeting).
+		if !o.minnaCoreEligible(session) {
+			log.Printf("startup greeting ignored for non-omni session %s mode=%s", sessionID, modeStringForLog(session.Mode))
+			return nil
+		}
+		if !session.TryStartVoiceStartupGreeting() {
+			log.Printf("startup greeting already started for session %s", sessionID)
+			return nil
+		}
+		welcome := fetchWelcomeText()
+		if welcome == "" {
+			log.Printf("welcome greeting skipped for session %s: spoken copy unavailable", sessionID)
+			return nil
+		}
+		log.Printf("standard-pipeline welcome greeting starting for session %s", sessionID)
+		return o.SpeakAssistantText(ctx, sessionID, welcome, true)
+	}
+
+	if o.inference == nil {
+		return errors.New("inference service is not configured")
 	}
 	if !session.TryStartVoiceStartupGreeting() {
 		log.Printf("startup greeting already started for session %s", sessionID)
 		return nil
 	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
-
 	prompt := o.buildVoiceStartupGreetingPrompt(session)
 	voiceConfig := o.buildVoiceStartupGreetingSessionConfig(session, sessionID)
 	log.Printf("startup greeting starting for session %s provider=%s history_items=%d", sessionID, voiceConfig.Provider, len(session.DialogContextSnapshot()))

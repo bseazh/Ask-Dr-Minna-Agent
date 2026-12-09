@@ -20,10 +20,11 @@ from minna.domains.catalog.router import router as catalog_router
 from minna.domains.knowledge.router import router as knowledge_router
 from minna.domains.plans_reports.router import router as plans_reports_router
 from minna.domains.safety_admin.router import router as safety_admin_router
-from minna.domains.sessions_ledger.router import router as sessions_ledger_router
+from minna.domains.sessions_ledger.router import require_internal_token, router as sessions_ledger_router
 from minna.domains.voice.router import router as voice_router
 from minna.shared.deps import require_consented_parent
 from minna.shared.contracts import ActorContext
+from minna.shared.spoken_copy import spoken_copy
 
 DOMAINS = [
     "auth_consent",
@@ -230,6 +231,16 @@ def create_app() -> FastAPI:
                 yield b"data: [DONE]\n\n"
 
         return StreamingResponse(relay(), media_type="text/event-stream")
+
+    @app.get(
+        "/api/v1/internal/spoken-copy",
+        summary="引擎侧只读：返回客户确认的固定文案（FR-003 / FR-028）",
+    )
+    def internal_spoken_copy(
+        _token: None = Depends(require_internal_token),
+    ):
+        """Fixed spoken copy for the engine; never routed through the Brain."""
+        return spoken_copy()
 
     return app
 
