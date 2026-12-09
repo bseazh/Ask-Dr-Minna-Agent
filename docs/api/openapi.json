@@ -6,6 +6,437 @@
     "version": "0.2.0-wave1"
   },
   "paths": {
+    "/api/v1/auth/password/login": {
+      "post": {
+        "tags": [
+          "domain:admin_users"
+        ],
+        "summary": "账号/手机号 + 密码登录（家长与管理员共用，返回 JWT）",
+        "operationId": "password_login_api_v1_auth_password_login_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PasswordLoginRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/password/set": {
+      "post": {
+        "tags": [
+          "domain:admin_users"
+        ],
+        "summary": "当前登录用户设置或修改自己的登录密码",
+        "operationId": "set_own_password_api_v1_auth_password_set_post",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetPasswordRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/users": {
+      "get": {
+        "tags": [
+          "domain:admin_users"
+        ],
+        "summary": "管理后台：用户列表查询（支持按关键字/角色/学校/状态筛选）",
+        "operationId": "admin_list_users_api_v1_admin_users_get",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "Q"
+            }
+          },
+          {
+            "name": "role",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "Role"
+            }
+          },
+          {
+            "name": "school_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "School Id"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "Status"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/users/{user_id}": {
+      "patch": {
+        "tags": [
+          "domain:admin_users"
+        ],
+        "summary": "管理后台：修改用户角色、所属试点学校或启停状态",
+        "operationId": "admin_update_user_api_v1_admin_users__user_id__patch",
+        "parameters": [
+          {
+            "name": "user_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "User Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdminUpdateUserRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/users/{user_id}/reset-password": {
+      "post": {
+        "tags": [
+          "domain:admin_users"
+        ],
+        "summary": "管理后台：重置指定用户登录密码",
+        "operationId": "admin_reset_password_api_v1_admin_users__user_id__reset_password_post",
+        "parameters": [
+          {
+            "name": "user_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "User Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdminResetPasswordRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/users/{user_id}/adjust-minutes": {
+      "post": {
+        "tags": [
+          "domain:admin_users"
+        ],
+        "summary": "管理后台：手动赠送或调整家长面对面分钟（Append-Only 幂等入账）",
+        "operationId": "admin_adjust_minutes_api_v1_admin_users__user_id__adjust_minutes_post",
+        "parameters": [
+          {
+            "name": "user_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "User Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdminAdjustMinutesRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/me": {
+      "get": {
+        "tags": [
+          "domain:auth_consent"
+        ],
+        "summary": "当前登录用户的脱敏信息：全局顶栏账号中心（Spec 16 M-A1）",
+        "description": "Masked profile of the signed-in user for ``ParentHeader.vue``.\n\nPairs with the parent-side actions that already exist: password changes via\n``POST /api/v1/auth/password/set`` and consent withdrawal via\n``POST /api/v1/consent/withdraw``. The raw E.164 never leaves the API —\nonly the masked form does.",
+        "operationId": "get_me_api_v1_auth_me_get",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MeResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/auth/sms/send": {
       "post": {
         "tags": [
@@ -73,6 +504,48 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/PhoneLoginResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/register": {
+      "post": {
+        "tags": [
+          "domain:auth_consent"
+        ],
+        "summary": "手机号注册家长账号：设登录密码并领取 20 分钟面对面额度（试点 dev 验证码 123456）",
+        "description": "Mobile registration per Spec 14 T1.2: create the parent, set the PBKDF2\npassword, grant the idempotent 1200s welcome balance and return a JWT.",
+        "operationId": "register_phone_account_api_v1_auth_register_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RegisterRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegisterResponse"
                 }
               }
             }
@@ -322,6 +795,63 @@
         }
       }
     },
+    "/api/v1/internal/identity/verify": {
+      "post": {
+        "tags": [
+          "domain:auth_consent"
+        ],
+        "summary": "引擎侧只读：校验家长令牌，返回可信身份（请求体身份一律不采信）",
+        "operationId": "internal_verify_identity_api_v1_internal_identity_verify_post",
+        "parameters": [
+          {
+            "name": "X-Internal-Token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Internal-Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InternalIdentityVerifyRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/catalog/home": {
       "get": {
         "tags": [
@@ -499,6 +1029,305 @@
         }
       }
     },
+    "/api/v1/admin/catalog/videos/upload": {
+      "post": {
+        "tags": [
+          "domain:catalog"
+        ],
+        "summary": "管理后台：流式上传教学视频 MP4（支持 100MB+ 大文件）并立即发布到指定育儿分类",
+        "description": "Stream-save an uploaded video to local storage and publish into the video catalog.",
+        "operationId": "upload_catalog_video_api_v1_admin_catalog_videos_upload_post",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_upload_catalog_video_api_v1_admin_catalog_videos_upload_post"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/catalog/audio/upload": {
+      "post": {
+        "tags": [
+          "domain:catalog"
+        ],
+        "summary": "管理后台：流式上传放松音频（「给疲惫的你」，100MB 上限）并立即发布",
+        "description": "Stream-save a calm audio (1MB chunks) and publish it into audio_calm.",
+        "operationId": "upload_catalog_audio_api_v1_admin_catalog_audio_upload_post",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_upload_catalog_audio_api_v1_admin_catalog_audio_upload_post"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/catalog/toolbox/upload": {
+      "post": {
+        "tags": [
+          "domain:catalog"
+        ],
+        "summary": "管理后台：上传工具箱条目（可打印 PDF 必选 + 演示视频可选）并立即发布",
+        "description": "Stream-save a printable (mandatory) plus optional demo video, publish the tool.",
+        "operationId": "upload_catalog_toolbox_api_v1_admin_catalog_toolbox_upload_post",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_upload_catalog_toolbox_api_v1_admin_catalog_toolbox_upload_post"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/catalog/items": {
+      "get": {
+        "tags": [
+          "domain:catalog"
+        ],
+        "summary": "管理后台：全站已上传内容总表（section 筛选 + 签名预览 URL）",
+        "description": "Backoffice inventory of published items with signed preview URLs.",
+        "operationId": "list_admin_catalog_items_api_v1_admin_catalog_items_get",
+        "parameters": [
+          {
+            "name": "section",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "all",
+              "title": "Section"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "default": 200,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/catalog/items/{item_id}": {
+      "delete": {
+        "tags": [
+          "domain:catalog"
+        ],
+        "summary": "管理后台：下架目录条目（is_published=False，家长端立即可见下架）",
+        "description": "Soft takedown: published=False synchronously, before the response is written.",
+        "operationId": "takedown_catalog_item_api_v1_admin_catalog_items__item_id__delete",
+        "parameters": [
+          {
+            "name": "item_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Item Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/admin/knowledge/upload": {
       "post": {
         "tags": [
@@ -532,6 +1361,115 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/KnowledgeUploadResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/knowledge/assets/upload": {
+      "post": {
+        "tags": [
+          "domain:knowledge"
+        ],
+        "summary": "上传知识资产并即时入库 OpenViking（ops 可 auto_publish 直发白名单；媒体可一鱼两吃同步进家长端内容库）",
+        "description": "Upload + inline ingest: no manual tick needed before the review queue.\n\nThe multipart transport runs one ``ov_ingest.ingest_version`` leg in a\nbounded thread before responding; the JSON transport registers an\nalready-parsed resource and reports ``inline_ingest=\"deferred\"``. The\ningest queue entry stays in place (idempotent run_key), so a timed-out or\nfailed inline attempt is still retried by the worker.\n\nSpec 15 T1.1 switches (multipart only):\n- ``auto_publish``  ops super admin lands the version straight into the\n  publish whitelist (``publish_status=published``); uploaders are ignored.\n- ``also_publish_catalog`` + ``catalog_section`` + ``category_code`` mirror\n  the same stored file into ``media_catalog_items`` so parents can watch or\n  listen immediately while the AI learns from it.",
+        "operationId": "upload_knowledge_asset_inline_api_v1_admin_knowledge_assets_upload_post",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KnowledgeAssetUploadResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/knowledge/versions/{version_id}/pipeline": {
+      "get": {
+        "tags": [
+          "domain:knowledge"
+        ],
+        "summary": "新版上传中心 4 阶段流水线状态机：uploaded/transcribing/structuring/ingested_ov/published/failed",
+        "description": "Poll target for the upload page: stage, transcript size, OV URI, catalog id.",
+        "operationId": "knowledge_version_pipeline_api_v1_admin_knowledge_versions__version_id__pipeline_get",
+        "parameters": [
+          {
+            "name": "version_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Version Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KnowledgePipelineResponse"
                 }
               }
             }
@@ -893,6 +1831,122 @@
         }
       }
     },
+    "/api/v1/admin/knowledge/test-search": {
+      "post": {
+        "tags": [
+          "domain:knowledge"
+        ],
+        "summary": "管理后台：OpenViking 实时检索测试框（返回命中片段、来源、白名单状态与耗时）",
+        "description": "Live knowledge retrieval tester for the Admin Knowledge Workbench.",
+        "operationId": "admin_test_search_api_v1_admin_knowledge_test_search_post",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InternalSearchRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/knowledge/ov-books": {
+      "get": {
+        "tags": [
+          "domain:knowledge"
+        ],
+        "summary": "管理后台：自建知识库书架（服务端转调，浏览器不再直连知识库）",
+        "description": "Server-side shelf listing.\n\nThe gateway used to expose OpenViking at ``/openviking-api/*`` so the admin\nshelf could call ``fs/ls`` straight from the browser. That route is gone;\nthis endpoint is the only way in, behind the admin JWT and role gate.",
+        "operationId": "admin_list_ov_books_api_v1_admin_knowledge_ov_books_get",
+        "parameters": [
+          {
+            "name": "uri",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "viking://resources/parenting-books/",
+              "title": "Uri"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/sessions/admit": {
       "post": {
         "tags": [
@@ -1009,7 +2063,7 @@
           "domain:sessions_ledger"
         ],
         "summary": "家长显式退出 L3 排队：结束 queued 行/移除内存队列槽",
-        "description": "M4 (PR #20 increment): leaving the L3 queue is explicit.\n\nEnds the parent's queued ``chat_sessions`` row (PG) or drops the\n``session_queue`` slot (memory); otherwise the abandoned entry inflates\neveryone else's queue position forever.",
+        "description": "M4 (PR #20 increment): leaving the L3 queue is explicit.\n\nEnds the parent's queued ``chat_sessions`` row; otherwise the abandoned\nentry inflates everyone else's queue position forever.",
         "operationId": "cancel_my_queue_entry_api_v1_sessions_queue_cancel_post",
         "parameters": [
           {
@@ -2151,8 +3205,8 @@
         "tags": [
           "domain:plans_reports"
         ],
-        "summary": "挂机触发会话报告：仅入队即返回 report_id，重复调用幂等",
-        "description": "Trigger the post-session report: enqueue and answer at once (M8).\n\nRepeating the call while a report is already pending/ready returns the same\n``report_id`` instead of queueing a duplicate job.",
+        "summary": "会话报告：带 transcript 即经 Brain 出小结，否则挂机当场生成小结并随响应返回",
+        "description": "Two legs share this URL (the frontend posts both shapes to it).\n\n- Explicit ``transcript`` field (Wave 13, ``sessions.ts``): the Brain turns\n  the in-memory transcript into the Dr-Zhou summary card right away —\n  nothing is stored server-side, under 2 turns is a 400, Brain outage a 503.\n- No/empty body (M8, ``plans.ts``): generate the post-session report and\n  return its content in this response (FR-018). Repeating the call while a\n  ready report exists returns the same ``report_id`` instead of a duplicate.",
         "operationId": "generate_session_report_api_v1_sessions__session_id__report_post",
         "parameters": [
           {
@@ -2181,13 +3235,38 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/SessionSummaryRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Req"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "Successful Response",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/GenerateReportResponse"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/GenerateReportResponse"
+                    },
+                    {
+                      "$ref": "#/components/schemas/SessionSummaryResponse"
+                    }
+                  ],
+                  "title": "Response Generate Session Report Api V1 Sessions  Session Id  Report Post"
                 }
               }
             }
@@ -2305,28 +3384,6 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/internal/reports/tick": {
-      "post": {
-        "tags": [
-          "domain:plans_reports"
-        ],
-        "summary": "内部 worker tick：消费恰好一个排队报告任务，仅返回 id 与状态",
-        "description": "Internal worker tick: drain exactly one queued report job.\n\nUnauthenticated like the other ``/api/v1/internal/*`` legs (knowledge\nwhitelist/search); the response carries ids and statuses only, never report\ncontent.",
-        "operationId": "tick_report_queue_api_v1_internal_reports_tick_post",
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TickReportResponse"
                 }
               }
             }
@@ -2993,10 +4050,84 @@
           }
         }
       }
+    },
+    "/api/v1/internal/spoken-copy": {
+      "get": {
+        "summary": "引擎侧只读：返回客户确认的固定文案（FR-003 / FR-028）",
+        "description": "Fixed spoken copy for the engine; never routed through the Brain.",
+        "operationId": "internal_spoken_copy_api_v1_internal_spoken_copy_get",
+        "parameters": [
+          {
+            "name": "X-Internal-Token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Internal-Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
     "schemas": {
+      "AdminAdjustMinutesRequest": {
+        "properties": {
+          "delta_minutes": {
+            "type": "integer",
+            "title": "Delta Minutes"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason",
+            "default": "admin_manual_grant"
+          },
+          "idempotency_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Idempotency Key"
+          }
+        },
+        "type": "object",
+        "required": [
+          "delta_minutes"
+        ],
+        "title": "AdminAdjustMinutesRequest"
+      },
       "AdminProofListResponse": {
         "properties": {
           "proofs": {
@@ -3017,6 +4148,58 @@
           "count"
         ],
         "title": "AdminProofListResponse"
+      },
+      "AdminResetPasswordRequest": {
+        "properties": {
+          "new_password": {
+            "type": "string",
+            "title": "New Password"
+          }
+        },
+        "type": "object",
+        "required": [
+          "new_password"
+        ],
+        "title": "AdminResetPasswordRequest"
+      },
+      "AdminUpdateUserRequest": {
+        "properties": {
+          "role": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Role"
+          },
+          "school_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "School Id"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          }
+        },
+        "type": "object",
+        "title": "AdminUpdateUserRequest"
       },
       "AlertEntry": {
         "properties": {
@@ -3222,6 +4405,110 @@
         ],
         "title": "AppendMessageResponse"
       },
+      "Body_upload_catalog_audio_api_v1_admin_catalog_audio_upload_post": {
+        "properties": {
+          "file": {
+            "type": "string",
+            "format": "binary",
+            "title": "File"
+          },
+          "title_zh": {
+            "type": "string",
+            "title": "Title Zh"
+          },
+          "title_en": {
+            "type": "string",
+            "title": "Title En",
+            "default": ""
+          },
+          "duration_sec": {
+            "type": "integer",
+            "title": "Duration Sec",
+            "default": 180
+          }
+        },
+        "type": "object",
+        "required": [
+          "file",
+          "title_zh"
+        ],
+        "title": "Body_upload_catalog_audio_api_v1_admin_catalog_audio_upload_post"
+      },
+      "Body_upload_catalog_toolbox_api_v1_admin_catalog_toolbox_upload_post": {
+        "properties": {
+          "printable_file": {
+            "type": "string",
+            "format": "binary",
+            "title": "Printable File"
+          },
+          "demo_file": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "binary"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Demo File"
+          },
+          "title_zh": {
+            "type": "string",
+            "title": "Title Zh"
+          },
+          "title_en": {
+            "type": "string",
+            "title": "Title En",
+            "default": ""
+          },
+          "duration_sec": {
+            "type": "integer",
+            "title": "Duration Sec",
+            "default": 150
+          }
+        },
+        "type": "object",
+        "required": [
+          "printable_file",
+          "title_zh"
+        ],
+        "title": "Body_upload_catalog_toolbox_api_v1_admin_catalog_toolbox_upload_post"
+      },
+      "Body_upload_catalog_video_api_v1_admin_catalog_videos_upload_post": {
+        "properties": {
+          "file": {
+            "type": "string",
+            "format": "binary",
+            "title": "File"
+          },
+          "category_code": {
+            "type": "string",
+            "title": "Category Code",
+            "default": "emotion_behavior"
+          },
+          "title_zh": {
+            "type": "string",
+            "title": "Title Zh",
+            "default": "育儿示范视频"
+          },
+          "title_en": {
+            "type": "string",
+            "title": "Title En",
+            "default": "Parenting Video"
+          },
+          "duration_sec": {
+            "type": "integer",
+            "title": "Duration Sec",
+            "default": 180
+          }
+        },
+        "type": "object",
+        "required": [
+          "file"
+        ],
+        "title": "Body_upload_catalog_video_api_v1_admin_catalog_videos_upload_post"
+      },
       "CatalogItemPublic": {
         "properties": {
           "id": {
@@ -3259,6 +4546,27 @@
           "has_printable": {
             "type": "boolean",
             "title": "Has Printable"
+          },
+          "cover_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cover Url"
+          },
+          "summary_zh": {
+            "type": "string",
+            "title": "Summary Zh",
+            "default": ""
+          },
+          "summary_en": {
+            "type": "string",
+            "title": "Summary En",
+            "default": ""
           }
         },
         "type": "object",
@@ -3274,14 +4582,14 @@
           "has_printable"
         ],
         "title": "CatalogItemPublic",
-        "description": "Public catalog item shape (storage keys and publish state never leak)."
+        "description": "Public catalog item shape (storage keys and publish state never leak).\n\nSpec 16 M-C1: ``cover_url`` is a signed 15-min link (None when the row has\nno cover), ``summary_zh`` / ``summary_en`` are the 30-char course blurbs."
       },
       "ConsentAcceptRequest": {
         "properties": {
           "policy_version": {
             "type": "string",
             "title": "Policy Version",
-            "default": "2026.11-v1"
+            "default": "2026.11-v2"
           }
         },
         "type": "object",
@@ -3588,7 +4896,8 @@
         "properties": {
           "queued": {
             "type": "boolean",
-            "title": "Queued"
+            "title": "Queued",
+            "default": false
           },
           "report_id": {
             "type": "string",
@@ -3601,16 +4910,73 @@
           "report_status": {
             "type": "string",
             "title": "Report Status"
+          },
+          "summary_zh": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary Zh"
+          },
+          "core_concern": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Core Concern"
+          },
+          "empathy_affirmation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Empathy Affirmation"
+          },
+          "next_step_try": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Step Try"
+          },
+          "style_check_passed": {
+            "type": "boolean",
+            "title": "Style Check Passed",
+            "default": false
+          },
+          "style_reasons": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Style Reasons",
+            "default": []
           }
         },
         "type": "object",
         "required": [
-          "queued",
           "report_id",
           "session_id",
           "report_status"
         ],
-        "title": "GenerateReportResponse"
+        "title": "GenerateReportResponse",
+        "description": "Hangup response: the summary is already generated, so it travels here.\n\n``queued`` stays in the payload for the frontend contract but is always\n``False`` now — FR-018 removed the report queue."
       },
       "HTTPValidationError": {
         "properties": {
@@ -3895,6 +5261,20 @@
         ],
         "title": "InternalFinishRequest"
       },
+      "InternalIdentityVerifyRequest": {
+        "properties": {
+          "token": {
+            "type": "string",
+            "title": "Token"
+          }
+        },
+        "type": "object",
+        "required": [
+          "token"
+        ],
+        "title": "InternalIdentityVerifyRequest",
+        "description": "Engine->business API token check (FR-005). Bare bearer token, no PII."
+      },
       "InternalReturnGreetingResponse": {
         "properties": {
           "has_saved_plan": {
@@ -3979,6 +5359,188 @@
           "user_id"
         ],
         "title": "InternalSessionRequest"
+      },
+      "KnowledgeAssetUploadResponse": {
+        "properties": {
+          "asset_id": {
+            "type": "string",
+            "title": "Asset Id"
+          },
+          "version_id": {
+            "type": "string",
+            "title": "Version Id"
+          },
+          "publish_status": {
+            "type": "string",
+            "title": "Publish Status"
+          },
+          "parse_status": {
+            "type": "string",
+            "title": "Parse Status"
+          },
+          "in_brain_whitelist": {
+            "type": "boolean",
+            "title": "In Brain Whitelist"
+          },
+          "queued": {
+            "type": "boolean",
+            "title": "Queued"
+          },
+          "job_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Job Id"
+          },
+          "storage": {
+            "anyOf": [
+              {
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Storage"
+          },
+          "ov_resource_uri": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ov Resource Uri"
+          },
+          "ov_mode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ov Mode"
+          },
+          "ov_degraded": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ov Degraded"
+          },
+          "inline_ingest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Inline Ingest"
+          },
+          "auto_published": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Auto Published"
+          },
+          "catalog_item_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Catalog Item Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "asset_id",
+          "version_id",
+          "publish_status",
+          "parse_status",
+          "in_brain_whitelist",
+          "queued"
+        ],
+        "title": "KnowledgeAssetUploadResponse",
+        "description": "``assets/upload`` adds the inline-ingest outcome (Spec 13 T1.1 #4)."
+      },
+      "KnowledgePipelineResponse": {
+        "properties": {
+          "version_id": {
+            "type": "string",
+            "title": "Version Id"
+          },
+          "stage": {
+            "type": "string",
+            "title": "Stage"
+          },
+          "transcript_chars": {
+            "type": "integer",
+            "title": "Transcript Chars"
+          },
+          "ov_resource_uri": {
+            "type": "string",
+            "title": "Ov Resource Uri"
+          },
+          "ov_mode": {
+            "type": "string",
+            "title": "Ov Mode"
+          },
+          "publish_status": {
+            "type": "string",
+            "title": "Publish Status"
+          },
+          "preview_markdown": {
+            "type": "string",
+            "title": "Preview Markdown"
+          },
+          "catalog_item_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Catalog Item Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "version_id",
+          "stage",
+          "transcript_chars",
+          "ov_resource_uri",
+          "ov_mode",
+          "publish_status",
+          "preview_markdown"
+        ],
+        "title": "KnowledgePipelineResponse",
+        "description": "4-stage upload pipeline state machine for the new upload center page."
       },
       "KnowledgePreviewResponse": {
         "properties": {
@@ -4233,7 +5795,6 @@
           "job": {
             "anyOf": [
               {
-                "additionalProperties": true,
                 "type": "object"
               },
               {
@@ -4294,7 +5855,6 @@
           "storage": {
             "anyOf": [
               {
-                "additionalProperties": true,
                 "type": "object"
               },
               {
@@ -4512,6 +6072,62 @@
         ],
         "title": "LedgerMeResponse"
       },
+      "MeResponse": {
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "title": "User Id"
+          },
+          "display_account": {
+            "type": "string",
+            "title": "Display Account"
+          },
+          "phone_masked": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Phone Masked"
+          },
+          "role": {
+            "type": "string",
+            "title": "Role"
+          },
+          "school_id": {
+            "type": "string",
+            "title": "School Id"
+          },
+          "balance_seconds": {
+            "type": "integer",
+            "title": "Balance Seconds"
+          },
+          "consent_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Consent Version"
+          }
+        },
+        "type": "object",
+        "required": [
+          "user_id",
+          "display_account",
+          "role",
+          "school_id",
+          "balance_seconds"
+        ],
+        "title": "MeResponse",
+        "description": "Spec 16 M-A1: masked profile for the parent-side global header."
+      },
       "MergePhoneRequest": {
         "properties": {
           "phone_e164": {
@@ -4573,6 +6189,24 @@
           "balance_seconds"
         ],
         "title": "MyBillingResponse"
+      },
+      "PasswordLoginRequest": {
+        "properties": {
+          "account": {
+            "type": "string",
+            "title": "Account"
+          },
+          "password": {
+            "type": "string",
+            "title": "Password"
+          }
+        },
+        "type": "object",
+        "required": [
+          "account",
+          "password"
+        ],
+        "title": "PasswordLoginRequest"
       },
       "PhoneLoginRequest": {
         "properties": {
@@ -4654,7 +6288,14 @@
             "title": "User Id"
           },
           "session_id": {
-            "type": "string",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Session Id"
           },
           "title": {
@@ -4689,7 +6330,6 @@
           "id",
           "school_id",
           "user_id",
-          "session_id",
           "title",
           "detail",
           "opt_in_confirmed",
@@ -4698,7 +6338,7 @@
           "updated_at"
         ],
         "title": "PlanEntry",
-        "description": "Full plan row; PG datetimes and memory ISO strings both serialize as ISO."
+        "description": "Full plan row; PG datetimes and memory ISO strings both serialize as ISO.\n\n``session_id`` is nullable in the schema (Spec 14 T1.1 preset plans are\nseeded without a session) and must serialize as ``null`` here."
       },
       "PlanListResponse": {
         "properties": {
@@ -4883,6 +6523,83 @@
         ],
         "title": "QueueStatusResponse"
       },
+      "RegisterRequest": {
+        "properties": {
+          "phone": {
+            "type": "string",
+            "title": "Phone"
+          },
+          "country_code": {
+            "type": "string",
+            "title": "Country Code",
+            "default": "+86"
+          },
+          "password": {
+            "type": "string",
+            "title": "Password"
+          },
+          "otp_code": {
+            "type": "string",
+            "title": "Otp Code",
+            "default": "123456"
+          },
+          "school_id": {
+            "type": "string",
+            "title": "School Id",
+            "default": "sz_pilot"
+          },
+          "display_name": {
+            "type": "string",
+            "title": "Display Name",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "phone",
+          "password"
+        ],
+        "title": "RegisterRequest",
+        "description": "Spec 14 T1.2 mobile registration (pilot dev OTP defaults to 123456)."
+      },
+      "RegisterResponse": {
+        "properties": {
+          "access_token": {
+            "type": "string",
+            "title": "Access Token"
+          },
+          "user_id": {
+            "type": "string",
+            "title": "User Id"
+          },
+          "role": {
+            "type": "string",
+            "title": "Role"
+          },
+          "school_id": {
+            "type": "string",
+            "title": "School Id"
+          },
+          "needs_consent": {
+            "type": "boolean",
+            "title": "Needs Consent"
+          },
+          "balance_seconds": {
+            "type": "integer",
+            "title": "Balance Seconds"
+          }
+        },
+        "type": "object",
+        "required": [
+          "access_token",
+          "user_id",
+          "role",
+          "school_id",
+          "needs_consent",
+          "balance_seconds"
+        ],
+        "title": "RegisterResponse"
+      },
       "ReportHistoryItem": {
         "properties": {
           "report_id": {
@@ -4890,7 +6607,14 @@
             "title": "Report Id"
           },
           "session_id": {
-            "type": "string",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Session Id"
           },
           "status": {
@@ -4949,7 +6673,6 @@
         "type": "object",
         "required": [
           "report_id",
-          "session_id",
           "status",
           "style_check_passed"
         ],
@@ -5233,7 +6956,14 @@
             "title": "Report Id"
           },
           "session_id": {
-            "type": "string",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Session Id"
           },
           "status": {
@@ -5321,13 +7051,86 @@
         "type": "object",
         "required": [
           "report_id",
-          "session_id",
           "status",
           "report_status",
           "style_check_passed"
         ],
         "title": "SessionReportResponse",
         "description": "pending exposes the 6 base keys; ready/failed add the optional ones."
+      },
+      "SessionReportTurn": {
+        "properties": {
+          "role": {
+            "type": "string",
+            "enum": [
+              "parent",
+              "doctor"
+            ],
+            "title": "Role",
+            "default": "parent"
+          },
+          "text": {
+            "type": "string",
+            "title": "Text"
+          }
+        },
+        "type": "object",
+        "required": [
+          "text"
+        ],
+        "title": "SessionReportTurn",
+        "description": "One transcript line the client accumulated in memory (Wave 13)."
+      },
+      "SessionSummaryRequest": {
+        "properties": {
+          "language": {
+            "type": "string",
+            "title": "Language",
+            "default": "zh-CN"
+          },
+          "duration_seconds": {
+            "type": "integer",
+            "title": "Duration Seconds",
+            "default": 0
+          },
+          "transcript": {
+            "items": {
+              "$ref": "#/components/schemas/SessionReportTurn"
+            },
+            "type": "array",
+            "title": "Transcript",
+            "default": []
+          }
+        },
+        "type": "object",
+        "title": "SessionSummaryRequest",
+        "description": "Body of the Wave 13 synchronous summary leg.\n\nThe two legs share one URL (the frontend posts both shapes to\n``POST /sessions/{id}/report``); they are told apart by whether the\ncaller explicitly sent a ``transcript`` field — ``plans.ts`` posts\n``{}`` to trigger the async queue leg, ``sessions.ts`` posts the\nin-memory transcript to get the Dr-Zhou summary card right away."
+      },
+      "SessionSummaryResponse": {
+        "properties": {
+          "report": {
+            "type": "string",
+            "title": "Report"
+          }
+        },
+        "type": "object",
+        "required": [
+          "report"
+        ],
+        "title": "SessionSummaryResponse"
+      },
+      "SetPasswordRequest": {
+        "properties": {
+          "new_password": {
+            "type": "string",
+            "title": "New Password"
+          }
+        },
+        "type": "object",
+        "required": [
+          "new_password"
+        ],
+        "title": "SetPasswordRequest"
       },
       "SignedPlayUrlResponse": {
         "properties": {
@@ -5547,6 +7350,45 @@
           "message": {
             "type": "string",
             "title": "Message"
+          },
+          "language": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Language"
+          },
+          "history": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "History"
+          },
+          "session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Id"
           }
         },
         "type": "object",
@@ -5554,75 +7396,6 @@
           "message"
         ],
         "title": "TextChatRequest"
-      },
-      "TickReportResponse": {
-        "properties": {
-          "ticked": {
-            "type": "boolean",
-            "title": "Ticked"
-          },
-          "reason": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Reason"
-          },
-          "job_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Job Id"
-          },
-          "job_type": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Job Type"
-          },
-          "report_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Report Id"
-          },
-          "status": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Status"
-          }
-        },
-        "type": "object",
-        "required": [
-          "ticked"
-        ],
-        "title": "TickReportResponse",
-        "description": "Queue-empty returns only ``ticked``+``reason``; a drained job adds the ids."
       },
       "TimerStateResponse": {
         "properties": {
@@ -5822,13 +7595,6 @@
           "type": {
             "type": "string",
             "title": "Error Type"
-          },
-          "input": {
-            "title": "Input"
-          },
-          "ctx": {
-            "type": "object",
-            "title": "Context"
           }
         },
         "type": "object",
