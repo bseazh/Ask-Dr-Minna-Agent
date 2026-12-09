@@ -19,8 +19,10 @@ call-minna.hehaizhao.site {
         respond @foreign 403
         # Wave 8 dual-route (Spec 13 T1.3, aligned with the live /etc/caddy/Caddyfile):
         # realtime engine paths go to cv-engine :18080, the business API stays on
-        # minna-core :18110 under /business-api/*, self-host OpenViking :1933 under
-        # /openviking-api/*, everything else is the static SPA on /srv/minna-test.
+        # minna-core :18110 under /business-api/*, everything else is the static
+        # SPA on /srv/minna-test. Self-host OpenViking :1933 is NOT routed here
+        # any more: the admin shelf reads it through the business API
+        # (/admin/knowledge/ov-books) and the brain/engine call it on loopback.
         handle /api/v1/sessions {
             reverse_proxy 127.0.0.1:18080
         }
@@ -42,12 +44,16 @@ call-minna.hehaizhao.site {
         handle /ws/chat/* {
             reverse_proxy 127.0.0.1:18080
         }
+        # Service-to-service endpoints (brain -> minna-core, engine hooks ->
+        # minna-core) travel on 127.0.0.1:18110 and never through the gateway.
+        # They carry no user JWT, so from the public side they do not exist.
+        # Must stay above the generic /business-api/* handle (first match wins).
+        handle /business-api/api/v1/internal/* {
+            respond 404
+        }
         handle_path /business-api/* {
             request_body max_size 250MB
             reverse_proxy 127.0.0.1:18110
-        }
-        handle_path /openviking-api/* {
-            reverse_proxy 127.0.0.1:1933
         }
         @blocked path /api/* /ws/*
         respond @blocked 404

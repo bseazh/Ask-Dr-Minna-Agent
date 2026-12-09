@@ -745,3 +745,105 @@ def test_assets_upload_docx_inline_ingest_real_preview(client, monkeypatch, tmp_
         f"/api/v1/admin/knowledge/versions/{body['version_id']}/preview", headers=uploader_h
     ).json()
     assert "视觉时间表能减少早晨的对抗" in preview["extracted_preview"]
+
+
+# ---------------------------------------------------------------------------
+# Admin shelf (server-side fs/ls): the gateway no longer exposes OpenViking
+# ---------------------------------------------------------------------------
+
+_OV_FS_LS_PAYLOAD = {
+    "status": "ok",
+    "result": [
+        {
+            "uri": "viking://resources/parenting-books/positive_discipline_0a1b2c3d/",
+            "isDir": True,
+            "abstract": "Positive discipline basics.",
+            "modTime": "2026-12-01T10:00:00Z",
+        },
+        {
+            "uri": "viking://resources/parenting-books/README.md",
+            "isDir": False,
+            "abstract": "not a book",
+            "modTime": "2026-12-01T10:00:00Z",
+        },
+    ],
+}
+
+
+def _patch_ov_fs_ls(monkeypatch, *, payload=None, error: Exception | None = None, seen=None):
+    import httpx
+
+    def fake_get(url, params=None, timeout=None):
+        if seen is not None:
+            seen.append((url, dict(params or {}), timeout))
+        if error is not None:
+            raise error
+
+        class _Response:
+            def raise_for_status(self):
+                return None
+
+            def json(self):
+                return payload
+
+        return _Response()
+
+    monkeypatch.setattr(httpx, "get", fake_get)
+
+
+def test_ov_books_requires_admin_role(client):
+    assert client.get("/api/v1/admin/knowledge/ov-books").status_code == 401
+    _, parent_h = login_and_consent(client, phone="+8613800000081", role="parent")
+    assert client.get("/api/v1/admin/knowledge/ov-books", headers=parent_h).status_code == 403
+
+
+def test_ov_books_lists_only_directories_from_selfhost_ov(client, monkeypatch):
+    monkeypatch.setenv("OPENVIKING_SELFHOST_API_BASE", "http://127.0.0.1:1933")
+    seen: list = []
+    _patch_ov_fs_ls(monkeypatch, payload=_OV_FS_LS_PAYLOAD, seen=seen)
+    _, ops_h = login_and_consent(client, phone="+8613800000082", role="ops")
+
+    res = client.get("/api/v1/admin/knowledge/ov-books", headers=ops_h)
+
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert body["uri"] == "viking://resources/parenting-books/"
+    assert body["count"] == 1
+    assert body["entries"] == [
+        {
+            "uri": "viking://resources/parenting-books/positive_discipline_0a1b2c3d/",
+            "abstract": "Positive discipline basics.",
+            "updated_at": "2026-12-01T10:00:00Z",
+        }
+    ]
+    # One server-side call to the self-host base, with the shelf URI as a param.
+    assert seen == [
+        (
+            "http://127.0.0.1:1933/api/v1/fs/ls",
+            {"uri": "viking://resources/parenting-books/"},
+            4.0,
+        )
+    ]
+
+
+def test_ov_books_rejects_uri_outside_the_resources_namespace(client, monkeypatch):
+    seen: list = []
+    _patch_ov_fs_ls(monkeypatch, payload=_OV_FS_LS_PAYLOAD, seen=seen)
+    _, ops_h = login_and_consent(client, phone="+8613800000083", role="ops")
+
+    for bad in ("http://169.254.169.254/latest/meta-data/", "viking://kb/secret", "viking://resources/../../etc"):
+        res = client.get("/api/v1/admin/knowledge/ov-books", params={"uri": bad}, headers=ops_h)
+        assert res.status_code == 400, bad
+        assert res.json()["detail"]["code"] == "INVALID_URI"
+
+    assert seen == []
+
+
+def test_ov_books_returns_502_when_selfhost_ov_is_down(client, monkeypatch):
+    _patch_ov_fs_ls(monkeypatch, error=ConnectionError("refused"))
+    _, ops_h = login_and_consent(client, phone="+8613800000084", role="ops")
+
+    res = client.get("/api/v1/admin/knowledge/ov-books", headers=ops_h)
+
+    assert res.status_code == 502
+    assert res.json()["detail"] == {"code": "OV_UNAVAILABLE"}

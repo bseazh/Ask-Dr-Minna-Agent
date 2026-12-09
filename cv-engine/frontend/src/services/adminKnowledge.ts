@@ -270,14 +270,6 @@ export function testSearch(query: string, limit = 5): Promise<TestSearchResult> 
   })
 }
 
-export interface OvResourceEntry {
-  uri: string
-  size: number
-  isDir: boolean
-  modTime: string
-  abstract: string
-}
-
 export interface OvBook {
   uri: string
   slug: string
@@ -285,8 +277,6 @@ export interface OvBook {
   abstract: string
   updatedAt: string
 }
-
-const OV_API = '/openviking-api/api/v1'
 
 function titleFromSlug(slug: string): string {
   const words = slug.replace(/_+/g, ' ').replace(/-([a-z0-9]{8,})$/, '').split(/[\s-]+/)
@@ -298,22 +288,27 @@ function titleFromSlug(slug: string): string {
     .join(' ')
 }
 
-/** GET /fs/ls on the self-hosted OpenViking: the real ingested book shelf. */
+interface OvBooksResponse {
+  uri: string
+  entries: { uri: string; abstract: string; updated_at: string }[]
+  count: number
+}
+
+/** GET /admin/knowledge/ov-books — the ingested book shelf, read server-side.
+ *  The browser no longer talks to OpenViking directly: the gateway route
+ *  `/openviking-api/*` is closed, so the shelf rides the admin JWT instead. */
 export async function listOvBooks(dir = 'viking://resources/parenting-books/'): Promise<OvBook[]> {
-  const res = await fetch(`${OV_API}/fs/ls?uri=${encodeURIComponent(dir)}`)
-  if (!res.ok) throw await parseError(res)
-  const body = (await res.json()) as { status: string; result?: OvResourceEntry[] | null }
-  const entries = body.result ?? []
-  return entries
-    .filter(entry => entry.isDir)
-    .map(entry => {
-      const slug = entry.uri.replace(/\/+$/, '').split('/').pop() ?? entry.uri
-      return {
-        uri: entry.uri,
-        slug,
-        title: titleFromSlug(slug),
-        abstract: entry.abstract ?? '',
-        updatedAt: entry.modTime ?? '',
-      }
-    })
+  const body = await request<OvBooksResponse>(
+    `/admin/knowledge/ov-books?uri=${encodeURIComponent(dir)}`,
+  )
+  return body.entries.map(entry => {
+    const slug = entry.uri.replace(/\/+$/, '').split('/').pop() ?? entry.uri
+    return {
+      uri: entry.uri,
+      slug,
+      title: titleFromSlug(slug),
+      abstract: entry.abstract ?? '',
+      updatedAt: entry.updated_at ?? '',
+    }
+  })
 }

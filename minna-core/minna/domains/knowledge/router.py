@@ -54,6 +54,19 @@ INLINE_INGEST_TIMEOUT_SECONDS = 45.0
 CATALOG_SECTIONS = ("video_library", "audio_calm")
 DEFAULT_CATALOG_CATEGORY = "emotion_behavior"
 
+# Admin shelf: only this namespace is listable (the preset parenting books).
+OV_SHELF_URI_PREFIX = "viking://resources/"
+OV_SHELF_URI_MAX_LEN = 512
+
+
+def _selfhost_ov_base() -> str:
+    """Self-host OpenViking API base for server-side admin calls (never public)."""
+    return (
+        os.environ.get("OPENVIKING_SELFHOST_API_BASE")
+        or os.environ.get("OPENVIKING_LOCAL_API_BASE")
+        or "http://127.0.0.1:1933"
+    ).rstrip("/")
+
 
 class KnowledgeReviewRequest(BaseModel):
     decision: str  # approved / rejected / unpublished
@@ -776,11 +789,7 @@ def admin_test_search(
     # ``uri in whitelist`` check wrongly flags every one of them red. Anything
     # under the preset ``parenting-books`` namespace is whitelisted by design.
     preset_prefix = "viking://resources/parenting-books/"
-    ov_base = (
-        os.environ.get("OPENVIKING_SELFHOST_API_BASE")
-        or os.environ.get("OPENVIKING_LOCAL_API_BASE")
-        or "http://127.0.0.1:1933"
-    ).rstrip("/")
+    ov_base = _selfhost_ov_base()
     hits: list[dict[str, Any]] = []
     backend = "local_published"
     try:
@@ -828,3 +837,50 @@ def admin_test_search(
         "backend": backend,
         "query_fp": hash_text(query),
     }
+
+
+@router.get(
+    "/api/v1/admin/knowledge/ov-books",
+    summary="管理后台：自建知识库书架（服务端转调，浏览器不再直连知识库）",
+)
+def admin_list_ov_books(
+    uri: str = "viking://resources/parenting-books/",
+    actor: ActorContext = Depends(require_roles(UserRole.UPLOADER, UserRole.REVIEWER, UserRole.OPS)),
+):
+    """Server-side shelf listing.
+
+    The gateway used to expose OpenViking at ``/openviking-api/*`` so the admin
+    shelf could call ``fs/ls`` straight from the browser. That route is gone;
+    this endpoint is the only way in, behind the admin JWT and role gate.
+    """
+    import httpx
+
+    target = uri.strip()
+    if (
+        not target.startswith(OV_SHELF_URI_PREFIX)
+        or len(target) > OV_SHELF_URI_MAX_LEN
+        or any(ch in target for ch in " ?#\r\n")
+        or ".." in target.split("/")
+    ):
+        raise HTTPException(status_code=400, detail={"code": "INVALID_URI"})
+    try:
+        r = httpx.get(
+            f"{_selfhost_ov_base()}/api/v1/fs/ls", params={"uri": target}, timeout=4.0
+        )
+        r.raise_for_status()
+        raw = r.json().get("result") or []
+    except Exception:
+        # Never leak provider errors or URIs to the caller or the log.
+        raise HTTPException(status_code=502, detail={"code": "OV_UNAVAILABLE"}) from None
+    entries: list[dict[str, Any]] = []
+    for item in raw if isinstance(raw, list) else []:
+        if not isinstance(item, dict) or not item.get("isDir"):
+            continue
+        entries.append(
+            {
+                "uri": str(item.get("uri") or ""),
+                "abstract": str(item.get("abstract") or ""),
+                "updated_at": str(item.get("modTime") or ""),
+            }
+        )
+    return {"uri": target, "entries": entries, "count": len(entries)}
