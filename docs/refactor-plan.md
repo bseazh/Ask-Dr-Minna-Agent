@@ -215,11 +215,13 @@ Reviewed by: 小白（待审） · Accepted by: 尚无
 
 ### 第 6 阶段：语音合一
 
-- [ ] 6.1 语音接待程序通知业务 API。先只做免费语音，验证账本记录完整。验收：页面中途关闭后，账本记录仍然完整。
-- [ ] 6.2 语音接待程序播放固定文案。验收：剩两分钟时口播一次提醒，文案逐字一致。
-- [ ] 6.3 数字人通话迁到语音接待程序。验收：`cv-engine/scripts/e2e_livekit_voice_verify.py` 通过；首响不超过 2.0 秒，打断响应不超过 500 毫秒；数字人有画面和口型。
-- [ ] 6.4 实测这台服务器能同时带几路数字人通话。把结果写进 `AGENTS.md`。
-- [ ] 6.5 下线引擎侧的识别和合成，删除 `minna_core_hooks.go` 和两个对应的插件测试文件。验收：`cd cv-engine && make build && make test` 通过；`git grep -n "minimax_tts_plugin\|qwen_asr_plugin"` 没有输出。
+> 状态：进行中（2026-12-10，免费语音半边落地）。6.1/6.2 已完成并有本机测试证据；6.3/6.4 依赖真机（LiveKit + 百度数字人 + MiniMax 实时栈），6.5 按「最险的一步」的既定顺序必须等 6.1–6.4 全部通过后再做，本机一律不动。语音接待程序新增 `ledger_client.py`：计费钟（首语启钟/暂停剔除/进位取整）镜像引擎 `minna_core_hooks.go`；账本目标会话号 = 房间元数据 `conversation_id`（页面 admit 的会话中心会话号，经引擎透传进 LiveKit token 元数据），owner 查证通过才生效，查证不过整链路静默；同一会话号同时作为大脑 `X-Minna-Session-ID`（跨通道同一场对话的服务端半边）。浏览器按 FR-027 不再上报时长；开场白改走 `/internal/spoken-copy` 确认稿，拉取失败降级旧三语文案。
+
+- [x] 6.1 语音接待程序通知业务 API。先只做免费语音，验证账本记录完整。验收：页面中途关闭后，账本记录仍然完整。（代码与测试完成：first-utterance/tick/finish 三接口接线 + 新增内部 tick 端点；真机断页验证随部署）
+- [x] 6.2 语音接待程序播放固定文案。验收：剩两分钟时口播一次提醒，文案逐字一致。（代码与测试完成：提醒判定/文案/latch 单源在服务端 `_evaluate_usage_tick`，接待程序按 tick 结果口播一次；免费语音开场白改确认稿，`test_greeting_baseline.py` 钉住逐字文案与降级路径；真机口播随部署）
+- [ ] 6.3 数字人通话迁到语音接待程序。验收：`cv-engine/scripts/e2e_livekit_voice_verify.py` 通过；首响不超过 2.0 秒，打断响应不超过 500 毫秒；数字人有画面和口型。（待真机：本机无 LiveKit/百度数字人栈，Plan 风险节明确旧管线在新管线验证通过前保留）
+- [ ] 6.4 实测这台服务器能同时带几路数字人通话。把结果写进 `AGENTS.md`。（待服务器）
+- [ ] 6.5 下线引擎侧的识别和合成，删除 `minna_core_hooks.go` 和两个对应的插件测试文件。验收：`cd cv-engine && make build && make test` 通过；`git grep -n "minimax_tts_plugin\|qwen_asr_plugin"` 没有输出。（按 Plan「最险的一步」顺序：6.1–6.4 全部通过之后执行）
 - [ ] 6.6 清理引擎配置，回填文档。
 
 ## Risks and mitigations
