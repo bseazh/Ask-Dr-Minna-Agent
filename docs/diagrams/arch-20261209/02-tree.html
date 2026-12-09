@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-zcode-design>
+<head>
+<meta charset="utf-8">
+<title>图 2 文件树对应图</title>
+<link rel="stylesheet" href="base.css">
+<style>
+  #canvas { width: 1800px; height: 1210px; }
+  .tree { position: absolute; left: 40px; top: 122px; width: 1090px; }
+  .thead { display: flex; font-size: 15px; color: var(--muted); padding: 0 18px 8px 22px; }
+  .thead b { color: var(--ink); font-weight: 600; }
+  .thead .c2 { margin-left: auto; width: 170px; flex: none; text-align: right; }
+  .thead .c3 { width: 110px; flex: none; text-align: right; }
+  .row { display: flex; align-items: center; min-height: 52px; background: var(--surface); border: 1.5px solid var(--line); border-top: 0; padding: 8px 18px 8px 0; }
+  .row:first-of-type { border-top: 1.5px solid var(--line); border-radius: 10px 10px 0 0; }
+  .row.last { border-radius: 0 0 10px 10px; }
+  .bar { width: 8px; align-self: stretch; flex: none; margin-right: 16px; }
+  .bar.front { background: var(--front-ink); } .bar.access { background: var(--access-ink); }
+  .bar.dialog { background: var(--dialog-ink); } .bar.biz { background: var(--biz-ink); }
+  .bar.data { background: var(--data-ink); } .bar.none { background: #b8b2a6; } .bar.test { background: #6b7f6a; }
+  .path { font: 600 17px/1.35 var(--mono); width: 330px; flex: none; }
+  .path i { font-style: normal; color: #a39d90; margin-right: 8px; }
+  .note { font-size: 15.5px; color: var(--muted); line-height: 1.4; flex: 1; padding-right: 16px; }
+  .note b { color: var(--ink); font-weight: 600; }
+  .note.warn b { color: var(--accent); }
+  .lines { width: 170px; flex: none; text-align: right; font: 600 17px/1 var(--mono); }
+  .lines small { font: 400 13px/1 var(--font); color: var(--muted); margin-left: 4px; }
+  .st { width: 110px; flex: none; text-align: right; font-size: 14px; font-weight: 600; }
+  .st.ok { color: var(--biz-ink); } .st.part { color: #9a6516; } .st.no { color: #8a8478; }
+  .map { position: absolute; left: 1170px; top: 122px; width: 590px; }
+  .mtitle { font-size: 20px; font-weight: 700; margin-bottom: 10px; }
+  .mcard { display: flex; background: var(--surface); border: 1.5px solid var(--line); border-radius: 10px; margin-bottom: 10px; padding: 12px 16px 12px 0; }
+  .mcard .bar { margin-top: 2px; margin-bottom: 2px; }
+  .mcard h4 { margin: 0; font-size: 18px; line-height: 1.3; }
+  .mcard p { margin: 5px 0 0; font-size: 14.5px; line-height: 1.55; color: var(--muted); }
+  .mcard p code { font: 500 13.5px/1.5 var(--mono); color: var(--ink); }
+  .mcard.off { background: var(--bg); border-style: dashed; }
+  .mcard.off h4 { color: var(--accent); }
+</style>
+</head>
+<body>
+<div id="canvas">
+  <div class="page-head" style="left:40px;top:28px;width:1720px">
+    <div class="page-title">图 2 · 每个框架层对应仓库里的哪几块</div>
+    <div class="page-sub">左边是仓库目录和代码行数，色条表示它属于哪一层；右边是每一层收拢后的目录清单。<b>行数只算受版本管理的代码文件，不含依赖包。</b></div>
+  </div>
+
+  <div class="tree" id="tree">
+    <div class="thead"><div style="width:330px;flex:none;padding-left:6px">目录</div><div style="flex:1">里面是什么</div><div class="c2">代码行数</div><div class="c3">在生产路径上</div></div>
+  </div>
+
+  <div class="map">
+    <div class="mtitle">收拢后：每一层管哪些目录</div>
+    <div class="mcard"><div class="bar front"></div><div><h4>前端层</h4><p><code>cv-engine/frontend/src</code></p><p>家长端 15 个页面、后台 8 个页面、路由与三语文案</p></div></div>
+    <div class="mcard"><div class="bar access"></div><div><h4>接入层</h4><p><code>deploy</code>、<code>cv-engine/server/internal/{api,ws,direct,livekit}</code>、<code>cv-engine/scripts</code>、<code>scripts</code></p><p>网关、进程与发布、建连接、管会话</p></div></div>
+    <div class="mcard"><div class="bar dialog"></div><div><h4>对话层</h4><p><code>cv-engine/server/internal/orchestrator</code>、<code>cv-engine/inference</code>、<code>cv-engine/voice-agent</code>、<code>cv-engine/proto</code>、<code>minna-core/minna/brain</code></p><p>三条链路、识别与合成、数字人适配、大脑、知识检索</p></div></div>
+    <div class="mcard"><div class="bar biz"></div><div><h4>业务层</h4><p><code>minna-core/minna/domains</code>（8 个域）、<code>minna-core/minna/api</code></p><p>登录校验、会话中心、分钟、计划回访、知识入库、内容库、告警、运营</p></div></div>
+    <div class="mcard"><div class="bar data"></div><div><h4>数据层</h4><p><code>minna-core/minna/{db,shared,worker}</code>、<code>minna-core/alembic</code></p><p>表定义与迁移、后台任务、数据清除</p></div></div>
+    <div class="mcard"><div class="bar test"></div><div><h4>测试与文档（不属于某一层）</h4><p><code>cv-engine/tests</code>、<code>frontend/e2e</code>、<code>minna-core/tests</code>、各 <code>scripts</code>、<code>docs</code>、<code>specs</code></p><p>产品代码 15.9 万行，测试 3.1 万行</p></div></div>
+    <div class="mcard off"><div class="bar none"></div><div><h4>不在生产路径上，约 6.1 万行</h4><p><code>cv-engine/models</code>（3.8 万行）、<code>inference/plugins/{voice_llm,avatar}</code>、<code>server/internal/{agenttask,rag,recording}</code>、前端上游遗留页面</p><p>上游项目整包带进来的，配置里不启用</p></div></div>
+  </div>
+
+  <div class="foot" style="left:40px;top:1168px;width:1720px">「部分在用」表示这个目录里既有生产在跑的代码，也有上游遗留；清理清单见「数字人 - 架构」文档。</div>
+  <svg id="wires"></svg>
+</div>
+
+<script src="engine.js"></script>
+<script>
+  const rows = [
+    ['cv-engine/', '上游 CyberVerse 项目改来的：引擎、推理、前端', '', '', ['', ''], true],
+    ['frontend/src/', '家长端、后台、路由、三语文案；<b>约 8 千行是上游遗留页面</b>', '45,071', 'front', ['part', '部分在用'], false, true],
+    ['frontend/e2e/', '前端的端到端测试，78 个用例', '3,200', 'test', ['ok', '在用'], false, true],
+    ['server/internal/', '实时媒体引擎、数字人适配；<b>约 3,900 行上游遗留</b>', '25,701', 'access', ['part', '部分在用'], false, true],
+    ['inference/', '识别、合成、大模型插件；<b>8,327 行是旧语音和旧数字人插件</b>', '12,306', 'dialog', ['part', '部分在用'], false, true],
+    ['voice-agent/', '免费语音的接待程序', '1,651', 'dialog', ['ok', '在用'], false, true],
+    ['proto/', '引擎和推理服务之间的接口定义', '323', 'dialog', ['ok', '在用'], false, true],
+    ['models/', '上游数字人模型代码，生产配置不启用', '38,124', 'none', ['no', '未用'], false, true],
+    ['scripts/ + tests/', '启动器、日志归一、自测脚本；推理插件和引擎的测试', '24,020', 'test', ['ok', '在用'], false, true],
+    ['minna-core/', '业务 API、大脑、后台任务', '', '', ['', ''], true, true],
+    ['minna/brain/', '大脑、知识检索', '3,994', 'dialog', ['ok', '在用'], false, true],
+    ['minna/domains/', '业务层 8 个域（含会话中心）', '8,377', 'biz', ['ok', '在用'], false, true],
+    ['minna/api/', '业务 API 入口、文字问答代理', '237', 'biz', ['ok', '在用'], false, true],
+    ['minna/db/ + shared/', '表定义、适配器、登录门禁', '1,140', 'data', ['ok', '在用'], false, true],
+    ['minna/worker/ + alembic/', '后台任务、数据库迁移', '2,097', 'data', ['ok', '在用'], false, true],
+    ['tests/ + scripts/', '业务与大脑测试、22 问评测、50 家长压测', '14,470', 'test', ['ok', '在用'], false, true],
+    ['deploy/ + scripts/', '网关配置、进程管理、发布、探活、对账、线上自检', '2,591', 'access', ['ok', '在用'], false, false],
+    ['docs/ · specs/ · devpack/', '设计、规格、验收记录、蜂群协议', '文档', 'none', ['', ''], false, false],
+    ['frontend-prototype/', '客户确认的需求和逐字文案', '原型', 'none', ['', ''], false, false],
+  ];
+  const tree = document.getElementById('tree');
+  rows.forEach((r, i) => {
+    const [path, note, lines, tone, st, group, child] = r;
+    const d = document.createElement('div');
+    d.className = 'row' + (i === rows.length - 1 ? ' last' : '');
+    d.innerHTML =
+      '<div class="bar ' + tone + '"></div>' +
+      '<div class="path">' + (group ? '' : '<i>' + (child ? '└' : '├') + '</i>') + path + '</div>' +
+      '<div class="note">' + (group ? '<b>' + note + '</b>' : note) + '</div>' +
+      '<div class="lines">' + (lines ? lines + (lines === '文档' || lines === '原型' ? '' : '<small>行</small>') : '') + '</div>' +
+      '<div class="st ' + st[0] + '">' + st[1] + '</div>';
+    tree.appendChild(d);
+  });
+  Diagram.init();
+  Diagram.fit();
+</script>
+</body>
+</html>

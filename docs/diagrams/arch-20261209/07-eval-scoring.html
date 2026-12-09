@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-zcode-design>
+<head>
+<meta charset="utf-8">
+<title>图 7 目标：端到端自测评分</title>
+<link rel="stylesheet" href="base.css">
+<style>
+  #canvas { width: 1800px; height: 960px; }
+  .stage .t { font-size: 21px; }
+  .have { margin-top: 12px; }
+  .have h6 { margin: 0 0 4px; font-size: 14px; font-weight: 700; color: var(--biz-ink); letter-spacing: 0.04em; }
+  .have.gap h6 { color: var(--accent); }
+  .have p { margin: 0; font-size: 14.5px; color: var(--muted); line-height: 1.5; }
+</style>
+</head>
+<body>
+<div id="canvas">
+  <div class="page-head" style="left:40px;top:28px;width:1720px">
+    <div class="page-title">图 7 · 目标设计：端到端自测评分</div>
+    <div class="page-sub">现在的测试全部是「通过或失败」，没有任何打分，也不留历史。目标是 <b>发版前自动跑一遍真实对话，打出分数，低于及格线不许上线</b>。</div>
+  </div>
+
+  <div class="box new stage" id="s1" style="left:40px;top:126px;width:320px;height:330px">
+    <div class="t"><span class="n">1</span>题库</div>
+    <ul>
+      <li>写好的多轮对话脚本，<b>三种语言、三条链路</b>都覆盖</li>
+      <li>已有的 22 个知识问答</li>
+      <li>底线样例：医疗、法律、诱导提问</li>
+      <li><b>回归样例</b>：线上出过的问题，每个都变成一道题</li>
+      <li>可选：从会话档案里抽样（脱敏）</li>
+    </ul>
+  </div>
+  <div class="box new stage" id="s2" style="left:390px;top:126px;width:320px;height:330px">
+    <div class="t"><span class="n">2</span>执行</div>
+    <ul>
+      <li><b>发版前</b>，在本机或预发环境起真实的大脑和真实的模型，把题库跑一遍</li>
+      <li>不碰生产数据</li>
+      <li>线上只做<b>只读</b>的冒烟检查</li>
+      <li>一条命令跑完，结果自动存档</li>
+    </ul>
+  </div>
+  <div class="box new stage" id="s3" style="left:740px;top:126px;width:320px;height:330px">
+    <div class="t"><span class="n">3</span>判分</div>
+    <ul>
+      <li><b>第一层，规则硬门禁</b>：安全红线、引用泄露、时延上限、账本一致。不过就直接判失败</li>
+      <li><b>第二层，AI 模型当裁判</b>：按评分表给质量打分，看共情与节奏、有没有答到点、口语化、够不够地道、有没有脑补</li>
+      <li><b>第三层，人工抽检</b>：每次抽几条，校正 AI 裁判</li>
+    </ul>
+  </div>
+  <div class="box new stage" id="s4" style="left:1090px;top:126px;width:320px;height:330px">
+    <div class="t"><span class="n">4</span>报告</div>
+    <ul>
+      <li>总分加各分项</li>
+      <li><b>和上一次比</b>：进步了还是退步了</li>
+      <li>问题清单：哪几道题、错在哪</li>
+      <li>每次的结果都存下来，能看趋势</li>
+    </ul>
+  </div>
+  <div class="box new stage" id="s5" style="left:1440px;top:126px;width:320px;height:330px">
+    <div class="t"><span class="n">5</span>门槛</div>
+    <ul>
+      <li>低于及格线，<b>不许上线</b></li>
+      <li>分数连续下滑，必须先查原因</li>
+      <li>给客户看的验收材料，<b>直接从这份数据出</b></li>
+    </ul>
+  </div>
+
+  <div class="sec" style="left:40px;top:486px">现在有什么可以直接接上，还缺什么</div>
+  <div class="box" style="left:40px;top:528px;width:320px;height:214px">
+    <div class="have"><h6>已有</h6><p>22 问清单、Wave 15 和 16 的对话脚本、78 个前端用例</p></div>
+    <div class="have gap"><h6>还缺</h6><p>覆盖三条链路的统一题库；把线上问题转成题目的机制</p></div>
+  </div>
+  <div class="box" style="left:390px;top:528px;width:320px;height:214px">
+    <div class="have"><h6>已有</h6><p>各条链路的端到端脚本、阶段体检脚本</p></div>
+    <div class="have gap"><h6>还缺</h6><p>一条命令跑全部；体检要补上引擎、推理服务、前端端到端；线上自检现在会写生产库，要改成只读</p></div>
+  </div>
+  <div class="box" style="left:740px;top:528px;width:320px;height:214px">
+    <div class="have"><h6>已有</h6><p>风格规则、黑名单、语音时延门禁、账本对账</p></div>
+    <div class="have gap"><h6>还缺</h6><p>评分表；AI 裁判；人工抽检的流程</p></div>
+  </div>
+  <div class="box" style="left:1090px;top:528px;width:320px;height:214px">
+    <div class="have"><h6>已有</h6><p>22 问评测报告（单次）</p></div>
+    <div class="have gap"><h6>还缺</h6><p>把每次结果存库；和上次对比；问题清单</p></div>
+  </div>
+  <div class="box" style="left:1440px;top:528px;width:320px;height:214px">
+    <div class="have"><h6>已有</h6><p>无</p></div>
+    <div class="have gap"><h6>还缺</h6><p>及格线定多少；谁来拍板放行</p></div>
+  </div>
+
+  <div class="strip rule" style="left:40px;top:776px;width:1730px;padding:14px 24px">
+    <b>先定的两条（按推荐画，待确认）：</b>谁来判，按「规则硬门禁 + AI 模型按评分表打分 + 人工抽检」；在哪跑，按「发版前在本机或预发环境跑真实的，线上只做只读冒烟」。
+  </div>
+  <div class="strip neutral" style="left:40px;top:866px;width:1730px;padding:14px 24px">
+    <b>评分表从哪来：</b>客户确认过的流程和逐字文案、已定的 17 条决定、现有的时延门禁。合同附件里的验收清单还没拿到，拿到后补进去。
+  </div>
+
+  <svg id="wires"></svg>
+</div>
+<script src="engine.js"></script>
+<script>
+  Diagram.init();
+  const A = Diagram.arrow;
+  ['1', '2', '3', '4'].forEach((n, i) => {
+    const next = String(Number(n) + 1);
+    A({ id: 's' + n, side: 'right' }, { id: 's' + next, side: 'left' }, {});
+  });
+  Diagram.fit();
+</script>
+</body>
+</html>

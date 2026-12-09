@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-zcode-design>
+<head>
+<meta charset="utf-8">
+<title>图 3b 免费语音的交互流转</title>
+<link rel="stylesheet" href="base.css">
+<style>
+  #canvas { width: 1800px; }
+</style>
+</head>
+<body>
+<div id="canvas">
+  <div class="page-head" style="left:40px;top:28px;width:1720px">
+    <div class="page-title">图 3-2 · 链路 ② 免费语音：谁把什么交给谁</div>
+    <div class="page-sub">浏览器进 LiveKit 房间，voice-agent 在房间里收发声音。<b>橙色是现在有问题的地方。</b></div>
+  </div>
+  <div id="seq"></div>
+  <svg id="wires"></svg>
+</div>
+
+<script src="engine.js"></script>
+<script>
+  Diagram.init();
+  const res = Diagram.sequence('seq', {
+    left: 50, top: 128, colW: 212,
+    participants: [
+      { name: '家长浏览器', kind: 'parent' },
+      { name: '网关' },
+      { name: '业务 API', sub: '准入、存记录' },
+      { name: '实时媒体引擎', sub: '建房、转字幕', kind: 'core' },
+      { name: 'LiveKit', sub: '语音房间', kind: 'ext' },
+      { name: 'voice-agent', sub: '识别、问大脑、合成', kind: 'core' },
+      { name: '大脑', kind: 'core' },
+      { name: '外部服务', sub: '百炼、MiniMax、模型', kind: 'ext' },
+    ],
+    steps: [
+      { band: '通话前' },
+      { from: 0, to: 2, label: '准入', sub: '语音通道不扣分钟', h: 70 },
+      { from: 0, to: 3, label: ['建会话：纯音频', '+ LiveKit 模式'], sub: '两套会话编号从这里开始对不上（问题 6）', h: 86, tone: 'accent' },
+      { from: 3, to: 4, label: ['建语音房间', '发入房令牌'], sub: '房间名带引擎会话号', h: 78 },
+      { from: 0, to: 4, label: '经网关进房间，推麦克风音频', h: 60 },
+      { from: 5, to: 4, label: ['进房，', '说开场白'], sub: '开场白写死在程序里，不是客户确认的那段（问题 7）', h: 90, tone: 'accent' },
+      { band: '每一轮对话' },
+      { from: 5, to: 7, label: ['收音频', '→ 识别成文字'], h: 62 },
+      { from: 5, to: 3, label: ['字幕转给浏览器'], sub: '经引擎中转', h: 70 },
+      { from: 5, to: 6, label: ['文字 + 最近 16 条', '→ 问大脑'], sub: '带会话键、语言和家长身份（owner 查询取，浏览器不经手）', h: 86 },
+      { from: 6, to: 7, label: ['判断 → 查资料', '→ 调大模型 → 检查'], sub: '流式返回', h: 82 },
+      { from: 5, to: 7, label: ['回答', '→ 合成语音'], h: 62 },
+      { from: 5, to: 4, label: '语音发回房间', h: 60 },
+      { from: 5, to: 2, label: ['每一轮原话与耗时存进业务库'], sub: '由大脑经内部接口写会话档案，服务端存，留 90 天', h: 80 },
+      { band: '挂断' },
+      { from: 0, to: 2, label: ['把内存里的对话', '传给小结接口'], sub: '小结当场生成，不存库', h: 82 },
+      { from: 0, to: 2, label: '结束', sub: '0 秒', h: 60, tone: 'muted' },
+    ],
+  });
+  document.getElementById('canvas').style.height = (res.bottom + 40) + 'px';
+  Diagram.fit();
+</script>
+</body>
+</html>

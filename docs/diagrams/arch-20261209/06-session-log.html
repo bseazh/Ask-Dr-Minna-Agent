@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-zcode-design>
+<head>
+<meta charset="utf-8">
+<title>图 6 目标：会话日志</title>
+<link rel="stylesheet" href="base.css">
+<style>
+  #canvas { width: 1800px; height: 975px; }
+  .src { display: flex; gap: 15px; position: absolute; left: 40px; top: 158px; width: 1730px; }
+  .src div { flex: 1; text-align: center; padding: 10px 4px; background: var(--surface); border: 1.5px solid var(--line); border-radius: 10px; font-size: 16px; font-weight: 600; }
+  .lane { position: absolute; top: 292px; height: 470px; width: 845px; border-radius: 14px; }
+  .lane h3 { margin: 0; padding: 14px 24px 0; font-size: 22px; }
+  .lane small { display: block; padding: 4px 24px 0; font-size: 15px; color: var(--muted); }
+  .lane.run { left: 40px; background: #efece5; }
+  .lane.run h3 { color: var(--muted); }
+  .lane.arch { left: 925px; background: var(--accent-tint); border: 2px dashed var(--accent); }
+  .lane.arch h3 { color: var(--accent); }
+  .lane.arch .box .t { color: var(--accent); }
+</style>
+</head>
+<body>
+<div id="canvas">
+  <div class="page-head" style="left:40px;top:28px;width:1720px">
+    <div class="page-title">图 6 · 目标设计：会话日志，拆成两条线</div>
+    <div class="page-sub">「日志不留对话正文」这条红线不动，所以分成 <b>运行日志</b>（不存正文）和 <b>会话档案</b>（存正文，受控）。</div>
+  </div>
+
+  <div class="sec" style="left:40px;top:122px">谁产生记录<small>八个角色，现在各记各的</small></div>
+  <div class="src">
+    <div>浏览器</div><div>网关</div><div>实时媒体引擎</div><div>推理服务</div><div>voice-agent</div><div>大脑</div><div>业务 API</div><div>后台任务</div>
+  </div>
+  <div class="anchor" id="srcL" style="left:462px;top:226px"></div>
+  <div class="anchor" id="srcR" style="left:1347px;top:226px"></div>
+
+  <div class="lane run">
+    <h3>A · 运行日志（不存正文）</h3>
+    <small>给机器和开发看的：出没出事、慢在哪</small>
+  </div>
+  <div class="lane arch">
+    <h3>B · 会话档案（存正文，受控）</h3>
+    <small>给人看的：这一次通话到底发生了什么</small>
+  </div>
+
+  <div class="box" id="l1" style="left:70px;top:386px;width:785px;height:104px">
+    <div class="t">统一事件格式</div>
+    <div class="d">时间 · 服务 · 事件码 · <b>会话号</b> · <b>请求追踪号</b> · 耗时 · 结果码。八个角色都按这一种格式写</div>
+  </div>
+  <div class="box" id="l2" style="left:70px;top:516px;width:785px;height:96px">
+    <div class="t">白名单过滤后落文件</div>
+    <div class="d">沿用现有的 minna_log.py；每个服务一份，自动轮转，有保留期</div>
+  </div>
+  <div class="box" id="l3" style="left:70px;top:638px;width:785px;height:104px">
+    <div class="t">谁来用</div>
+    <div class="d">巡检与告警 · 账本对账 · 出了问题按会话号把各服务的日志串起来看</div>
+  </div>
+
+  <div class="box" id="r1" style="left:955px;top:386px;width:785px;height:104px">
+    <div class="t">每一轮记一条</div>
+    <div class="d">谁说的、原话 · 识别、首字、合成首块、整轮各花多久 · 引用了哪些资料 · 模型版本、语言</div>
+  </div>
+  <div class="box" id="r2" style="left:955px;top:516px;width:785px;height:96px">
+    <div class="t">只由服务端写</div>
+    <div class="d">各服务把这一轮的情况上报给会话中心，存进业务库。不再靠浏览器上报</div>
+  </div>
+  <div class="box" id="r3" style="left:955px;top:638px;width:785px;height:104px">
+    <div class="t">谁来用</div>
+    <div class="d">后台「会话详情」页：按会话号看一次通话的全貌 · 排查问题 · 给评分抽样</div>
+  </div>
+
+  <div class="box plain" style="left:40px;top:790px;width:560px;height:56px;padding:8px 18px"><div class="d" style="margin-top:6px"><b>一个写入口</b>：会话档案只由服务端写</div></div>
+  <div class="box plain" style="left:625px;top:790px;width:560px;height:56px;padding:8px 18px"><div class="d" style="margin-top:6px"><b>一个会话号</b>：三条链路、所有服务共用</div></div>
+  <div class="box plain" style="left:1210px;top:790px;width:560px;height:56px;padding:8px 18px"><div class="d" style="margin-top:6px"><b>每轮一个追踪号</b>：把各服务的日志串成一条线</div></div>
+
+  <div class="strip rule" style="left:40px;top:876px;width:1730px;padding:14px 24px">
+    <b>红线不变：</b>运行日志永远不含对话正文。对话正文只进「会话档案」，受三道约束：谁有权看、最多留多久、家长撤回同意立即删。不存音频。
+  </div>
+
+  <svg id="wires"></svg>
+</div>
+<script src="engine.js"></script>
+<script>
+  Diagram.init();
+  const A = Diagram.arrow;
+  A({ id: 'srcL', side: 'bottom' }, { id: 'l1', side: 'top', t: 0.5 }, { label: '事件与耗时', at: [556, 266], anchor: 'end' });
+  A({ id: 'srcR', side: 'bottom' }, { id: 'r1', side: 'top', t: 0.5 }, { label: '这一轮说了什么、各花多久', at: [1340, 266], anchor: 'end' });
+  A({ id: 'l1', side: 'bottom' }, { id: 'l2', side: 'top' }, { label: '过滤' });
+  A({ id: 'l2', side: 'bottom' }, { id: 'l3', side: 'top' }, { label: '查' });
+  A({ id: 'r1', side: 'bottom' }, { id: 'r2', side: 'top' }, { label: '上报' });
+  A({ id: 'r2', side: 'bottom' }, { id: 'r3', side: 'top' }, { label: '查' });
+  Diagram.fit();
+</script>
+</body>
+</html>

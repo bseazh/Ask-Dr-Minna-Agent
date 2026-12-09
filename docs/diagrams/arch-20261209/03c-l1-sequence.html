@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-zcode-design>
+<head>
+<meta charset="utf-8">
+<title>图 3c 文字问答的交互流转</title>
+<link rel="stylesheet" href="base.css">
+<style>
+  #canvas { width: 1800px; }
+</style>
+</head>
+<body>
+<div id="canvas">
+  <div class="page-head" style="left:40px;top:28px;width:1720px">
+    <div class="page-title">图 3-3 · 链路 ③ 文字问答：谁把什么交给谁</div>
+    <div class="page-sub">最简单的一条：业务 API 代问大脑。会话号来自会话中心，家长身份由业务 API 从登录态取、随请求头带给大脑。</div>
+  </div>
+  <div id="seq"></div>
+  <svg id="wires"></svg>
+</div>
+
+<script src="engine.js"></script>
+<script>
+  Diagram.init();
+  const res = Diagram.sequence('seq', {
+    left: 60, top: 128, colW: 336,
+    participants: [
+      { name: '家长浏览器', kind: 'parent' },
+      { name: '网关' },
+      { name: '业务 API', sub: '文字问答代理', kind: 'core' },
+      { name: '大脑', kind: 'core' },
+      { name: '外部服务', sub: '百炼模型、知识库', kind: 'ext' },
+    ],
+    steps: [
+      { band: '进入页面' },
+      { from: 0, to: 2, label: ['向会话中心拿会话号'], sub: '2 小时内回到同一场对话，超时算新的一场', h: 70 },
+      { band: '每一轮提问' },
+      { from: 0, to: 2, label: ['发问题：正文 + 最近 4 轮历史 + 会话键'], sub: '带登录令牌', h: 70 },
+      { from: 2, to: 2, label: ['校验登录与同意'], sub: '家长身份从令牌取，随会话号、语言、通道一起发给大脑', h: 74, loop: 70 },
+      { from: 2, to: 3, label: '原样转发', h: 54 },
+      { from: 3, to: 4, label: ['判断该不该接、到哪个阶段'], sub: '解答阶段才查资料 → 调大模型 → 输出检查', h: 78 },
+      { from: 3, to: 0, label: ['流式返回'], sub: '夹带检索状态和引用到的资料', h: 70 },
+      { band: '结束' },
+      { at: 2, note: '不扣分钟；大脑把每一轮原话与耗时经内部接口写进会话档案', h: 62 },
+      { at: 3, note: '回访语在这条链路和免费语音生效；数字人通话 Phase 6 迁入语音接待程序后生效', h: 62, w: 520 },
+    ],
+  });
+  document.getElementById('canvas').style.height = (res.bottom + 40) + 'px';
+  Diagram.fit();
+</script>
+</body>
+</html>

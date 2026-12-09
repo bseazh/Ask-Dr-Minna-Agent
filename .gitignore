@@ -45,3 +45,6 @@ test-results/
 
 .deploy-cache/
 .venv
+
+# Analysis records (Plan 0.4): local agent analysis, never committed
+.codebase-interview/

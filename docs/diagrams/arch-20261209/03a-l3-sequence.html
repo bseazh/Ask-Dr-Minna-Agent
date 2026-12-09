@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-zcode-design>
+<head>
+<meta charset="utf-8">
+<title>图 3a 数字人通话的交互流转</title>
+<link rel="stylesheet" href="base.css">
+<style>
+  #canvas { width: 1800px; }
+</style>
+</head>
+<body>
+<div id="canvas">
+  <div class="page-head" style="left:40px;top:28px;width:1720px">
+    <div class="page-title">图 3-1 · 链路 ① 数字人通话：谁把什么交给谁</div>
+    <div class="page-sub">一条线从上往下读，就是一通电话的完整过程。<b>橙色是现在有问题的地方</b>，编号对应文档里的问题清单。</div>
+  </div>
+  <div id="seq"></div>
+  <svg id="wires"></svg>
+</div>
+
+<script src="engine.js"></script>
+<script>
+  Diagram.init();
+  const res = Diagram.sequence('seq', {
+    left: 50, top: 128, colW: 212,
+    participants: [
+      { name: '家长浏览器', kind: 'parent' },
+      { name: '网关' },
+      { name: '业务 API', sub: '分钟、计时' },
+      { name: '实时媒体引擎', sub: 'Go' , kind: 'core' },
+      { name: '推理服务', sub: '识别、合成、转发' },
+      { name: '大脑', kind: 'core' },
+      { name: '外部服务', sub: '百炼、知识库、MiniMax', kind: 'ext' },
+      { name: '百度曦灵', kind: 'ext' },
+    ],
+    steps: [
+      { band: '通话前' },
+      { from: 0, to: 2, label: '准入', sub: ['查余额、查并发'], h: 70 },
+      { from: 0, to: 3, label: ['建会话：角色、语言、', '家长身份放请求体'], sub: '家长身份由浏览器自己报，引擎不核对（问题 1）', h: 86, tone: 'accent' },
+      { from: 3, to: 3, label: ['读回这个角色最近一次', '通话的原话，塞进提示词'], sub: '按角色存、不按家长，可能是别人的（问题 2）', h: 96, tone: 'accent' },
+      { from: 0, to: 7, label: '页面里加载播放器', h: 60 },
+      { band: '每一轮对话' },
+      { from: 0, to: 3, label: '麦克风音频上行', sub: '浏览器直连引擎', h: 70 },
+      { from: 3, to: 4, label: ['音频流', '→ 识别成文字'], h: 62 },
+      { from: 3, to: 5, label: ['文字 + 历史 → 问大脑'], sub: '经推理服务的大模型插件转发', h: 70 },
+      { from: 5, to: 6, label: ['判断该不该接、到哪个阶段', '→ 解答阶段才查资料 → 调大模型 → 检查'], sub: '流式返回', h: 92 },
+      { from: 3, to: 4, label: ['回答文字', '→ 合成语音'], h: 62 },
+      { from: 3, to: 0, label: '语音沿原路回浏览器', h: 60 },
+      { from: 0, to: 7, label: '把语音喂给播放器，驱动口型', h: 60 },
+      { band: '计时' },
+      { from: 0, to: 2, label: ['首次开口才开始计时', '之后每 10 秒报时'], sub: '两分钟提醒只是页面横幅，不是口播（问题 3）', h: 86 },
+      { band: '挂断' },
+      { from: 0, to: 2, label: '结束', sub: '页面上报 0 秒', h: 64, tone: 'muted' },
+      { from: 3, to: 2, label: ['结束回调：', '按实际时长扣分钟'], sub: '要内部令牌，线上是否开着待确认（问题 4）', h: 86, tone: 'accent', dash: true },
+      { from: 3, to: 3, label: ['对话原话存成', '引擎本地文件'], sub: '不进数据库，撤回同意也不删（问题 5）', h: 86, tone: 'accent' },
+    ],
+  });
+  document.getElementById('canvas').style.height = (res.bottom + 40) + 'px';
+  Diagram.fit();
+</script>
+</body>
+</html>

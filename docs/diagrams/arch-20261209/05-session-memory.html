@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-zcode-design>
+<head>
+<meta charset="utf-8">
+<title>图 5 目标：会话管控与记忆</title>
+<link rel="stylesheet" href="base.css">
+<style>
+  #canvas { width: 1800px; height: 1175px; }
+</style>
+</head>
+<body>
+<div id="canvas">
+  <div class="page-head" style="left:40px;top:28px;width:1720px">
+    <div class="page-title">图 5 · 目标设计：会话管控与记忆</div>
+    <div class="page-sub">新增一个「会话中心」，把散在各处的会话编号和记忆收拢到一处。<b>跨会话只记家长主动保存的内容，这是客户已定的范围。</b></div>
+  </div>
+
+  <div class="box" id="l3" style="left:40px;top:124px;width:540px;height:96px">
+    <div class="t"><span class="n">1</span>数字人通话</div>
+    <div class="d">准入时领会话号，之后每次请求都带上</div>
+  </div>
+  <div class="box" id="l2" style="left:630px;top:124px;width:540px;height:96px">
+    <div class="t"><span class="n">2</span>免费语音</div>
+    <div class="d">同一个会话号；切换通道时沿用</div>
+  </div>
+  <div class="box" id="l1" style="left:1220px;top:124px;width:540px;height:96px">
+    <div class="t"><span class="n">3</span>文字问答</div>
+    <div class="d">同一个会话号</div>
+  </div>
+
+  <div class="box new" id="hub" style="left:330px;top:320px;width:1040px;height:322px">
+    <div class="t">会话中心（新增，放进业务 API）</div>
+    <div class="grid2">
+      <div class="sub">
+        <h5>会话登记</h5>
+        <p>一场对话一个编号，带上家长身份、通道、语言、开始、结束和结束原因。<b>三条链路共用这一个编号</b>，不再各发各的。</p>
+      </div>
+      <div class="sub">
+        <h5>会话内记忆</h5>
+        <p>聊到哪个阶段、记下了哪些要点。从大脑的内存搬到会话中心，<b>设有效期，服务重启不丢</b>，开工具箱再久也接得上。</p>
+      </div>
+      <div class="sub">
+        <h5>跨会话记忆</h5>
+        <p>只记家长点过「记下来，下次接着聊」的<b>计划和小结</b>。回访时只提计划标题，不复述原话。</p>
+      </div>
+      <div class="sub">
+        <h5>记忆清除</h5>
+        <p>家长撤回同意，<b>一处触发，所有地方一起删</b>，包括引擎本地文件。</p>
+      </div>
+    </div>
+  </div>
+
+  <div class="box" id="parent" style="left:40px;top:360px;width:250px;height:150px">
+    <div class="t">家长</div>
+    <div class="d">在「我的计划」页看、改、删自己保存的内容</div>
+    <span class="tag rec">按推荐：在现有页面扩展</span>
+  </div>
+
+  <div class="box" id="brain" style="left:1540px;top:340px;width:220px;height:190px">
+    <div class="t">大脑</div>
+    <div class="d">每轮开始读记忆，回答后写回。<b>自己不再存会话状态</b></div>
+  </div>
+
+  <div class="box" id="db" style="left:330px;top:740px;width:490px;height:104px">
+    <div class="t">业务库</div>
+    <div class="d">新增会话和记忆的表</div>
+  </div>
+  <div class="box warn" id="engine" style="left:880px;top:740px;width:490px;height:104px">
+    <div class="t">引擎：改掉两处</div>
+    <div class="d">不再读回上次通话的原话；不再自己存通话文件</div>
+  </div>
+
+  <div class="box plain" style="left:40px;top:900px;width:1720px;height:150px">
+    <div class="t">记什么，不记什么</div>
+    <div class="cols3">
+      <div><h5 style="color:var(--biz-ink)">记</h5><p>家长点「记下来，下次接着聊」的<b>计划和小结</b>；下次通话用一句回访语接上</p></div>
+      <div><h5 style="color:var(--accent)">不记</h5><p>对话原话、自动提取的孩子年龄等事实、音频。引擎现在读回原话的做法<b>去掉</b></p></div>
+      <div><h5>留位置</h5><p>家长问了但答不上来的问题，先记下来。<b>怎么答复等客户定了规则再做</b></p></div>
+    </div>
+  </div>
+
+  <div class="strip rule" style="left:40px;top:1090px;width:1720px;padding:14px 24px">
+    <b>待确认：</b>从数字人通话切到免费语音（或断线重连），算不算同一场对话。图上按「算」画；如果按「不算」，只需去掉「切换通道时沿用」这一条。
+  </div>
+
+  <svg id="wires"></svg>
+</div>
+<script src="engine.js"></script>
+<script>
+  Diagram.init();
+  const A = Diagram.arrow;
+  A({ id: 'l3', side: 'bottom' }, { id: 'hub', side: 'top', t: 0.2 }, { via: [[310, 270], [538, 270]], label: '领会话号，报开始与结束', at: [424, 270] });
+  A({ id: 'l2', side: 'bottom' }, { id: 'hub', side: 'top', t: 0.5 }, { via: [[900, 270], [850, 270]] });
+  A({ id: 'l1', side: 'bottom' }, { id: 'hub', side: 'top', t: 0.8 }, { via: [[1490, 270], [1162, 270]] });
+  A({ id: 'parent', side: 'right', t: 0.5 }, { id: 'hub', side: 'left', t: 0.357 }, { label: '保存、查看、删除', at: [310, 308] });
+  A({ id: 'hub', side: 'right', t: 0.25 }, { id: 'brain', side: 'left', t: 0.3 }, { label: '读记忆', at: [1455, 386] });
+  A({ id: 'brain', side: 'left', t: 0.7 }, { id: 'hub', side: 'right', t: 0.6 }, { via: [[1455, 473], [1455, 513]], label: '写回', at: [1455, 540] });
+  A({ id: 'hub', side: 'bottom', t: 0.235 }, { id: 'db', side: 'top' }, { label: '落库' });
+  A({ id: 'hub', side: 'bottom', t: 0.764 }, { id: 'engine', side: 'top' }, { dash: true, tone: 'accent', label: '撤回同意时，清掉本地文件' });
+  Diagram.fit();
+</script>
+</body>
+</html>

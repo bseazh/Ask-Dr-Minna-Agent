@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-zcode-design>
+<head>
+<meta charset="utf-8">
+<title>图 1 整体框架图</title>
+<link rel="stylesheet" href="base.css">
+<style>
+  #canvas { width: 1800px; height: 1490px; }
+</style>
+</head>
+<body>
+<div id="canvas">
+
+  <div class="page-head" style="left:40px;top:28px;width:1720px">
+    <div class="page-title">图 1 · 整体框架图：六个框架层，加一块还没建</div>
+    <div class="page-sub">按现在的代码画。编号 ①②③ 是三条对话链路，细的流转见图 3。<b>橙色虚线框是还没建的（只剩端到端自测评分）；会话管控、记忆与会话档案已随第 5 阶段建成。</b></div>
+  </div>
+
+  <div class="layer front" style="left:40px;top:120px;width:1720px;height:190px"><div class="lt">前端层<small>浏览器里跑</small></div></div>
+  <div class="box" id="family" style="left:180px;top:144px;width:870px;height:142px">
+    <div class="t">家长端（手机网页）</div>
+    <div class="chips">
+      <span class="chip">登录与同意</span><span class="chip">首页与内容库</span><span class="chip">通话前说明与排队</span>
+      <span class="chip"><i>①</i> 数字人通话</span><span class="chip"><i>②</i> 免费语音</span><span class="chip"><i>③</i> 文字问答</span>
+      <span class="chip">通话结束页</span><span class="chip">我的计划</span><span class="chip">紧急求助</span><span class="chip">账单</span>
+    </div>
+  </div>
+  <div class="box" id="admin" style="left:1070px;top:144px;width:690px;height:142px">
+    <div class="t">运营后台（电脑网页）</div>
+    <div class="chips">
+      <span class="chip">登录</span><span class="chip">上传中心</span><span class="chip">知识审核</span><span class="chip">视频管理</span>
+      <span class="chip">用户管理</span><span class="chip">告警</span><span class="chip">付款核实</span><span class="chip">学校汇总</span>
+    </div>
+  </div>
+
+  <div class="layer access" style="left:40px;top:330px;width:1720px;height:160px"><div class="lt">接入层<small>请求的入口</small></div></div>
+  <div class="box" id="gw" style="left:180px;top:360px;width:380px;height:100px">
+    <div class="t">网关（Caddy）</div>
+    <div class="d">所有请求的唯一入口；按路径分发，拦截外部来源</div>
+  </div>
+  <div class="box" id="engine" style="left:580px;top:360px;width:620px;height:100px">
+    <div class="t">实时媒体引擎（Go）</div>
+    <div class="d">建连接、管会话、转发音视频；<b>①② 两条语音链路的枢纽</b></div>
+  </div>
+  <div class="box" id="deploy" style="left:1220px;top:360px;width:540px;height:100px">
+    <div class="t">部署与运维</div>
+    <div class="d">进程管理、发布脚本、探活、账本对账</div>
+  </div>
+
+  <div class="layer dialog" style="left:40px;top:510px;width:1720px;height:350px"><div class="lt">对话层<small>听、想、说</small></div></div>
+  <div class="box" id="l3" style="left:180px;top:540px;width:320px;height:120px">
+    <div class="t"><span class="n">1</span>数字人通话</div>
+    <div class="d">浏览器直连引擎；引擎调识别、问大脑、再合成</div>
+  </div>
+  <div class="box" id="l2" style="left:520px;top:540px;width:320px;height:120px">
+    <div class="t"><span class="n">2</span>免费语音</div>
+    <div class="d">浏览器进 LiveKit 房间；voice-agent 负责识别、问大脑、合成</div>
+  </div>
+  <div class="box" id="asr" style="left:880px;top:540px;width:420px;height:120px">
+    <div class="t">语音识别与合成</div>
+    <div class="d">① 经引擎调推理服务；<b>② 由 voice-agent 自带一套</b>。两套实现，识别模型不同</div>
+  </div>
+  <div class="box" id="avatar" style="left:1320px;top:540px;width:440px;height:120px">
+    <div class="t">数字人适配（百度曦灵）</div>
+    <div class="d">页面里嵌百度播放器；合成好的声音由浏览器喂给它驱动口型</div>
+  </div>
+  <div class="box" id="l1" style="left:180px;top:700px;width:240px;height:120px">
+    <div class="t"><span class="n">3</span>文字问答</div>
+    <div class="d">业务 API 代问大脑，纯文字</div>
+  </div>
+  <div class="box" id="brain" style="left:460px;top:700px;width:480px;height:120px">
+    <div class="t">大脑（brain）</div>
+    <div class="d">判断该不该接 · 对话到哪个阶段 · 查资料 · 调模型 · 输出检查；对话阶段与要点存数据库，重启不丢。<b>所有问答必经</b></div>
+  </div>
+  <div class="box" id="knowledge" style="left:980px;top:700px;width:320px;height:120px">
+    <div class="t">知识检索</div>
+    <div class="d">自建知识库 OpenViking；只在解答阶段查</div>
+  </div>
+  <div class="box ext" id="ext" style="left:1320px;top:700px;width:440px;height:120px">
+    <div class="t">依赖的外部服务</div>
+    <div class="d">百度曦灵（数字人画面）· LiveKit（② 的语音房间）· 百炼（识别、大模型）· MiniMax（合成）· OpenViking（知识库，和系统同机）</div>
+  </div>
+
+  <div class="layer biz" style="left:40px;top:880px;width:1720px;height:160px"><div class="lt">业务层<small>规则与记账</small></div></div>
+  <div class="box" id="biz" style="left:180px;top:910px;width:1580px;height:100px">
+    <div class="t">业务 API（minna-core，8 个域，端口 18110）</div>
+    <div class="chips">
+      <span class="chip">登录校验与账号</span><span class="chip">会话中心（发会话号 · 对话记忆 · 会话档案）</span><span class="chip">分钟计时与排队</span><span class="chip">行动计划、小结与回访</span>
+      <span class="chip">知识入库与审发</span><span class="chip">内容库</span><span class="chip">紧急求助与告警</span><span class="chip">付费、用户与学校管理</span>
+    </div>
+  </div>
+
+  <div class="layer data" style="left:40px;top:1060px;width:1720px;height:160px"><div class="lt">数据层<small>存哪里</small></div></div>
+  <div class="box" id="data" style="left:180px;top:1090px;width:440px;height:100px">
+    <div class="t">数据库 PostgreSQL</div>
+    <div class="d">19 张表：账号、会话、<b>对话记忆</b>、分钟账本、知识、计划、每轮对话档案……</div>
+  </div>
+  <div class="box" id="worker" style="left:660px;top:1090px;width:420px;height:100px">
+    <div class="t">后台任务（worker）</div>
+    <div class="d">知识入库与删除、撤回同意后的数据清除</div>
+  </div>
+  <div class="box" id="files" style="left:1120px;top:1090px;width:640px;height:100px">
+    <div class="t">本地文件</div>
+    <div class="d">上传的文档和音视频；<b>引擎自己存的通话记录文件</b>（不在数据库里，撤回同意也不会删）</div>
+  </div>
+
+  <div class="layer cut" style="left:40px;top:1240px;width:1720px;height:170px"><div class="lt">横切层<small>待建 · 贯穿各层</small></div></div>
+  <div class="box" id="m1" style="left:180px;top:1270px;width:500px;height:110px">
+    <div class="t">会话管控与记忆（已建成）</div>
+    <div class="d">会话中心统一发会话号，三条链路共用；对话阶段与要点存数据库，2 小时没新消息结束</div>
+  </div>
+  <div class="box" id="m2" style="left:720px;top:1270px;width:500px;height:110px">
+    <div class="t">会话日志（档案已建成）</div>
+    <div class="d">运行日志（不存正文）；会话档案入库：每一轮说了什么、各环耗时，留 90 天，撤回同意即删</div>
+  </div>
+  <div class="box new" id="m3" style="left:1260px;top:1270px;width:500px;height:110px">
+    <div class="t">端到端自测评分（待建）</div>
+    <div class="d">发版前自动跑一遍真实对话并打分，低于及格线不许上线</div>
+  </div>
+
+  <div class="foot" style="left:180px;top:1432px;width:1580px">
+    <span class="sw" style="background:var(--surface)"></span>现有的模块
+    <span class="sw" style="background:var(--accent-tint);border-style:dashed;border-color:var(--accent)"></span>这次设计的新增
+    <span class="sw" style="background:var(--ext)"></span>外部服务
+    实线箭头是调用方向；虚线是间接依赖。
+  </div>
+
+  <svg id="wires"></svg>
+</div>
+
+<script src="engine.js"></script>
+<script>
+  Diagram.init();
+  const A = Diagram.arrow;
+  A({ id: 'family', side: 'bottom', t: 0.218 }, { id: 'gw', side: 'top' }, { label: '①②③ 网页请求' });
+  A({ id: 'admin', side: 'bottom' }, { id: 'gw', side: 'top', t: 0.8 }, { label: '后台请求' });
+  A({ id: 'gw', side: 'right' }, { id: 'engine', side: 'left' }, {});
+  A({ id: 'gw', side: 'left' }, { id: 'biz', side: 'left' }, { via: [[168, 410], [168, 960]], label: '③ 业务路径', at: [176, 848], anchor: 'start' });
+  A({ id: 'engine', side: 'bottom', t: 0.12 }, { id: 'l3', side: 'top' }, { via: [[654, 512]], label: '① 收音频、回声音', at: [500, 512] });
+  A({ id: 'engine', side: 'bottom', t: 0.161 }, { id: 'l2', side: 'top' }, { dash: true, tone: 'muted', label: '② 建房、发令牌', at: [680, 512] });
+  A({ id: 'biz', side: 'top', t: 0.076 }, { id: 'l1', side: 'bottom' }, { label: '③ 转发问题', at: [312, 865], anchor: 'start' });
+  A({ id: 'l1', side: 'right' }, { id: 'brain', side: 'left' }, { label: '问大脑', at: [440, 690] });
+  A({ id: 'l3', side: 'bottom', t: 0.5 }, { id: 'brain', side: 'top', t: 0.208 });
+  A({ id: 'l2', side: 'bottom', t: 0.5 }, { id: 'brain', side: 'top', t: 0.458 });
+  A({ id: 'brain', side: 'right' }, { id: 'knowledge', side: 'left' }, { label: '解答阶段查资料', at: [960, 690] });
+  A({ id: 'brain', side: 'bottom', t: 0.5 }, { id: 'biz', side: 'top', t: 0.329 }, { label: '读回访语/白名单/对话记忆 · 写档案 · 上报告警', at: [700, 866] });
+  A({ id: 'asr', side: 'right', t: 0.5 }, { id: 'ext', side: 'left', t: 0.25 }, { via: [[1310, 600], [1310, 730]], dash: true, tone: 'muted' });
+  A({ id: 'avatar', side: 'bottom', t: 0.5 }, { id: 'ext', side: 'top', t: 0.5 }, { dash: true, tone: 'muted' });
+  A({ id: 'knowledge', side: 'right', t: 0.75 }, { id: 'ext', side: 'left', t: 0.75 }, { dash: true, tone: 'muted' });
+  A({ id: 'biz', side: 'bottom', t: 0.139 }, { id: 'data', side: 'top' }, { label: '读写' });
+  A({ id: 'data', side: 'right' }, { id: 'worker', side: 'left' }, { dash: true, tone: 'muted', label: '任务队列', at: [640, 1064] });
+  Diagram.fit();
+</script>
+</body>
+</html>
