@@ -203,13 +203,15 @@ Reviewed by: 小白（待审） · Accepted by: 尚无
 
 ### 第 5 阶段：会话中心
 
-- [ ] 5.1 对话节奏。改动 `state_machine.py` 和它的测试。验收：`./scripts/run_domain_tests.sh brain` 通过。
-- [ ] 5.2 新增数据库迁移：`chat_sessions` 和 `chat_messages` 补字段，新增 `session_memory` 表。先在测试库上验证。
-- [ ] 5.3 新建会话中心，统一发会话号。改动 `TextChatPage.vue` 和 `brain/app.py`。验收：`test_session_center.py` 通过；文字问答页面的会话号来自会话中心。
-- [ ] 5.4 家长身份随会话号传递。验收：三条链路请求大脑的测试里，都断言带了家长身份。
-- [ ] 5.5 对话记忆存进数据库。验收：测试里重启大脑的对象后，下一轮仍能读到对话阶段和要点。
-- [ ] 5.6 会话档案。验收：用会话号能查到每一轮原话和耗时；超过 90 天的记录被清除；撤回同意后记录被清除。
-- [ ] 5.7 文档和代码对齐。验收：`docs/02` 里的请求头名和代码一致；`docs/07` 里登记了引擎存档开关。
+> 状态：代码完成（2026-12-10，基线 `78924e9` → 实现）。会话中心 = `domains/session_center/`（service：开场续接/触活/过期、记忆读写、档案写入、留存清除；router：messages/memory/owner 三个内部接口）。会话复用范围：同 mode、未结束、2 小时内续接同一行（channel 随切换更新）；avatar 行仍归 M9 排队机制独管，跨通道沿用同一会话号的真机验收（ACC-P5-08）随第 6 阶段收口。档案写入者是大脑（经内部接口，覆盖三条链路、天然带引用与耗时，避免双写）；asr/tts 分段耗时字段已建，数值由语音接待程序在第 6 阶段补。
+
+- [x] 5.1 对话节奏。`state_machine.py`：`EMPATHY_TURNS_REQUIRED` 3→1、`SESSION_TTL_SECONDS` 30 分钟→2 小时，新增 `known_session`/`snapshot_memory`/`restore_memory`；状态机测试按新节奏重排（共情一句后下一轮即摸底）。验收：`./scripts/run_domain_tests.sh brain` 通过（135 passed / 1 skipped）。
+- [x] 5.2 新增数据库迁移 `alembic/versions/20261210_0003_session_center.py`：`chat_sessions` 补 `channel`/`last_active_at`/`end_reason`，`chat_messages` 补 `turn_no`/四个耗时字段/`citations`/`model_version`/`language`，新建 `session_memory` 表（FK→chat_sessions）加两个留存索引；只加字段不删字段。验收：测试库 `upgrade head` → `downgrade -1` → `upgrade head` 往返通过，`alembic check` 干净。
+- [x] 5.3 新建会话中心，统一发会话号。`TextChatPage.vue` 进入页面改为 admit('text') 拿会话号（失败降级为不带号）；`brain/app.py` 删掉「首条消息+小时」推导兜底，无号请求改发一次性编号（`oneoff-`，不共享状态、不持久化）；`sessions_ledger` 文字/纯音频 admit 改走 `open_conversation`。验收：`test_session_center.py` 21 passed；文字页面会话号来自会话中心（前端 type-check 通过，真机验证随部署）。
+- [x] 5.4 家长身份随会话号传递。文字链路原有（基线测试继续钉住）；语音接待程序新增 `resolve_parent_identity()`：优先房间元数据提示，否则经 `GET /internal/sessions/{id}/owner` 服务端查证，随 `X-Parent-User-Id` 带给大脑，查不到就不带头（宁缺不伪造）；`build_brain_llm` 支持该头。数字人通话引擎侧的请求头属引擎旧管线（Spec FR-020 锚点只列 api/app.py 与 voice-agent/agent.py 两个文件），Phase 6 迁入语音接待程序后由其携带收口。验收：文字代理与语音接待程序的测试均断言家长身份头。
+- [x] 5.5 对话记忆存进数据库。大脑每轮开始（进程内无此会话时）经 `GET /internal/sessions/{id}/memory` 恢复阶段与要点，回答后经 `PUT` 写回（expires_at 滑动 2 小时）；fire-and-forget，无内部令牌整体关闭（本地/测试零打扰）。验收：测试里 `sm.reset_all()` 模拟重启后，下一轮仍读到对话阶段（stage_2）与要点（has_real_concern、core_topic）；`test_brain_state_machine.py` 47 passed。
+- [x] 5.6 会话档案。大脑每轮经 `POST /internal/sessions/{id}/messages` 写家长行+回答行（同 turn_no，家长行分配号），带 total_ms/引用/模型版本/语言；`data_purge.py` 每 tick 调 `purge_expired_records()`（过期记忆 + 超 90 天档案），撤回同意清除名单加入 `session_memory`（FK 序首位）。验收：会话号可查每轮原话与耗时、91 天前记录被清除、撤回后 `session_memory` 与会话行一并删除（test_session_center.py）。
+- [x] 5.7 文档和代码对齐。`docs/02` §9.4/§9.5 按代码重写（实际头名 `X-Minna-Session-ID`/`X-Minna-Language`/`X-Minna-Channel`/`X-Parent-User-Id`，服务间互认=内部令牌，原 HMAC 与 EdDSA 准入令牌标注未实现）；`docs/07` 登记 ACC-P5-01~09（含引擎存档开关 MINNA_PERSISTENCE_DISABLED）；架构图 01/02/03b/03c 按实际做法更新并重出 PNG。
 
 ### 第 6 阶段：语音合一
 
