@@ -32,6 +32,13 @@ from livekit.plugins import openai, silero
 import httpx2 as httpx
 import openai as openai_sdk
 
+import ledger_client
+from ledger_client import (
+    ConversationLedger,
+    LedgerClock,
+    ReminderSpeaker,
+    fetch_conversation_owner,
+)
 from minimax_tts import MinimaxTTS, normalize_language, route_voice_id
 from preflight import preflight_enabled
 from qwen_streaming_stt import QwenStreamingSTT
@@ -50,16 +57,55 @@ DEFAULT_ENDPOINT_MAX_S = 1.2
 DEFAULT_VAD_SILENCE_S = 0.65
 DEFAULT_INTERRUPTION_MIN_S = 0.40
 
-# Local welcome lines spoken by the agent itself the moment the media channel
-# opens — BEFORE any user turn exists. Wave 15.2: no presumed subject here
-# either (the caller may not have a child at all); every user utterance that
-# follows, including「你好？」and「嗯？」, flows through session.generate_reply
-# -> Minna Brain /v1/chat/completions where the guards gate it.
+# Legacy local welcome lines (per language). Phase 6 / FR-028 (D-20): the
+# greeting now comes from the business API's read-only spoken-copy endpoint
+# (``GET /api/v1/internal/spoken-copy``) so every funnel speaks the client-
+# confirmed copy verbatim and a prompt edit can never drift the wording. These
+# strings survive ONLY as the fetch-failure fallback: a ledger/worker outage
+# degrades the greeting to the previous lines instead of silence.
 GREETINGS = {
     "zh-CN": "你好呀，我是周博士。今天想聊点什么，跟我说说吧。",
     "yue": "你好呀，我係周博士。今日想傾啲咩，同我講下啦。",
     "en": "Hi there, I am Dr. Minna. What would you like to talk about today?",
 }
+
+_WELCOME_COPY_CACHE: dict[str, str] = {}
+
+
+async def fetch_welcome_copy() -> str | None:
+    """Fetch the confirmed welcome copy from the business API (FR-003/FR-028).
+
+    One fetch per successful response is cached for the worker process; a
+    failure returns None and the next room retries. Requires the internal
+    token — without it the legacy fallback applies (local/test deployments).
+    """
+    cached = _WELCOME_COPY_CACHE.get("welcome_text")
+    if cached:
+        return cached
+    token = ledger_client.internal_token()
+    if not token:
+        return None
+    try:
+        async with httpx.AsyncClient(timeout=3, trust_env=False) as client:
+            r = await client.get(
+                f"{ledger_client.core_base_url()}/api/v1/internal/spoken-copy",
+                headers={"X-Internal-Token": token},
+            )
+            r.raise_for_status()
+            text = str((r.json() or {}).get("welcome_text") or "").strip()
+    except Exception:
+        return None
+    if text:
+        _WELCOME_COPY_CACHE["welcome_text"] = text
+        return text
+    return None
+
+
+async def greeting_for(language: str) -> str:
+    """FR-028: the free-voice opening line is the SAME confirmed welcome copy
+    (D-20) for every language; the legacy per-language lines apply only when
+    the copy cannot be fetched (degraded, never silent)."""
+    return (await fetch_welcome_copy()) or GREETINGS.get(language, GREETINGS["zh-CN"])
 
 
 def parse_json_metadata(raw: str | None) -> dict:
@@ -102,6 +148,15 @@ def extract_session_meta(
         or str(part_meta.get("parent_user_id") or "").strip()
     )
 
+    # Phase 6 (FR-019): the page's session-center conversation id rides the
+    # token metadata (engine forwards it verbatim). HINT only — the trusted
+    # identity is the session center's owner lookup; a hint that resolves to
+    # nothing simply disables the ledger surface for the room.
+    conversation_id = (
+        str(room_meta.get("conversation_id") or "").strip()
+        or str(part_meta.get("conversation_id") or "").strip()
+    )
+
     raw_lang = (
         room_meta.get("language")
         or part_meta.get("language")
@@ -114,6 +169,7 @@ def extract_session_meta(
         "language": language,
         "voice_id": voice_id,
         "parent_user_id": parent_user_id,
+        "conversation_id": conversation_id,
     }
 
 
@@ -444,13 +500,39 @@ async def minna_voice(ctx: JobContext) -> None:
     # FR-020: parent identity travels to the brain on every turn. Room
     # metadata is only a hint; the trusted value comes from the session
     # center's owner lookup (server-side), refreshed once per room.
-    parent_user_id = meta.get("parent_user_id") or await resolve_parent_identity(session_id)
+    #
+    # Phase 6 (FR-019/FR-027): the room may carry the page's session-center
+    # conversation id. When its owner resolves server-side, that conversation
+    # becomes the LEDGER target AND the brain's dialogue key (cross-channel
+    # continuity: text -> voice continues the same conversation); the engine
+    # room id stays the fallback. An unresolved hint keeps the ledger silent
+    # (degraded continuity, never a forged identity).
+    conversation_id = str(meta.get("conversation_id") or "").strip()
+    owner = await fetch_conversation_owner(conversation_id) if conversation_id else None
+    if conversation_id and owner is None:
+        logger.info(
+            "conversation owner unresolved, ledger silent session=%s conversation=%s",
+            session_id,
+            conversation_id,
+        )
+        conversation_id = ""
+    parent_user_id = (
+        meta.get("parent_user_id")
+        or (owner.user_id if owner else "")
+        or await resolve_parent_identity(session_id)
+    )
+    ledger: ConversationLedger | None = (
+        ConversationLedger(conversation_id, owner) if conversation_id and owner else None
+    )
+    brain_session_id = conversation_id or session_id
     logger.info(
-        "minna_voice session=%s language=%s voice_id=%s parent_known=%s",
+        "minna_voice session=%s language=%s voice_id=%s parent_known=%s conversation=%s ledger=%s",
         session_id,
         language,
         voice_id,
         bool(parent_user_id),
+        conversation_id,
+        bool(ledger),
     )
 
     speech_to_text = QwenStreamingSTT()
@@ -465,7 +547,7 @@ async def minna_voice(ctx: JobContext) -> None:
 
     llm = build_brain_llm(
         language=language,
-        session_id=session_id,
+        session_id=brain_session_id,
         parent_user_id=parent_user_id,
         on_meta=forward_brain_meta,
     )
@@ -488,6 +570,35 @@ async def minna_voice(ctx: JobContext) -> None:
     )
 
     greeting_sent = False
+    tick_task: asyncio.Task | None = None
+    reminder_speaker = ReminderSpeaker()
+    end_reason = ledger_client.END_REASON_ENGINE_TEARDOWN
+
+    def _start_tick_loop() -> None:
+        # FR-028: the voice-agent reports elapsed on its own clock; the
+        # SERVER decides the reminder verdict (copy + warning_2min_sent latch
+        # stay single-sourced in minna-core). The copy is spoken exactly once.
+        nonlocal tick_task
+        if tick_task is not None or ledger is None:
+            return
+
+        async def _tick_loop() -> None:
+            interval = _env_float("MINNA_LEDGER_TICK_S", 15.0)
+            while True:
+                await asyncio.sleep(interval)
+                outcome = await ledger.tick()
+                reminder_copy = reminder_speaker.observe(outcome)
+                if reminder_copy:
+                    bridge.send_transcript("assistant", reminder_copy, True)
+                    await session.say(reminder_copy, allow_interruptions=True)
+
+        tick_task = asyncio.create_task(_tick_loop())
+
+    async def _ledger_first_utterance() -> None:
+        if ledger is None:
+            return
+        if await ledger.first_utterance():
+            _start_tick_loop()
 
     async def handle_client_event(event: dict) -> None:
         nonlocal greeting_sent
@@ -511,10 +622,20 @@ async def minna_voice(ctx: JobContext) -> None:
             if greeting_sent:
                 return
             greeting_sent = True
-            greeting = GREETINGS.get(language, GREETINGS["zh-CN"])
+            # FR-028 (D-20): the confirmed welcome copy from the business API,
+            # verbatim; legacy per-language lines only on fetch failure.
+            greeting = await greeting_for(language)
             bridge.send_avatar_status("speaking")
             bridge.send_transcript("assistant", greeting, True)
             await session.say(greeting, allow_interruptions=True)
+        elif evt_type == "ledger_pause":
+            # FR-027 hook ③: the parent is inside a toolbox/PDF moment; the
+            # billing clock pauses server-side and locally. Never auto-resumes.
+            if ledger is not None:
+                await ledger.pause()
+        elif evt_type == "ledger_resume":
+            if ledger is not None:
+                await ledger.resume()
 
     bridge = ServerWSBridge(session_id, on_client_event=handle_client_event)
     await bridge.start()
@@ -532,6 +653,10 @@ async def minna_voice(ctx: JobContext) -> None:
         is_final = bool(getattr(event, "is_final", False))
         if text:
             bridge.send_transcript("user", text, is_final)
+            # FR-027 hook ②: the parent's first valid ASR final starts the
+            # billing clock (both locally and on the ledger). Fire-and-forget.
+            if is_final and ledger is not None:
+                asyncio.ensure_future(_ledger_first_utterance())
 
     @session.on("conversation_item_added")
     def _on_conversation_item_added(event) -> None:
@@ -550,6 +675,25 @@ async def minna_voice(ctx: JobContext) -> None:
     def _on_agent_state_changed(event) -> None:
         new_state = str(getattr(event, "new_state", "") or "")
         bridge.send_avatar_status(map_agent_state_to_avatar_status(new_state))
+
+    # FR-027 hook ④: settle the ledger when the room goes away. A parent
+    # disconnect marks user_hangup; any other teardown stays engine_teardown.
+    # The page closing mid-call still ends with a COMPLETE ledger row.
+    @ctx.room.on("participant_disconnected")
+    def _on_participant_disconnected(_participant) -> None:
+        nonlocal end_reason
+        end_reason = ledger_client.END_REASON_USER_HANGUP
+
+    async def _stop_ledger_tasks() -> None:
+        if tick_task is not None:
+            tick_task.cancel()
+
+    async def _ledger_finish() -> None:
+        if ledger is not None:
+            await ledger.finish(end_reason)
+
+    ctx.add_shutdown_callback(_stop_ledger_tasks)
+    ctx.add_shutdown_callback(_ledger_finish)
 
     assistant = MinnaVoiceAssistant(language=language, on_assistant_chunk=lambda t, f: bridge.send_transcript("assistant", t, f))
     await session.start(agent=assistant, room=ctx.room)

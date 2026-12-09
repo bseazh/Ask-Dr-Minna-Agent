@@ -44,6 +44,14 @@ type CreateSessionRequest struct {
 	// (MiniMax voice_setting.speed, 0.5-2.0). Empty falls back to the
 	// character default.
 	SpeechRate string `json:"speech_rate,omitempty"`
+	// ConversationID (Phase 6 / FR-019): the parent funnel's session-center
+	// conversation id, forwarded verbatim into the LiveKit participant
+	// metadata so the Python voice-agent can report the ledger lifecycle
+	// (first-utterance / tick / finish) against the SAME conversation row the
+	// page admitted. It is a pointer, not an identity: the voice-agent
+	// verifies ownership server-side (session center owner lookup) before any
+	// ledger effect, so a spoofed value resolves to nothing.
+	ConversationID string `json:"conversation_id,omitempty"`
 	// Parent identity for the Wave 3 minna-core billing hooks (Spec 05-L3).
 	// Set by the parent funnel (CallPrepPage -> startEngineL3Call); when empty
 	// the hooks stay silent for this session (no ledger writes).
@@ -571,10 +579,19 @@ func (r *Router) handleCreateSession(w http.ResponseWriter, req *http.Request) {
 			// Generate LiveKit token only in livekit mode.
 			if streamingMode == "livekit" && r.roomMgr != nil && r.cfg != nil {
 				roomName := livekit.RoomName(sessionID)
-				metaBytes, _ := json.Marshal(map[string]string{
+				// Phase 6 (FR-019): forward the session-center conversation id
+				// so the voice-agent reports the ledger lifecycle against the
+				// SAME conversation row the page admitted (cross-channel
+				// continuity). Pointer, not identity — the voice-agent
+				// verifies the owner server-side before any ledger effect.
+				metaMap := map[string]string{
 					"session_id": sessionID,
 					"language":   session.Language,
-				})
+				}
+				if conversationID := strings.TrimSpace(body.ConversationID); conversationID != "" {
+					metaMap["conversation_id"] = conversationID
+				}
+				metaBytes, _ := json.Marshal(metaMap)
 				token, err := livekit.GenerateTokenWithMetadata(
 					r.cfg.LiveKit.APIKey,
 					r.cfg.LiveKit.APISecret,

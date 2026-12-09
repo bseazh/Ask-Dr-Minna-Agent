@@ -400,7 +400,7 @@ export function useLiveKitVoice(options: LiveKitVoiceOptions = {}) {
    * established; `failure` then says which retry card to render. There is no
    * fallback engine by design (Spec 17: never a silent downgrade).
    */
-  async function start(language: VoiceLanguage): Promise<boolean> {
+  async function start(language: VoiceLanguage, conversationId?: string): Promise<boolean> {
     if (disposed) rearm()
     if (phase.value !== 'idle' && phase.value !== 'error') return true
     disposed = false
@@ -447,7 +447,7 @@ export function useLiveKitVoice(options: LiveKitVoiceOptions = {}) {
         undefined,
         undefined,
         undefined,
-        { audioOnly: true, streamingMode: 'livekit' },
+        { audioOnly: true, streamingMode: 'livekit', conversationId },
       )
       engineSessionId = session.session_id
       livekitUrl = session.livekit_url ?? ''

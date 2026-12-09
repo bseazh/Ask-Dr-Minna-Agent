@@ -9,6 +9,11 @@
 // voice played back from the subscribed remote track. Subtitles and the
 // conversation state stream over /ws/chat/{sessionId}.
 //
+// Phase 6 (FR-019/FR-027): the page hands the session-center conversation id
+// to the LiveKit room and the voice-agent reports the ledger lifecycle
+// (first-utterance / tick / finish). The browser no longer reports duration:
+// closing the page mid-call still leaves a complete ledger row.
+//
 // Wave 13 UX reshape (this file):
 //   entry  → pick a language, tap a preset chip to START the call with that
 //            question (presets vanish the moment a call/report takes over),
@@ -26,7 +31,6 @@ import { useI18n } from 'vue-i18n'
 import { useLiveKitVoice, type LiveKitTurn, type LiveKitVoiceFailure } from '../../composables/useLiveKitVoice'
 import {
   admitSession,
-  finishSession,
   generateSessionReport,
   parseChatSSE,
   sendSessionMessage,
@@ -261,7 +265,9 @@ async function admit() {
 
 async function startCall() {
   if (ended.value || reportVisible.value || !sessionReady.value) return
-  await lk.start(language.value)
+  // Phase 6 (FR-019): the LiveKit room carries the session-center conversation
+  // id so the voice-agent reports the ledger lifecycle against THIS session.
+  await lk.start(language.value, sessionId.value)
 }
 
 /**
@@ -273,7 +279,7 @@ async function startCallWithQuestion(question: string) {
   emptyNote.value = ''
   // Room first: a failed start (mic refused / dead room) must leave the
   // entry stage clean — the retry card explains, no stranded question bubble.
-  const ok = await lk.start(language.value)
+  const ok = await lk.start(language.value, sessionId.value)
   if (!ok) return
   turnId += 1
   turns.value.push({ id: turnId, role: 'parent', content: question })
@@ -287,15 +293,13 @@ async function startCallWithQuestion(question: string) {
 async function hangupAndReport() {
   if (reportVisible.value) return
   lk.stop()
+  // Phase 6 (FR-027): the browser no longer reports duration. The voice-agent
+  // owns the ledger lifecycle (first-utterance / tick / finish with the real
+  // end reason), so closing the page mid-call still settles the ledger row.
+  // durationSeconds below is display-only for the summary card.
   const durationSeconds = voiceStartedAt
     ? Math.max(0, Math.floor((Date.now() - voiceStartedAt) / 1000))
     : 0
-  try {
-    const result = await finishSession(sessionId.value, 0)
-    remainingSeconds.value = result.remaining_seconds
-  } catch {
-    // finish is best-effort; the report card is the next stop either way.
-  }
   ended.value = true
   await showReport(durationSeconds)
 }

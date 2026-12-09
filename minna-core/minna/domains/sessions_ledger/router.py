@@ -369,6 +369,49 @@ def resume_timer(
     return {"session_id": session_id, "status": s["status"], "timer_running": s["timer_running"]}
 
 
+def _evaluate_usage_tick(
+    session: dict[str, Any], user_id: str, elapsed_seconds: int, store: StateStore
+) -> dict[str, Any]:
+    """Single source of the 2-minute reminder / zero-balance degrade decision.
+
+    The parent-facing tick (browser, until Phase 6 removes duration reporting)
+    and the Phase 6 internal tick (voice-agent, FR-027) both land here, so the
+    reminder copy and the ``warning_2min_sent`` latch can never diverge
+    between the two reporters.
+    """
+    balance = resolve_balance_seconds(user_id, store)
+    projected_remaining = max(0, balance - max(0, elapsed_seconds))
+    reminder = None
+    if (
+        session["mode"] == InteractionStage.L3_DIGITAL_HUMAN.value
+        and 0 < projected_remaining <= TWO_MINUTE_WARNING_SECONDS
+        and not session["warning_2min_sent"]
+    ):
+        reminder = TWO_MINUTE_REMINDER_COPY
+    degrade_to_audio = (
+        session["mode"] == InteractionStage.L3_DIGITAL_HUMAN.value and projected_remaining == 0
+    )
+    status_value = session["status"]
+    if reminder or degrade_to_audio:
+        updates: dict[str, Any] = {}
+        if reminder:
+            updates["warning_2min_sent"] = True
+        if degrade_to_audio:
+            updates["status"] = SessionStatus.DEGRADED_AUDIO.value
+            updates["free_audio_offered"] = True
+        if updates:
+            pg.update_session(session["id"], **updates)
+        status_value = updates.get("status", session["status"])
+    return {
+        "session_id": session["id"],
+        "projected_remaining_seconds": projected_remaining,
+        "two_minute_reminder": reminder,
+        "degrade_to_audio": degrade_to_audio,
+        "audio_continue_copy": AUDIO_CONTINUE_COPY if degrade_to_audio else None,
+        "status": status_value,
+    }
+
+
 @router.post(
     "/api/v1/sessions/{session_id}/tick",
     summary="上报已用秒数：评估 2 分钟语音提醒与零余额降级到免费语音",
@@ -382,37 +425,7 @@ def tick_session_usage(
 ):
     """Evaluate 2-minute spoken reminder and zero-balance audio fallback."""
     s = _load_owned_session(session_id, actor, store)
-    balance = resolve_balance_seconds(actor.user_id, store)
-    projected_remaining = max(0, balance - elapsed_seconds)
-    reminder = None
-    if (
-        s["mode"] == InteractionStage.L3_DIGITAL_HUMAN.value
-        and 0 < projected_remaining <= TWO_MINUTE_WARNING_SECONDS
-        and not s["warning_2min_sent"]
-    ):
-        reminder = TWO_MINUTE_REMINDER_COPY
-    degrade_to_audio = (
-        s["mode"] == InteractionStage.L3_DIGITAL_HUMAN.value and projected_remaining == 0
-    )
-    status_value = s["status"]
-    if reminder or degrade_to_audio:
-        updates: dict[str, Any] = {}
-        if reminder:
-            updates["warning_2min_sent"] = True
-        if degrade_to_audio:
-            updates["status"] = SessionStatus.DEGRADED_AUDIO.value
-            updates["free_audio_offered"] = True
-        if updates:
-            pg.update_session(session_id, **updates)
-        status_value = updates.get("status", s["status"])
-    return {
-        "session_id": session_id,
-        "projected_remaining_seconds": projected_remaining,
-        "two_minute_reminder": reminder,
-        "degrade_to_audio": degrade_to_audio,
-        "audio_continue_copy": AUDIO_CONTINUE_COPY if degrade_to_audio else None,
-        "status": status_value,
-    }
+    return _evaluate_usage_tick(s, actor.user_id, elapsed_seconds, store)
 
 
 @router.post(
@@ -560,6 +573,12 @@ class InternalSessionRequest(BaseModel):
 class InternalFinishRequest(InternalSessionRequest):
     billable_seconds: int = 0
     end_reason: str = "engine_teardown"
+
+
+class InternalTickRequest(InternalSessionRequest):
+    """Phase 6 (FR-027): the voice-agent reports elapsed on its own clock —
+    the browser stops reporting duration entirely."""
+    elapsed_seconds: int = 0
 
 
 def require_internal_token(
@@ -791,3 +810,26 @@ def internal_finish_session(
         "remaining_seconds": resolve_balance_seconds(req.user_id, store),
         "ledger_entry_id": ledger_row["id"] if ledger_row else None,
     }
+
+
+@router.post(
+    "/api/v1/internal/sessions/{session_id}/tick",
+    summary="语音接待程序 hook ②.5：上报已用秒数，评估 2 分钟提醒与零余额降级",
+    response_model=UsageTickResponse,
+)
+def internal_tick_session_usage(
+    session_id: str,
+    req: InternalTickRequest,
+    _token: None = Depends(require_internal_token),
+    store: StateStore = Depends(get_store),
+):
+    """Voice-agent usage tick (Phase 6 / FR-027 + FR-028).
+
+    The browser no longer reports duration: the voice-agent reports elapsed
+    seconds on its own billing clock and the SAME decision block as the
+    parent-facing tick answers with the two-minute reminder verdict and the
+    zero-balance degrade flag. Reminder copy and the ``warning_2min_sent``
+    latch stay single-sourced in minna-core (D-20: fixed copy never drifts).
+    """
+    s = _load_internal_session(session_id, req.user_id, store)
+    return _evaluate_usage_tick(s, req.user_id, req.elapsed_seconds, store)

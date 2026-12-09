@@ -100,3 +100,15 @@ def test_resolve_parent_identity_prefers_metadata_and_fails_soft(monkeypatch):
     monkeypatch.delenv("MINNA_CORE_INTERNAL_TOKEN", raising=False)
     assert asyncio.run(agent_module.resolve_parent_identity("sess-x")) == ""
 
+
+
+def test_brain_session_key_is_the_session_center_conversation(recorder_llm):
+    """Phase 6 (FR-019 / ACC-P5-08): when the room carries the page's
+    session-center conversation id and its owner resolved, the BRAIN key
+    switches to that conversation — text -> voice continues the same dialogue
+    state. minna_voice computes ``brain_session_id = conversation_id or room
+    session id``; this pin freezes the header contract for that value."""
+    agent_module.build_brain_llm(language="zh-CN", session_id="ses-biz-conversation")
+    headers = recorder_llm.last_kwargs["extra_headers"]
+    assert headers["X-Minna-Session-ID"] == "ses-biz-conversation"
+    assert headers["X-Minna-Channel"] == "voice"

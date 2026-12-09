@@ -119,7 +119,7 @@ export async function createSession(
   speakingStyle?: string,
   speechRate?: string,
   parentIdentity?: { userId: string; schoolId: string },
-  transport?: { audioOnly?: boolean; streamingMode?: string },
+  transport?: { audioOnly?: boolean; streamingMode?: string; conversationId?: string },
 ): Promise<CreateSessionResponse> {
   // FR-005: the parent bearer token rides the create-session call so the
   // engine can verify the identity server-side; the body identity fields are
@@ -140,6 +140,11 @@ export async function createSession(
       // Wave 12 (Spec 17): the L2 voice page rides the LiveKit room transport.
       ...(transport?.audioOnly ? { audio_only: true } : {}),
       ...(transport?.streamingMode ? { streaming_mode: transport.streamingMode } : {}),
+      // Phase 6 (FR-019): the session-center conversation id rides the LiveKit
+      // participant metadata so the voice-agent reports the ledger lifecycle
+      // against the SAME conversation the page admitted. Pointer only — the
+      // voice-agent verifies the owner server-side.
+      ...(transport?.conversationId ? { conversation_id: transport.conversationId } : {}),
     }),
   })
 }

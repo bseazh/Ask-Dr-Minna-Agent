@@ -109,3 +109,44 @@ class TestBridgeEventFormats:
         assert payload["speaker"] == "user"
         assert payload["is_final"] is True
         await bridge.aclose()
+
+
+class TestConversationIdExtraction:
+    """Phase 6 (FR-019): the page's session-center conversation id rides the
+    LiveKit token metadata. HINT only — the ledger reporter verifies the
+    owner server-side before any lifecycle event."""
+
+    def test_conversation_id_from_room_metadata(self):
+        meta = extract_session_meta(
+            "minna-voice-engine-1",
+            room_metadata=json.dumps(
+                {"session_id": "engine-1", "conversation_id": "ses-biz-1", "language": "zh-CN"}
+            ),
+            participant_metadata=None,
+        )
+        assert meta["session_id"] == "engine-1"
+        assert meta["conversation_id"] == "ses-biz-1"
+
+    def test_conversation_id_from_participant_metadata(self):
+        meta = extract_session_meta(
+            "minna-voice-engine-2",
+            room_metadata=None,
+            participant_metadata=json.dumps({"language": "en", "conversation_id": "ses-biz-2"}),
+        )
+        assert meta["conversation_id"] == "ses-biz-2"
+
+    def test_room_metadata_wins_over_participant_metadata(self):
+        meta = extract_session_meta(
+            "minna-voice-engine-3",
+            room_metadata=json.dumps({"conversation_id": "ses-room"}),
+            participant_metadata=json.dumps({"conversation_id": "ses-part"}),
+        )
+        assert meta["conversation_id"] == "ses-room"
+
+    def test_no_conversation_id_means_empty_hint(self):
+        meta = extract_session_meta(
+            "minna-voice-engine-4",
+            room_metadata=json.dumps({"session_id": "engine-4"}),
+            participant_metadata=None,
+        )
+        assert meta["conversation_id"] == ""

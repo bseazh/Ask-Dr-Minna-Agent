@@ -3124,6 +3124,75 @@
         }
       }
     },
+    "/api/v1/internal/sessions/{session_id}/tick": {
+      "post": {
+        "tags": [
+          "domain:sessions_ledger"
+        ],
+        "summary": "语音接待程序 hook ②.5：上报已用秒数，评估 2 分钟提醒与零余额降级",
+        "description": "Voice-agent usage tick (Phase 6 / FR-027 + FR-028).\n\nThe browser no longer reports duration: the voice-agent reports elapsed\nseconds on its own billing clock and the SAME decision block as the\nparent-facing tick answers with the two-minute reminder verdict and the\nzero-balance degrade flag. Reminder copy and the ``warning_2min_sent``\nlatch stay single-sourced in minna-core (D-20: fixed copy never drifts).",
+        "operationId": "internal_tick_session_usage_api_v1_internal_sessions__session_id__tick_post",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          },
+          {
+            "name": "X-Internal-Token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Internal-Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InternalTickRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UsageTickResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/plans": {
       "post": {
         "tags": [
@@ -5759,6 +5828,30 @@
           "user_id"
         ],
         "title": "InternalSessionRequest"
+      },
+      "InternalTickRequest": {
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "title": "Session Id"
+          },
+          "user_id": {
+            "type": "string",
+            "title": "User Id"
+          },
+          "elapsed_seconds": {
+            "type": "integer",
+            "title": "Elapsed Seconds",
+            "default": 0
+          }
+        },
+        "type": "object",
+        "required": [
+          "session_id",
+          "user_id"
+        ],
+        "title": "InternalTickRequest",
+        "description": "Phase 6 (FR-027): the voice-agent reports elapsed on its own clock —\nthe browser stops reporting duration entirely."
       },
       "KnowledgeAssetUploadResponse": {
         "properties": {
