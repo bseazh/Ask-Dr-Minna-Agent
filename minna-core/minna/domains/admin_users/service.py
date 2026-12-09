@@ -25,6 +25,17 @@ DEFAULT_ADMIN_USERNAME = "admin"
 DEFAULT_ADMIN_PHONE = "+8613800000000"
 DEFAULT_SCHOOL_ID = "sz_pilot"
 
+# FR-006 / D-13: the seeded accounts (including the ops admin) are a switch.
+# Default stays ON so the pilot keeps working before a real admin password is
+# provisioned; production sets ``MINNA_DEFAULT_ACCOUNTS_ENABLED=false`` once a
+# real admin exists. The FR-007 redline check verifies the switch in prod.
+DEFAULT_ACCOUNTS_ENABLED_ENV = "MINNA_DEFAULT_ACCOUNTS_ENABLED"
+_FALSEY = frozenset({"0", "false", "off", "no"})
+
+
+def default_accounts_enabled() -> bool:
+    return os.environ.get(DEFAULT_ACCOUNTS_ENABLED_ENV, "").strip().lower() not in _FALSEY
+
 # Spec 14 T1.1: the four open-the-box pilot accounts. Passwords are PBKDF2
 # hashed before touching any store and never logged. ``parent`` / ``vip`` are
 # reachable by username, bare 11-digit phone and full E.164 alike because every
@@ -121,6 +132,8 @@ def ensure_default_accounts(store: StateStore) -> list[dict[str, Any]]:
 
     Returns all four ensured accounts (as plain dicts) on both backends.
     """
+    if not default_accounts_enabled():
+        return []
     if not is_pg_enabled():
         return [_ensure_account_memory(store, spec) for spec in _default_account_specs()]
 

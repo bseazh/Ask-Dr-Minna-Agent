@@ -16,12 +16,30 @@ import jwt
 JWT_ALGORITHM = "HS256"
 JWT_TTL_SECONDS = 12 * 3600
 
+# FR-006 / D-13: the built-in fallback is a DEV-ONLY convenience. When the
+# process claims to be production (``MINNA_ENV=production``), a default secret
+# would let anyone forge parent JWTs, so startup must fail loudly instead.
+# Deploy sets MINNA_ENV=production plus a real MINNA_JWT_SECRET in the private
+# dir env files; the FR-007 redline check verifies both.
+_DEV_JWT_SECRET = "dev-secret-ask-dr-minna-0123456789abcdef"
+
+
+def is_production_env() -> bool:
+    return os.environ.get("MINNA_ENV", "").strip().lower() == "production"
+
 
 def jwt_secret() -> str:
-    # Dev-only fallback; RFC 7518 requires >=32 bytes for HS256 so local runs and
-    # tests stay free of PyJWT InsecureKeyLengthWarning. Production must override
-    # MINNA_JWT_SECRET via the private dir env files.
-    return os.environ.get("MINNA_JWT_SECRET", "dev-secret-ask-dr-minna-0123456789abcdef")
+    secret = os.environ.get("MINNA_JWT_SECRET", "").strip()
+    if secret:
+        return secret
+    if is_production_env():
+        raise RuntimeError(
+            "MINNA_JWT_SECRET must be set when MINNA_ENV=production; "
+            "the built-in dev secret is not a fallback in production"
+        )
+    # Dev/test fallback keeps local runs and the memory-mode test suite green;
+    # RFC 7518 requires >=32 bytes for HS256 so local runs stay warning-free.
+    return _DEV_JWT_SECRET
 
 
 def looks_like_jwt(token: str) -> bool:
