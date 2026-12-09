@@ -39,18 +39,6 @@ func (r *Router) handleListSessionTasks(w http.ResponseWriter, req *http.Request
 		return
 	}
 	limit := parsePositiveInt(req.URL.Query().Get("limit"), 50, 200)
-	if session, err := r.sessionMgr.Get(sessionID); err == nil && isKanshanCharacter(session.CharacterID) {
-		if !r.authorizeKanshanSessionAccess(w, req, session) {
-			return
-		}
-		tasks, err := r.taskSvc.Store().ListSessionTasksForOwner(req.Context(), sessionID, session.OwnerIDSnapshot(), limit)
-		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, ErrorResponse{Error: err.Error()})
-			return
-		}
-		writeJSON(w, http.StatusOK, map[string]any{"tasks": tasks})
-		return
-	}
 	tasks, err := r.taskSvc.Store().ListSessionTasks(req.Context(), sessionID, limit)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, ErrorResponse{Error: err.Error()})

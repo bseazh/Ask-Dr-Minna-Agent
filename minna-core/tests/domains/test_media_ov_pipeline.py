@@ -6,7 +6,6 @@
 - ov_ingest: 媒体资产以 ``<stem>.md`` 字节流入库, 原 storage_key 保留供播放。
 - 上传接口: ops ``auto_publish`` 一键直发白名单 / uploader 红线 4 无效且自审 403、
   ``also_publish_catalog`` 一鱼两吃写 media_catalog_items、4 阶段 pipeline 状态机。
-- voice turn (T1.2): 顶层 ``transcript`` / ``audio_base64`` / ``degraded`` 契约。
 """
 from __future__ import annotations
 
@@ -604,47 +603,3 @@ def test_review_reject_and_unpublish_leave_no_orphan_on_openviking(client, monke
     assert delete_job2["result"]["deleted"] is True
     expected_path2 = unpublished["ov_resource_uri"].replace("viking://resources/", "/webdav/resources/")
     assert expected_path2 in fake_ov_seen["webdav"]
-
-
-# ---------------------------------------------------------------------------
-# T1.2: voice turn 顶层 transcript / audio_base64 / degraded 契约
-# ---------------------------------------------------------------------------
-
-def test_voice_turn_returns_transcript_and_audio_base64(client, monkeypatch):
-    from minna.domains.voice import service as voice_service
-
-    for key in ("DASHSCOPE_API_KEY", "MINIMAX_API_KEY", "MINIMAX_GROUP_ID", "BRAIN_INTERNAL_TOKEN"):
-        monkeypatch.delenv(key, raising=False)
-    monkeypatch.setattr(voice_service, "asr_credentials_present", lambda: True)
-
-    async def fake_asr(audio_bytes, filename, content_type):
-        return "孩子不肯睡觉怎么办？"
-
-    async def fake_brain(user_text, parent_user_id, session_id, language=""):
-        return "睡前先固定流程，提前十分钟调暗灯光。"
-
-    async def fake_tts(reply_text, language=None):
-        return b"ID3FAKEMP3"
-
-    monkeypatch.setattr(voice_service, "asr_transcribe", fake_asr)
-    monkeypatch.setattr(voice_service, "ask_brain", fake_brain)
-    monkeypatch.setattr(voice_service, "synthesize_reply", fake_tts)
-    _, parent_h = login_and_consent(client, phone="+8613800000099")
-
-    res = client.post(
-        "/api/v1/voice/session/turn",
-        files={"audio": ("turn.wav", b"wav-bytes", "audio/wav")},
-        headers=parent_h,
-    )
-    assert res.status_code == 200, res.text
-    body = res.json()
-    assert body["transcript"] == "孩子不肯睡觉怎么办？"
-    assert body["reply_text"] == "睡前先固定流程，提前十分钟调暗灯光。"
-    assert body["audio_base64"] == base64.b64encode(b"ID3FAKEMP3").decode("ascii")
-    assert body["degraded"] is False
-    assert body["reply_audio"]["available"] is True
-    # L2 纯语音轮次零扣费: 账本没有任何扣减行。
-    ledger = client.get("/api/v1/ledger/me", headers=parent_h).json()
-    entries = ledger.get("entries", [])
-    assert all(e["delta_seconds"] >= 0 for e in entries)
-    assert all("deduct" not in str(e.get("event_type", "")) for e in entries)

@@ -48,7 +48,7 @@
 ### T1.2 免费语音聊聊（`/parent/voice`）后端纯语音实时通道保障（零数字人、零扣费）
 - **涉及文件**：
   - `cv-engine/server/internal/api/handlers.go`（核对 `POST /api/v1/sessions` 对 `avatar_enabled: false` + `local_image` 纯语音模式的支持，确保不触发百度曦灵建房且不写入 `minute_ledger`）
-  - `minna-core/minna/domains/voice/router.py` & `service.py`（核对降级接口 `POST /api/v1/voice/session/turn` 同时返回清晰 `transcript`（ASR 识别文字）、`reply_text`、`audio_base64`（MiniMax `minna_cn_clone02`, `speed=1.0`）、`degraded` 标记，且 `minute_ledger` 扣费恒 = 0）
+  - 旧语音域的路由与服务（已于 Phase 3.1 下线；当时核对降级接口同时返回清晰 `transcript`（ASR 识别文字）、`reply_text`、`audio_base64`（MiniMax `minna_cn_clone02`, `speed=1.0`）、`degraded` 标记，且 `minute_ledger` 扣费恒 = 0）
 - **门禁**：运行 `cd minna-core && .venv/bin/python -m pytest tests/ -q` 全绿（含 `test_media_ov_pipeline.py`）并回报 commit SHA。
 
 ---
@@ -58,7 +58,7 @@
 ### T2.1 升级 `/parent/voice`（`VoiceSessionPage.vue`）：真·实时全双工语音对话（ASR 实时出字默认展开 + MiniMax 音色）
 - **涉及文件**：
   - `cv-engine/frontend/src/pages/parent/VoiceSessionPage.vue`
-  - `cv-engine/frontend/src/composables/useRealtimeVoice.ts`（新增：封装直连 `cv-engine` 纯语音 WebRTC + `/ws/chat/:id` 实时流，及微信/受限环境 Web Audio VAD 自动停录降级）
+  - 旧语音 composable（已于 Phase 3.1 下线；当时新增：封装直连 `cv-engine` 纯语音 WebRTC + `/ws/chat/:id` 实时流，及微信/受限环境 Web Audio VAD 自动停录降级）
   - `cv-engine/frontend/src/i18n/messages.ts`
 - **交互与体验要求**：
   1. **主链路：实时全双工对话（直连 `cv-engine` 纯语音模式，零扣费）**：
@@ -68,7 +68,7 @@
        - **MiniMax 克隆音色实时播报**：经 Brain（检索 OpenViking 18 本真书 + 后台新传知识）流式返回，由 MiniMax `minna_cn_clone02` 实时语音播报；
        - **随时打断（Barge-in）**：周博士播报期间，家长直接开口即可打断并开始新一轮对话。
   2. **微信 / 弱网无缝自动降级**：
-     - 若 WebRTC 建连失败或超时（如部分微信内置浏览器），自动降级为 **Web Audio 音量阈值 VAD 连续对话模式**（自动检测开口 → 静音 1.3s 自动发送至 `/api/v1/voice/session/turn` → 展示百炼 ASR 识别文字 + 播放 MiniMax `minna_cn_clone02` 语音 → 播完自动继续倾听），同样保留底部文字输入框与 8 个常见困扰快捷气泡。
+     - 若 WebRTC 建连失败或超时（如部分微信内置浏览器），自动降级为 **Web Audio 音量阈值 VAD 连续对话模式**（自动检测开口 → 静音 1.3s 自动发送至旧 L2 语音回合接口（已下线）→ 展示百炼 ASR 识别文字 + 播放 MiniMax `minna_cn_clone02` 语音 → 播完自动继续倾听），同样保留底部文字输入框与 8 个常见困扰快捷气泡。
   3. **挂断闭环不变**：点击「结束对话」后仍跳转 `/parent/call-summary`（P0 行动计划 opt-in 默认未勾选）。
 
 ### T2.2 重做 `/admin/upload`（`UploadCenterPage.vue`）：极简高颜值全品类上传 + 音视频自动建库流水线

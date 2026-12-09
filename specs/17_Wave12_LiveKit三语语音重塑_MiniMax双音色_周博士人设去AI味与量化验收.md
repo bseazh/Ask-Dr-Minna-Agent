@@ -66,7 +66,7 @@
 - [cv-engine/inference/plugins/tts/minimax_tts_plugin.py](file:///Users/Apple/Documents/Project/Ask-Dr-Minna-Agent/github-repo/cv-engine/inference/plugins/tts/minimax_tts_plugin.py)：
   - 默认音色更新为 `minna_cn_clone03`；
   - 确认 `request_config.voice` 生效（`minna_yue_clone01` / `minna_cn_clone03`），并在安全日志中只记录 `voice_id` 与首块耗时 `first_chunk_ms`（零原文、零密钥）。
-- [minna-core/minna/domains/voice/service.py](file:///Users/Apple/Documents/Project/Ask-Dr-Minna-Agent/github-repo/minna-core/minna/domains/voice/service.py) 及全仓库角色卡/默认配置：
+- 旧语音域的服务实现（已于 Phase 3.1 下线）及全仓库角色卡/默认配置：
   - 将 `minna_cn_clone02` 全部更新为 `minna_cn_clone03`（国/英）与 `minna_yue_clone01`（粤）。
 
 ### BE-3：周博士内容加权 + 去 AI 味 + 彻底零引用（`minna-core/minna/brain/`）
@@ -111,7 +111,7 @@
   - 支持用户开口自然打断（LiveKit 全双工）及手动点击「打断/停播」按钮；
   - 结束通话时完整 `room.disconnect()` + `DELETE /api/v1/sessions/{id}` + `finishSession()`（L2 计费恒 0）。
 - 改造 [cv-engine/frontend/src/pages/parent/VoiceSessionPage.vue](file:///Users/Apple/Documents/Project/Ask-Dr-Minna-Agent/github-repo/cv-engine/frontend/src/pages/parent/VoiceSessionPage.vue)：
-  - **彻底删除**所有 `SpeechRecognition` / `webkitSpeechRecognition` / `window.speechSynthesis` 代码与旧 `useRealtimeVoice` 裸 WebRTC / REST 录音降级路径；
+  - **彻底删除**所有 `SpeechRecognition` / `webkitSpeechRecognition` / `window.speechSynthesis` 代码与旧语音 composable 的裸 WebRTC / REST 录音降级路径；
   - 连接失败/麦克风被拒/网络中断时，展示清晰温和的奶油绿重试卡片与操作指引，绝不降级浏览器机械音；
   - 零 Emoji（全用精致内联 SVG 图标）。
 

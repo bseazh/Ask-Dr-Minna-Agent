@@ -36,7 +36,7 @@ from minna.brain.prompts import (
     MAX_SUMMARY_HAN_CHARS,
     style_check,
 )
-from minna.domains.voice import service
+from minna.domains.plans_reports import summary_service as service
 
 # A realistic three-line summary card: statement-only, no empathy opener in
 # the first line, no question mark anywhere, 130+ han chars (over the spoken

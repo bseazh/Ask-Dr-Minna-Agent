@@ -1,6 +1,8 @@
 """Run isolated local voice services; credentials remain outside repositories."""
 import os,sys,subprocess,signal,shutil
 from pathlib import Path
+
+import yaml
 ROOT=Path(__file__).resolve().parents[1];PROJECT=ROOT.parent
 BUSINESS=PROJECT if (PROJECT/'minna-core').is_dir() else PROJECT/'github-repo'
 # MINNA_PRIVATE_DIR wins (the server unit sets it); otherwise use whichever private-workspace
@@ -9,8 +11,27 @@ PRIVATE=Path(os.getenv('MINNA_PRIVATE_DIR') or next((d for d in (PROJECT/'privat
 RUN=ROOT/'private_runtime';RUN.mkdir(exist_ok=True)
 (ROOT/'config').mkdir(exist_ok=True)
 # Keep the runtime config away from upstream infra/config/env defaults.
+def _merge_yaml(base: dict, override: dict) -> dict:
+    """Overlay local deltas on the production config without duplicating voice params."""
+    result = dict(base)
+    for key, value in override.items():
+        if isinstance(value, dict) and isinstance(result.get(key), dict):
+            result[key] = _merge_yaml(result[key], value)
+        else:
+            result[key] = value
+    return result
+
 config_temp=ROOT/'config'/f'.minna-{os.getpid()}.yaml'
-shutil.copyfile(Path(os.getenv('MINNA_CONFIG_SOURCE',str(ROOT/'infra/config/minna-voice.yaml'))),config_temp)
+source = os.getenv('MINNA_CONFIG_SOURCE')
+if source:
+    shutil.copyfile(Path(source), config_temp)
+else:
+    with (ROOT.parent/'deploy'/'tencent-voice.yaml').open(encoding='utf-8') as fh:
+        merged = yaml.safe_load(fh)
+    with (ROOT/'infra/config/minna-voice.yaml').open(encoding='utf-8') as fh:
+        merged = _merge_yaml(merged, yaml.safe_load(fh) or {})
+    with config_temp.open('w', encoding='utf-8') as fh:
+        yaml.safe_dump(merged, fh, sort_keys=False, allow_unicode=True)
 os.replace(config_temp,ROOT/'config/cyberverse.yaml')
 env=os.environ.copy()
 for line in (PRIVATE/'bailian.env').read_text().splitlines():

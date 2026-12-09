@@ -55,7 +55,7 @@
 ### 配置与部署
 | 文件 | 职责 |
 |---|---|
-| `infra/config/minna-voice.yaml` | 本地运行时配置模板（asr/tts 插件注册、VAD 参数；`${ENV_VAR}` 引用凭据） |
+| `infra/config/minna-voice.yaml` | 仅放本机与线上不同的配置项；启动脚本把它叠加到 `deploy/tencent-voice.yaml` 上，音色和插件参数不在本文件写第二份 |
 | `deploy/tencent-voice.yaml`（仓库根 deploy/） | **服务器运行时配置**（systemd `MINNA_CONFIG_SOURCE` 指向；改动要同步这份） |
 | `scripts/minna_run.py` | 本地服务启动器：从 `private-workspace/*.env` 注入凭据（bailian/baidu/minimax/openviking-cloud），写 `config/cyberverse.yaml`。凭据目录可用 `MINNA_PRIVATE_DIR` 指定（服务器的 systemd 单元设了）。它设置的 `MINNA_FLOWACT_TAP` 名字是历史遗留，实际控制纯语音模式的音频下发，必须保持 true |
 | `scripts/minna_log.py` | 脱敏日志监督器（白名单事件→jsonl，**不留 raw 输出**） |
@@ -63,7 +63,7 @@
 
 ### 踩坑高发区（问题通常在哪）
 1. **整体替换语义**：角色部分 PUT 不带字段曾清掉 backend/voice——改 Store.Update 时先看保留逻辑
-2. **前端不认识新 backend**：新 avatar 后端要同步 LaunchConfigPage/CharacterEditPage/settings.go 三处，否则启动页崩或编辑重置
+2. **前端不认识新 backend**：遗留的启动页与角色编辑页已删除（Phase 3.2）；新增 avatar 后端只需核对家长端通话页与 settings.go 的约定
 3. **网络代理**：本机代理劫持国内 API TLS——httpx 插件一律 `trust_env=False`；调 API 失败先 `env -u HTTP_PROXY...` 对照
 4. **凭据注入链**：dotenv 模板占位符可能覆盖真实值（加载顺序最后一个赢）
 5. **协议想当然**：厂商回执不回显上行 id（百度 COMPLETE 固定 id=1）、握手与读循环竞态（Vidu）、心跳不发 60s 超时

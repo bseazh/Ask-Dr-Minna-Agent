@@ -1,10 +1,7 @@
 import { createRouter, createWebHistory } from 'vue-router'
-import { loadLaunchWorkspaceMode } from '../utils/launchModePreference'
 import { getParentToken } from '../services/parentAuth'
 import { translate } from '../i18n'
 import { installWave1Guards } from './guards'
-import LaunchConfigPage from '../pages/LaunchConfigPage.vue'
-import OfflineVideoPage from '../pages/OfflineVideoPage.vue'
 
 const router = createRouter({
   history: createWebHistory(),
@@ -16,76 +13,12 @@ const router = createRouter({
     return { left: 0, top: 0 }
   },
   routes: [
-    // 厂商测试页：保留百度（定版数字人）与 anam（音频驱动 MVP）。其余厂商
-    // （讯飞/Vidu/DUIX/腾讯/火山/阿里）已按 2026-11-18 决策移出定版，
-    // 页面归档于仓库 archive/frontend-test-pages/。
-    { path: '/minna/baidu', component: () => import('../embed/baidu/BaiduTestPage.vue') },
-    { path: '/minna/anam', component: () => import('../embed/anam/AnamTestPage.vue') },
-    { path: '/minna', component: () => import('../pages/MinnaTestPage.vue') },
     // Parents open the root domain: they must always land on the parent home,
-    // never on the CyberVerse landing page (Spec 12 / prototype P0 decision).
-    // The CyberVerse marketing page stays reachable at /cyberverse.
+    // never on the retired upstream landing or character workspaces.
     {
       path: '/',
       name: 'landing',
       redirect: { path: '/parent' },
-    },
-    {
-      path: '/cyberverse',
-      name: 'cyberverse-landing',
-      component: () => import('../pages/LandingPage.vue'),
-    },
-    {
-      path: '/kanshan',
-      name: 'kanshan-landing',
-      component: () => import('../pages/KanshanLandingPage.vue'),
-    },
-    {
-      path: '/characters',
-      name: 'characters',
-      component: () => import('../pages/CharacterListPage.vue'),
-    },
-    {
-      path: '/characters/new',
-      name: 'character-create',
-      component: () => import('../pages/CharacterEditPage.vue'),
-    },
-    {
-      path: '/characters/:id/edit',
-      name: 'character-edit',
-      component: () => import('../pages/CharacterEditPage.vue'),
-    },
-    {
-      path: '/launch/:id',
-      name: 'launch',
-      redirect: to => ({
-        name: loadLaunchWorkspaceMode() === 'live' ? 'launch-live' : 'launch-offline',
-        params: { id: to.params.id },
-      }),
-    },
-    {
-      path: '/launch/:id/offline',
-      name: 'launch-offline',
-      component: OfflineVideoPage,
-    },
-    {
-      path: '/launch/:id/live',
-      name: 'launch-live',
-      component: LaunchConfigPage,
-    },
-    {
-      path: '/characters/:id/offline-videos',
-      redirect: to => ({ name: 'launch-offline', params: { id: to.params.id } }),
-    },
-    {
-      path: '/session/:id',
-      name: 'session',
-      component: () => import('../pages/SessionPage.vue'),
-    },
-    {
-      path: '/settings',
-      name: 'settings',
-      component: () => import('../pages/SettingsPage.vue'),
     },
     // ---- Wave 1: parent entry (owned by auth_consent domain) ----
     {
@@ -162,9 +95,7 @@ const router = createRouter({
       name: 'parent-billing',
       component: () => import('../pages/parent/MyBillingPage.vue'),
     },
-    // ---- Wave 10 M-E2: parent avatar call stage. Cream face-to-face
-    // surface replacing the dark /session/:id page for the parent flow;
-    // that route remains for the /minna/baidu vendor smoke only. ----
+    // ---- Wave 10 M-E2: parent avatar call stage (cream face-to-face surface). ----
     {
       path: '/parent/avatar-call/:id',
       name: 'parent-avatar-call',

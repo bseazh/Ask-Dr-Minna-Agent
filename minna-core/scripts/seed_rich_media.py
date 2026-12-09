@@ -593,7 +593,7 @@ def build_cover_png(
 # ---------------------------------------------------------------------------
 
 CLONE_VOICE_ID = "minna_cn_clone03"  # Zhou-Doctor cloned voice, Spec 17 re-clone
-VOICE_SPEED = 1.0  # locked, same contract as domains/voice/service.py
+VOICE_SPEED = 1.0  # locked, same contract as deploy/tencent-voice.yaml
 CHARS_PER_SECOND = 4.3  # zh narration @ speed 1.0 incl. punctuation pauses
 
 

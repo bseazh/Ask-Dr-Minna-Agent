@@ -354,7 +354,7 @@ async def generate_session_report(
     """
     _load_owned_session(session_id, actor, store)
     if req is not None and "transcript" in req.model_fields_set:
-        from minna.domains.voice.service import VoiceServiceError, summarize_session_report
+        from minna.domains.plans_reports.summary_service import VoiceServiceError, summarize_session_report
 
         lines = [
             ("家长: " if turn.role == "parent" else "周博士: ") + turn.text.strip()

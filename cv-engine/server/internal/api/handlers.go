@@ -59,7 +59,6 @@ type CreateSessionResponse struct {
 	IdleStrategy  string                    `json:"idle_strategy"`
 	AudioInput    *AudioInputResponse       `json:"audio_input,omitempty"`
 	BaiduXiling   *baiduXilingSessionConfig `json:"baidu_xiling,omitempty"`
-	Anam          *anamSessionConfig        `json:"anam,omitempty"`
 	LiveKitURL    string                    `json:"livekit_url,omitempty"`
 	Token         string                    `json:"livekit_token,omitempty"`
 	// Language echoes the session-pinned language ("zh-CN"/"yue"/"en").
@@ -72,14 +71,6 @@ type CreateSessionResponse struct {
 	IdleImageURL  string               `json:"idle_image_url,omitempty"`
 	Warnings      []string             `json:"warnings,omitempty"`
 	VisualInput   *VisualInputResponse `json:"visual_input,omitempty"`
-}
-
-// anamSessionConfig tells the browser this session renders via the Anam
-// audio-passthrough SDK; the session token itself is minted per-session via
-// POST /api/v1/sessions/{id}/anam/session-token.
-type anamSessionConfig struct {
-	AvatarID    string `json:"avatar_id"`
-	AvatarModel string `json:"avatar_model,omitempty"`
 }
 
 type AudioInputResponse struct {
@@ -356,14 +347,6 @@ func (r *Router) handleCreateSession(w http.ResponseWriter, req *http.Request) {
 	}
 
 	ownerID := ""
-	if isKanshanCharacter(body.CharacterID) {
-		var ownerErr error
-		ownerID, ownerErr = r.ensureAnonymousOwner(w, req)
-		if ownerErr != nil {
-			writeJSON(w, http.StatusInternalServerError, ErrorResponse{Error: ownerErr.Error()})
-			return
-		}
-	}
 
 	var sessionCharacter *character.Character
 	if r.charStore != nil && body.CharacterID != "" {
@@ -512,13 +495,7 @@ func (r *Router) handleCreateSession(w http.ResponseWriter, req *http.Request) {
 		resp.Warnings = append(resp.Warnings, "avatar_enabled=false: external avatar room suppressed (pure voice mode)")
 		log.Printf("audio-only session %s suppresses external avatar room for character %s", sessionID, body.CharacterID)
 	}
-	if isAnamCharacter && !audioOnly {
-		resp.Anam = &anamSessionConfig{
-			AvatarID:    strings.TrimSpace(sessionCharacter.Anam.AvatarID),
-			AvatarModel: strings.TrimSpace(sessionCharacter.Anam.AvatarModel),
-		}
-		resp.IdleImageURL = characterStandbyImageURL(sessionCharacter)
-	} else if isBaiduXilingCharacter && !audioOnly {
+	if isBaiduXilingCharacter && !audioOnly {
 		baiduConfig, err := buildBaiduXilingSessionConfig(sessionCharacter)
 		if err != nil {
 			writeJSON(w, http.StatusServiceUnavailable, ErrorResponse{Error: err.Error()})
@@ -679,7 +656,7 @@ func characterStandbyImageURL(c *character.Character) string {
 
 func (r *Router) handleDeleteSession(w http.ResponseWriter, req *http.Request) {
 	id := req.PathValue("id")
-	session, err := r.sessionMgr.Get(id)
+	_, err := r.sessionMgr.Get(id)
 	if err != nil {
 		// The session may already have been removed by an avatar OnLost
 		// cleanup (e.g. an avatar live session that auto-ended after its RTC client
@@ -697,10 +674,6 @@ func (r *Router) handleDeleteSession(w http.ResponseWriter, req *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
-	if !r.authorizeKanshanSessionAccess(w, req, session) {
-		return
-	}
-
 	// Teardown orchestrator resources
 	if r.orch != nil {
 		if err := r.orch.TeardownSession(id); err != nil {
@@ -714,15 +687,11 @@ func (r *Router) handleDeleteSession(w http.ResponseWriter, req *http.Request) {
 
 func (r *Router) handleSendMessage(w http.ResponseWriter, req *http.Request) {
 	id := req.PathValue("id")
-	session, err := r.sessionMgr.Get(id)
+	_, err := r.sessionMgr.Get(id)
 	if err != nil {
 		writeJSON(w, http.StatusNotFound, ErrorResponse{Error: err.Error()})
 		return
 	}
-	if !r.authorizeKanshanSessionAccess(w, req, session) {
-		return
-	}
-
 	var body SendMessageRequest
 	if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
 		writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: "invalid JSON: " + err.Error()})
@@ -755,14 +724,8 @@ func (r *Router) handleListSessions(w http.ResponseWriter, req *http.Request) {
 		State string `json:"state"`
 	}
 	result := make([]sessionInfo, len(sessions))
-	ownerID, hasOwner := anonymousOwnerFromRequest(req)
 	result = result[:0]
 	for _, s := range sessions {
-		if isKanshanCharacter(s.CharacterID) {
-			if !hasOwner || s.OwnerIDSnapshot() != ownerID {
-				continue
-			}
-		}
 		result = append(result, sessionInfo{ID: s.ID, State: s.GetState().String()})
 	}
 	writeJSON(w, http.StatusOK, result)
@@ -770,23 +733,11 @@ func (r *Router) handleListSessions(w http.ResponseWriter, req *http.Request) {
 
 func (r *Router) handleWebSocket(w http.ResponseWriter, req *http.Request) {
 	id := req.PathValue("id")
-	session, err := r.sessionMgr.Get(id)
+	_, err := r.sessionMgr.Get(id)
 	if err != nil {
 		http.Error(w, "session not found", http.StatusNotFound)
 		return
 	}
-	if isKanshanCharacter(session.CharacterID) {
-		ownerID, ownerErr := r.ensureAnonymousOwner(w, req)
-		if ownerErr != nil {
-			http.Error(w, ownerErr.Error(), http.StatusInternalServerError)
-			return
-		}
-		if session.OwnerIDSnapshot() != ownerID {
-			http.Error(w, "session not found", http.StatusNotFound)
-			return
-		}
-	}
-
 	maxMessageSize := int64(0)
 	if r.cfg != nil {
 		visualCfg := normalizedVisualInputResponse(r.cfg.Pipeline.VisualInput)

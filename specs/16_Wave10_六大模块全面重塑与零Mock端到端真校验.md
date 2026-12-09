@@ -29,7 +29,7 @@
 - **精确修复要求（基于 Wave 9 `3: ops` 线上实测证据矩阵，严禁偏离！）**：
   1. **修复百炼 `qwen3-asr-flash` 请求体契约**：
      - 线上实测已证实：`qwen3-asr-flash` 对 `audio: {"url": ...}` 或带 `text` part 的请求会返回 `500 pydantic` / `400 dedicated task 'asr' does not support this input`；
-     - **唯一正确契约**（与同仓已跑通的 `minna-core/minna/domains/voice/service.py::asr_transcribe` 100% 对齐）：
+     - **唯一正确契约**（与同仓当时已跑通的旧 L2 语音 ASR 客户端 100% 对齐，该客户端已于 Phase 3.1 下线）：
        ```python
        "messages": [
            {
@@ -139,7 +139,7 @@
    - 直接对着真实线上域名 `https://call-minna.hehaizhao.site`（零 Mock！）自动执行 **6 大模块真校验**，任何一项失败返回非零退出码：
      - **Check 1（登录注册 & 账号中心）**：注册随机测试手机号（不带 `+86`）→ 同意声明 → `GET /auth/me` 校验 1200s → 改密 → 退出重登；同时校验 4 组默认号（`parent/vip/admin/reviewer`）全通；
      - **Check 2（看视频与富媒体）**：`GET /catalog/home` 校验 16+ 条视频、4+ 条音频、4+ 套工具箱 PDF + 封面图全部 HTTP 200/206，且每条 MP4 `ffprobe` 校验 **包含真实音频流且时长 ≥ 10 秒**（彻底杜绝 4 秒无声彩条！）；
-     - **Check 3（免费语音实时闭环）**：真实中文语音音频 → `POST /voice/session/turn` → 断言 `transcript` 含真实中文识别字（非空、非 mock）、`reply_text` 非空、`audio_base64` 为有效音频、`remaining_seconds` 扣费恒 = `0`；
+     - **Check 3（免费语音实时闭环）**：真实中文语音音频 → 旧 L2 语音回合接口（已于 Phase 3.1 下线）→ 断言 `transcript` 含真实中文识别字（非空、非 mock）、`reply_text` 非空、`audio_base64` 为有效音频、`remaining_seconds` 扣费恒 = `0`；
      - **Check 4（数字人建房与页面可达）**：校验 `/parent/avatar-call/test` 静态路由 200、真实创建百度曦灵房间返回 `baidu_xiling.iframe_url` 并立即释放房间；
      - **Check 5（后台音视频真转写 + OpenViking 入库零 Mock 闭环）**：用 `admin` 上传一份真实带清晰中文育儿口播的 `.mp3` 与 `.mp4`（`auto_publish=true`）→ **硬断言 `transcribe_degraded == False`、`transcribe_backend == "dashscope"`、`ov_mode == "selfhosted"`、`ov_resource_uri.startswith("viking://")`** → 调用 `POST /admin/knowledge/test-search` 断言命中刚传的音频/视频真实语义片段 → 清理测试探针资源（使用新 WebDAV 删除验证 204）；
      - **Check 6（全栈体检与 4C4G 内存）**：远端 `health_watchdog.sh --json` 12/12 PASS + `./scripts/swarm_ctl.sh --cloud status` 在线且 `available > 1.2Gi`。

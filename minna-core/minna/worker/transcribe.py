@@ -222,7 +222,7 @@ def _asr_segment(mp3_bytes: bytes) -> str:
     """Transcribe one MP3 slice with ``qwen3-asr-flash``.
 
     Live contract (provider matrix 2026-12-02, same shape as
-    ``domains/voice/service.py:asr_transcribe`` which passes online): the
+    the retired L2 browser-voice ASR client which passed online): the
     ``audio`` value must be a *plain string* data-URL and ``content`` carries
     exactly one part. A ``{"url": ...}`` dict hits a 500 pydantic validation
     error and any extra text part hits 400 "the dedicated task 'asr' does not

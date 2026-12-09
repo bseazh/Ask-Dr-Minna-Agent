@@ -27,7 +27,6 @@ import (
 	"github.com/cyberverse/server/internal/config"
 	"github.com/cyberverse/server/internal/direct"
 	"github.com/cyberverse/server/internal/inference"
-	"github.com/cyberverse/server/internal/kanshan"
 	"github.com/cyberverse/server/internal/livekit"
 	"github.com/cyberverse/server/internal/mediapeer"
 	"github.com/cyberverse/server/internal/pb"
@@ -1776,16 +1775,7 @@ func (o *Orchestrator) HydrateVoiceDialogContext(session *Session) error {
 	}
 	var messages []map[string]any
 	var err error
-	if strings.TrimSpace(session.CharacterID) == kanshan.CharacterID {
-		ownerID := session.OwnerIDSnapshot()
-		if strings.TrimSpace(ownerID) == "" {
-			session.SetDialogContext(nil)
-			return nil
-		}
-		messages, _, _, err = o.charStore.LoadRecentMessagesForOwner(session.CharacterID, ownerID, "", doubaoDialogContextLoadLimit)
-	} else {
-		messages, _, _, err = o.charStore.LoadRecentMessages(session.CharacterID, "", doubaoDialogContextLoadLimit)
-	}
+	messages, _, _, err = o.charStore.LoadRecentMessages(session.CharacterID, "", doubaoDialogContextLoadLimit)
 	if err != nil {
 		return err
 	}
@@ -2487,9 +2477,6 @@ func (o *Orchestrator) persistPersonaTaskEvent(ctx context.Context, session *Ses
 
 	store := o.taskService.Store()
 	ownerID := ""
-	if session != nil && strings.TrimSpace(session.CharacterID) == kanshan.CharacterID {
-		ownerID = session.OwnerIDSnapshot()
-	}
 	task, err := store.GetTask(ctx, taskID)
 	if errors.Is(err, agenttask.ErrNotFound) {
 		taskSessionID := stringValue(payload["session_id"])
@@ -4832,18 +4819,8 @@ func (o *Orchestrator) persistSessionConversation(session *Session) (bool, error
 		}
 	}
 
-	if strings.TrimSpace(characterID) == kanshan.CharacterID {
-		ownerID := session.OwnerIDSnapshot()
-		if strings.TrimSpace(ownerID) == "" {
-			return false, nil
-		}
-		if err := o.charStore.SaveConversationForOwner(characterID, ownerID, sessionID, startedAt, endedAt, messages); err != nil {
-			return false, err
-		}
-	} else {
-		if err := o.charStore.SaveConversation(characterID, sessionID, startedAt, endedAt, messages); err != nil {
-			return false, err
-		}
+	if err := o.charStore.SaveConversation(characterID, sessionID, startedAt, endedAt, messages); err != nil {
+		return false, err
 	}
 	return true, nil
 }
@@ -4853,15 +4830,7 @@ func (o *Orchestrator) persistSessionConversation(session *Session) (bool, error
 // Otherwise falls back to a timestamp-based dir (used by the recorder's OutputDir).
 func (o *Orchestrator) sessionRecordingDir(session *Session) string {
 	if session.CharacterID != "" && o.charStore != nil {
-		var dir string
-		if strings.TrimSpace(session.CharacterID) == kanshan.CharacterID {
-			ownerID := session.OwnerIDSnapshot()
-			if strings.TrimSpace(ownerID) != "" {
-				dir = o.charStore.SessionRecordingDirForOwner(session.CharacterID, ownerID, session.ID, session.CreatedAt)
-			}
-		} else {
-			dir = o.charStore.SessionRecordingDir(session.CharacterID, session.ID, session.CreatedAt)
-		}
+		dir := o.charStore.SessionRecordingDir(session.CharacterID, session.ID, session.CreatedAt)
 		if dir != "" {
 			session.mu.Lock()
 			session.RecordingDir = dir

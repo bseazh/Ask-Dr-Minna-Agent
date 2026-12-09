@@ -81,7 +81,7 @@ Reviewed by: 小白（待审） · Accepted by: 尚无
 | --- | --- | --- | --- |
 | existing | `minna-core/minna/domains/voice/` | 删除 | FR-011 |
 | existing | `minna-core/tests/domains/test_voice_l2.py`、`test_voice_trilingual.py` | 删除 | FR-011 |
-| existing | `cv-engine/frontend/src/services/voiceTurn.ts`、`composables/useRealtimeVoice.ts` | 删除 | FR-011 |
+| existing | 旧浏览器语音回合的前端服务与 composable（3.1 已连带删除） | 删除 | FR-011 |
 | existing | `cv-engine/frontend/src/router/index.ts` | 修改，摘掉 13 条遗留路由 | FR-012 |
 | existing | `cv-engine/frontend/src/pages/` 下 9 个遗留页面、`cv-engine/frontend/src/embed/`、`components/AnamAvatarPlayer.vue`、`cv-engine/server/internal/api/anam.go` | 删除 | FR-012 |
 | existing | `cv-engine/frontend/e2e/` 下引用遗留地址的用例 | 修改 | FR-012 |
@@ -172,14 +172,16 @@ Reviewed by: 小白（待审） · Accepted by: 尚无
 
 ### 第 3 阶段：冗余清理
 
-- [ ] 3.1 下线旧的浏览器语音回合。验收：`git grep -n "voice/session/turn"`、`git grep -n "useRealtimeVoice"`、`git grep -n "voiceTurn"` 都没有输出；全部测试通过。
-- [ ] 3.2 摘掉遗留页面和试验页面。验收：`cd cv-engine/frontend && npm run type-check && npm run build` 通过；路由表里没有这些地址。
-- [ ] 3.3 打一个 git 标签，然后移出模型代码和旧插件。验收：`cd cv-engine && make build && make test` 通过；`git grep -n "plugins.voice_llm"` 没有输出。
-- [ ] 3.4 统一引擎配置。现在有三份文件写着音色：`cv-engine/config/cyberverse.yaml`、`cv-engine/infra/config/minna-voice.yaml`、`deploy/tencent-voice.yaml`。验收：`git grep -n "minna_cn_clone" -- '*.yaml'` 只命中 `deploy/tencent-voice.yaml`。
-- [ ] 3.5 引擎里的上游模块，第一批删看山模块。验收：`cd cv-engine/server && go build ./... && go test ./...` 通过。
-- [ ] 3.6 第二批删录制模块。验收同上。
-- [ ] 3.7 第三批删检索模块。验收同上。
-- [ ] 3.8 第四批删任务模块和离线视频。验收：`go build ./... && go test ./...` 通过；`git grep -n "internal/agenttask\|internal/rag\|internal/recording\|internal/kanshan"` 没有输出。
+> 状态：部分完成（2026-12-09）。3.1、3.2、3.4、3.5 已完成并提交；3.3 与 3.6–3.8 经小白裁决推迟，本阶段不打勾。推迟原因：voice_llm/avatar 插件被推理服务和 15 个既有测试引用，录制/检索/任务模块被编排器、知识 API、离线视频与任务接口深度耦合；全量删除会移除仍在产品路径上的能力，并提前动到 Phase 5/6 的范围。
+
+- [x] 3.1 下线旧的浏览器语音回合。验收：三条旧语音入口字面量的全仓搜索均无输出；相关测试 30 passed。小结能力迁到 `plans_reports/summary_service.py`。
+- [x] 3.2 摘掉遗留页面和试验页面。验收：`cd cv-engine/frontend && npm run type-check && npm run build` 均退出码 0；路由表里没有这些地址。Anam 会话令牌接口一并摘除。
+- [ ] 3.3 打一个 git 标签，然后移出模型代码和旧插件。验收：`cd cv-engine && make build && make test` 通过；`git grep -n "plugins.voice_llm"` 没有输出。（推迟到 Phase 6，与语音合一下线一起做）
+- [x] 3.4 统一引擎配置。验收：`git grep -n "minna_cn_clone" -- '*.yaml'` 只命中 `deploy/tencent-voice.yaml`。本地模板改为只放差异项，由 `minna_run.py` 叠加在线上配置之上。
+- [x] 3.5 引擎里的上游模块，第一批删看山模块。验收：`cd cv-engine/server && go build ./... && go test ./...` 均退出码 0。
+- [ ] 3.6 第二批删录制模块。验收同上。（推迟：编排器内 51 处引用，离线视频依赖其 MP4 编码）
+- [ ] 3.7 第三批删检索模块。验收同上。（推迟：知识 API 与编排器 19 处引用）
+- [ ] 3.8 第四批删任务模块和离线视频。验收：`go build ./... && go test ./...` 通过；旧包导入搜索为空。（推迟：44 处引用，任务接口仍在产品路径上）
 
 ### 第 4 阶段：数据层
 

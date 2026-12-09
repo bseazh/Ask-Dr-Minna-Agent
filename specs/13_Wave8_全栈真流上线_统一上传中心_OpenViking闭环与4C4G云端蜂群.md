@@ -129,7 +129,7 @@
 
 #### T3.2 公网 ASR + MiniMax TTS + 百度数字人全链路真 API 验通
 1. 核验腾讯云 `https://call-minna.hehaizhao.site/minna/baidu` 静态与 `/api/v1/characters`、`/api/v1/sessions`、`/ws/chat/*` 全通（实测创建百度曦灵会话拿到 `baidu_xiling.iframe_url` 并正常释放）。
-2. 核验家长端 L3（`/parent/call-prep` 准入 + 引擎开房）与 L2 真实语音（用一段真实中文测试语音请求 `POST https://call-minna.hehaizhao.site/business-api/api/v1/voice/session/turn`，验证经过百炼 ASR → Brain `:18100` 检索 `:1933` 育儿书 → MiniMax `minna_cn_clone02` 返回真实可播放音频字节，且 `minute_ledger` 扣费为 `0`）。
+2. 核验家长端 L3（`/parent/call-prep` 准入 + 引擎开房）与 L2 真实语音（用一段真实中文测试语音请求旧 L2 语音回合接口（已于 Phase 3.1 下线，见 docs/refactor-plan.md），验证当时经过百炼 ASR → Brain `:18100` 检索 `:1933` 育儿书 → MiniMax `minna_cn_clone02` 返回真实可播放音频字节，且 `minute_ledger` 扣费为 `0`）。
 
 #### T3.3 在 4C4G 腾讯云 (`134.175.154.244`) 部署轻量常驻蜂群（带双 Skill，防 OOM）
 - **设计原则（针对 4C4G 未扩容主机量身定制）**：

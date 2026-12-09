@@ -1,76 +1,15 @@
+# Local-only overrides for the engine runtime config.
+# Voice clone, speed, ASR/TTS plugins and every other production value live in
+# deploy/tencent-voice.yaml. scripts/minna_run.py layers this file on top of
+# that single source before starting local services. Keep only local deltas here.
 server:
-  host: 127.0.0.1
-  http_port: 18080
-  grpc_port: 15051
   cors_origins:
   - http://127.0.0.1:15173
-livekit:
-  url: ${LIVEKIT_URL}
-  # Browser-facing SFU entry (Caddy /livekit/* proxy); falls back to url when unset.
-  public_url: ${LIVEKIT_PUBLIC_URL}
-  api_key: ${LIVEKIT_API_KEY}
-  api_secret: ${LIVEKIT_API_SECRET}
-warmup:
-  enabled: false
-  distributed:
-    enabled: true
-    timeout_s: 30
-inference:
-  avatar:
-    enabled: false
-  asr:
-    default: qwen
-    qwen:
-      plugin_class: inference.plugins.asr.qwen_asr_plugin.QwenASRPlugin
-      api_key: ${DASHSCOPE_API_KEY}
-      vad_silence_duration_ms: 1200  # Spec 17: faster turn-taking for voice chat
-  tts:
-    # Keep parity with deploy/tencent-voice.yaml: MiniMax speech-2.8-hd with
-    # the dual clone voices (minna_cn_clone03 default; yue routed per session);
-    # qwen realtime stays registered as the fallback.
-    default: minimax
-    qwen:
-      plugin_class: inference.plugins.tts.qwen_tts_plugin.QwenTTSPlugin
-      api_key: ${DASHSCOPE_API_KEY}
-      model: qwen3-tts-flash-realtime
-      voice: Maia
-      target_sample_rate: 16000
-      rechunk_samples: 3200
-    minimax:
-      plugin_class: inference.plugins.tts.minimax_tts_plugin.MiniMaxTTSPlugin
-      api_key: ${MINIMAX_API_KEY}
-      model: speech-2.8-hd
-      voice: minna_cn_clone03
-      transport: bidi
-      speech_rate: 1.0  # 2026-11-18 定版 1.0（勿随意改动）
-      sample_rate: 16000
-  llm:
-    default: openai
-    openai:
-      plugin_class: inference.plugins.llm.openai_plugin.OpenAILLMPlugin
-      api_key: ${BRAIN_INTERNAL_TOKEN}
-      base_url: http://127.0.0.1:18100/v1
-      model: minna-test
 session:
   max_concurrent: 4
-  idle_timeout_s: 300
-  max_duration_s: 3600
 pipeline:
-  default_mode: standard
-  streaming_mode: direct
-  rag:
-    enabled: false
-  visual_input:
-    enabled: false
   turn_enabled: false
   turn_port: 8443
-  turn_realm: cyberverse
-  turn_username: cyberverse
-  turn_password: ${TURN_PASSWORD}
   ice_public_ip: 127.0.0.1
 recording:
-  enabled: false
-  output_dir: ./recordings
   crf: 23
-inference_grpc:
-  addr: 127.0.0.1:15051
