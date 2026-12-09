@@ -60,8 +60,9 @@ class MockLLMPlugin(LLMPlugin):
     async def shutdown(self):
         pass
 
-    async def generate_stream(self, messages, language=""):
+    async def generate_stream(self, messages, language="", session_id=""):
         self.last_language = language
+        self.last_session_id = session_id
         yield LLMResponseChunk(token="Hello", accumulated_text="Hello", is_sentence_end=False)
         yield LLMResponseChunk(token="!", accumulated_text="Hello!", is_sentence_end=True, is_final=True)
 
@@ -266,6 +267,22 @@ async def test_llm_generate_stream(registry):
     assert len(results) == 2
     assert results[0].token == "Hello"
     assert results[1].is_final is True
+    # Spec 19: the request session id must reach the plugin so it can key the Brain.
+    assert registry.get("llm.mock").last_session_id == "session-1"
+
+
+@pytest.mark.asyncio
+async def test_llm_generate_stream_forwards_an_empty_session_id_as_is(registry):
+    svc = LLMGRPCService(registry)
+    request = llm_pb2.LLMRequest(
+        messages=[llm_pb2.ChatMessage(role="user", content="Hi")],
+        config=llm_pb2.LLMConfig(provider="mock"),
+    )
+
+    async for _ in svc.GenerateStream(request, MagicMock()):
+        pass
+
+    assert registry.get("llm.mock").last_session_id == ""
 
 
 @pytest.mark.asyncio

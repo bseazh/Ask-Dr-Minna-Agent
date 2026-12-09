@@ -65,7 +65,7 @@ class OpenAILLMPlugin(LLMPlugin):
         return {"role": message["role"], "content": parts}
 
     async def generate_stream(
-        self, messages: list[dict], language: str = ""
+        self, messages: list[dict], language: str = "", session_id: str = ""
     ) -> AsyncIterator[LLMResponseChunk]:
         full_messages = [self._format_message(message) for message in messages]
         has_system_message = any(message.get("role") == "system" for message in full_messages)
@@ -87,6 +87,11 @@ class OpenAILLMPlugin(LLMPlugin):
             language = language.strip()
             extra_headers["X-Minna-Language"] = language
             extra_body.setdefault("language", language)
+        session_id = (session_id or "").strip()
+        if session_id:
+            # Spec 19: the Brain keys its dialogue state on this header. Without
+            # it every standard-pipeline call of the same hour shares one state.
+            extra_headers["X-Minna-Session-ID"] = session_id
         if extra_body:
             create_kwargs["extra_body"] = extra_body
         if extra_headers:

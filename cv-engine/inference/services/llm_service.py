@@ -58,7 +58,11 @@ class LLMGRPCService(llm_pb2_grpc.LLMServiceServicer):
             raise RuntimeError("Configured LLM plugin does not support image input")
 
         language = request.config.language if request.config else ""
-        async for chunk in plugin.generate_stream(messages, language):
+        # Spec 19: the engine session id rides along so the Brain keys one
+        # dialogue state per call instead of deriving a colliding key.
+        async for chunk in plugin.generate_stream(
+            messages, language, session_id=request.session_id
+        ):
             yield llm_pb2.LLMChunk(
                 token=chunk.token,
                 accumulated_text=chunk.accumulated_text,
