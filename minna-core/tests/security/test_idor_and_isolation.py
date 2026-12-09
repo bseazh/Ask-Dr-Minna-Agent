@@ -1,6 +1,6 @@
 """Wave 5 M2 · 魔鬼级安全渗透套件：IDOR 越权 / RBAC 越权 / 两校隔离 / 并发幂等压测。
 
-红线矩阵（Spec 10 M2，全部跑在内存后端，不依赖任何真实外部服务）：
+红线矩阵（Spec 10 M2，Phase 4 起全部跑在 PostgreSQL 测试库上）：
 
 - IDOR：家长 A 用自己的 JWT 读写/删除家长 B 的 ``action_plans`` /
   ``session_reports`` / ``minute_ledger`` / ``payment_proofs`` / ``chat_sessions``
@@ -14,8 +14,8 @@
   其余精准排队无竞态；20 并发重复 ``finish`` 只写 1 条 ``session_deduct``；
   20 并发重复核实同一付款凭证只写 1 条 ``manual_topup``。
 
-brain(:18100) / OpenViking(:1933) 全程不被触碰：本套件只打业务 API 的
-内存后端，报告队列也是纯内存 list（``worker.report_gen._memory_jobs``）。
+brain(:18100) / OpenViking(:1933) 全程不被触碰：本套件只打业务 API 与
+测试库；报告在挂断时当场生成，不经过任何队列。
 """
 from __future__ import annotations
 
@@ -28,7 +28,7 @@ from httpx import ASGITransport
 
 from minna.api.app import create_app
 from minna.shared.security import jwt_secret
-from minna.shared.store import default_store
+from tests.db_helpers import db_rows
 from tests.conftest import login_and_consent
 
 # ---------------------------------------------------------------------------
@@ -104,7 +104,9 @@ def test_idor_session_reports_generate_and_read_foreign_404(client):
 
     a_sid = _admit_audio(client, a_headers)
     created = client.post(f"/api/v1/sessions/{a_sid}/report", json={}, headers=a_headers)
-    assert created.status_code == 200 and created.json()["queued"] is True
+    assert created.status_code == 200
+    assert created.json()["report_status"] == "ready"
+    assert created.json()["summary_zh"]
 
     # B 生成 / 轮询 A 会话上的报告：全部 404（缺失与越权不可区分）。
     foreign_gen = client.post(f"/api/v1/sessions/{a_sid}/report", json={}, headers=b_headers)
@@ -141,9 +143,9 @@ def test_idor_chat_sessions_every_mutation_404_and_zero_deduction(client):
 
     # A 的会话未被终结、余额分毫未扣，账本里没有 B 造成的扣减行。
     assert client.get("/api/v1/ledger/me", headers=a_headers).json()["remaining_seconds"] == 1200
-    session = default_store.sessions[a_sid]
-    assert session["status"] == "ready" and session["billable_seconds"] == 0
-    assert [e for e in default_store.minute_ledger if e["event_type"] == "session_deduct"] == []
+    session = db_rows("chat_sessions", where="id = :sid", params={"sid": a_sid})[0]
+    assert session["status"] == "ready" and int(session["billable_seconds"]) == 0
+    assert db_rows("minute_ledger", where="event_type = 'session_deduct'") == []
 
 
 def test_idor_minute_ledger_only_own_entries_visible(client):
@@ -166,7 +168,7 @@ def test_idor_minute_ledger_only_own_entries_visible(client):
     assert [e["event_type"] for e in b_ledger["entries"]] == ["monthly_grant"]
     assert b_ledger["remaining_seconds"] == 1200
     # store 层：流水各归各家，互不污染。
-    for entry in default_store.minute_ledger:
+    for entry in db_rows("minute_ledger"):
         expected = {a_id, b_id}
         assert entry["user_id"] in expected
         assert entry["school_id"] == "sz_pilot"
@@ -310,13 +312,13 @@ def test_two_school_entities_carry_strict_school_attribution(client):
     mo_proof = _submit_proof(client, mo_headers, requested_seconds=300)
 
     # 每一行的 school_id 都严格归属创建者学校，无一行串校。
-    assert default_store.sessions[sz_sid]["school_id"] == "sz_pilot"
-    assert default_store.sessions[mo_sid]["school_id"] == "mo_pilot"
-    assert default_store.action_plans[sz_plan["id"]]["school_id"] == "sz_pilot"
-    assert default_store.action_plans[mo_plan["id"]]["school_id"] == "mo_pilot"
-    assert default_store.payment_proofs[sz_proof["id"]]["school_id"] == "sz_pilot"
-    assert default_store.payment_proofs[mo_proof["id"]]["school_id"] == "mo_pilot"
-    for entry in default_store.minute_ledger:
+    assert db_rows("chat_sessions", where="id = :sid", params={"sid": sz_sid})[0]["school_id"] == "sz_pilot"
+    assert db_rows("chat_sessions", where="id = :sid", params={"sid": mo_sid})[0]["school_id"] == "mo_pilot"
+    assert db_rows("action_plans", where="id = :pid", params={"pid": sz_plan["id"]})[0]["school_id"] == "sz_pilot"
+    assert db_rows("action_plans", where="id = :pid", params={"pid": mo_plan["id"]})[0]["school_id"] == "mo_pilot"
+    assert db_rows("payment_proofs", where="id = :pid", params={"pid": sz_proof["id"]})[0]["school_id"] == "sz_pilot"
+    assert db_rows("payment_proofs", where="id = :pid", params={"pid": mo_proof["id"]})[0]["school_id"] == "mo_pilot"
+    for entry in db_rows("minute_ledger"):
         assert entry["school_id"] in {"sz_pilot", "mo_pilot"}
 
     # 跨校家长互相看不到/改不了对方任何资源（404）。
@@ -367,9 +369,8 @@ def test_two_school_summary_buckets_never_mix(client):
 
     # 账本流水归属：600s 记在 sz 名下、300s 记在 mo 名下。
     ledger_schools = {
-        e["school_id"]: e["delta_seconds"]
-        for e in default_store.minute_ledger
-        if e["event_type"] == "manual_topup"
+        e["school_id"]: int(e["delta_seconds"])
+        for e in db_rows("minute_ledger", where="event_type = 'manual_topup'")
     }
     assert ledger_schools == {"sz_pilot": 600, "mo_pilot": 300}
 
@@ -429,8 +430,8 @@ def test_concurrent_admit_cap_is_never_oversubscribed(client, monkeypatch):
     positions = sorted(r.json()["queue_position"] for r in queued)
     assert positions == list(range(1, 20))
     # store 实况与响应一致：活跃数字人会话恰好 1 个、队列恰好 19 人。
-    assert len(default_store.active_avatar_sessions()) == 1
-    assert len(default_store.session_queue) == 19
+    assert len(db_rows("chat_sessions", where="mode = 'avatar_video' AND status = 'ready'")) == 1
+    assert len(db_rows("chat_sessions", where="status = 'queued'")) == 19
 
 
 def test_concurrent_finish_deducts_exactly_once(client):
@@ -461,11 +462,11 @@ def test_concurrent_finish_deducts_exactly_once(client):
     assert {b["deducted_seconds"] for b in bodies} == {300}
     assert {b["remaining_seconds"] for b in bodies} == {900}
 
-    deducts = [e for e in default_store.minute_ledger if e["event_type"] == "session_deduct"]
+    deducts = db_rows("minute_ledger", where="event_type = 'session_deduct'")
     assert len(deducts) == 1, f"扣减写了 {len(deducts)} 行"
-    assert deducts[0]["delta_seconds"] == -300
+    assert int(deducts[0]["delta_seconds"]) == -300
     assert deducts[0]["idempotency_key"].startswith("session_deduct:")
-    assert deducts[0]["balance_after_seconds"] == 900
+    assert int(deducts[0]["balance_after_seconds"]) == 900
 
 
 def test_concurrent_verify_credits_exactly_once(client):
@@ -507,9 +508,9 @@ def test_concurrent_verify_credits_exactly_once(client):
     assert _detail(conflicts[0]) == "PROOF_ALREADY_PROCESSED"
 
     # 三处一致：响应里的入账 id、账本行、余额都只发生一次。
-    topups = [e for e in default_store.minute_ledger if e["event_type"] == "manual_topup"]
+    topups = db_rows("minute_ledger", where="event_type = 'manual_topup'")
     assert len(topups) == 1
-    assert topups[0]["delta_seconds"] == 600
+    assert int(topups[0]["delta_seconds"]) == 600
     assert topups[0]["idempotency_key"] == f"manual_topup:{proof_id}"
     assert {r.json()["ledger_entry_id"] for r in approved} == {topups[0]["id"]}
     assert {r.json()["new_balance_seconds"] for r in approved} == {1800}
@@ -526,4 +527,4 @@ def test_concurrent_verify_credits_exactly_once(client):
 
     late = asyncio.run(_late_probe())
     assert late.status_code == 409
-    assert len([e for e in default_store.minute_ledger if e["event_type"] == "manual_topup"]) == 1
+    assert len(db_rows("minute_ledger", where="event_type = 'manual_topup'")) == 1

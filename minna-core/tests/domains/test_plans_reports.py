@@ -10,19 +10,17 @@ Layout:
 """
 from __future__ import annotations
 
-import time
 import uuid
 
 import pytest
 from sqlalchemy import text
 
 from minna.brain import prompts
-from minna.db.session import get_engine, get_session_factory, is_pg_enabled
-from minna.domains.plans_reports import service as plans_service
+from minna.db.session import get_engine, get_session_factory
 from minna.shared.contracts import RETURN_GREETING_TEMPLATE
-from minna.shared.store import default_store
 from minna.worker import report_gen
 from tests.conftest import login_and_consent
+from tests.db_helpers import db_rows
 
 FINAL_GREETING_FOR_WAKEUP_GAME = "今天你想接着聊上次的起床小游戏，还是有别的事更想先聊？"
 
@@ -65,8 +63,8 @@ def test_t0601_declined_opt_in_returns_saved_false_and_writes_nothing(client):
     assert declined.status_code == 200
     assert declined.json() == {"saved": False, "reason": "opt_in_not_confirmed"}
     assert client.get("/api/v1/plans", headers=headers).json()["plans"] == []
-    # Zero writes in the in-memory store as well, not just an empty list body.
-    assert default_store.action_plans == {}
+    # Zero rows in ``action_plans`` as well, not just an empty list body.
+    assert db_rows("action_plans") == []
 
 
 # ---------------------------------------------------------------------------
@@ -138,7 +136,7 @@ def test_plan_endpoints_are_owner_scoped(client):
 
 
 # ---------------------------------------------------------------------------
-# T-06-04: async report -> pending -> ready with style verdict
+# T-06-04 / FR-018: report is generated on the spot at hangup and returned
 # ---------------------------------------------------------------------------
 
 
@@ -154,39 +152,33 @@ def _seed_transcript(client, headers, session_id: str) -> None:
         assert res.status_code == 200
 
 
-def test_t0604_report_is_queued_then_ready_with_style_verdict(client):
+def test_t0604_report_is_generated_at_hangup_with_style_verdict(client):
     _, headers = login_and_consent(client)
     sid = _create_session(client, headers)
     _seed_transcript(client, headers, sid)
 
-    started = time.monotonic()
-    triggered = client.post(f"/api/v1/sessions/{sid}/report", headers=headers)
-    elapsed = time.monotonic() - started
-    assert triggered.status_code == 200
-    body = triggered.json()
-    # Non-blocking contract: the hangup path only queues, it never generates.
-    assert body["queued"] is True
-    assert body["report_status"] == "pending"
+    trigger = client.post(f"/api/v1/sessions/{sid}/report", headers=headers)
+    assert trigger.status_code == 200
+    body = trigger.json()
+    # FR-018: no queue hop — the summary travels in the hangup response itself.
+    assert body["queued"] is False
+    assert body["report_status"] == "ready"
     assert body["report_id"]
-    assert elapsed < 0.5, f"report trigger took {elapsed:.3f}s"
-
-    pending = client.get(f"/api/v1/sessions/{sid}/report", headers=headers).json()
-    assert pending["status"] == "pending"
-    assert pending["report_id"] == body["report_id"]
-    assert "core_concern" not in pending
-
-    run = report_gen.process_pending_report_once()
-    assert run is not None and run["status"] == "ready"
-    assert run["report_id"] == body["report_id"]
+    assert body["summary_zh"]
+    for field in ("core_concern", "empathy_affirmation", "next_step_try"):
+        assert body[field], f"{field} must be filled"
+    assert "不容易" in body["empathy_affirmation"]
+    assert body["next_step_try"].endswith("。")
+    assert body["style_check_passed"] is True
+    assert body["style_reasons"] == []
 
     ready = client.get(f"/api/v1/sessions/{sid}/report", headers=headers).json()
     assert ready["status"] == "ready"
+    assert ready["report_id"] == body["report_id"]
     assert ready["style_check_passed"] is True
     assert ready["style_reasons"] == []
     for field in ("core_concern", "empathy_affirmation", "next_step_try"):
         assert ready[field], f"{field} must be filled"
-    assert "不容易" in ready["empathy_affirmation"]
-    assert ready["next_step_try"].endswith("。")
 
 
 def test_report_trigger_is_idempotent_per_session(client):
@@ -195,9 +187,17 @@ def test_report_trigger_is_idempotent_per_session(client):
     first = client.post(f"/api/v1/sessions/{sid}/report", headers=headers).json()
     second = client.post(f"/api/v1/sessions/{sid}/report", headers=headers).json()
     assert second["report_id"] == first["report_id"]
-    assert second["queued"] is True
-    # Exactly one pending job for the duplicated trigger.
-    assert report_gen.pending_report_jobs() == 1
+    assert second["queued"] is False
+    # Exactly one report row per session: no duplicate work, no queue row.
+    with get_session_factory()() as session:
+        rows = session.execute(
+            text("SELECT id FROM session_reports WHERE session_id = :sid"), {"sid": sid}
+        ).all()
+        jobs = session.execute(
+            text("SELECT id FROM job_queue WHERE job_type = 'session_report'")
+        ).all()
+    assert len(rows) == 1
+    assert jobs == []
 
 
 def test_report_requires_an_owned_session(client):
@@ -219,8 +219,12 @@ def test_report_never_persists_raw_phone_numbers(client):
         json={"role": "parent", "content": "回拨我 13998887777，邮箱 parent@example.com"},
         headers=headers,
     )
-    client.post(f"/api/v1/sessions/{sid}/report", headers=headers)
-    assert report_gen.process_pending_report_once()["status"] == "ready"
+    body = client.post(f"/api/v1/sessions/{sid}/report", headers=headers).json()
+    assert body["report_status"] == "ready"
+
+    assert "13998887777" not in body["core_concern"]
+    assert "parent@example.com" not in body["core_concern"]
+    assert "[已脱敏]" in body["core_concern"]
 
     ready = client.get(f"/api/v1/sessions/{sid}/report", headers=headers).json()
     assert "13998887777" not in ready["core_concern"]
@@ -239,35 +243,46 @@ def test_report_generation_failure_marks_row_failed_without_raising(client, monk
         json={"role": "parent", "content": "孩子不肯写作业"},
         headers=headers,
     )
-    client.post(f"/api/v1/sessions/{sid}/report", headers=headers)
 
     def boom(**_kwargs):
         raise RuntimeError("transcript backend offline")
 
-    result = report_gen.process_pending_report_once(generator=boom)
-    assert result["status"] == "failed"
+    monkeypatch.setattr(report_gen, "generate_report", boom)
+    # A reporting bug must never fail the hangup: 200 + soft notice instead.
+    trigger = client.post(f"/api/v1/sessions/{sid}/report", headers=headers)
+    assert trigger.status_code == 200
+    result = trigger.json()
+    assert result["report_status"] == "failed"
+    assert result["style_check_passed"] is False
+    assert result["summary_zh"]  # soft notice, never an error surface
+    assert result["core_concern"] is None
+
     failed = client.get(f"/api/v1/sessions/{sid}/report", headers=headers).json()
     assert failed["status"] == "failed"
     assert failed["style_check_passed"] is False
+
     # A failed report can be re-triggered instead of being stuck forever.
+    monkeypatch.undo()
     retried = client.post(f"/api/v1/sessions/{sid}/report", headers=headers).json()
-    assert retried["queued"] is True
+    assert retried["queued"] is False
     assert retried["report_id"] != result["report_id"]
-    assert report_gen.process_pending_report_once()["status"] == "ready"
+    assert retried["report_status"] == "ready"
 
 
-def test_internal_tick_drains_one_queued_report_job(client):
+def test_manual_report_tick_endpoint_is_gone(client):
     _, headers = login_and_consent(client, phone="+8613800130051")
     sid = _create_session(client, headers)
     _seed_transcript(client, headers, sid)
-    client.post(f"/api/v1/sessions/{sid}/report", headers=headers)
+    body = client.post(f"/api/v1/sessions/{sid}/report", headers=headers).json()
+    assert body["report_status"] == "ready"
 
-    ticked = client.post("/api/v1/internal/reports/tick")
-    assert ticked.status_code == 200
-    assert ticked.json()["ticked"] is True
-    assert ticked.json()["status"] == "ready"
-    # Queue drained: the next tick has nothing left.
-    assert client.post("/api/v1/internal/reports/tick").json()["ticked"] is False
+    # FR-018 removed the operator-triggered queue drain entirely.
+    assert client.post("/api/v1/internal/reports/tick").status_code in (404, 405)
+    with get_session_factory()() as session:
+        jobs = session.execute(
+            text("SELECT id FROM job_queue WHERE job_type = 'session_report'")
+        ).all()
+    assert jobs == []
     assert client.get(f"/api/v1/sessions/{sid}/report", headers=headers).json()["status"] == "ready"
 
 
@@ -342,19 +357,18 @@ _PG_TABLES_BY_USER: tuple[tuple[str, str], ...] = (
 
 def _pg_phone() -> str:
     """Unique phone per test so reruns never collide with the UNIQUE key."""
-    return f"+86138{uuid.uuid4().hex[:8]}"
+    # E.164 requires digits: a hex suffix would be rejected as an invalid phone.
+    return f"+86138{uuid.uuid4().int % 10**8:08d}"
 
 
 @pytest.fixture()
-def pg_backend(monkeypatch):
+def pg_backend():
     """Route the app to PostgreSQL for the duration of one test."""
-    monkeypatch.setenv("MINNA_STORE_BACKEND", "postgres")
     try:
         with get_session_factory()() as session:
             session.execute(text("SELECT 1"))
     except Exception as exc:  # pragma: no cover - local PG not running
         pytest.skip(f"postgres unavailable: {exc}")
-    assert is_pg_enabled() is True
     yield
 
 
@@ -437,12 +451,13 @@ def test_pg_plan_lifecycle_and_async_report_end_to_end(client, pg_users):
     greeting = client.get("/api/v1/plans/return-greeting", headers=headers).json()
     assert greeting["greeting_zh"] == FINAL_GREETING_FOR_WAKEUP_GAME
 
-    # T-06-04 on PostgreSQL: real chat_sessions/chat_messages -> async report.
+    # T-06-04 on PostgreSQL: real chat_sessions/chat_messages -> report on hangup.
     sid = _create_session(client, headers)
     _seed_transcript(client, headers, sid)
     triggered = client.post(f"/api/v1/sessions/{sid}/report", headers=headers).json()
-    assert triggered["queued"] is True
-    assert triggered["report_status"] == "pending"
+    assert triggered["queued"] is False
+    assert triggered["report_status"] == "ready"
+    assert triggered["summary_zh"]
 
     with get_session_factory()() as session:
         report_row = session.execute(
@@ -452,18 +467,12 @@ def test_pg_plan_lifecycle_and_async_report_end_to_end(client, pg_users):
             ),
             {"rid": triggered["report_id"], "uid": uid},
         ).one()
-        job_row = session.execute(
-            text(
-                "SELECT job_type, status FROM job_queue "
-                "WHERE payload->>'report_id' = :rid AND run_key = :rkey"
-            ),
-            {"rid": triggered["report_id"], "rkey": f"session_report:{triggered['report_id']}"},
-        ).one()
-    assert tuple(report_row) == ("pending", False)
-    assert tuple(job_row) == ("session_report", "queued")
-
-    run = report_gen.process_pending_report_once()
-    assert run["status"] == "ready"
+        # FR-018: the report never enters job_queue any more.
+        job_rows = session.execute(
+            text("SELECT id FROM job_queue WHERE job_type = 'session_report'")
+        ).all()
+    assert tuple(report_row) == ("ready", True)
+    assert job_rows == []
 
     ready = client.get(f"/api/v1/sessions/{sid}/report", headers=headers).json()
     assert ready["status"] == "ready"

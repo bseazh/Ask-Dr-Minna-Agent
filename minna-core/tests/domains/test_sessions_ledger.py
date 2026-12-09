@@ -1,8 +1,7 @@
 """Domain 4 tests: Queue, First-Utterance Billing, 2-Min Reminder, Idempotent Ledger.
 
-``T-05-01`` .. ``T-05-05`` run on the in-memory store; the ``pg_*`` cases flip
-``MINNA_STORE_BACKEND=postgres`` and exercise the same contracts against the real
-``minna_dev`` database (skipped automatically when PostgreSQL is unreachable).
+Every case runs against the ``minna_test`` database (Phase 4 dropped the
+in-memory backend); the ``pg_*`` cases assert the persistence facts directly.
 """
 from __future__ import annotations
 
@@ -12,9 +11,8 @@ import uuid
 import pytest
 from sqlalchemy import text
 
-from minna.db.session import get_engine, get_session_factory, is_pg_enabled
+from minna.db.session import get_engine, get_session_factory
 from minna.shared.contracts import AUDIO_CONTINUE_COPY, TWO_MINUTE_REMINDER_COPY
-from minna.shared.store import default_store
 from tests.conftest import login_and_consent
 
 
@@ -82,7 +80,9 @@ def test_t05_02_two_minute_reminder_fires_exactly_once(client):
     ).json()
     assert warned["projected_remaining_seconds"] == 100
     assert warned["two_minute_reminder"] == TWO_MINUTE_REMINDER_COPY
-    assert default_store.sessions[sid]["warning_2min_sent"] is True
+    from db_helpers import db_scalar
+
+    assert db_scalar("SELECT warning_2min_sent FROM chat_sessions WHERE id = :sid", {"sid": sid}) is True
 
     again = client.post(
         f"/api/v1/sessions/{sid}/tick?elapsed_seconds=1150", headers=headers
@@ -144,7 +144,9 @@ def test_t05_03_double_finish_deducts_once_and_returns_same_entry(client):
     assert f1["ledger_entry_id"] == f2["ledger_entry_id"] == f3["ledger_entry_id"]
     assert f1["ledger_entry_id"]
 
-    deductions = [e for e in default_store.minute_ledger if e["event_type"] == "session_deduct"]
+    from db_helpers import db_rows
+
+    deductions = db_rows("minute_ledger", where="event_type = 'session_deduct'")
     assert len(deductions) == 1
     assert deductions[0]["idempotency_key"] == f"session_deduct:{sid}"
     assert deductions[0]["delta_seconds"] == -300
@@ -196,31 +198,40 @@ def test_t05_04b_third_parent_queues_with_default_cap(client):
 
 
 def test_queue_me_cancel_and_slot_reuse_memory(client, monkeypatch):
-    """PR #20 increment (memory mode): queue/me status, explicit cancel, and a
-    re-admit that reuses the freed slot without leaving stale queue entries."""
+    """PR #20 increment: queue/me status, explicit cancel, and a re-admit that
+    reuses the freed slot without leaving stale queue entries.
+
+    Phase 4: the queued entry is a real ``chat_sessions`` row, so ``queue/me``
+    carries its session id and cancel returns that same id.
+    """
+    from db_helpers import db_scalar
+
     monkeypatch.setenv("MINNA_MAX_CONCURRENT_AVATAR", "1")
     _, h1 = login_and_consent(client, phone="+8613700002021")
     _, h2 = login_and_consent(client, phone="+8613700002022")
 
     r1 = client.post("/api/v1/sessions/admit", json={"mode": "avatar_video"}, headers=h1).json()
     assert r1["status"] == "ready"
-    assert client.post("/api/v1/sessions/admit", json={"mode": "avatar_video"}, headers=h2).json()["status"] == "queued"
+    queued = client.post("/api/v1/sessions/admit", json={"mode": "avatar_video"}, headers=h2).json()
+    assert queued["status"] == "queued"
     me = client.get("/api/v1/sessions/queue/me", headers=h2).json()
-    assert me == {"status": "queued", "session_id": None, "queue_position": 1}
+    assert me["status"] == "queued"
+    assert me["session_id"] == queued["session_id"]
+    assert me["queue_position"] == 1
 
-    # Explicit cancel drops the slot; repeating it is a clean no-op.
+    # Explicit cancel drops the row; repeating it is a clean no-op.
     cancelled = client.post("/api/v1/sessions/queue/cancel", json={}, headers=h2).json()
-    assert cancelled == {"cancelled": True, "session_id": None}
+    assert cancelled == {"cancelled": True, "session_id": queued["session_id"]}
     assert client.post("/api/v1/sessions/queue/cancel", json={}, headers=h2).json()["cancelled"] is False
     assert client.get("/api/v1/sessions/queue/me", headers=h2).json()["status"] == "none"
-    assert default_store.session_queue == []
+    assert db_scalar("SELECT count(*) FROM chat_sessions WHERE status = 'queued'") == 0
 
     # Once h1 hangs up, h2 re-admits into the freed slot — and no stale queue
     # entry survives to inflate anyone else's position.
     client.post(f"/api/v1/sessions/{r1['session_id']}/finish", json={"billable_seconds": 0}, headers=h1)
     r2 = client.post("/api/v1/sessions/admit", json={"mode": "avatar_video"}, headers=h2).json()
     assert r2["status"] == "ready"
-    assert default_store.session_queue == []
+    assert db_scalar("SELECT count(*) FROM chat_sessions WHERE status = 'queued'") == 0
 
 
 # ---------------------------------------------------------------------------
@@ -244,7 +255,9 @@ def test_t05_05_l1_l2_free_and_zero_balance_degrades_to_audio(client):
         assert end["ledger_entry_id"] is None
         assert end["remaining_seconds"] == 1200
 
-    assert [e for e in default_store.minute_ledger if e["event_type"] == "session_deduct"] == []
+    from db_helpers import db_rows
+
+    assert db_rows("minute_ledger", where="event_type = 'session_deduct'") == []
 
     # L3 burns the whole allowance, then the next avatar request degrades to free audio.
     sid = client.post(
@@ -293,8 +306,11 @@ def test_session_messages_persist_with_ownership_gate(client):
     ).json()
     assert doctor_msg["role"] == "doctor"
 
-    assert [m["role"] for m in default_store.chat_messages] == ["parent", "doctor"]
-    assert all(m["user_id"] for m in default_store.chat_messages)
+    from db_helpers import db_rows
+
+    messages = db_rows("chat_messages", where="session_id = :sid", params={"sid": sid})
+    assert [m["role"] for m in messages] == ["parent", "doctor"]
+    assert all(m["user_id"] for m in messages)
 
     # Empty content is rejected, foreign sessions look like missing ones.
     empty = client.post(
@@ -351,19 +367,18 @@ _PG_TABLES_BY_USER: tuple[tuple[str, str], ...] = (
 
 def _pg_phone() -> str:
     """Unique phone per test so reruns never collide with the UNIQUE key."""
-    return f"+86137{uuid.uuid4().hex[:8]}"
+    # E.164 requires digits: a hex suffix would be rejected as an invalid phone.
+    return f"+86137{uuid.uuid4().int % 10**8:08d}"
 
 
 @pytest.fixture()
-def pg_backend(monkeypatch):
+def pg_backend():
     """Route the app to PostgreSQL for the duration of one test."""
-    monkeypatch.setenv("MINNA_STORE_BACKEND", "postgres")
     try:
         with get_session_factory()() as session:
             session.execute(text("SELECT 1"))
     except Exception as exc:  # pragma: no cover - local PG not running
         pytest.skip(f"postgres unavailable: {exc}")
-    assert is_pg_enabled() is True
     yield
 
 
@@ -703,8 +718,12 @@ def test_internal_full_chain_admit_to_finish_is_idempotent(client, monkeypatch):
         json={"session_id": "engine-ses-1", "user_id": user_id},
         headers=token_headers,
     ).json()
+    from db_helpers import db_scalar
+
     assert again["status"] == "ready"
-    assert len([s for s in default_store.sessions.values() if s["mode"] == "avatar_video"]) == 1
+    assert db_scalar(
+        "SELECT count(*) FROM chat_sessions WHERE mode = 'avatar_video'"
+    ) == 1
 
     fu = client.post(
         "/api/v1/internal/sessions/engine-ses-1/first-utterance",
@@ -746,7 +765,9 @@ def test_internal_full_chain_admit_to_finish_is_idempotent(client, monkeypatch):
     assert f1["remaining_seconds"] == f2["remaining_seconds"] == 900
     assert f1["ledger_entry_id"] == f2["ledger_entry_id"]
 
-    deductions = [e for e in default_store.minute_ledger if e["event_type"] == "session_deduct"]
+    from db_helpers import db_rows
+
+    deductions = db_rows("minute_ledger", where="event_type = 'session_deduct'")
     assert len(deductions) == 1
     assert deductions[0]["idempotency_key"] == "session_deduct:engine-ses-1"
 

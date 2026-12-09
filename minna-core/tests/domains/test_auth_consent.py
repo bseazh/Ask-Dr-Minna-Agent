@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 from sqlalchemy import text
 
-from minna.db.session import get_engine, get_session_factory, is_pg_enabled
+from minna.db.session import get_engine, get_session_factory
 from minna.shared.contracts import CURRENT_CONSENT_VERSION
 from minna.shared.identity import lookup_user
 from minna.shared.security import decode_access_token, looks_like_jwt
@@ -57,7 +57,7 @@ def test_wechat_merges_into_phone_primary_account(client):
     wx_headers = {"Authorization": f"Bearer {wx.json()['access_token']}"}
     merged = client.post(
         "/api/v1/auth/merge-phone",
-        json={"phone_e164": "+8613900001111", "otp_code": "654321"},
+        json={"phone_e164": "+8613900001111", "otp_code": "123456"},
         headers=wx_headers,
     )
     assert merged.status_code == 200
@@ -81,19 +81,19 @@ def test_withdraw_consent_deletes_plans_and_revokes_token(client):
 
 
 def test_withdraw_leaves_pending_request_for_purge_worker(client):
-    """Memory parity: withdraw creates a ``pending`` request, not a terminal one.
+    """Withdraw creates a ``pending`` request, not a terminal one.
 
     The async data-purge worker owns the remaining buckets (sessions / reports /
     proof rows + files); only it may flip the request forward."""
-    from minna.shared.store import default_store
+    from db_helpers import db_rows
 
     _, headers = login_and_consent(client, phone="+8613900007777")
     w = client.post("/api/v1/consent/withdraw", headers=headers)
     assert w.status_code == 200
-    request = default_store.deletion_requests[-1]
+    request = db_rows("deletion_requests", order_by="requested_at, id")[-1]
     assert request["status"] == "pending"
     assert request["trigger"] == "withdraw_consent"
-    assert request.get("completed_at") is None
+    assert request["completed_at"] is None
 
 
 # ---------------------------------------------------------------------------
@@ -243,19 +243,18 @@ _PG_TABLES_BY_USER: tuple[tuple[str, str], ...] = (
 
 def _pg_phone() -> str:
     """Unique phone per test so reruns never collide with the UNIQUE key."""
-    return f"+86137{uuid.uuid4().hex[:8]}"
+    # E.164 requires digits: a hex suffix would be rejected as an invalid phone.
+    return f"+86137{uuid.uuid4().int % 10**8:08d}"
 
 
 @pytest.fixture()
-def pg_backend(monkeypatch):
+def pg_backend():
     """Route the app to PostgreSQL for the duration of one test."""
-    monkeypatch.setenv("MINNA_STORE_BACKEND", "postgres")
     try:
         with get_session_factory()() as session:
             session.execute(text("SELECT 1"))
     except Exception as exc:  # pragma: no cover - local PG not running
         pytest.skip(f"postgres unavailable: {exc}")
-    assert is_pg_enabled() is True
     yield
 
 
@@ -610,6 +609,7 @@ def test_normalize_phone_or_account_matrix():
 
 
 def test_default_accounts_seed_once_and_login_by_every_shape(client):
+    from db_helpers import admin_user_rows
     from minna.domains.admin_users import service
     from minna.shared.store import default_store
 
@@ -634,11 +634,11 @@ def test_default_accounts_seed_once_and_login_by_every_shape(client):
         assert by_name.json()["needs_consent"] is False  # consent pre-accepted
 
     # Passwords live only as PBKDF2 hashes; no plaintext anywhere in the store.
-    blob = repr(default_store.users)
+    blob = repr([{k: v for k, v in row.items() if k != "_password_hash"} for row in admin_user_rows()])
     for _, _, password, _, _ in DEFAULT_PILOT_ACCOUNTS:
         assert password not in blob
-    admin_uid = default_store.identity_index[("username", "admin")]
-    assert default_store.users[admin_uid]["_password_hash"].startswith("pbkdf2_sha256$")
+    admin_row = next(r for r in admin_user_rows() if r["username"] == "admin")
+    assert admin_row["_password_hash"].startswith("pbkdf2_sha256$")
 
 
 def test_default_accounts_idempotent_and_password_change_survives(client):
@@ -673,20 +673,21 @@ def test_default_accounts_idempotent_and_password_change_survives(client):
 
 
 def test_vip_account_carries_preset_plan_and_reports(client):
+    from db_helpers import admin_user_rows
     from minna.domains.admin_users import service
     from minna.domains.plans_reports import service as plans_service
     from minna.shared.store import default_store
 
     service.ensure_default_accounts(default_store)
-    vip_uid = default_store.identity_index[("username", "vip")]
+    accounts = {row["username"]: row["id"] for row in admin_user_rows()}
+    vip_uid = accounts["vip"]
     plans = plans_service.list_plans(vip_uid)
     reports = plans_service.list_reports(vip_uid)
     assert len(plans) == 1
     assert plans[0]["title"] == "早上起床和孩子玩猜动物叫声小游戏"
     assert len(reports) == 2
     assert all(r["report_status"] == "ready" for r in reports)
-    parent_uid = default_store.identity_index[("username", "parent")]
-    assert plans_service.list_plans(parent_uid) == []  # plain parent has no preset plan
+    assert plans_service.list_plans(accounts["parent"]) == []  # plain parent has no preset plan
 
 
 def test_sms_endpoints_accept_bare_and_hkmo_numbers(client):

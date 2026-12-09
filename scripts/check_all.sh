@@ -67,12 +67,12 @@ echo "=== FR-008 一键体检 → ${REPORT_FILE} ==="
 run_step "重新生成协议代码" make -C "${REPO_DIR}/cv-engine" proto
 run_step "引擎与前端构建" make -C "${REPO_DIR}/cv-engine" build
 run_step "引擎与推理服务测试" make -C "${REPO_DIR}/cv-engine" test
-run_step "业务与大脑测试（内存后端）" env PYTEST_BIN="${PYTEST_BIN:-}" \
-  bash "${CORE_DIR}/scripts/run_domain_tests.sh" all
 
+# Phase 4 / FR-016: PostgreSQL is the only store backend, so the test database
+# must be reachable before this step can run.
 if [[ -n "${MINNA_DATABASE_URL:-}" ]]; then
-  run_step "业务与大脑测试（数据库后端）" env MINNA_STORE_BACKEND=postgres \
-    PYTEST_BIN="${PYTEST_BIN:-}" bash "${CORE_DIR}/scripts/run_domain_tests.sh" all
+  run_step "业务与大脑测试（数据库后端）" env PYTEST_BIN="${PYTEST_BIN:-}" \
+    bash "${CORE_DIR}/scripts/run_domain_tests.sh" all
 else
   skip_step "业务与大脑测试（数据库后端）" "MINNA_DATABASE_URL 未设置；测试库就绪后此步自动启用"
 fi

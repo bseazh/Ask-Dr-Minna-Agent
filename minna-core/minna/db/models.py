@@ -13,11 +13,13 @@ from sqlalchemy import (
     Boolean,
     DateTime,
     ForeignKey,
+    Index,
     Integer,
     String,
     Text,
     UniqueConstraint,
     func,
+    text as sa_text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
@@ -167,6 +169,11 @@ class ChatSession(Base):
     ended_at: Mapped[object | None] = mapped_column(DateTime(timezone=True))
     billable_seconds: Mapped[int] = mapped_column(Integer, default=0)
     free_audio_offered: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Phase 4: formerly added at runtime by persistence.ensure_schema().
+    started_at: Mapped[object | None] = mapped_column(DateTime(timezone=True))
+    warning_2min_sent: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=sa_text("false")
+    )
 
 
 class ChatMessage(Base):
@@ -239,6 +246,9 @@ class PaymentProof(Base):
     reviewed_by: Mapped[str | None] = mapped_column(String(40))
     created_at: Mapped[object] = mapped_column(DateTime(timezone=True), server_default=func.now())
     reviewed_at: Mapped[object | None] = mapped_column(DateTime(timezone=True))
+    # Phase 4: formerly added at runtime by persistence.ensure_schema().
+    checksum_sha256: Mapped[str | None] = mapped_column(String(64))
+    note_fp: Mapped[str | None] = mapped_column(String(64))
 
 
 class SafetyAlert(Base):
@@ -255,6 +265,10 @@ class SafetyAlert(Base):
     created_at: Mapped[object] = mapped_column(DateTime(timezone=True), server_default=func.now())
     acknowledged_at: Mapped[object | None] = mapped_column(DateTime(timezone=True))
     resolved_at: Mapped[object | None] = mapped_column(DateTime(timezone=True))
+    # Phase 4: formerly added at runtime by persistence.ensure_schema().
+    source: Mapped[str | None] = mapped_column(String(30))
+    acknowledged_by: Mapped[str | None] = mapped_column(String(40))
+    handled_note: Mapped[str | None] = mapped_column(String(300))
 
 
 class AuditLog(Base):
@@ -288,3 +302,14 @@ class JobQueue(Base):
     last_error: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[object] = mapped_column(DateTime(timezone=True), server_default=func.now())
     finished_at: Mapped[object | None] = mapped_column(DateTime(timezone=True))
+
+
+# ---------------------------------------------------------------------------
+# Performance indexes installed by the initial migration but not previously
+# declared on the models. Declaring them keeps ``alembic check`` honest: the
+# autogenerate diff must be empty, not "drop every hand-made index".
+# ---------------------------------------------------------------------------
+Index("ix_chat_sessions_user_mode", ChatSession.user_id, ChatSession.mode)
+Index("ix_minute_ledger_user_created", MinuteLedger.user_id, MinuteLedger.created_at)
+Index("ix_knowledge_versions_publish_status", KnowledgeVersion.publish_status)
+Index("ix_job_queue_claim", JobQueue.status, JobQueue.created_at)

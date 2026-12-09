@@ -1,13 +1,9 @@
-"""Dual-mode (memory / postgres) implementation of the auth & consent domain.
+"""PostgreSQL persistence for the auth & consent domain.
 
-Spec 02 Step 2/3. Every public function branches exactly once on
-``minna.db.session.is_pg_enabled()`` so the router stays transport-only:
-
-- postgres -> SQLAlchemy against ``users`` / ``user_identities`` /
-  ``consent_records`` / ``deletion_requests`` / ``minute_ledger`` (append-only,
-  INSERT only) / ``chat_messages`` / ``action_plans``
-- memory   -> the legacy in-process ``StateStore`` behaviour, kept byte-for-byte
-  compatible with the Wave 0 unit tests
+Spec 02 Step 2/3. Every public function writes and reads straight through
+SQLAlchemy against ``users`` / ``user_identities`` / ``consent_records`` /
+``deletion_requests`` / ``minute_ledger`` (append-only, INSERT only) /
+``chat_messages`` / ``action_plans``; the router stays transport-only.
 
 Business rules (Spec 02 redlines):
 - ``users.phone_e164`` is the canonical unique primary key; merging re-points
@@ -37,7 +33,7 @@ from minna.db.models import (
     User,
     UserIdentity,
 )
-from minna.db.session import get_session_factory, is_pg_enabled
+from minna.db.session import get_session_factory
 from minna.shared.contracts import (
     CURRENT_CONSENT_VERSION,
     MONTHLY_DEFAULT_SECONDS,
@@ -48,10 +44,9 @@ from minna.shared.identity import (
     register_token_jti,
     revoke_all_user_tokens,
     token_is_revoked,
-    utcnow,
 )
 from minna.shared.security import create_access_token, decode_access_token
-from minna.shared.store import StateStore, new_id, utc_now_iso
+from minna.shared.store import StateStore, new_id
 
 # Fixed dev OTPs produced by ``DevOtpProvider`` (Wave 4 wires Tencent SMS).
 DEV_OTP_CODES = frozenset({"123456", "000000"})
@@ -97,6 +92,10 @@ def normalize_phone_or_account(raw: str, country_code: str = "+86") -> str:
         return f"+86{cleaned}"
     if cc in ("+852", "+853") and _HKMO_DIGITS_RE.match(cleaned):
         return f"{cc}{cleaned}"
+    if _HKMO_DIGITS_RE.match(cleaned):
+        # Spec 14 T1.2: with the mainland default a bare 8-digit number is a
+        # Hong Kong / Macao number the user typed without a country code.
+        return f"+852{cleaned}"
     # Anything else (usernames, unqualified digit runs) comes back cleaned so
     # callers can resolve it as a pilot username lookup.
     return cleaned
@@ -122,18 +121,12 @@ class ServiceError(Exception):
 
 
 def issue_access_token(store: StateStore, user: dict[str, Any]) -> str:
-    """Sign a JWT and register it so revocation stays effective.
-
-    Memory mode additionally keeps the legacy opaque-style registry entry so
-    older clients / unit tests that poke ``store.tokens`` keep working.
-    """
+    """Sign a JWT and register its jti so revocation stays effective."""
     token = create_access_token(user)
     claims = decode_access_token(token) or {}
     jti = claims.get("jti")
     if jti:
         register_token_jti(str(jti), user["id"])
-    if not is_pg_enabled():
-        store.tokens[token] = user["id"]
     return token
 
 
@@ -240,18 +233,14 @@ def verify_parent_token(token: str) -> dict[str, Any]:
 
 
 def get_balance_seconds(user_id: str) -> int:
-    if is_pg_enabled():
-        with get_session_factory()() as session:
-            row = session.execute(
-                select(MinuteLedger)
-                .where(MinuteLedger.user_id == user_id)
-                .order_by(MinuteLedger.created_at.desc(), MinuteLedger.id.desc())
-                .limit(1)
-            ).scalar_one_or_none()
-            return int(row.balance_after_seconds) if row is not None else 0
-    from minna.shared.store import default_store
-
-    return default_store.get_balance_seconds(user_id)
+    with get_session_factory()() as session:
+        row = session.execute(
+            select(MinuteLedger)
+            .where(MinuteLedger.user_id == user_id)
+            .order_by(MinuteLedger.created_at.desc(), MinuteLedger.id.desc())
+            .limit(1)
+        ).scalar_one_or_none()
+        return int(row.balance_after_seconds) if row is not None else 0
 
 
 def _grant_initial_minutes_pg(session, user_id: str, school_id: str) -> None:
@@ -300,9 +289,7 @@ def _user_dict(row: User) -> dict[str, Any]:
 
 
 def get_user_by_id(store: StateStore, user_id: str) -> dict[str, Any] | None:
-    """Fetch one user record regardless of backend; ``None`` when missing."""
-    if not is_pg_enabled():
-        return store.users.get(user_id)
+    """Fetch one user record; ``None`` when missing."""
     with get_session_factory()() as session:
         row = session.get(User, user_id)
         return _user_dict(row) if row is not None else None
@@ -333,26 +320,14 @@ def login_with_phone(
     school_id: str,
     role: UserRole,
 ) -> dict[str, Any]:
-    """Phone number is the canonical unique business primary key (M1)."""
-    if not is_pg_enabled():
-        user_id = store.phone_index.get(phone_e164)
-        if not user_id:
-            user_id = new_id("usr")
-            store.users[user_id] = {
-                "id": user_id,
-                "school_id": school_id,
-                "phone_e164": phone_e164,
-                "role": role.value,
-                "consent_version": None,
-                "status": "active",
-                "created_at": utc_now_iso(),
-            }
-            store.phone_index[phone_e164] = user_id
-            store.identity_index[("phone", phone_e164)] = user_id
-            if role == UserRole.PARENT:
-                store.grant_initial_minutes(user_id, school_id)
-        return store.users[user_id]
+    """Phone number is the canonical unique business primary key (M1).
 
+    The number is validated *before* it reaches ``users.phone_e164``
+    (VARCHAR(20)): a hostile or oversized string must be a 400, never a
+    database-level truncation error.
+    """
+    if not is_valid_e164(phone_e164):
+        raise ServiceError(400, "INVALID_PHONE_FORMAT", phone=str(phone_e164)[:20])
     factory = get_session_factory()
     with factory() as session:
         row = _pg_user_by_phone(session, phone_e164)
@@ -398,22 +373,6 @@ def login_with_wechat(
     school_id: str,
 ) -> dict[str, Any]:
     """Anonymous WeChat sign-in; prompts phone binding for billing/recovery."""
-    if not is_pg_enabled():
-        user_id = store.identity_index.get(("wechat", openid))
-        if not user_id:
-            user_id = new_id("usr")
-            store.users[user_id] = {
-                "id": user_id,
-                "school_id": school_id,
-                "phone_e164": None,
-                "role": UserRole.PARENT.value,
-                "consent_version": None,
-                "status": "active",
-                "created_at": utc_now_iso(),
-            }
-            store.identity_index[("wechat", openid)] = user_id
-        return store.users[user_id]
-
     factory = get_session_factory()
     with factory() as session:
         identity = session.execute(
@@ -466,30 +425,6 @@ def merge_phone_identity(
     phone_e164: str,
 ) -> dict[str, Any]:
     """Merge current anonymous/WeChat account into the phone-primary account (M1)."""
-    if not is_pg_enabled():
-        existing_uid = store.phone_index.get(phone_e164)
-        if existing_uid and existing_uid != actor_user_id:
-            # Re-point identities and active tokens to canonical phone-primary user.
-            for key, uid in list(store.identity_index.items()):
-                if uid == actor_user_id:
-                    store.identity_index[key] = existing_uid
-            for tok, uid in list(store.tokens.items()):
-                if uid == actor_user_id:
-                    store.tokens[tok] = existing_uid
-            store.users[actor_user_id]["status"] = "merged"
-            target_uid = existing_uid
-        else:
-            store.users[actor_user_id]["phone_e164"] = phone_e164
-            store.phone_index[phone_e164] = actor_user_id
-            if store.get_balance_seconds(actor_user_id) == 0:
-                store.grant_initial_minutes(actor_user_id, actor_school_id)
-            target_uid = actor_user_id
-        return {
-            "canonical_user_id": target_uid,
-            "phone_e164": phone_e164,
-            "balance_seconds": store.get_balance_seconds(target_uid),
-        }
-
     factory = get_session_factory()
     with factory() as session:
         current = session.get(User, actor_user_id)
@@ -563,19 +498,6 @@ def accept_consent(
     """Record an append-only consent acceptance for the current policy version."""
     if policy_version != CURRENT_CONSENT_VERSION:
         raise ServiceError(400, "STALE_POLICY_VERSION")
-    if not is_pg_enabled():
-        store.users[actor_user_id]["consent_version"] = policy_version
-        rec = {
-            "id": new_id("cst"),
-            "user_id": actor_user_id,
-            "school_id": actor_school_id,
-            "policy_version": policy_version,
-            "action": "accepted",
-            "created_at": utc_now_iso(),
-        }
-        store.consent_records.append(rec)
-        return {"record_id": rec["id"], "policy_version": policy_version}
-
     factory = get_session_factory()
     with factory() as session:
         user = session.get(User, actor_user_id)
@@ -604,43 +526,6 @@ def withdraw_consent(
     """Withdraw consent -> delete messages/plans now, revoke tokens, and leave
     a ``pending`` deletion request for the async purge worker (sessions,
     reports, proof rows + files)."""
-    if not is_pg_enabled():
-        store.users[actor_user_id]["consent_version"] = None
-        store.consent_records.append(
-            {
-                "id": new_id("cst"),
-                "user_id": actor_user_id,
-                "school_id": actor_school_id,
-                "policy_version": CURRENT_CONSENT_VERSION,
-                "action": "withdrawn",
-                "created_at": utc_now_iso(),
-            }
-        )
-        # Cascade purge personal conversation & plan records.
-        store.chat_messages = [
-            m for m in store.chat_messages if m["user_id"] != actor_user_id
-        ]
-        for pid in [
-            k for k, v in store.action_plans.items() if v["user_id"] == actor_user_id
-        ]:
-            del store.action_plans[pid]
-        # ``pending`` keeps the async purge worker in charge of the remaining
-        # buckets (sessions / reports / proofs + files) and the final audit.
-        del_req = {
-            "id": new_id("del"),
-            "user_id": actor_user_id,
-            "school_id": actor_school_id,
-            "trigger": "withdraw_consent",
-            "status": "pending",
-        }
-        store.deletion_requests.append(del_req)
-        revoke_all_user_tokens(actor_user_id)
-        # Memory mode mirrors the PG ``token_invalid_before`` watermark so the
-        # shared revocation check kills outstanding JWTs even when every other
-        # jti entry was already cleaned up.
-        store.users[actor_user_id]["token_invalid_before"] = utcnow()
-        return {"deletion_request_id": del_req["id"]}
-
     factory = get_session_factory()
     with factory() as session:
         user = session.get(User, actor_user_id)

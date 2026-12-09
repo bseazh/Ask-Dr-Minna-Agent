@@ -22,8 +22,7 @@ import uuid
 import pytest
 from sqlalchemy import text
 
-from minna.db.session import get_engine, get_session_factory, is_pg_enabled
-from minna.shared.store import default_store
+from minna.db.session import get_engine, get_session_factory
 from minna.worker import data_purge
 from tests.conftest import login_and_consent
 
@@ -182,7 +181,9 @@ def test_proof_approve_credits_once_and_duplicate_is_409(client):
     assert second.status_code == 409
     assert second.json()["detail"]["code"] == "PROOF_ALREADY_PROCESSED"
 
-    topups = [e for e in default_store.minute_ledger if e["event_type"] == "manual_topup"]
+    from db_helpers import db_rows
+
+    topups = db_rows("minute_ledger", where="event_type = 'manual_topup'")
     assert len(topups) == 1
     assert topups[0]["idempotency_key"] == f"manual_topup:{proof['id']}"
     assert topups[0]["balance_after_seconds"] == 1200 + 1800
@@ -203,7 +204,9 @@ def test_proof_approve_credits_once_and_duplicate_is_409(client):
         headers=ops_h,
     ).json()
     assert rejected["status"] == "rejected"
-    assert len([e for e in default_store.minute_ledger if e["event_type"] == "manual_topup"]) == 1
+    from db_helpers import db_rows
+
+    assert len(db_rows("minute_ledger", where="event_type = 'manual_topup'")) == 1
     assert client.get("/api/v1/billing/me", headers=parent_h).json()["balance_seconds"] == 1200 + 1800
 
 
@@ -269,43 +272,56 @@ def test_school_summary_is_numbers_only_zero_pii(client):
 
 
 # ---------------------------------------------------------------------------
-# Memory mode: data purge worker (M2 follow-through)
+# Data purge worker (M2 follow-through)
 # ---------------------------------------------------------------------------
 
 def test_data_purge_is_idempotent_and_audited(client):
-    parent_id, _ = login_and_consent(client, phone="+8613600001009", school_id="sz_pilot")
+    from db_helpers import db_execute, db_rows, db_scalar
 
-    store = default_store
-    store.sessions["ses_purge"] = {
-        "id": "ses_purge",
-        "user_id": parent_id,
-        "school_id": "sz_pilot",
-        "mode": "text",
-        "status": "ended",
-        "billable_seconds": 60,
-    }
-    store.chat_messages.append(
-        {"id": "msg_purge", "session_id": "ses_purge", "user_id": parent_id, "role": "parent", "content": SECRET_SENTINEL}
+    parent_id, _ = login_and_consent(client, phone="+8613600001009", school_id="sz_pilot")
+    params = {"uid": parent_id}
+
+    db_execute(
+        "INSERT INTO chat_sessions (id, school_id, user_id, mode, status, billable_seconds) "
+        "VALUES ('ses_purge', 'sz_pilot', :uid, 'text', 'ended', 60)",
+        params,
     )
-    store.action_plans["pln_purge"] = {"id": "pln_purge", "user_id": parent_id, "title": "t"}
-    store.session_reports["rep_purge"] = {"id": "rep_purge", "user_id": parent_id, "content": SECRET_SENTINEL}
-    store.deletion_requests.append(
-        {"id": "del_purge", "user_id": parent_id, "school_id": "sz_pilot", "trigger": "withdraw_consent", "status": "pending"}
+    db_execute(
+        "INSERT INTO chat_messages (id, school_id, session_id, user_id, role, content) "
+        "VALUES ('msg_purge', 'sz_pilot', 'ses_purge', :uid, 'parent', :content)",
+        {**params, "content": SECRET_SENTINEL},
+    )
+    db_execute(
+        "INSERT INTO action_plans (id, school_id, user_id, title) "
+        "VALUES ('pln_purge', 'sz_pilot', :uid, 't')",
+        params,
+    )
+    db_execute(
+        "INSERT INTO session_reports (id, school_id, user_id, content) "
+        "VALUES ('rep_purge', 'sz_pilot', :uid, :content)",
+        {**params, "content": SECRET_SENTINEL},
+    )
+    db_execute(
+        "INSERT INTO deletion_requests (id, school_id, user_id, trigger, status) "
+        "VALUES ('del_purge', 'sz_pilot', :uid, 'withdraw_consent', 'pending')",
+        params,
     )
 
     first = data_purge.process_pending_once()
-    assert first["backend"] == "memory"
+    assert first["backend"] == "postgres"
     assert [row["request_id"] for row in first["processed"]] == ["del_purge"]
     assert first["failed"] == []
-    assert store.chat_messages == []
-    assert store.sessions == {}
-    assert store.action_plans == {}
-    assert store.session_reports == {}
-    assert store.deletion_requests[0]["status"] == "purged"
-    assert store.deletion_requests[0]["completed_at"] is not None
-    assert any(a["action"] == "data_purge_completed" for a in store.audit_logs)
+    assert db_rows("chat_messages", where="user_id = :uid", params=params) == []
+    assert db_scalar("SELECT count(*) FROM chat_sessions WHERE user_id = :uid", params) == 0
+    assert db_rows("action_plans", where="user_id = :uid", params=params) == []
+    assert db_rows("session_reports", where="user_id = :uid", params=params) == []
+    request = db_rows("deletion_requests", order_by="requested_at, id", where="id = 'del_purge'")[0]
+    assert request["status"] == "purged"
+    assert request["completed_at"] is not None
+    audits = db_rows("audit_logs", where="action = 'data_purge_completed'")
+    assert audits
     # No conversation text leaks into the audit trail.
-    assert SECRET_SENTINEL not in json.dumps(store.audit_logs, ensure_ascii=False)
+    assert SECRET_SENTINEL not in json.dumps(audits, ensure_ascii=False, default=str)
 
     second = data_purge.process_pending_once()
     assert second["processed"] == []
@@ -315,28 +331,29 @@ def test_data_purge_is_idempotent_and_audited(client):
 def test_data_purge_removes_payment_proof_files(client):
     """M2 follow-through (PR #21 increment): withdrawing consent clears the
     uploaded proof file itself, not just the ``payment_proofs`` metadata row."""
+    from db_helpers import db_execute, db_scalar
     from minna.db.adapters import get_storage
 
     parent_id, _ = login_and_consent(client, phone="+8613600001010", school_id="sz_pilot")
+    params = {"uid": parent_id}
 
     storage = get_storage()
     storage_key, _checksum = storage.save("proof.png", b"\x89PNG-proof-bytes", prefix="payment_proofs")
-    store = default_store
-    store.payment_proofs["pay_purge"] = {
-        "id": "pay_purge",
-        "user_id": parent_id,
-        "school_id": "sz_pilot",
-        "storage_key": storage_key,
-        "status": "pending",
-    }
-    store.deletion_requests.append(
-        {"id": "del_proof", "user_id": parent_id, "school_id": "sz_pilot", "trigger": "withdraw_consent", "status": "pending"}
+    db_execute(
+        "INSERT INTO payment_proofs (id, school_id, user_id, storage_key, status) "
+        "VALUES ('pay_purge', 'sz_pilot', :uid, :key, 'pending')",
+        {**params, "key": storage_key},
+    )
+    db_execute(
+        "INSERT INTO deletion_requests (id, school_id, user_id, trigger, status) "
+        "VALUES ('del_proof', 'sz_pilot', :uid, 'withdraw_consent', 'pending')",
+        params,
     )
 
     first = data_purge.process_pending_once()
     assert first["processed"][0]["purged_rows"]["payment_proofs"] == 1
     assert first["processed"][0]["proof_files_removed"] == 1
-    assert store.payment_proofs == {}
+    assert db_scalar("SELECT count(*) FROM payment_proofs WHERE user_id = :uid", params) == 0
     # The stored object is physically gone from the local storage root.
     with pytest.raises(OSError):
         storage.open(storage_key)
@@ -345,13 +362,19 @@ def test_data_purge_removes_payment_proof_files(client):
 
 
 def test_data_purge_leaves_completed_requests_alone(client):
-    store = default_store
-    store.deletion_requests.append(
-        {"id": "del_done", "user_id": "usr_gone", "school_id": "sz_pilot", "trigger": "withdraw_consent", "status": "completed"}
+    from db_helpers import db_execute, db_rows
+
+    parent_id, _ = login_and_consent(client, phone="+8613600001011", school_id="sz_pilot")
+    db_execute(
+        "INSERT INTO deletion_requests (id, school_id, user_id, trigger, status) "
+        "VALUES ('del_done', 'sz_pilot', :uid, 'withdraw_consent', 'completed')",
+        {"uid": parent_id},
     )
     summary = data_purge.process_pending_once()
     assert summary["processed"] == []
-    assert store.deletion_requests[0]["status"] == "completed"
+    assert db_rows("deletion_requests", order_by="requested_at, id", where="id = 'del_done'")[0][
+        "status"
+    ] == "completed"
 
 
 # ---------------------------------------------------------------------------
@@ -375,19 +398,18 @@ _PG_TABLES_BY_USER = (
 
 def _pg_phone() -> str:
     """Unique phone per test so reruns never collide with the UNIQUE key."""
-    return f"+86137{uuid.uuid4().hex[:8]}"
+    # E.164 requires digits: a hex suffix would be rejected as an invalid phone.
+    return f"+86137{uuid.uuid4().int % 10**8:08d}"
 
 
 @pytest.fixture()
-def pg_backend(monkeypatch):
+def pg_backend():
     """Route the app to PostgreSQL for the duration of one test."""
-    monkeypatch.setenv("MINNA_STORE_BACKEND", "postgres")
     try:
         with get_session_factory()() as session:
             session.execute(text("SELECT 1"))
     except Exception as exc:  # pragma: no cover - local PG not running
         pytest.skip(f"postgres unavailable: {exc}")
-    assert is_pg_enabled() is True
     yield
 
 

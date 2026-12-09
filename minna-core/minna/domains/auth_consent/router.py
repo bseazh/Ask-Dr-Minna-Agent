@@ -290,10 +290,7 @@ def merge_phone_identity(
     store: StateStore = Depends(get_store),
 ):
     """Merge current anonymous/WeChat account into existing phone-primary account."""
-    if len(req.otp_code) < 4:
-        raise HTTPException(status_code=400, detail={"code": "INVALID_OTP"})
-    if service.is_pg_enabled():
-        service.verify_otp_code(req.otp_code)
+    service.verify_otp_code(req.otp_code)
     return service.merge_phone_identity(
         store,
         actor.user_id,

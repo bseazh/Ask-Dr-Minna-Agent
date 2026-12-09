@@ -1,8 +1,8 @@
-"""Engine & session factories for the minna_dev PostgreSQL database (Spec 01 Step 3).
+"""Engine & session factories for the minna PostgreSQL database (Spec 01 Step 3).
 
-Backend selection (dual-mode, zero code change to switch):
-- ``MINNA_STORE_BACKEND=memory``    -> in-process StateStore (default; unit tests)
-- ``MINNA_STORE_BACKEND=postgres``  -> real PostgreSQL via SQLAlchemy
+Phase 4 / FR-016 removed the in-process memory backend: every environment,
+tests included, talks to PostgreSQL. Point ``MINNA_DATABASE_URL`` at the target
+database (``minna_dev`` in dev, ``minna_test`` for the test suite).
 
 Sync sessions are used by domain routers/services; async sessions are provided for
 the async workers (``minna/worker/*``).
@@ -20,23 +20,12 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 DEFAULT_SYNC_URL = "postgresql+psycopg://postgres@127.0.0.1:5432/minna_dev"
 DEFAULT_ASYNC_URL = "postgresql+psycopg://postgres@127.0.0.1:5432/minna_dev"
 
-STORE_BACKEND_ENV = "MINNA_STORE_BACKEND"
-
 
 def database_url(async_driver: bool = False) -> str:
     url = os.environ.get("MINNA_DATABASE_URL", DEFAULT_SYNC_URL)
     if async_driver and url.startswith("postgresql+psycopg://"):
         return url  # psycopg3 supports async via the same DSN
     return url
-
-
-def store_backend() -> str:
-    """Return the active persistence backend: ``memory`` or ``postgres``."""
-    return os.environ.get(STORE_BACKEND_ENV, "memory").strip().lower()
-
-
-def is_pg_enabled() -> bool:
-    return store_backend() == "postgres"
 
 
 @lru_cache(maxsize=1)

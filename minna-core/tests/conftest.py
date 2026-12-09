@@ -11,10 +11,65 @@ from fastapi.testclient import TestClient
 from minna.api.app import create_app
 from minna.shared.store import default_store
 
+# Phase 4: the test database is the only persistence the suites may touch.
+# Rows seeded by the initial migration must survive every truncate.
+SCHOOL_SEEDS = (
+    {"id": "sz_pilot", "code": "sz_pilot", "name": "深圳试点学校"},
+    {"id": "mo_pilot", "code": "mo_pilot", "name": "澳门试点学校"},
+)
+
+# Every business table, minus ``schools`` (re-seeded below) and
+# ``alembic_version`` (migration bookkeeping must never be truncated).
+BUSINESS_TABLES = (
+    "audit_logs",
+    "payment_proofs",
+    "safety_alerts",
+    "minute_ledger",
+    "session_reports",
+    "action_plans",
+    "chat_messages",
+    "chat_sessions",
+    "media_catalog_items",
+    "knowledge_reviews",
+    "knowledge_versions",
+    "knowledge_assets",
+    "deletion_requests",
+    "consent_records",
+    "user_identities",
+    "users",
+    "job_queue",
+)
+
+
+def reset_postgres() -> None:
+    """Truncate every business table and re-seed the reference rows.
+
+    ``minute_ledger`` installs a row-level append-only trigger (UPDATE/DELETE
+    only); TRUNCATE is statement-level and therefore allowed.
+    """
+    from sqlalchemy import text
+
+    from minna.db.session import get_engine
+
+    with get_engine().begin() as conn:
+        conn.execute(
+            text(f"TRUNCATE TABLE {', '.join(BUSINESS_TABLES)} RESTART IDENTITY CASCADE")
+        )
+        for school in SCHOOL_SEEDS:
+            conn.execute(
+                text("INSERT INTO schools (id, code, name) VALUES (:id, :code, :name) ON CONFLICT (id) DO NOTHING"),
+                school,
+            )
+
+    from minna.domains.catalog import service as catalog_service
+
+    catalog_service.ensure_catalog_seed()
+
 
 @pytest.fixture(autouse=True)
 def reset_state():
     default_store.reset()
+    reset_postgres()
     yield
     default_store.reset()
 

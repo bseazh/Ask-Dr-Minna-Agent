@@ -3,11 +3,10 @@
 Explicitly models the 3-stage ladder:
   L1_TEXT (pure text Q&A) -> L2_WEB_VOICE (web voice chat) -> L3_DIGITAL_HUMAN (Baidu 2D avatar).
 
-Wave 2 (Spec 05 Step 2): every handler now branches exactly once on
-``minna.db.session.is_pg_enabled()`` and persists through
+Wave 2 (Spec 05 Step 2): every handler persists through
 ``minna.domains.sessions_ledger.persistence`` (``chat_sessions`` /
-``chat_messages`` / ``minute_ledger``) while the memory-mode ``StateStore``
-behaviour stays byte-for-byte identical.
+``chat_messages`` / ``minute_ledger``); Phase 4 removed the in-process backend,
+so PostgreSQL is the only store.
 """
 from __future__ import annotations
 
@@ -19,7 +18,6 @@ from typing import Any, Literal
 from fastapi import APIRouter, Depends, Header, HTTPException
 from pydantic import BaseModel
 
-from minna.db.session import is_pg_enabled
 from minna.domains.sessions_ledger import persistence as pg
 from minna.shared.contracts import (
     AUDIO_CONTINUE_COPY,
@@ -31,7 +29,7 @@ from minna.shared.contracts import (
 )
 from minna.shared.deps import get_store, require_consented_parent
 from minna.shared.ledger import resolve_balance_seconds
-from minna.shared.store import StateStore, default_store, new_id, utc_now_iso
+from minna.shared.store import StateStore, new_id
 
 router = APIRouter(tags=["domain:sessions_ledger"])
 
@@ -40,6 +38,7 @@ router = APIRouter(tags=["domain:sessions_ledger"])
 L2_FREE_NOTICE_ZH = "网页语音聊天是免费的，不会扣减面对面分钟。"
 L2_FREE_NOTICE_EN = "Web voice chat is free: it never uses your face-to-face minutes."
 MAX_CONCURRENT_AVATAR_ENV = "MINNA_MAX_CONCURRENT_AVATAR"
+DEFAULT_MAX_CONCURRENT_AVATAR = 2
 
 
 class SessionAdmitRequest(BaseModel):
@@ -151,36 +150,17 @@ def _utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
 
-def _max_concurrent_avatar(store: StateStore) -> int:
-    """Injectable M9 concurrency cap: env override wins, else the store default."""
+def _max_concurrent_avatar() -> int:
+    """Injectable M9 concurrency cap: env override wins, else the built-in default."""
     raw = os.environ.get(MAX_CONCURRENT_AVATAR_ENV, "").strip()
     if raw.isdigit():
         return int(raw)
-    return store.max_concurrent_avatar
-
-
-def _promote_own_queued_pg(actor: ActorContext, balance: int) -> dict[str, Any] | None:
-    """A free slot first serves this parent's own queued row (PR #20 increment).
-
-    Re-polling the queue via ``admit`` must *drain* it — promoting the existing
-    ``chat_sessions`` row keeps the same session id — instead of forking a fresh
-    READY session and leaving the old row orphaned in ``queued`` forever.
-    """
-    queued_sid = pg.find_queued_session_id(actor.user_id)
-    if queued_sid is None or not pg.promote_queued_to_ready(queued_sid):
-        return None
-    return {
-        "session_id": queued_sid,
-        "mode": InteractionStage.L3_DIGITAL_HUMAN.value,
-        "status": SessionStatus.READY.value,
-        "remaining_seconds": balance,
-        "timer_started": False,
-    }
+    return DEFAULT_MAX_CONCURRENT_AVATAR
 
 
 def _maybe_promote_next_queued_pg() -> str | None:
     """Advance the FIFO queue head after an L3 hangup frees a slot (PR #20 increment)."""
-    if pg.count_active_avatar_sessions() >= _max_concurrent_avatar(default_store):
+    if pg.count_active_avatar_sessions() >= _max_concurrent_avatar():
         return None
     head = pg.oldest_queued_avatar_session_id()
     if head is None:
@@ -194,36 +174,12 @@ def _load_owned_session(
     store: StateStore,
 ) -> dict[str, Any]:
     """Load a session the caller owns; 404 for missing *and* foreign sessions."""
-    if is_pg_enabled():
-        session = pg.fetch_session(session_id)
-    else:
-        session = store.sessions.get(session_id)
+    session = pg.fetch_session(session_id)
     if not session or session["user_id"] != actor.user_id:
         raise HTTPException(status_code=404, detail={"code": "SESSION_NOT_FOUND"})
     return session
 
 
-def _admit_queued_pg(actor: ActorContext, balance: int) -> dict[str, Any]:
-    """Insert a queued ``chat_sessions`` row so the M9 slot survives restarts."""
-    session_id = pg.find_queued_session_id(actor.user_id)
-    if session_id is None:
-        session_id = new_id("ses")
-        pg.insert_session(
-            session_id=session_id,
-            school_id=actor.school_id,
-            user_id=actor.user_id,
-            mode=InteractionStage.L3_DIGITAL_HUMAN.value,
-            status=SessionStatus.QUEUED.value,
-        )
-        position = pg.queue_position(session_id)
-        if position is not None:
-            pg.update_session(session_id, queued_position=position)
-    return {
-        "session_id": session_id,
-        "status": SessionStatus.QUEUED.value,
-        "queue_position": pg.queue_position(session_id),
-        "remaining_seconds": balance,
-    }
 
 
 @router.post(
@@ -238,9 +194,7 @@ def admit_session(
     store: StateStore = Depends(get_store),
 ):
     """Admit L1 text / L2 voice / L3 digital human session with real queue & balance check."""
-    use_pg = is_pg_enabled()
     balance = resolve_balance_seconds(actor.user_id, store)
-    memory_gate: dict[str, Any] | None = None
     if req.mode == InteractionStage.L3_DIGITAL_HUMAN:
         if balance <= 0:
             return {
@@ -249,63 +203,42 @@ def admit_session(
                 "suggested_action": "continue_audio_chat",
                 "copy_zh": AUDIO_CONTINUE_COPY,
             }
-        if use_pg:
-            # Real queueing counts chat_sessions rows, not in-process state.
-            if pg.user_has_active_avatar_session(actor.user_id):
-                raise HTTPException(status_code=409, detail={"code": "DUPLICATE_ACTIVE_SESSION"})
-            active_count = pg.count_active_avatar_sessions()
-            if active_count >= _max_concurrent_avatar(store):
-                return _admit_queued_pg(actor, balance)
-            # Slot is free: PG drains the parent's own queued row (same id).
-            promoted = _promote_own_queued_pg(actor, balance)
-            if promoted is not None:
-                return promoted
-        else:
-            # Memory backend: duplicate check, cap comparison, queue append and
-            # the READY insert are one atomic decision (M9, concurrency-safe).
-            memory_gate = store.admit_or_queue_avatar_session(
-                user_id=actor.user_id,
-                school_id=actor.school_id,
-                mode=req.mode.value,
-                language=req.language,
-                cap=_max_concurrent_avatar(store),
-            )
-            if memory_gate["decision"] == "duplicate":
-                raise HTTPException(status_code=409, detail={"code": "DUPLICATE_ACTIVE_SESSION"})
-            if memory_gate["decision"] == "queued":
-                return {
-                    "status": SessionStatus.QUEUED.value,
-                    "queue_position": memory_gate["queue_position"],
-                    "remaining_seconds": balance,
-                }
-
-    if use_pg:
+        # One transaction decides duplicate / queue / promotion / admission, so
+        # concurrent admits can never oversubscribe the cap.
         sid = new_id("ses")
-        pg.insert_session(
-            session_id=sid,
-            school_id=actor.school_id,
+        outcome, decided_id, queue_position = pg.admit_avatar_session(
             user_id=actor.user_id,
-            mode=req.mode.value,
-            status=SessionStatus.READY.value,
+            school_id=actor.school_id,
+            session_id=sid,
+            max_concurrent=_max_concurrent_avatar(),
+            mode=InteractionStage.L3_DIGITAL_HUMAN.value,
         )
-    else:
-        # The atomic gate already inserted the READY session row.
-        sid = memory_gate["session_id"] if memory_gate is not None else new_id("ses")
-        if memory_gate is None:
-            store.sessions[sid] = {
-                "id": sid,
-                "user_id": actor.user_id,
-                "school_id": actor.school_id,
-                "mode": req.mode.value,
-                "language": req.language,
-                "status": SessionStatus.READY.value,
-                "timer_running": False,
-                "first_utterance_at": None,
-                "billable_seconds": 0,
-                "warning_2min_sent": False,
-                "created_at": utc_now_iso(),
-                "ended_at": None,
+        if outcome == pg.ADMIT_DUPLICATE:
+            raise HTTPException(status_code=409, detail={"code": "DUPLICATE_ACTIVE_SESSION"})
+        if outcome == pg.ADMIT_QUEUED:
+            return {
+                "session_id": decided_id,
+                "status": SessionStatus.QUEUED.value,
+                "queue_position": queue_position,
+                "remaining_seconds": balance,
             }
+        if outcome in (pg.ADMIT_PROMOTED, pg.ADMIT_READY):
+            return {
+                "session_id": decided_id,
+                "mode": InteractionStage.L3_DIGITAL_HUMAN.value,
+                "status": SessionStatus.READY.value,
+                "remaining_seconds": balance,
+                "timer_started": False,
+            }
+
+    sid = new_id("ses")
+    pg.insert_session(
+        session_id=sid,
+        school_id=actor.school_id,
+        user_id=actor.user_id,
+        mode=req.mode.value,
+        status=SessionStatus.READY.value,
+    )
     response = {
         "session_id": sid,
         "mode": req.mode.value,
@@ -336,35 +269,20 @@ def get_my_queue_status(
     queue state (with the promoted session id) so the page can hand off
     without forking a second session.
     """
-    if is_pg_enabled():
-        queued_sid = pg.find_queued_session_id(actor.user_id)
-        if queued_sid is not None:
-            return {
-                "status": SessionStatus.QUEUED.value,
-                "session_id": queued_sid,
-                "queue_position": pg.queue_position(queued_sid),
-            }
-        live = pg.find_active_avatar_session(actor.user_id)
-        if live is not None:
-            return {
-                "status": live["status"],
-                "session_id": live["session_id"],
-                "queue_position": None,
-            }
-        return {"status": "none", "session_id": None, "queue_position": None}
-
-    if actor.user_id in store.session_queue:
+    queued_sid = pg.find_queued_session_id(actor.user_id)
+    if queued_sid is not None:
         return {
             "status": SessionStatus.QUEUED.value,
-            "session_id": None,
-            "queue_position": store.session_queue.index(actor.user_id) + 1,
+            "session_id": queued_sid,
+            "queue_position": pg.queue_position(queued_sid),
         }
-    live = next(
-        (s for s in store.active_avatar_sessions() if s["user_id"] == actor.user_id),
-        None,
-    )
+    live = pg.find_active_avatar_session(actor.user_id)
     if live is not None:
-        return {"status": live["status"], "session_id": live["id"], "queue_position": None}
+        return {
+            "status": live["status"],
+            "session_id": live["session_id"],
+            "queue_position": None,
+        }
     return {"status": "none", "session_id": None, "queue_position": None}
 
 
@@ -379,19 +297,11 @@ def cancel_my_queue_entry(
 ):
     """M4 (PR #20 increment): leaving the L3 queue is explicit.
 
-    Ends the parent's queued ``chat_sessions`` row (PG) or drops the
-    ``session_queue`` slot (memory); otherwise the abandoned entry inflates
-    everyone else's queue position forever.
+    Ends the parent's queued ``chat_sessions`` row; otherwise the abandoned
+    entry inflates everyone else's queue position forever.
     """
-    if is_pg_enabled():
-        session_id = pg.cancel_queued_session(actor.user_id)
-        cancelled = session_id is not None
-    else:
-        session_id = None
-        cancelled = actor.user_id in store.session_queue
-        if cancelled:
-            store.session_queue.remove(actor.user_id)
-    return {"cancelled": cancelled, "session_id": session_id}
+    session_id = pg.cancel_queued_session(actor.user_id)
+    return {"cancelled": session_id is not None, "session_id": session_id}
 
 
 @router.post(
@@ -406,19 +316,13 @@ def mark_first_utterance(
 ):
     """Billing timer starts ONLY on the parent's first spoken utterance (M4/M6)."""
     s = _load_owned_session(session_id, actor, store)
-    if is_pg_enabled():
-        updates: dict[str, Any] = {"status": SessionStatus.ACTIVE.value}
-        if s["first_utterance_at"] is None:
-            now = _utcnow()
-            updates["first_utterance_at"] = now
-            updates["started_at"] = now
-        pg.update_session(session_id, **updates)
-        s = pg.fetch_session(session_id) or s
-    else:
-        if s["first_utterance_at"] is None:
-            s["first_utterance_at"] = utc_now_iso()
-        s["status"] = SessionStatus.ACTIVE.value
-        s["timer_running"] = s["mode"] == InteractionStage.L3_DIGITAL_HUMAN.value
+    updates: dict[str, Any] = {"status": SessionStatus.ACTIVE.value}
+    if s["first_utterance_at"] is None:
+        now = _utcnow()
+        updates["first_utterance_at"] = now
+        updates["started_at"] = now
+    pg.update_session(session_id, **updates)
+    s = pg.fetch_session(session_id) or s
     timer_running = s["mode"] == InteractionStage.L3_DIGITAL_HUMAN.value and (
         s["status"] == SessionStatus.ACTIVE.value
     )
@@ -442,12 +346,8 @@ def pause_timer(
 ):
     """Pause billing timer while parent watches a tool demo or downloads a PDF (M6)."""
     s = _load_owned_session(session_id, actor, store)
-    if is_pg_enabled():
-        pg.update_session(session_id, status=SessionStatus.PAUSED.value)
-        s = pg.fetch_session(session_id) or s
-    else:
-        s["status"] = SessionStatus.PAUSED.value
-        s["timer_running"] = False
+    pg.update_session(session_id, status=SessionStatus.PAUSED.value)
+    s = pg.fetch_session(session_id) or s
     return {"session_id": session_id, "status": s["status"], "timer_running": False}
 
 
@@ -462,12 +362,8 @@ def resume_timer(
     store: StateStore = Depends(get_store),
 ):
     s = _load_owned_session(session_id, actor, store)
-    if is_pg_enabled():
-        pg.update_session(session_id, status=SessionStatus.ACTIVE.value)
-        s = pg.fetch_session(session_id) or s
-    else:
-        s["status"] = SessionStatus.ACTIVE.value
-        s["timer_running"] = s["mode"] == InteractionStage.L3_DIGITAL_HUMAN.value
+    pg.update_session(session_id, status=SessionStatus.ACTIVE.value)
+    s = pg.fetch_session(session_id) or s
     return {"session_id": session_id, "status": s["status"], "timer_running": s["timer_running"]}
 
 
@@ -498,23 +394,15 @@ def tick_session_usage(
     )
     status_value = s["status"]
     if reminder or degrade_to_audio:
-        if is_pg_enabled():
-            updates: dict[str, Any] = {}
-            if reminder:
-                updates["warning_2min_sent"] = True
-            if degrade_to_audio:
-                updates["status"] = SessionStatus.DEGRADED_AUDIO.value
-                updates["free_audio_offered"] = True
-            if updates:
-                pg.update_session(session_id, **updates)
-            status_value = updates.get("status", s["status"])
-        else:
-            if reminder:
-                s["warning_2min_sent"] = True
-            if degrade_to_audio:
-                status_value = SessionStatus.DEGRADED_AUDIO.value
-                s["status"] = SessionStatus.DEGRADED_AUDIO.value
-                s["timer_running"] = False
+        updates: dict[str, Any] = {}
+        if reminder:
+            updates["warning_2min_sent"] = True
+        if degrade_to_audio:
+            updates["status"] = SessionStatus.DEGRADED_AUDIO.value
+            updates["free_audio_offered"] = True
+        if updates:
+            pg.update_session(session_id, **updates)
+        status_value = updates.get("status", s["status"])
     return {
         "session_id": session_id,
         "projected_remaining_seconds": projected_remaining,
@@ -543,37 +431,22 @@ def finish_session(
     s = _load_owned_session(session_id, actor, store)
     deduct = req.billable_seconds if s["mode"] == InteractionStage.L3_DIGITAL_HUMAN.value else 0
     ledger_row: dict[str, Any] | None = None
-    if is_pg_enabled():
-        pg.update_session(
-            session_id,
-            status=SessionStatus.ENDED.value,
-            ended_at=_utcnow(),
-            billable_seconds=deduct,
+    pg.update_session(
+        session_id,
+        status=SessionStatus.ENDED.value,
+        ended_at=_utcnow(),
+        billable_seconds=deduct,
+    )
+    if deduct > 0:
+        ledger_row = pg.append_session_deduct(
+            user_id=actor.user_id,
+            school_id=actor.school_id,
+            session_id=session_id,
+            deduct_seconds=deduct,
         )
-        if deduct > 0:
-            ledger_row = pg.append_session_deduct(
-                user_id=actor.user_id,
-                school_id=actor.school_id,
-                session_id=session_id,
-                deduct_seconds=deduct,
-            )
-        # The freed avatar slot serves the FIFO queue head (PR #20 increment).
-        if s["mode"] == InteractionStage.L3_DIGITAL_HUMAN.value:
-            _maybe_promote_next_queued_pg()
-    else:
-        s["status"] = SessionStatus.ENDED.value
-        s["timer_running"] = False
-        s["ended_at"] = utc_now_iso()
-        s["billable_seconds"] = deduct
-        if deduct > 0:
-            ledger_row = store.append_ledger(
-                user_id=actor.user_id,
-                school_id=actor.school_id,
-                delta_seconds=-deduct,
-                event_type="session_deduct",
-                ref_id=session_id,
-                idempotency_key=f"session_deduct:{session_id}",
-            )
+    # The freed avatar slot serves the FIFO queue head (PR #20 increment).
+    if s["mode"] == InteractionStage.L3_DIGITAL_HUMAN.value:
+        _maybe_promote_next_queued_pg()
     return {
         "session_id": session_id,
         "status": SessionStatus.ENDED.value,
@@ -604,30 +477,15 @@ def append_session_message(
     if not content:
         raise HTTPException(status_code=400, detail={"code": "EMPTY_MESSAGE"})
     _load_owned_session(session_id, actor, store)
-    if is_pg_enabled():
-        persisted = pg.insert_message(
-            session_id=session_id,
-            school_id=actor.school_id,
-            user_id=actor.user_id,
-            role=req.role,
-            content=content,
-        )
-        message_id = persisted["id"]
-        created_at = persisted["created_at"]
-    else:
-        message_id = new_id("msg")
-        created_at = utc_now_iso()
-        store.chat_messages.append(
-            {
-                "id": message_id,
-                "school_id": actor.school_id,
-                "session_id": session_id,
-                "user_id": actor.user_id,
-                "role": req.role,
-                "content": content,
-                "created_at": created_at,
-            }
-        )
+    persisted = pg.insert_message(
+        session_id=session_id,
+        school_id=actor.school_id,
+        user_id=actor.user_id,
+        role=req.role,
+        content=content,
+    )
+    message_id = persisted["id"]
+    created_at = persisted["created_at"]
     return {
         "message_id": message_id,
         "session_id": session_id,
@@ -647,10 +505,7 @@ def get_my_ledger(
     actor: ActorContext = Depends(require_consented_parent),
     store: StateStore = Depends(get_store),
 ):
-    if is_pg_enabled():
-        entries = pg.fetch_ledger_entries(actor.user_id)
-    else:
-        entries = [e for e in store.minute_ledger if e["user_id"] == actor.user_id]
+    entries = pg.fetch_ledger_entries(actor.user_id)
     return {
         "remaining_seconds": resolve_balance_seconds(actor.user_id, store),
         "entries": entries,
@@ -718,10 +573,7 @@ def _load_internal_session(
     store: StateStore,
 ) -> dict[str, Any]:
     """Load an engine-created session owned by ``user_id``; 404 otherwise."""
-    if is_pg_enabled():
-        session = pg.fetch_session(session_id)
-    else:
-        session = store.sessions.get(session_id)
+    session = pg.fetch_session(session_id)
     if not session or session["user_id"] != user_id:
         raise HTTPException(status_code=404, detail={"code": "INTERNAL_SESSION_NOT_FOUND"})
     return session
@@ -742,24 +594,6 @@ def _internal_session_payload(
     }
 
 
-def _internal_admit_queued_pg(req: InternalAdmitRequest, balance: int) -> dict[str, Any]:
-    """Insert a queued ``chat_sessions`` row keyed by the engine session id."""
-    pg.insert_session(
-        session_id=req.session_id,
-        school_id=req.school_id,
-        user_id=req.user_id,
-        mode=InteractionStage.L3_DIGITAL_HUMAN.value,
-        status=SessionStatus.QUEUED.value,
-    )
-    position = pg.queue_position(req.session_id)
-    if position is not None:
-        pg.update_session(req.session_id, queued_position=position)
-    return {
-        "session_id": req.session_id,
-        "status": SessionStatus.QUEUED.value,
-        "queue_position": position,
-        "remaining_seconds": balance,
-    }
 
 
 @router.post(
@@ -774,12 +608,11 @@ def internal_admit_session(
     store: StateStore = Depends(get_store),
 ):
     """Engine-side admit: same queue/balance gates, engine id as the row id."""
-    use_pg = is_pg_enabled()
-    existing = pg.fetch_session(req.session_id) if use_pg else store.sessions.get(req.session_id)
+    existing = pg.fetch_session(req.session_id)
     if existing:
         # Idempotent re-admit of the same engine session (hook retries, restarts).
         if existing["status"] == SessionStatus.QUEUED.value:
-            position = pg.queue_position(req.session_id) if use_pg else None
+            position = pg.queue_position(req.session_id)
             return {
                 "session_id": req.session_id,
                 "status": SessionStatus.QUEUED.value,
@@ -789,7 +622,6 @@ def internal_admit_session(
         return _internal_session_payload(existing, req.user_id, store)
 
     balance = resolve_balance_seconds(req.user_id, store)
-    memory_gate: dict[str, Any] | None = None
     if req.mode == InteractionStage.L3_DIGITAL_HUMAN:
         if balance <= 0:
             return {
@@ -798,64 +630,46 @@ def internal_admit_session(
                 "suggested_action": "continue_audio_chat",
                 "copy_zh": AUDIO_CONTINUE_COPY,
             }
-        if use_pg:
-            if pg.user_has_active_avatar_session(req.user_id):
-                raise HTTPException(status_code=409, detail={"code": "DUPLICATE_ACTIVE_SESSION"})
-            active_count = pg.count_active_avatar_sessions()
-            if active_count >= _max_concurrent_avatar(store):
-                return _internal_admit_queued_pg(req, balance)
-        else:
-            # Same atomic gate as the parent surface: duplicate check, cap and
-            # queue/insert share one critical section keyed by the engine id.
-            memory_gate = store.admit_or_queue_avatar_session(
-                user_id=req.user_id,
-                school_id=req.school_id,
-                mode=req.mode.value,
-                language=req.language,
-                cap=_max_concurrent_avatar(store),
-                session_id=req.session_id,
-            )
-            if memory_gate["decision"] == "duplicate":
-                raise HTTPException(status_code=409, detail={"code": "DUPLICATE_ACTIVE_SESSION"})
-            if memory_gate["decision"] == "queued":
-                return {
-                    "session_id": req.session_id,
-                    "status": SessionStatus.QUEUED.value,
-                    "queue_position": memory_gate["queue_position"],
-                    "remaining_seconds": balance,
-                }
-
-    if use_pg:
-        pg.insert_session(
-            session_id=req.session_id,
-            school_id=req.school_id,
+        # Same atomic decision as the parent-facing admit, but the engine's own
+        # session id is always the row id (no queue reuse, no promotion).
+        outcome, decided_id, queue_position = pg.admit_avatar_session(
             user_id=req.user_id,
-            mode=req.mode.value,
-            status=SessionStatus.READY.value,
+            school_id=req.school_id,
+            session_id=req.session_id,
+            max_concurrent=_max_concurrent_avatar(),
+            mode=InteractionStage.L3_DIGITAL_HUMAN.value,
+            reuse_queued=False,
+            promote_own=False,
         )
+        if outcome == pg.ADMIT_DUPLICATE:
+            raise HTTPException(status_code=409, detail={"code": "DUPLICATE_ACTIVE_SESSION"})
+        if outcome == pg.ADMIT_QUEUED:
+            return {
+                "session_id": decided_id or req.session_id,
+                "status": SessionStatus.QUEUED.value,
+                "queue_position": queue_position,
+                "remaining_seconds": balance,
+            }
+        # ADMIT_READY already inserted the row inside the locked transaction.
         session = pg.fetch_session(req.session_id) or {
             "id": req.session_id,
             "mode": req.mode.value,
             "status": SessionStatus.READY.value,
         }
-    else:
-        # The atomic gate already inserted the READY session row.
-        session = memory_gate["session"] if memory_gate is not None else {
-            "id": req.session_id,
-            "user_id": req.user_id,
-            "school_id": req.school_id,
-            "mode": req.mode.value,
-            "language": req.language,
-            "status": SessionStatus.READY.value,
-            "timer_running": False,
-            "first_utterance_at": None,
-            "billable_seconds": 0,
-            "warning_2min_sent": False,
-            "created_at": utc_now_iso(),
-            "ended_at": None,
-        }
-        if memory_gate is None:
-            store.sessions[req.session_id] = session
+        return _internal_session_payload(session, req.user_id, store)
+
+    pg.insert_session(
+        session_id=req.session_id,
+        school_id=req.school_id,
+        user_id=req.user_id,
+        mode=req.mode.value,
+        status=SessionStatus.READY.value,
+    )
+    session = pg.fetch_session(req.session_id) or {
+        "id": req.session_id,
+        "mode": req.mode.value,
+        "status": SessionStatus.READY.value,
+    }
     return _internal_session_payload(session, req.user_id, store)
 
 
@@ -872,19 +686,13 @@ def internal_first_utterance(
 ):
     """Engine hook ②: the parent's first valid ASR result starts the timer."""
     s = _load_internal_session(session_id, req.user_id, store)
-    if is_pg_enabled():
-        updates: dict[str, Any] = {"status": SessionStatus.ACTIVE.value}
-        if s["first_utterance_at"] is None:
-            now = _utcnow()
-            updates["first_utterance_at"] = now
-            updates["started_at"] = now
-        pg.update_session(session_id, **updates)
-        s = pg.fetch_session(session_id) or s
-    else:
-        if s["first_utterance_at"] is None:
-            s["first_utterance_at"] = utc_now_iso()
-        s["status"] = SessionStatus.ACTIVE.value
-        s["timer_running"] = s["mode"] == InteractionStage.L3_DIGITAL_HUMAN.value
+    updates: dict[str, Any] = {"status": SessionStatus.ACTIVE.value}
+    if s["first_utterance_at"] is None:
+        now = _utcnow()
+        updates["first_utterance_at"] = now
+        updates["started_at"] = now
+    pg.update_session(session_id, **updates)
+    s = pg.fetch_session(session_id) or s
     timer_running = s["mode"] == InteractionStage.L3_DIGITAL_HUMAN.value and (
         s["status"] == SessionStatus.ACTIVE.value
     )
@@ -909,12 +717,8 @@ def internal_pause_timer(
 ):
     """Engine hook ③ (pause): toolbox demo/PDF suspends the billing timer."""
     s = _load_internal_session(session_id, req.user_id, store)
-    if is_pg_enabled():
-        pg.update_session(session_id, status=SessionStatus.PAUSED.value)
-        s = pg.fetch_session(session_id) or s
-    else:
-        s["status"] = SessionStatus.PAUSED.value
-        s["timer_running"] = False
+    pg.update_session(session_id, status=SessionStatus.PAUSED.value)
+    s = pg.fetch_session(session_id) or s
     return {"session_id": session_id, "status": s["status"], "timer_running": False}
 
 
@@ -931,12 +735,8 @@ def internal_resume_timer(
 ):
     """Engine hook ③ (resume): back from the toolbox, timer runs again."""
     s = _load_internal_session(session_id, req.user_id, store)
-    if is_pg_enabled():
-        pg.update_session(session_id, status=SessionStatus.ACTIVE.value)
-        s = pg.fetch_session(session_id) or s
-    else:
-        s["status"] = SessionStatus.ACTIVE.value
-        s["timer_running"] = s["mode"] == InteractionStage.L3_DIGITAL_HUMAN.value
+    pg.update_session(session_id, status=SessionStatus.ACTIVE.value)
+    s = pg.fetch_session(session_id) or s
     return {"session_id": session_id, "status": s["status"], "timer_running": s["timer_running"]}
 
 
@@ -960,37 +760,22 @@ def internal_finish_session(
     s = _load_internal_session(session_id, req.user_id, store)
     deduct = req.billable_seconds if s["mode"] == InteractionStage.L3_DIGITAL_HUMAN.value else 0
     ledger_row: dict[str, Any] | None = None
-    if is_pg_enabled():
-        pg.update_session(
-            session_id,
-            status=SessionStatus.ENDED.value,
-            ended_at=_utcnow(),
-            billable_seconds=deduct,
+    pg.update_session(
+        session_id,
+        status=SessionStatus.ENDED.value,
+        ended_at=_utcnow(),
+        billable_seconds=deduct,
+    )
+    if deduct > 0:
+        ledger_row = pg.append_session_deduct(
+            user_id=req.user_id,
+            school_id=s["school_id"],
+            session_id=session_id,
+            deduct_seconds=deduct,
         )
-        if deduct > 0:
-            ledger_row = pg.append_session_deduct(
-                user_id=req.user_id,
-                school_id=s["school_id"],
-                session_id=session_id,
-                deduct_seconds=deduct,
-            )
-        # Engine-hook teardown frees the slot too — same FIFO promotion.
-        if s["mode"] == InteractionStage.L3_DIGITAL_HUMAN.value:
-            _maybe_promote_next_queued_pg()
-    else:
-        s["status"] = SessionStatus.ENDED.value
-        s["timer_running"] = False
-        s["ended_at"] = utc_now_iso()
-        s["billable_seconds"] = deduct
-        if deduct > 0:
-            ledger_row = store.append_ledger(
-                user_id=req.user_id,
-                school_id=s["school_id"],
-                delta_seconds=-deduct,
-                event_type="session_deduct",
-                ref_id=session_id,
-                idempotency_key=f"session_deduct:{session_id}",
-            )
+    # Engine-hook teardown frees the slot too — same FIFO promotion.
+    if s["mode"] == InteractionStage.L3_DIGITAL_HUMAN.value:
+        _maybe_promote_next_queued_pg()
     return {
         "session_id": session_id,
         "status": SessionStatus.ENDED.value,

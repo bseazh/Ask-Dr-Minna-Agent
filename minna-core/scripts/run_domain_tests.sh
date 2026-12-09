@@ -13,6 +13,9 @@ fi
 
 TARGET="${1:-all}"
 export PYTHONPATH="${ROOT_DIR}"
+# Phase 4 / FR-016: there is no in-memory backend any more, so every run needs
+# the test database. Override MINNA_DATABASE_URL to point somewhere else.
+export MINNA_DATABASE_URL="${MINNA_DATABASE_URL:-postgresql+psycopg://localhost:5432/minna_test}"
 
 case "$TARGET" in
   brain)           "$PYTEST_BIN" -v "${ROOT_DIR}/tests/domains/test_brain_guardrails.py" \

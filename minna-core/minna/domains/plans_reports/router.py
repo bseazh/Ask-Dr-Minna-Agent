@@ -26,7 +26,6 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
 from minna.brain.prompts import RETURN_GREETING_TEMPLATE
-from minna.db.session import is_pg_enabled
 from minna.domains.plans_reports import service
 from minna.domains.sessions_ledger import persistence as session_pg
 from minna.shared.contracts import ActorContext
@@ -104,10 +103,22 @@ class InternalReturnGreetingResponse(BaseModel):
 
 
 class GenerateReportResponse(BaseModel):
-    queued: bool
+    """Hangup response: the summary is already generated, so it travels here.
+
+    ``queued`` stays in the payload for the frontend contract but is always
+    ``False`` now — FR-018 removed the report queue.
+    """
+
+    queued: bool = False
     report_id: str
     session_id: str
     report_status: str
+    summary_zh: str | None = None
+    core_concern: str | None = None
+    empathy_affirmation: str | None = None
+    next_step_try: str | None = None
+    style_check_passed: bool = False
+    style_reasons: list[str] = []
 
 
 class SessionReportTurn(BaseModel):
@@ -167,27 +178,13 @@ class ReportListResponse(BaseModel):
     reports: list[ReportHistoryItem]
 
 
-class TickReportResponse(BaseModel):
-    """Queue-empty returns only ``ticked``+``reason``; a drained job adds the ids."""
-
-    ticked: bool
-    reason: str | None = None
-    job_id: str | None = None
-    job_type: str | None = None
-    report_id: str | None = None
-    status: str | None = None
-
-
 def _load_owned_session(
     session_id: str,
     actor: ActorContext,
     store: StateStore,
 ) -> dict[str, Any]:
     """404 for missing *and* foreign sessions (same rule as Domain 4)."""
-    if is_pg_enabled():
-        session = session_pg.fetch_session(session_id)
-    else:
-        session = store.sessions.get(session_id)
+    session = session_pg.fetch_session(session_id)
     if not session or session.get("user_id") != actor.user_id:
         raise HTTPException(status_code=404, detail={"code": "SESSION_NOT_FOUND"})
     return session
@@ -218,6 +215,12 @@ def create_action_plan(
         return {"saved": False, "reason": "opt_in_not_confirmed"}
     if not req.title.strip():
         raise HTTPException(status_code=400, detail={"code": "EMPTY_TITLE"})
+    if len(req.title.strip()) > service.TITLE_MAX_CHARS:
+        # Reject instead of silently rewriting: the column is VARCHAR(120).
+        raise HTTPException(
+            status_code=400,
+            detail={"code": "TITLE_TOO_LONG", "max_chars": service.TITLE_MAX_CHARS},
+        )
     plan = service.create_plan(
         user_id=actor.user_id,
         school_id=actor.school_id,
@@ -255,6 +258,11 @@ def update_action_plan(
     plan = service.get_plan(plan_id)
     if not plan or plan["user_id"] != actor.user_id:
         raise HTTPException(status_code=404, detail={"code": "PLAN_NOT_FOUND"})
+    if req.title is not None and len(req.title.strip()) > service.TITLE_MAX_CHARS:
+        raise HTTPException(
+            status_code=400,
+            detail={"code": "TITLE_TOO_LONG", "max_chars": service.TITLE_MAX_CHARS},
+        )
     updated = service.update_plan(
         plan_id,
         title=req.title,
@@ -328,13 +336,13 @@ def internal_return_greeting(user_id: str):
 
 
 # ---------------------------------------------------------------------------
-# Session reports (async, non-blocking)
+# Session reports (generated on the spot at hangup)
 # ---------------------------------------------------------------------------
 
 
 @router.post(
     "/api/v1/sessions/{session_id}/report",
-    summary="会话报告：带 transcript 即经 Brain 出小结，否则挂机触发异步入队",
+    summary="会话报告：带 transcript 即经 Brain 出小结，否则挂机当场生成小结并随响应返回",
     response_model=GenerateReportResponse | SessionSummaryResponse,
 )
 async def generate_session_report(
@@ -348,9 +356,9 @@ async def generate_session_report(
     - Explicit ``transcript`` field (Wave 13, ``sessions.ts``): the Brain turns
       the in-memory transcript into the Dr-Zhou summary card right away —
       nothing is stored server-side, under 2 turns is a 400, Brain outage a 503.
-    - No/empty body (M8, ``plans.ts``): trigger the post-session report —
-      enqueue and answer at once. Repeating the call while a report is already
-      pending/ready returns the same ``report_id`` instead of a duplicate job.
+    - No/empty body (M8, ``plans.ts``): generate the post-session report and
+      return its content in this response (FR-018). Repeating the call while a
+      ready report exists returns the same ``report_id`` instead of a duplicate.
     """
     _load_owned_session(session_id, actor, store)
     if req is not None and "transcript" in req.model_fields_set:
@@ -377,32 +385,39 @@ async def generate_session_report(
         return SessionSummaryResponse(report=report)
 
     existing = service.latest_report_for_session(session_id, actor.user_id)
-    if existing and existing["report_status"] in (service.REPORT_PENDING, service.REPORT_READY):
-        return {
-            "queued": existing["report_status"] == service.REPORT_PENDING,
-            "report_id": existing["id"],
-            "session_id": session_id,
-            "report_status": existing["report_status"],
-        }
+    if existing and existing["report_status"] == service.REPORT_READY:
+        # Idempotent: a ready report is never regenerated for the same session.
+        return _report_body(session_id, existing)
     report = service.create_report(
         user_id=actor.user_id,
         school_id=actor.school_id,
         session_id=session_id,
     )
-    report_gen.enqueue_report_job(
-        {
-            "report_id": report["id"],
-            "session_id": session_id,
-            "user_id": actor.user_id,
-        },
-        run_key=f"session_report:{report['id']}",
-        school_id=actor.school_id,
-    )
+    try:
+        report_gen.generate_report(
+            report_id=report["id"],
+            session_id=session_id,
+            user_id=actor.user_id,
+        )
+    except Exception:  # noqa: BLE001 - the hangup must never fail on reporting
+        # Fall back to the soft notice; the caller still gets a 200 and a body.
+        return report_gen.fail_report(report["id"], session_id)
+    return _report_body(session_id, service.get_report(report["id"]) or report)
+
+
+def _report_body(session_id: str, report: dict[str, Any]) -> dict[str, Any]:
+    """Shape one hangup response from a report row (ready or failed)."""
     return {
-        "queued": True,
+        "queued": False,
         "report_id": report["id"],
         "session_id": session_id,
-        "report_status": service.REPORT_PENDING,
+        "report_status": report["report_status"],
+        "summary_zh": report.get("content"),
+        "core_concern": report.get("core_concern"),
+        "empathy_affirmation": report.get("empathy_affirmation"),
+        "next_step_try": report.get("next_step_try"),
+        "style_check_passed": bool(report.get("style_check_passed")),
+        "style_reasons": report.get("style_reasons") or [],
     }
 
 
@@ -472,23 +487,3 @@ def list_session_reports(
         ]
     }
 
-
-@router.post(
-    "/api/v1/internal/reports/tick",
-    summary="内部 worker tick：消费恰好一个排队报告任务，仅返回 id 与状态",
-    response_model=TickReportResponse,
-    response_model_exclude_unset=True,
-)
-def tick_report_queue(
-    store: StateStore = Depends(get_store),
-):
-    """Internal worker tick: drain exactly one queued report job.
-
-    Unauthenticated like the other ``/api/v1/internal/*`` legs (knowledge
-    whitelist/search); the response carries ids and statuses only, never report
-    content.
-    """
-    result = report_gen.process_pending_report_once()
-    if result is None:
-        return {"ticked": False, "reason": "queue_empty"}
-    return {"ticked": True, **result}

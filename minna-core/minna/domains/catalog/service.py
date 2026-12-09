@@ -1,11 +1,7 @@
-"""Dual-mode repository for the parent home catalog (Spec 04 Step 2).
+"""Repository for the parent home catalog (Spec 04 Step 2).
 
-Branches on ``is_pg_enabled()`` exactly like ``knowledge.service``:
-
-- memory mode   -> ``default_store.catalog_items`` (StateStore seeds its three
-  Wave-0 sample rows on init; this module idempotently tops the list up to the
-  full prototype v1.13 set of 8 video categories + audio + toolbox);
-- postgres mode -> ``media_catalog_items`` rows, seeded once and idempotently.
+Rows live in ``media_catalog_items`` and are seeded once, idempotently, up to
+the prototype v1.13 set (8 video categories + audio + toolbox).
 
 Redline: every function here is read-only for billing. Nothing in this domain
 may write to ``minute_ledger`` or change a parent's balance.
@@ -14,11 +10,10 @@ from __future__ import annotations
 
 from typing import Any
 
-from sqlalchemy import select, text as sa_text
+from sqlalchemy import select
 
 from minna.db.models import MediaCatalogItem
-from minna.db.session import get_session_factory, is_pg_enabled
-from minna.shared.store import default_store
+from minna.db.session import get_session_factory
 
 BILLING_RULE_COPY_ZH = "每月 20 分钟面对面交流，从你第一次开口说话才开始计时。"
 BILLING_RULE_NOTE_ZH = (
@@ -233,67 +228,37 @@ def seed_items(school_id: str = DEFAULT_SCHOOL_ID) -> list[dict[str, Any]]:
 
 
 # ---------------------------------------------------------------------------
-# Idempotent seeding (startup / first touch, both backends)
+# Idempotent seeding (startup / first touch)
 # ---------------------------------------------------------------------------
-
-def ensure_catalog_schema() -> None:
-    """Postgres-only additive migration (Spec 16 M-C1 micro-lesson extras).
-
-    ``ADD COLUMN IF NOT EXISTS`` so reruns are no-ops once applied; memory mode
-    stores the same keys directly on its row dicts and needs no DDL.
-    """
-    if not is_pg_enabled():
-        return
-    with get_session_factory()() as session:
-        session.execute(
-            sa_text("ALTER TABLE media_catalog_items ADD COLUMN IF NOT EXISTS cover_key VARCHAR(300)")
-        )
-        session.execute(
-            sa_text("ALTER TABLE media_catalog_items ADD COLUMN IF NOT EXISTS summary_zh VARCHAR(300) DEFAULT ''")
-        )
-        session.execute(
-            sa_text("ALTER TABLE media_catalog_items ADD COLUMN IF NOT EXISTS summary_en VARCHAR(300) DEFAULT ''")
-        )
-        session.commit()
-
 
 def ensure_catalog_seed(school_id: str = DEFAULT_SCHOOL_ID) -> None:
     """Insert missing sample rows only; never overwrite or republish live rows."""
     wanted = seed_items(school_id)
-    if is_pg_enabled():
-        ensure_catalog_schema()
-        ids = [row["id"] for row in wanted]
-        with get_session_factory()() as session:
-            existing = set(
-                session.execute(select(MediaCatalogItem.id).where(MediaCatalogItem.id.in_(ids))).scalars()
-            )
-            for row in wanted:
-                if row["id"] in existing:
-                    continue
-                session.add(
-                    MediaCatalogItem(
-                        id=row["id"],
-                        school_id=row["school_id"],
-                        section=row["section"],
-                        category_code=row["category_code"],
-                        category_label_zh=row["category_label_zh"],
-                        title_zh=row["title_zh"],
-                        title_en=row["title_en"],
-                        duration_sec=row["duration_sec"],
-                        cos_key=row["cos_key"],
-                        printable_cos_key=row["printable_cos_key"],
-                        is_published=row["is_published"],
-                        sort_order=row["sort_order"],
-                    )
+    ids = [row["id"] for row in wanted]
+    with get_session_factory()() as session:
+        existing = set(
+            session.execute(select(MediaCatalogItem.id).where(MediaCatalogItem.id.in_(ids))).scalars()
+        )
+        for row in wanted:
+            if row["id"] in existing:
+                continue
+            session.add(
+                MediaCatalogItem(
+                    id=row["id"],
+                    school_id=row["school_id"],
+                    section=row["section"],
+                    category_code=row["category_code"],
+                    category_label_zh=row["category_label_zh"],
+                    title_zh=row["title_zh"],
+                    title_en=row["title_en"],
+                    duration_sec=row["duration_sec"],
+                    cos_key=row["cos_key"],
+                    printable_cos_key=row["printable_cos_key"],
+                    is_published=row["is_published"],
+                    sort_order=row["sort_order"],
                 )
-            session.commit()
-        return
-
-    known = {item.get("id") for item in default_store.catalog_items}
-    for row in wanted:
-        if row["id"] in known:
-            continue
-        default_store.catalog_items.append(dict(row))
+            )
+        session.commit()
 
 
 # ---------------------------------------------------------------------------
@@ -347,23 +312,14 @@ def _sort_key(item: dict[str, Any]) -> tuple[int, int, int, str]:
 
 def list_published_items(school_id: str | None = None) -> list[dict[str, Any]]:
     """Published items in the fixed prototype order (section -> category -> sort)."""
-    if is_pg_enabled():
-        stmt = select(MediaCatalogItem).where(MediaCatalogItem.is_published.is_(True))
-        if school_id:
-            stmt = stmt.where(
-                (MediaCatalogItem.school_id == school_id) | (MediaCatalogItem.school_id.is_(None))
-            )
-        stmt = stmt.order_by(MediaCatalogItem.sort_order.asc(), MediaCatalogItem.id.asc())
-        with get_session_factory()() as session:
-            items = [_row_dict(row) for row in session.execute(stmt).scalars()]
-        items.sort(key=_sort_key)
-        return items
-
-    items = [
-        dict(item)
-        for item in default_store.catalog_items
-        if item.get("is_published") and (not school_id or item.get("school_id") in (school_id, None))
-    ]
+    stmt = select(MediaCatalogItem).where(MediaCatalogItem.is_published.is_(True))
+    if school_id:
+        stmt = stmt.where(
+            (MediaCatalogItem.school_id == school_id) | (MediaCatalogItem.school_id.is_(None))
+        )
+    stmt = stmt.order_by(MediaCatalogItem.sort_order.asc(), MediaCatalogItem.id.asc())
+    with get_session_factory()() as session:
+        items = [_row_dict(row) for row in session.execute(stmt).scalars()]
     items.sort(key=_sort_key)
     return items
 
@@ -539,7 +495,7 @@ def create_catalog_item(
     summary_zh: str = "",
     summary_en: str = "",
 ) -> dict[str, Any]:
-    """Persist one admin-uploaded catalog row into media_catalog_items (dual-mode)."""
+    """Persist one admin-uploaded catalog row into media_catalog_items."""
     from minna.shared.store import new_id
 
     item_id = new_id("cat")
@@ -560,31 +516,27 @@ def create_catalog_item(
         "is_published": True,
         "sort_order": sort_order,
     }
-    if is_pg_enabled():
-        ensure_catalog_schema()
-        with get_session_factory()() as session:
-            session.add(
-                MediaCatalogItem(
-                    id=item_id,
-                    school_id=school_id,
-                    section=section,
-                    category_code=category_code,
-                    category_label_zh=category_label_zh,
-                    title_zh=row_dict["title_zh"],
-                    title_en=row_dict["title_en"],
-                    duration_sec=row_dict["duration_sec"],
-                    cos_key=cos_key,
-                    printable_cos_key=printable_cos_key,
-                    cover_key=cover_key,
-                    summary_zh=row_dict["summary_zh"],
-                    summary_en=row_dict["summary_en"],
-                    is_published=True,
-                    sort_order=sort_order,
-                )
+    with get_session_factory()() as session:
+        session.add(
+            MediaCatalogItem(
+                id=item_id,
+                school_id=school_id,
+                section=section,
+                category_code=category_code,
+                category_label_zh=category_label_zh,
+                title_zh=row_dict["title_zh"],
+                title_en=row_dict["title_en"],
+                duration_sec=row_dict["duration_sec"],
+                cos_key=cos_key,
+                printable_cos_key=printable_cos_key,
+                cover_key=cover_key,
+                summary_zh=row_dict["summary_zh"],
+                summary_en=row_dict["summary_en"],
+                is_published=True,
+                sort_order=sort_order,
             )
-            session.commit()
-    else:
-        default_store.catalog_items.append(row_dict)
+        )
+        session.commit()
     return row_dict
 
 
@@ -597,41 +549,25 @@ def find_item_by_cos_key(cos_key: str) -> dict[str, Any] | None:
     """
     if not cos_key:
         return None
-    if is_pg_enabled():
-        stmt = select(MediaCatalogItem).where(MediaCatalogItem.cos_key == cos_key).limit(1)
-        with get_session_factory()() as session:
-            row = session.execute(stmt).scalars().first()
-            return _row_dict(row) if row else None
-    for item in default_store.catalog_items:
-        if item.get("cos_key") == cos_key:
-            return dict(item)
-    return None
+    stmt = select(MediaCatalogItem).where(MediaCatalogItem.cos_key == cos_key).limit(1)
+    with get_session_factory()() as session:
+        row = session.execute(stmt).scalars().first()
+        return _row_dict(row) if row else None
 
 
 def get_item(item_id: str) -> dict[str, Any] | None:
     """Fetch a catalog row regardless of publish state (admin takedown path)."""
-    if is_pg_enabled():
-        with get_session_factory()() as session:
-            row = session.get(MediaCatalogItem, item_id)
-            return _row_dict(row) if row else None
-    for item in default_store.catalog_items:
-        if item.get("id") == item_id:
-            return dict(item)
-    return None
+    with get_session_factory()() as session:
+        row = session.get(MediaCatalogItem, item_id)
+        return _row_dict(row) if row else None
 
 
 def unpublish_item(item_id: str) -> dict[str, Any] | None:
     """Set ``is_published=False`` synchronously; parents lose it immediately."""
-    if is_pg_enabled():
-        with get_session_factory()() as session:
-            row = session.get(MediaCatalogItem, item_id)
-            if row is None:
-                return None
-            row.is_published = False
-            session.commit()
-            return _row_dict(row)
-    for item in default_store.catalog_items:
-        if item.get("id") == item_id:
-            item["is_published"] = False
-            return dict(item)
-    return None
+    with get_session_factory()() as session:
+        row = session.get(MediaCatalogItem, item_id)
+        if row is None:
+            return None
+        row.is_published = False
+        session.commit()
+        return _row_dict(row)

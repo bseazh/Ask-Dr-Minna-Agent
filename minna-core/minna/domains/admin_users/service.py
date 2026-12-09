@@ -1,8 +1,8 @@
-"""Password auth & Admin User Management service (dual-mode: memory / postgres).
+"""Password auth & Admin User Management service (PostgreSQL backend).
 
 Uses PBKDF2-HMAC-SHA256 salted password hashes stored in ``user_identities``
-(provider='password_hash') so it works across both PostgreSQL and in-memory
-StateStore without requiring an extra schema migration.
+(provider='password_hash') so the credential lives next to every other
+identity the account owns.
 """
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ from typing import Any
 from sqlalchemy import select
 
 from minna.db.models import ConsentRecord, MinuteLedger, User, UserIdentity
-from minna.db.session import get_session_factory, is_pg_enabled
+from minna.db.session import get_session_factory
 from minna.domains.auth_consent import service as auth_service
 from minna.shared.contracts import CURRENT_CONSENT_VERSION, UserRole
 from minna.shared.ledger import resolve_balance_seconds
@@ -130,12 +130,10 @@ def ensure_default_accounts(store: StateStore) -> list[dict[str, Any]]:
     - missing -> created fresh with PBKDF2 password, consent pre-accepted for
       parent roles, and the demo balance/plan/report presets applied once.
 
-    Returns all four ensured accounts (as plain dicts) on both backends.
+    Returns all four ensured accounts (as plain dicts).
     """
     if not default_accounts_enabled():
         return []
-    if not is_pg_enabled():
-        return [_ensure_account_memory(store, spec) for spec in _default_account_specs()]
 
     fresh: list[tuple[str, str, dict[str, str]]] = []  # (user_id, school_id, spec)
     all_ids: list[tuple[str, str, dict[str, str]]] = []
@@ -168,54 +166,6 @@ def ensure_default_admin(store: StateStore) -> dict[str, Any]:
         if account.get("role") == UserRole.OPS.value:
             return account
     return {}
-
-
-def _ensure_account_memory(store: StateStore, spec: dict[str, str]) -> dict[str, Any]:
-    """Single-account seeding on the in-memory store (idempotent)."""
-    username, phone, role = spec["username"], spec["phone"], spec["role"]
-    uid = store.identity_index.get(("username", username))
-    if uid and uid in store.users:
-        user = store.users[uid]
-        if not user.get("_password_hash"):
-            # Backfill only; an existing password is never overwritten here.
-            user["_password_hash"] = hash_password(spec["password"])
-        return user
-    uid = store.phone_index.get(phone)
-    if uid and uid in store.users:
-        user = store.users[uid]
-        if not user.get("_password_hash"):
-            user["_password_hash"] = hash_password(spec["password"])
-        store.identity_index[("username", username)] = uid
-        return user
-
-    uid = new_id("usr")
-    is_parent = role == UserRole.PARENT.value
-    store.users[uid] = {
-        "id": uid,
-        "school_id": DEFAULT_SCHOOL_ID,
-        "phone_e164": phone,
-        "role": role,
-        "consent_version": CURRENT_CONSENT_VERSION if is_parent else None,
-        "status": "active",
-        "created_at": utc_now_iso(),
-        "_password_hash": hash_password(spec["password"]),
-    }
-    store.phone_index[phone] = uid
-    store.identity_index[("phone", phone)] = uid
-    store.identity_index[("username", username)] = uid
-    if is_parent:
-        store.consent_records.append(
-            {
-                "id": new_id("cst"),
-                "user_id": uid,
-                "school_id": DEFAULT_SCHOOL_ID,
-                "policy_version": CURRENT_CONSENT_VERSION,
-                "action": "accepted",
-                "created_at": utc_now_iso(),
-            }
-        )
-    _apply_account_preset(uid, DEFAULT_SCHOOL_ID, spec)
-    return store.users[uid]
 
 
 def _ensure_account_pg(
@@ -343,53 +293,37 @@ def _apply_account_preset(user_id: str, school_id: str, spec: dict[str, str]) ->
 
 def _seed_parent_balance(user_id: str, school_id: str) -> None:
     """Idempotent 1200s (20 min) welcome grant, identical to the signup grant."""
-    if is_pg_enabled():
-        from minna.domains.auth_consent.service import _grant_initial_minutes_pg
+    from minna.domains.auth_consent.service import _grant_initial_minutes_pg
 
-        with get_session_factory()() as db:
-            _grant_initial_minutes_pg(db, user_id, school_id)
-            db.commit()
-        return
-    store = _default_store()
-    store.grant_initial_minutes(user_id, school_id)
+    with get_session_factory()() as db:
+        _grant_initial_minutes_pg(db, user_id, school_id)
+        db.commit()
 
 
 def _seed_vip_balance(user_id: str, school_id: str) -> None:
     """Idempotent 960s (16 min) returning-parent demo balance."""
     delta_seconds = 960
-    if is_pg_enabled():
-        with get_session_factory()() as db:
-            exists = db.scalar(
-                select(MinuteLedger.id).where(
-                    MinuteLedger.idempotency_key == f"grant:{user_id}:initial"
-                )
+    with get_session_factory()() as db:
+        exists = db.scalar(
+            select(MinuteLedger.id).where(
+                MinuteLedger.idempotency_key == f"grant:{user_id}:initial"
             )
-            if exists is not None:
-                return
-            db.add(
-                MinuteLedger(
-                    id=new_id("ldg"),
-                    school_id=school_id,
-                    user_id=user_id,
-                    delta_seconds=delta_seconds,
-                    balance_after_seconds=delta_seconds,
-                    event_type="monthly_grant",
-                    ref_id="seed_vip_balance",
-                    idempotency_key=f"grant:{user_id}:initial",
-                )
-            )
-            db.commit()
-        return
-    store = _default_store()
-    if store.get_balance_seconds(user_id) == 0:
-        store.append_ledger(
-            user_id=user_id,
-            school_id=school_id,
-            delta_seconds=delta_seconds,
-            event_type="monthly_grant",
-            ref_id="seed_vip_balance",
-            idempotency_key=f"grant:{user_id}:initial",
         )
+        if exists is not None:
+            return
+        db.add(
+            MinuteLedger(
+                id=new_id("ldg"),
+                school_id=school_id,
+                user_id=user_id,
+                delta_seconds=delta_seconds,
+                balance_after_seconds=delta_seconds,
+                event_type="monthly_grant",
+                ref_id="seed_vip_balance",
+                idempotency_key=f"grant:{user_id}:initial",
+            )
+        )
+        db.commit()
 
 
 def _seed_vip_history(user_id: str, school_id: str) -> None:
@@ -420,13 +354,6 @@ def _seed_vip_history(user_id: str, school_id: str) -> None:
         )
 
 
-def _default_store() -> StateStore:
-    from minna.shared.store import default_store
-
-    return default_store
-
-
-
 def _user_to_dict(u: User) -> dict[str, Any]:
     return {
         "id": u.id,
@@ -441,11 +368,6 @@ def _user_to_dict(u: User) -> dict[str, Any]:
 
 def set_user_password(store: StateStore, user_id: str, new_password: str) -> None:
     pw_hash = hash_password(new_password)
-    if not is_pg_enabled():
-        if user_id not in store.users:
-            raise auth_service.ServiceError(404, "USER_NOT_FOUND")
-        store.users[user_id]["_password_hash"] = pw_hash
-        return
     with get_session_factory()() as db:
         u = db.get(User, user_id)
         if not u:
@@ -479,18 +401,6 @@ def authenticate_password(store: StateStore, account: str, password: str) -> dic
     """
     ensure_default_admin(store)
     acct = auth_service.normalize_phone_or_account(account)
-    if not is_pg_enabled():
-        uid = store.phone_index.get(acct) or store.identity_index.get(("username", acct))
-        if not uid or uid not in store.users:
-            raise auth_service.ServiceError(401, "INVALID_CREDENTIALS")
-        user = store.users[uid]
-        if user.get("status") != "active":
-            raise auth_service.ServiceError(403, "ACCOUNT_SUSPENDED")
-        stored_hash = user.get("_password_hash", "")
-        if not stored_hash or not verify_password(password, stored_hash):
-            raise auth_service.ServiceError(401, "INVALID_CREDENTIALS")
-        return user
-
     with get_session_factory()() as db:
         u = db.scalar(select(User).where(User.phone_e164 == acct))
         if not u:
@@ -530,11 +440,8 @@ def list_users(
 ) -> list[dict[str, Any]]:
     ensure_default_admin(store)
     q_low = q.strip().lower()
-    if not is_pg_enabled():
-        rows = list(store.users.values())
-    else:
-        with get_session_factory()() as db:
-            rows = [_user_to_dict(u) for u in db.scalars(select(User)).all()]
+    with get_session_factory()() as db:
+        rows = [_user_to_dict(u) for u in db.scalars(select(User)).all()]
 
     out: list[dict[str, Any]] = []
     for u in rows:
@@ -575,25 +482,6 @@ def update_user(
     if status is not None and status not in allowed_status:
         raise auth_service.ServiceError(400, "INVALID_STATUS")
 
-    if not is_pg_enabled():
-        u = store.users.get(user_id)
-        if not u:
-            raise auth_service.ServiceError(404, "USER_NOT_FOUND")
-        if role is not None:
-            u["role"] = role
-        if school_id is not None:
-            u["school_id"] = school_id
-        if status is not None:
-            u["status"] = status
-        return {
-            "id": u["id"],
-            "phone_e164": u.get("phone_e164"),
-            "school_id": u["school_id"],
-            "role": u["role"],
-            "status": u["status"],
-            "balance_seconds": resolve_balance_seconds(u["id"], store),
-        }
-
     with get_session_factory()() as db:
         u = db.get(User, user_id)
         if not u:
@@ -626,33 +514,11 @@ def adjust_user_minutes(
 ) -> dict[str, Any]:
     if delta_minutes == 0:
         raise auth_service.ServiceError(400, "ZERO_DELTA")
-    if not is_pg_enabled():
-        u = store.users.get(user_id)
+    with get_session_factory()() as db:
+        u = db.get(User, user_id)
         if not u:
             raise auth_service.ServiceError(404, "USER_NOT_FOUND")
-        school_id = u["school_id"]
-    else:
-        with get_session_factory()() as db:
-            u = db.get(User, user_id)
-            if not u:
-                raise auth_service.ServiceError(404, "USER_NOT_FOUND")
-            school_id = u.school_id
-
-    if not is_pg_enabled():
-        row = store.append_ledger(
-            user_id=user_id,
-            school_id=school_id,
-            delta_seconds=delta_minutes * 60,
-            event_type="admin_adjust",
-            ref_id=f"admin:{actor_id}:{reason[:40]}",
-            idempotency_key=idempotency_key,
-        )
-        return {
-            "user_id": user_id,
-            "ledger_entry_id": row["id"],
-            "delta_seconds": row["delta_seconds"],
-            "balance_after_seconds": row["balance_after_seconds"],
-        }
+        school_id = u.school_id
 
     with get_session_factory()() as db:
         existing = db.scalar(
@@ -749,30 +615,22 @@ def register_phone_account(
 
 
 def _find_user_by_phone(store: StateStore, phone_e164: str) -> dict[str, Any] | None:
-    """Resolve an existing active user row by canonical phone, dual-mode."""
-    if is_pg_enabled():
-        with get_session_factory()() as db:
-            u = db.scalar(select(User).where(User.phone_e164 == phone_e164))
-            return _user_to_dict(u) if u else None
-    uid = store.phone_index.get(phone_e164)
-    if uid and uid in store.users:
-        return store.users[uid]
-    return None
+    """Resolve an existing active user row by canonical phone."""
+    with get_session_factory()() as db:
+        u = db.scalar(select(User).where(User.phone_e164 == phone_e164))
+        return _user_to_dict(u) if u else None
 
 
 def _user_has_password(store: StateStore, user_id: str) -> bool:
-    """True when the user already holds a password identity (dual-mode)."""
-    if is_pg_enabled():
-        with get_session_factory()() as db:
-            row = db.scalar(
-                select(UserIdentity).where(
-                    UserIdentity.user_id == user_id,
-                    UserIdentity.provider == "password_hash",
-                )
+    """True when the user already holds a password identity."""
+    with get_session_factory()() as db:
+        row = db.scalar(
+            select(UserIdentity).where(
+                UserIdentity.user_id == user_id,
+                UserIdentity.provider == "password_hash",
             )
-            return row is not None
-    user = store.users.get(user_id)
-    return bool(user and user.get("_password_hash"))
+        )
+        return row is not None
 
 
 def get_display_account(store: StateStore, user_id: str, fallback_label: str = "") -> str:
@@ -782,18 +640,13 @@ def get_display_account(store: StateStore, user_id: str, fallback_label: str = "
     their username alias; everyone else shows the caller-provided fallback
     (the caller passes an already-masked phone, never the raw E.164).
     """
-    if is_pg_enabled():
-        with get_session_factory()() as db:
-            username = db.scalar(
-                select(UserIdentity.provider_uid).where(
-                    UserIdentity.user_id == user_id,
-                    UserIdentity.provider == "username",
-                )
+    with get_session_factory()() as db:
+        username = db.scalar(
+            select(UserIdentity.provider_uid).where(
+                UserIdentity.user_id == user_id,
+                UserIdentity.provider == "username",
             )
-        if username:
-            return str(username)
-    else:
-        for (provider, provider_uid), uid in store.identity_index.items():
-            if provider == "username" and uid == user_id:
-                return provider_uid
+        )
+    if username:
+        return str(username)
     return fallback_label or user_id

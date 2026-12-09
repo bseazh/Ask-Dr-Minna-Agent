@@ -1,17 +1,14 @@
-"""PostgreSQL branch of the sessions ladder & append-only minute ledger (Spec 05 Step 2).
+"""PostgreSQL persistence for the sessions ladder & append-only minute ledger (Spec 05 Step 2).
 
-Dual-mode seam: every sessions router handler branches exactly once on
-``minna.db.session.is_pg_enabled()``; this module owns the postgres branch while
-the legacy ``StateStore`` behaviour stays untouched (Wave 0 unit tests).
+Phase 4 made this the only backend; the routers call these functions directly.
 
 Layout notes:
-- ``chat_sessions`` is read/written with parameterised SQL because Wave 2 adds
-  two billing columns the initial Alembic migration predates
-  (``warning_2min_sent``, ``started_at``); ``ensure_schema`` creates them with
-  ``ADD COLUMN IF NOT EXISTS`` so it stays a no-op once the Wave 3 migration
-  lands. ``timer_running`` is deliberately *not* stored: the state machine makes
+- ``chat_sessions`` is read/written with parameterised SQL; the two billing
+  columns (``warning_2min_sent``, ``started_at``) are owned by the Alembic
+  migrations and declared on the ORM model, so no runtime DDL happens here.
+  ``timer_running`` is deliberately *not* stored: the state machine makes
   ``status = active AND mode = avatar_video`` the only billing state, so it is
-  derived on read and always matches the in-memory store's values.
+  derived on read and stays consistent with every caller.
 - ``chat_messages`` / ``minute_ledger`` go through the ORM models.
 - The ledger stays append-only: ``append_session_deduct`` is keyed by
   ``session_deduct:<session_id>`` so repeated ``finish`` callbacks never write a
@@ -56,9 +53,6 @@ _UPDATABLE_COLUMNS = frozenset(
     }
 )
 
-_schema_guard_done = False
-
-
 def utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
@@ -66,22 +60,6 @@ def utcnow() -> datetime:
 def _iso(value: Any) -> str | None:
     """Normalise timestamptz values to the ISO strings the memory store uses."""
     return value.isoformat() if isinstance(value, datetime) else value
-
-
-def ensure_schema() -> None:
-    """Additive, idempotent guard for the two billing columns Wave 2 needs."""
-    global _schema_guard_done
-    if _schema_guard_done:
-        return
-    with get_engine().begin() as conn:
-        conn.exec_driver_sql(
-            "ALTER TABLE chat_sessions "
-            "ADD COLUMN IF NOT EXISTS warning_2min_sent BOOLEAN NOT NULL DEFAULT FALSE"
-        )
-        conn.exec_driver_sql(
-            "ALTER TABLE chat_sessions ADD COLUMN IF NOT EXISTS started_at TIMESTAMPTZ NULL"
-        )
-    _schema_guard_done = True
 
 
 def session_from_row(row: Any) -> dict[str, Any]:
@@ -134,7 +112,6 @@ def insert_session(
 
 
 def fetch_session(session_id: str) -> dict[str, Any] | None:
-    ensure_schema()
     with get_engine().connect() as conn:
         row = conn.execute(_SESSION_SELECT, {"sid": session_id}).mappings().first()
     return session_from_row(row) if row is not None else None
@@ -156,8 +133,147 @@ def update_session(session_id: str, **fields: Any) -> None:
         )
 
 
+ADMIT_READY = "ready"
+ADMIT_PROMOTED = "promoted"
+ADMIT_QUEUED = "queued"
+ADMIT_DUPLICATE = "duplicate"
+
+# Transaction-scoped advisory lock. The concurrency cap is one number for the
+# whole deployment, so a single key serializes every L3 admission: the
+# check-then-act below can never oversubscribe. (The retired memory backend got
+# this from a process-wide lock; the database needs its own.)
+AVATAR_ADMISSION_LOCK_KEY = 0x6D696E6E61  # b"minna"
+
+
+def admit_avatar_session(
+    *,
+    user_id: str,
+    school_id: str,
+    session_id: str,
+    max_concurrent: int,
+    mode: str,
+    reuse_queued: bool = True,
+    promote_own: bool = True,
+) -> tuple[str, str | None, int | None]:
+    """Decide one L3 admission atomically.
+
+    Returns ``(outcome, session_id, queue_position)``:
+    - ``duplicate``  -> the parent already holds a live avatar row (M9 redline);
+    - ``queued``     -> the cap is full; the id is the parent's queued row
+      (existing one reused when ``reuse_queued``, otherwise the freshly
+      inserted ``session_id``);
+    - ``promoted``   -> a slot was free and the parent's own queued row drained
+      (only when ``promote_own``);
+    - ``ready``      -> a slot was free and ``session_id`` was inserted READY.
+
+    ``queue_position`` is written inside the locked transaction, so a burst can
+    never hand two parents the same number.
+
+    The engine-side admit passes ``reuse_queued=False, promote_own=False`` so its
+    caller-supplied session id is always the row id.
+    """
+    active_statuses = list(ACTIVE_AVATAR_STATUSES)
+    queued = SessionStatus.QUEUED.value
+    ready = SessionStatus.READY.value
+    with get_engine().begin() as conn:
+        conn.exec_driver_sql(f"SELECT pg_advisory_xact_lock({AVATAR_ADMISSION_LOCK_KEY})")
+        duplicate = conn.execute(
+            text(
+                "SELECT 1 FROM chat_sessions "
+                "WHERE user_id = :uid AND mode = :mode AND status = ANY(:statuses) LIMIT 1"
+            ),
+            {"uid": user_id, "mode": mode, "statuses": active_statuses},
+        ).first()
+        if duplicate is not None:
+            return ADMIT_DUPLICATE, None, None
+
+        active = int(
+            conn.execute(
+                text(
+                    "SELECT count(*) FROM chat_sessions "
+                    "WHERE mode = :mode AND status = ANY(:statuses)"
+                ),
+                {"mode": mode, "statuses": active_statuses},
+            ).scalar_one()
+        )
+        if active >= max_concurrent:
+            existing = None
+            if reuse_queued:
+                existing = conn.execute(
+                    text(
+                        "SELECT id FROM chat_sessions WHERE user_id = :uid AND status = :queued "
+                        "ORDER BY created_at LIMIT 1"
+                    ),
+                    {"uid": user_id, "queued": queued},
+                ).scalar_one_or_none()
+            if existing is not None:
+                return ADMIT_QUEUED, str(existing), _queue_rank(conn, str(existing))
+            conn.execute(
+                text(
+                    "INSERT INTO chat_sessions (id, school_id, user_id, mode, status) "
+                    "VALUES (:sid, :school, :uid, :mode, :queued)"
+                ),
+                {
+                    "sid": session_id,
+                    "school": school_id,
+                    "uid": user_id,
+                    "mode": mode,
+                    "queued": queued,
+                },
+            )
+            # ``queued_position`` is an admission-order token, not the number we
+            # report: ``created_at`` is transaction-start time, so under a burst
+            # the row order and the admission order can disagree. The token is
+            # assigned under the lock, which makes the reported rank (live queue
+            # order) the same 1..n sequence the admit burst observed.
+            conn.execute(
+                text(
+                    "UPDATE chat_sessions SET queued_position = ("
+                    "  SELECT COALESCE(MAX(queued_position), 0) + 1 FROM chat_sessions "
+                    "  WHERE status = :queued"
+                    ") WHERE id = :sid"
+                ),
+                {"queued": queued, "sid": session_id},
+            )
+            return ADMIT_QUEUED, session_id, _queue_rank(conn, session_id)
+
+        own = None
+        if promote_own:
+            own = conn.execute(
+                text(
+                    "SELECT id FROM chat_sessions WHERE user_id = :uid AND status = :queued "
+                    "ORDER BY created_at LIMIT 1"
+                ),
+                {"uid": user_id, "queued": queued},
+            ).scalar_one_or_none()
+        if own is not None:
+            promoted = conn.execute(
+                text(
+                    "UPDATE chat_sessions SET status = :ready, queued_position = NULL "
+                    "WHERE id = :sid AND status = :queued"
+                ),
+                {"ready": ready, "sid": own, "queued": queued},
+            )
+            if int(promoted.rowcount or 0) > 0:
+                return ADMIT_PROMOTED, str(own), None
+
+        conn.execute(
+            text(
+                "INSERT INTO chat_sessions (id, school_id, user_id, mode, status) "
+                "VALUES (:sid, :school, :uid, :mode, :ready)"
+            ),
+            {
+                "sid": session_id,
+                "school": school_id,
+                "uid": user_id,
+                "mode": mode,
+                "ready": ready,
+            },
+        )
+        return ADMIT_READY, session_id, None
+
+
 def count_active_avatar_sessions() -> int:
-    ensure_schema()
     with get_engine().connect() as conn:
         return int(
             conn.execute(
@@ -172,7 +288,6 @@ def count_active_avatar_sessions() -> int:
 
 def user_has_active_avatar_session(user_id: str) -> bool:
     """M9 redline: one concurrent avatar session per parent."""
-    ensure_schema()
     with get_engine().connect() as conn:
         row = conn.execute(
             text(
@@ -187,7 +302,6 @@ def user_has_active_avatar_session(user_id: str) -> bool:
 
 def find_active_avatar_session(user_id: str) -> dict[str, str] | None:
     """The parent's live avatar row (ready/active/paused), newest first."""
-    ensure_schema()
     with get_engine().connect() as conn:
         row = conn.execute(
             text(
@@ -201,7 +315,6 @@ def find_active_avatar_session(user_id: str) -> dict[str, str] | None:
 
 
 def find_queued_session_id(user_id: str) -> str | None:
-    ensure_schema()
     with get_engine().connect() as conn:
         return conn.execute(
             text(
@@ -218,7 +331,6 @@ def promote_queued_to_ready(session_id: str) -> bool:
     The status guard makes promotion idempotent: a double call (or a race with
     cancel) can never revive a row that moved on.
     """
-    ensure_schema()
     with get_engine().begin() as conn:
         result = conn.execute(
             text(
@@ -236,12 +348,11 @@ def promote_queued_to_ready(session_id: str) -> bool:
 
 def oldest_queued_avatar_session_id() -> str | None:
     """FIFO head of the avatar queue (oldest first, mirroring ``queue_position``)."""
-    ensure_schema()
     with get_engine().connect() as conn:
         return conn.execute(
             text(
                 "SELECT id FROM chat_sessions WHERE mode = :mode AND status = :status "
-                "ORDER BY created_at, id LIMIT 1"
+                "ORDER BY queued_position NULLS LAST, created_at, id LIMIT 1"
             ),
             {"mode": AVATAR_MODE, "status": SessionStatus.QUEUED.value},
         ).scalar_one_or_none()
@@ -265,21 +376,30 @@ def cancel_queued_session(user_id: str) -> str | None:
     return session_id
 
 
-def queue_position(session_id: str) -> int | None:
-    """1-based position among queued rows, oldest first (mirrors the memory queue)."""
-    ensure_schema()
-    with get_engine().connect() as conn:
-        ids = conn.execute(
-            text(
-                "SELECT id FROM chat_sessions WHERE status = :status "
-                "ORDER BY created_at, id"
-            ),
-            {"status": SessionStatus.QUEUED.value},
-        ).scalars().all()
+def _queue_rank(conn: Any, session_id: str) -> int | None:
+    """Live 1-based rank of one row among the queued rows (admission order)."""
+    ids = conn.execute(
+        text(
+            "SELECT id FROM chat_sessions WHERE status = :status "
+            "ORDER BY queued_position NULLS LAST, created_at, id"
+        ),
+        {"status": SessionStatus.QUEUED.value},
+    ).scalars().all()
     try:
         return list(ids).index(session_id) + 1
     except ValueError:
         return None
+
+
+def queue_position(session_id: str) -> int | None:
+    """1-based position among the rows currently queued, in admission order.
+
+    ``queued_position`` (assigned inside the admission lock) supplies the order;
+    the reported number is the live rank, so leaving the queue closes the gap
+    and the parents behind advance by one.
+    """
+    with get_engine().connect() as conn:
+        return _queue_rank(conn, session_id)
 
 
 # ---------------------------------------------------------------------------

@@ -1,23 +1,15 @@
-"""Async session-report worker (Spec 06 Step 2, M8).
+"""Session-report generator (Spec 06 Step 2, M8).
 
-Hangup only *enqueues*: ``router.generate_session_report`` inserts a ``pending``
-``session_reports`` row plus one queue row and returns immediately, so the
-hangup latency never depends on report generation (Spec 06 redline).
-
-Why a sibling queue here: ``minna/worker/queue.py`` owns the knowledge pipeline
-and validates ``job_type`` against its own ``JOB_TYPES`` whitelist; that file is
-read-only for this track. Report jobs therefore use the same ``job_queue``
-table in postgres mode (``job_type = "session_report"``, claimed with the same
-``FOR UPDATE SKIP LOCKED`` recipe) and ``default_store.extra`` in memory mode.
-The controller should add ``JOB_REPORT`` to ``queue.JOB_TYPES`` when wiring the
-single worker loop so one tick drains both pipelines.
+Phase 4 / FR-018: the report is produced **on the spot when the call ends**, so
+the hangup response already carries the summary. There is no report queue any
+more — ``minna/worker/queue.py`` is the single queue in the codebase (FR-017).
 
 Generation is deliberately deterministic (no LLM call): replay the session
-``chat_messages`` through both backends, redact PII, and compose the three-part
-Dr Minna summary (core concern / empathy affirmation / next step to try) that is
-then scored by ``minna.brain.prompts.style_check``. Any failure marks the report
-row ``failed`` and swallows the error - a reporting bug must never surface to
-the parent or crash the worker.
+``chat_messages``, redact PII, and compose the three-part Dr Minna summary
+(core concern / empathy affirmation / next step to try) which is then scored by
+``minna.brain.prompts.style_check``. Any failure marks the report row ``failed``
+and returns the soft notice — a reporting bug must never surface to the parent
+or fail the hangup request.
 
 Privacy redlines: report rows carry the sanitized summary only; logs carry ids
 and statuses, never raw utterance text.
@@ -26,28 +18,13 @@ from __future__ import annotations
 
 import logging
 import re
-from typing import Any, Callable
-
-from sqlalchemy import select
+from typing import Any
 
 from minna.brain.prompts import style_check
-from minna.db.models import JobQueue
-from minna.db.session import get_session_factory, is_pg_enabled
 from minna.domains.plans_reports import service
 from minna.shared.contracts import hash_text
-from minna.shared.store import default_store, new_id, utc_now_iso
 
 logger = logging.getLogger("minna.worker.report_gen")
-
-JOB_REPORT = "session_report"
-MEMORY_REPORT_JOBS_KEY = "session_report_jobs"
-
-QUEUED = "queued"
-RUNNING = "running"
-DONE = "done"
-FAILED = "failed"
-
-MAX_ERROR_CHARS = 300
 
 CONCERN_MAX_CHARS = 60
 TOTAL_HAN_BUDGET = 190
@@ -85,190 +62,6 @@ def redact_pii(text: str) -> str:
     for _name, pattern in _PII_RULES:
         cleaned = pattern.sub(_REDACTED, cleaned)
     return cleaned
-
-
-# ---------------------------------------------------------------------------
-# Lightweight job queue (job_queue table / default_store.extra)
-# ---------------------------------------------------------------------------
-
-
-def _memory_jobs() -> list[dict[str, Any]]:
-    return default_store.extra.setdefault(MEMORY_REPORT_JOBS_KEY, [])
-
-
-def enqueue_report_job(
-    payload: dict[str, Any],
-    run_key: str | None = None,
-    *,
-    school_id: str | None = None,
-) -> str:
-    """Queue one report job; a repeated ``run_key`` returns the first job id."""
-    if is_pg_enabled():
-        from sqlalchemy.exc import IntegrityError
-
-        job_id = new_id("job")
-        with get_session_factory()() as session:
-            session.add(
-                JobQueue(
-                    id=job_id,
-                    school_id=school_id or "sz_pilot",
-                    job_type=JOB_REPORT,
-                    payload=dict(payload),
-                    run_key=run_key,
-                )
-            )
-            try:
-                session.commit()
-            except IntegrityError:
-                session.rollback()
-                existing = _find_job_by_run_key(run_key)
-                if existing is not None:
-                    return existing["id"]
-                raise
-        return job_id
-
-    jobs = _memory_jobs()
-    if run_key:
-        for job in jobs:
-            if job["run_key"] == run_key and job["status"] in (QUEUED, RUNNING, DONE):
-                return job["id"]
-    job_id = new_id("job")
-    jobs.append(
-        {
-            "id": job_id,
-            "school_id": school_id or "sz_pilot",
-            "job_type": JOB_REPORT,
-            "payload": dict(payload),
-            "status": QUEUED,
-            "run_key": run_key,
-            "attempts": 0,
-            "max_attempts": 5,
-            "locked_by": None,
-            "last_error": None,
-            "created_at": utc_now_iso(),
-            "finished_at": None,
-        }
-    )
-    return job_id
-
-
-def _job_dict(row: JobQueue) -> dict[str, Any]:
-    return {
-        "id": row.id,
-        "school_id": row.school_id,
-        "job_type": row.job_type,
-        "payload": dict(row.payload or {}),
-        "status": row.status,
-        "run_key": row.run_key,
-        "attempts": int(row.attempts or 0),
-        "max_attempts": int(row.max_attempts or 1),
-        "last_error": row.last_error,
-    }
-
-
-def _find_job_by_run_key(run_key: str | None) -> dict[str, Any] | None:
-    if not run_key:
-        return None
-    if is_pg_enabled():
-        with get_session_factory()() as session:
-            row = session.execute(
-                select(JobQueue).where(JobQueue.run_key == run_key).limit(1)
-            ).scalars().first()
-            return _job_dict(row) if row is not None else None
-    for job in _memory_jobs():
-        if job["run_key"] == run_key:
-            return job
-    return None
-
-
-def claim_next_report_job(worker_id: str = "report_worker") -> dict[str, Any] | None:
-    """Claim the oldest queued report job, never touching knowledge jobs."""
-    if is_pg_enabled():
-        with get_session_factory()() as session:
-            row = (
-                session.execute(
-                    select(JobQueue)
-                    .where(JobQueue.status == QUEUED, JobQueue.job_type == JOB_REPORT)
-                    .order_by(JobQueue.created_at, JobQueue.id)
-                    .limit(1)
-                    .with_for_update(skip_locked=True)
-                )
-                .scalars()
-                .first()
-            )
-            if row is None:
-                return None
-            row.status = RUNNING
-            row.locked_by = worker_id
-            row.locked_at = utc_now_iso()
-            row.attempts = (row.attempts or 0) + 1
-            session.commit()
-            return _job_dict(row)
-
-    for job in _memory_jobs():
-        if job["status"] == QUEUED and job["job_type"] == JOB_REPORT:
-            job["status"] = RUNNING
-            job["locked_by"] = worker_id
-            job["attempts"] = int(job.get("attempts") or 0) + 1
-            return job
-    return None
-
-
-def complete_report_job(job_id: str, result: dict[str, Any] | None = None) -> None:
-    summary = dict(result or {})
-    if is_pg_enabled():
-        with get_session_factory()() as session:
-            row = session.get(JobQueue, job_id)
-            if row is not None:
-                row.status = DONE
-                row.payload = {**(row.payload or {}), "result": summary}
-                row.locked_by = None
-                row.finished_at = utc_now_iso()
-                session.commit()
-        return
-    for job in _memory_jobs():
-        if job["id"] == job_id:
-            job["status"] = DONE
-            job["payload"] = {**job["payload"], "result": summary}
-            job["finished_at"] = utc_now_iso()
-            return
-
-
-def fail_report_job(job_id: str, error: str) -> None:
-    """Requeue until ``max_attempts`` is exhausted; error text is truncated."""
-    short = (error or "unknown")[:MAX_ERROR_CHARS]
-    logger.warning("report job failed id=%s reason_hash=%s", job_id, hash_text(short))
-    if is_pg_enabled():
-        with get_session_factory()() as session:
-            row = session.get(JobQueue, job_id)
-            if row is not None:
-                row.status = (
-                    FAILED if (row.attempts or 0) >= (row.max_attempts or 1) else QUEUED
-                )
-                row.last_error = short
-                row.locked_by = None
-                row.finished_at = utc_now_iso() if row.status == FAILED else None
-                session.commit()
-        return
-    for job in _memory_jobs():
-        if job["id"] == job_id:
-            attempts = int(job.get("attempts") or 0)
-            job["status"] = FAILED if attempts >= int(job.get("max_attempts") or 1) else QUEUED
-            job["last_error"] = short
-            job["finished_at"] = utc_now_iso() if job["status"] == FAILED else None
-            return
-
-
-def pending_report_jobs() -> int:
-    if is_pg_enabled():
-        with get_session_factory()() as session:
-            rows = session.execute(
-                select(JobQueue.id).where(
-                    JobQueue.status == QUEUED, JobQueue.job_type == JOB_REPORT
-                )
-            ).all()
-            return len(rows)
-    return sum(1 for j in _memory_jobs() if j["status"] == QUEUED and j["job_type"] == JOB_REPORT)
 
 
 # ---------------------------------------------------------------------------
@@ -334,7 +127,7 @@ def _compose_summary(user_id: str, messages: list[dict[str, Any]]) -> dict[str, 
 
 
 # ---------------------------------------------------------------------------
-# Worker entry points
+# Entry point
 # ---------------------------------------------------------------------------
 
 
@@ -348,7 +141,7 @@ def generate_report(
     messages = service.fetch_chat_messages(session_id)
     summary = _compose_summary(user_id, messages)
     passed = bool(summary.pop("style_check_passed"))
-    updated = service.finish_report(
+    service.finish_report(
         report_id,
         status=service.REPORT_READY,
         payload=summary,
@@ -360,47 +153,35 @@ def generate_report(
         hash_text(session_id),
         passed,
     )
-    return {"report_id": report_id, "report_status": service.REPORT_READY}
-
-
-def process_pending_report_once(
-    worker_id: str = "report_worker",
-    *,
-    generator: Callable[..., dict[str, Any]] | None = None,
-) -> dict[str, Any] | None:
-    """Claim and run exactly one queued report job. Never raises."""
-    job = claim_next_report_job(worker_id)
-    if job is None:
-        return None
-    payload = job.get("payload") or {}
-    report_id = str(payload.get("report_id") or "")
-    run = generator or generate_report
-    try:
-        result = run(
-            report_id=report_id,
-            session_id=str(payload.get("session_id") or ""),
-            user_id=str(payload.get("user_id") or ""),
-        )
-    except Exception as exc:  # noqa: BLE001 - reporting must never crash the worker
-        # Fallback: the report row becomes ``failed``; the parent sees a soft
-        # notice instead of an error, and the queue retry policy still applies.
-        service.finish_report(
-            report_id,
-            status=service.REPORT_FAILED,
-            payload=dict(FAILURE_PAYLOAD),
-            style_check_passed=False,
-        )
-        fail_report_job(job["id"], str(exc))
-        return {
-            "job_id": job["id"],
-            "job_type": JOB_REPORT,
-            "report_id": report_id,
-            "status": service.REPORT_FAILED,
-        }
-    complete_report_job(job["id"], result)
     return {
-        "job_id": job["id"],
-        "job_type": JOB_REPORT,
         "report_id": report_id,
-        "status": service.REPORT_READY,
+        "report_status": service.REPORT_READY,
+        "summary_zh": summary["summary_zh"],
+        "core_concern": summary["core_concern"],
+        "empathy_affirmation": summary["empathy_affirmation"],
+        "next_step_try": summary["next_step_try"],
+        "style_check_passed": passed,
+        "style_reasons": summary["style_reasons"],
+    }
+
+
+def fail_report(report_id: str, session_id: str = "") -> dict[str, Any]:
+    """Fall back to the soft notice: the parent never sees an error surface."""
+    service.finish_report(
+        report_id,
+        status=service.REPORT_FAILED,
+        payload=dict(FAILURE_PAYLOAD),
+        style_check_passed=False,
+    )
+    return {
+        "queued": False,
+        "report_id": report_id,
+        "session_id": session_id,
+        "report_status": service.REPORT_FAILED,
+        "summary_zh": FAILURE_PAYLOAD["summary_zh"],
+        "core_concern": None,
+        "empathy_affirmation": None,
+        "next_step_try": None,
+        "style_check_passed": False,
+        "style_reasons": [],
     }

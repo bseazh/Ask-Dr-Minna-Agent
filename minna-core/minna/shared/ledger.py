@@ -1,30 +1,23 @@
-"""Dual-mode balance resolution (Wave 2 seam).
+"""Balance resolution shared by the catalog home, sessions ladder and /ledger.
 
 Single source of truth for "how many avatar seconds does this parent have
-left", shared by the catalog home screen, the sessions ladder and the
-/ledger endpoints. Works in both store backends:
-
-- ``memory``  -> StateStore ledger entries (a monthly grant is seeded on first
-  touch by ``StateStore.ensure_monthly_grant``);
-- ``postgres`` -> append-only ``minute_ledger``: the last row's
-  ``balance_after_seconds`` (the welcome grant is written idempotently at
-  registration by ``auth_consent.service``).
+left". Reads the append-only ``minute_ledger``: the last row's
+``balance_after_seconds`` (the welcome grant is written idempotently at
+registration by ``auth_consent.service``).
 """
 from __future__ import annotations
 
 from typing import Optional
 
-from minna.shared.store import StateStore, default_store
+from minna.shared.store import StateStore
 
 
 def resolve_balance_seconds(user_id: str, store: Optional[StateStore] = None) -> int:
-    """Return remaining face-to-face seconds for ``user_id`` in either backend."""
-    from minna.db.session import is_pg_enabled
+    """Return remaining face-to-face seconds for ``user_id``.
 
-    store = store or default_store
-    if not is_pg_enabled():
-        return store.get_balance_seconds(user_id)
-
+    ``store`` is accepted only for call-site compatibility with the routers that
+    still thread the unused handle around; the ledger is the sole source now.
+    """
     from sqlalchemy import select
 
     from minna.db.models import MinuteLedger

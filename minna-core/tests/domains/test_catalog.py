@@ -13,10 +13,9 @@ import uuid
 import pytest
 from sqlalchemy import text
 
-from minna.db.session import get_engine, get_session_factory, is_pg_enabled
+from minna.db.session import get_engine, get_session_factory
 from minna.domains.catalog import service
 from minna.domains.catalog.signing import expired_media_signature, issue_media_signature
-from minna.shared.store import default_store
 from tests.conftest import login_and_consent
 
 MEDIA_DIR_ENV = "MINNA_STORAGE_LOCAL_DIR"
@@ -96,9 +95,10 @@ def test_t_04_01_home_returns_three_sections_fixed_order_and_balance(client):
 
 
 def test_unpublished_items_never_reach_home(client):
+    from db_helpers import db_execute
+
     _, headers = login_and_consent(client)
-    store_item = next(i for i in default_store.catalog_items if i["id"] == "aud_01")
-    store_item["is_published"] = False
+    db_execute("UPDATE media_catalog_items SET is_published = false WHERE id = 'aud_01'")
     body = client.get("/api/v1/catalog/home", headers=headers).json()
     assert all(item["id"] != "aud_01" for item in body["audio_calm"])
 
@@ -269,19 +269,18 @@ _PG_TABLES_BY_USER: tuple[tuple[str, str], ...] = (
 
 
 def _pg_phone() -> str:
-    return f"+86138{uuid.uuid4().hex[:8]}"
+    # E.164 requires digits: a hex suffix would be rejected as an invalid phone.
+    return f"+86138{uuid.uuid4().int % 10**8:08d}"
 
 
 @pytest.fixture()
 def pg_backend(monkeypatch):
-    monkeypatch.setenv("MINNA_STORE_BACKEND", "postgres")
     monkeypatch.setenv("STORAGE_BACKEND", "local")
     try:
         with get_session_factory()() as session:
             session.execute(text("SELECT 1"))
     except Exception as exc:  # pragma: no cover - local PG not running
         pytest.skip(f"postgres unavailable: {exc}")
-    assert is_pg_enabled() is True
     yield
 
 

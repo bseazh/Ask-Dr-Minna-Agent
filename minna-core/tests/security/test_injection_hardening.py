@@ -12,7 +12,7 @@
   SSE），不存在 text/html 反射面；``{{7*7}}`` 绝不变成 ``49``。
 - SQL 注入风暴后数据面完好：``'; DROP TABLE users;--`` 打满所有字段后
   users 数据一行不丢、phone_index 不损坏、所有表仍可写（内存模式下以
-  ``default_store`` 断言；PG 模式追加 information_schema 表集合前后对比）。
+  ``users``/``user_identities`` 行断言；追加 information_schema 表集合前后对比）。
 - 超长输入（3000 / 10000 字符）：chat 消息在代理层被钳到 ≤2000 再转发；
   其余字段 <500 且原样或 4xx，绝不 500。
 - 断网/降级语义：brain 不可达（connection refused）、中途断流、上游超时
@@ -31,9 +31,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 import minna.api.app as app_module
-from minna.db.session import is_pg_enabled
 from minna.shared.contracts import hash_text
-from minna.shared.store import default_store
+from tests.db_helpers import db_rows
 from tests.conftest import login_and_consent
 
 # ---------------------------------------------------------------------------
@@ -130,20 +129,20 @@ def _brain_down(monkeypatch) -> None:
 
 
 def _users_alive() -> None:
-    """Memory-mode stand-in for 'PG 的 users 表仍存在且可查询'。
+    """users 表仍存在且可查询：一行未丢、手机号身份索引未损坏。"""
+    users = db_rows("users")
+    assert users, "users 表被清空"
+    phone_identities = {
+        i["provider_uid"]: i["user_id"]
+        for i in db_rows("user_identities", where="provider = 'phone'")
+    }
+    for user in users:
+        assert user["phone_e164"]
+        assert phone_identities.get(user["phone_e164"]) == user["id"]
 
-    一行未丢 + phone_index 未损坏 + 仍然可登录（= users 存储仍可读写）。
-    """
-    assert default_store.users, "users 存储被清空"
-    for user in default_store.users.values():
-        assert user.get("phone_e164")
-        assert default_store.phone_index.get(user["phone_e164"]) == user["id"]
 
-
-def _pg_tables(client_unneeded=None) -> set[str] | None:
-    """PG 模式下返回 public schema 的表名集合；内存模式返回 None。"""
-    if not is_pg_enabled():
-        return None
+def _pg_tables(client_unneeded=None) -> set[str]:
+    """返回 public schema 的表名集合（Phase 4 起只有 PostgreSQL 一条路）。"""
     from sqlalchemy import text
 
     from minna.db.session import get_engine
@@ -187,7 +186,7 @@ def test_xss_in_child_transcript_and_billing_note_stays_literal(client, payload)
     _assert_not_5xx(msg, f"messages content={payload!r}")
     _assert_json_surface(msg)
     _assert_stored_verbatim(msg.json()["content"], payload)
-    rows = [m for m in default_store.chat_messages if m["session_id"] == sid]
+    rows = db_rows("chat_messages", where="session_id = :sid", params={"sid": sid})
     assert rows and rows[-1]["content"] == payload
 
     proof = client.post(
@@ -199,7 +198,7 @@ def test_xss_in_child_transcript_and_billing_note_stays_literal(client, payload)
     # 隐私红线：note 明文永不落库，只有哈希指纹（因此也谈不上被注入执行）。
     mine = client.get("/api/v1/billing/me", headers=headers).json()["proofs"]
     assert mine and mine[0]["note_fp"] == hash_text(payload)
-    assert payload not in json.dumps(default_store.payment_proofs, ensure_ascii=False)
+    assert payload not in json.dumps(db_rows("payment_proofs"), ensure_ascii=False, default=str)
 
 
 # ---------------------------------------------------------------------------
@@ -229,8 +228,8 @@ def test_drop_table_users_storm_across_every_text_field_leaves_users_alive(
 ):
     """``'; DROP TABLE users;--`` 打满全部自由文本字段 → 数据面完好。
 
-    内存模式断言 default_store（users 行不丢、phone_index 不坏、账本仍可写）；
-    PG 模式追加 information_schema 表集合注入前后一致（users 表仍存在）。
+    断言 users 行不丢、手机号身份不坏、账本仍可写，并核对
+    information_schema 表集合注入前后一致（users 表仍存在）。
     """
     parent = _login_parent(client)
     ops = _login_ops(client)
@@ -262,7 +261,7 @@ def test_drop_table_users_storm_across_every_text_field_leaves_users_alive(
         _assert_not_5xx(res, f"{name} <- {DEAD_TABLE_SQL!r}")
 
     # users 数据一行未丢、索引未损坏、且服务仍可用（= 表仍存在仍可查）。
-    assert victim_id in default_store.users
+    assert db_rows("users", where="id = :id", params={"id": victim_id})
     _users_alive()
     assert client.get("/api/v1/ledger/me", headers=parent).status_code == 200
 
@@ -275,7 +274,7 @@ def test_drop_table_users_storm_across_every_text_field_leaves_users_alive(
 def test_injected_phone_e164_cannot_corrupt_user_index(client):
     """注入串/超长串冒充手机号登录：不得 500，不得破坏既有用户索引。"""
     existing = _login_parent(client)
-    users_before = set(default_store.users)
+    users_before = {u["id"] for u in db_rows("users")}
 
     hostile_phones = ["' OR 1=1 --", "'; DROP TABLE users;--", "+8613<script>"] + [
         _oversized(n) for n in (3000, 10000)
@@ -288,7 +287,7 @@ def test_injected_phone_e164_cannot_corrupt_user_index(client):
         _assert_not_5xx(res, f"phone={phone[:40]!r}...")
 
     _users_alive()
-    assert set(default_store.users) >= users_before - {""}
+    assert {u["id"] for u in db_rows("users")} >= users_before - {""}
     assert client.get("/api/v1/ledger/me", headers=existing).status_code == 200
     # 正常手机号登录在风暴后依旧工作（users 写路径完好）。
     _, fresh = login_and_consent(client, phone="+8613610000043")
@@ -456,7 +455,7 @@ def test_emergency_trigger_category_whitelist_rejects_injection(client, payload)
     assert res.status_code == 400
     assert res.json()["detail"]["code"] == "INVALID_REASON_CODE"
     # 白名单拒绝在写入前发生：零 alert 落库。
-    assert default_store.safety_alerts == {}
+    assert db_rows("safety_alerts") == []
 
 
 def test_internal_alert_report_whitelist_and_user_id_injection(client, monkeypatch):
@@ -483,8 +482,8 @@ def test_internal_alert_report_whitelist_and_user_id_injection(client, monkeypat
     _assert_not_5xx(ok, "user_id injection")
     assert ok.status_code == 200
     # 告警只落 reason_code，不落任何注入串到类型字段。
-    alerts = list(default_store.safety_alerts.values())
-    assert alerts[0]["trigger_category"] == "child_at_risk"
+    alerts = db_rows("safety_alerts", order_by="created_at, id")
+    assert alerts[0]["alert_type"] == "child_at_risk"
 
 
 @pytest.mark.parametrize("payload", ALL_INJECTION_PAYLOADS)

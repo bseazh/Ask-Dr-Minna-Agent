@@ -1,16 +1,11 @@
-"""PostgreSQL branch of the safety & billing backoffice (Spec 07 Step 2).
+"""PostgreSQL persistence for the safety & billing backoffice (Spec 07 Step 2).
 
-Dual-mode seam: every public service function branches exactly once on
-``minna.db.session.is_pg_enabled()``; this module owns the postgres branch while
-the legacy ``StateStore`` behaviour stays untouched (Wave 0 unit tests).
+Phase 4 made this the only backend; the service functions call straight in.
 
 Tables: ``safety_alerts`` / ``payment_proofs`` / ``audit_logs`` /
 ``minute_ledger`` plus ``users`` / ``chat_sessions`` for the school aggregates.
-``safety_alerts`` and ``payment_proofs`` are addressed with parameterised SQL
-because Wave 3 needs a few columns the Wave 0 migration predates; they are
-added additively by ``ensure_schema()`` (``ADD COLUMN IF NOT EXISTS``), the
-same seam ``sessions_ledger.persistence`` uses for its billing columns. A
-dedicated Alembic migration should take ownership of them when the wave lands.
+Every column these tables use is declared on the ORM models and installed by
+the Alembic migrations, so no runtime DDL happens here.
 
 Redlines implemented here:
 - ``delivery_status`` only moves to ``delivered`` (surfaced as
@@ -47,8 +42,6 @@ class ServiceError(Exception):
         self.payload: dict[str, Any] = {"code": code, **extra}
 
 
-_schema_guard_done = False
-
 _DELIVERED = "delivered"
 _PENDING = "pending"
 _CONFIRMING_STATUSES = ("acknowledged", "resolved")
@@ -66,24 +59,6 @@ def utcnow() -> datetime:
 def _iso(value: Any) -> str | None:
     """Normalise timestamptz values to the ISO strings the memory store uses."""
     return value.isoformat() if isinstance(value, datetime) else value
-
-
-def ensure_schema() -> None:
-    """Additive, idempotent guard for the Wave 3 columns the migration predates."""
-    global _schema_guard_done
-    if _schema_guard_done:
-        return
-    statements = (
-        "ALTER TABLE safety_alerts ADD COLUMN IF NOT EXISTS source VARCHAR(30)",
-        "ALTER TABLE safety_alerts ADD COLUMN IF NOT EXISTS acknowledged_by VARCHAR(40)",
-        "ALTER TABLE safety_alerts ADD COLUMN IF NOT EXISTS handled_note VARCHAR(300)",
-        "ALTER TABLE payment_proofs ADD COLUMN IF NOT EXISTS checksum_sha256 VARCHAR(64)",
-        "ALTER TABLE payment_proofs ADD COLUMN IF NOT EXISTS note_fp VARCHAR(64)",
-    )
-    with get_engine().begin() as conn:
-        for statement in statements:
-            conn.exec_driver_sql(statement)
-    _schema_guard_done = True
 
 
 # ---------------------------------------------------------------------------
@@ -127,7 +102,6 @@ def insert_alert(
     actor_note: str = "",
 ) -> dict[str, Any]:
     """Create an open alert; delivery stays unconfirmed by construction."""
-    ensure_schema()
     with get_session_factory()() as session:
         session.execute(
             text(
@@ -163,7 +137,6 @@ def insert_alert(
 
 
 def fetch_alert(alert_id: str) -> dict[str, Any] | None:
-    ensure_schema()
     with get_engine().connect() as conn:
         row = conn.execute(_ALERT_BY_ID, {"aid": alert_id}).mappings().first()
     return alert_from_row(row) if row is not None else None
@@ -171,7 +144,6 @@ def fetch_alert(alert_id: str) -> dict[str, Any] | None:
 
 def list_alerts() -> list[dict[str, Any]]:
     """Newest alerts first so the on-call desk sees fresh incidents on top."""
-    ensure_schema()
     stmt = text(
         f"SELECT {_ALERT_COLUMNS} FROM safety_alerts ORDER BY created_at DESC, id DESC LIMIT 500"
     )
@@ -192,7 +164,6 @@ def update_alert(
     ``delivery_confirmed`` flips to true *only* here: a human operator has
     actually picked the incident up, so the parent-facing badge becomes honest.
     """
-    ensure_schema()
     now = utcnow()
     confirmed = status in _CONFIRMING_STATUSES
     with get_session_factory()() as session:
@@ -287,7 +258,6 @@ def insert_proof(
     plan_code: str | None,
     note_fp: str,
 ) -> dict[str, Any]:
-    ensure_schema()
     with get_session_factory()() as session:
         session.execute(
             text(
@@ -313,7 +283,6 @@ def insert_proof(
 
 
 def fetch_proof(proof_id: str) -> dict[str, Any] | None:
-    ensure_schema()
     with get_engine().connect() as conn:
         row = conn.execute(
             text(f"{_PROOF_SELECT} WHERE id = :pid"),
@@ -323,7 +292,6 @@ def fetch_proof(proof_id: str) -> dict[str, Any] | None:
 
 
 def list_proofs_for_user(user_id: str, limit: int = 200) -> list[dict[str, Any]]:
-    ensure_schema()
     stmt = text(
         f"{_PROOF_SELECT} WHERE user_id = :uid ORDER BY created_at DESC, id DESC LIMIT {int(limit)}"
     )
@@ -334,7 +302,6 @@ def list_proofs_for_user(user_id: str, limit: int = 200) -> list[dict[str, Any]]
 
 def list_proofs(limit: int = 500) -> list[dict[str, Any]]:
     """Ops billing desk: every submitted proof, newest first."""
-    ensure_schema()
     stmt = text(f"{_PROOF_SELECT} ORDER BY created_at DESC, id DESC LIMIT {int(limit)}")
     with get_engine().connect() as conn:
         rows = conn.execute(stmt).mappings().all()
@@ -357,7 +324,6 @@ def verify_proof(
     status or loses the unique ``idempotency_key`` race — both are a 409 and
     neither writes a second ledger row.
     """
-    ensure_schema()
     now = utcnow()
     idempotency_key = f"manual_topup:{proof_id}"
     with get_session_factory()() as session:
@@ -467,7 +433,6 @@ def verify_proof(
 
 def school_summary() -> dict[str, dict[str, int]]:
     """Aggregate per-school counters straight from the real tables."""
-    ensure_schema()
     with get_engine().connect() as conn:
         parents = conn.execute(
             text("SELECT school_id, count(*) AS n FROM users WHERE role = 'parent' GROUP BY school_id")

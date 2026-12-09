@@ -13,7 +13,7 @@ from fastapi import Depends, FastAPI, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
-from minna.db.session import is_pg_enabled, ping_database
+from minna.db.session import ping_database
 from minna.domains.admin_users.router import router as admin_users_router
 from minna.domains.auth_consent.router import router as auth_consent_router
 from minna.domains.catalog.router import router as catalog_router
@@ -137,11 +137,10 @@ def create_app() -> FastAPI:
         response_model=HealthResponse,
     )
     def health():
-        postgres_ready = ping_database() if is_pg_enabled() else None
         return {
             "status": "ok",
-            "store_backend": "postgres" if is_pg_enabled() else "memory",
-            "postgres_ready": postgres_ready,
+            "store_backend": "postgres",
+            "postgres_ready": ping_database(),
             "domains": DOMAINS,
             "ladder": ["L1_TEXT", "L2_WEB_VOICE", "L3_DIGITAL_HUMAN"],
         }
