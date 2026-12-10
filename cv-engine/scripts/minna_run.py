@@ -78,9 +78,21 @@ commands={
  'inference':([str(ROOT/'.venv/bin/python'),'-m','inference.server','--config',str(ROOT/'config/cyberverse.yaml')],ROOT),
  'engine':([str(ROOT/'bin/cyberverse-server'),'--config',str(ROOT/'config/cyberverse.yaml')],ROOT),
  'frontend':(['npm','run','dev','--','--host','127.0.0.1','--port','15173','--strictPort'],ROOT/'frontend')}
-if len(sys.argv)<2 or sys.argv[1] not in ('start','stop','run'):raise SystemExit('Usage: minna_run.py start|stop|run [service ...]')
+# Optional service, started only when named explicitly ("minna_run.py start core"
+# / "run core"): the business API on 18110 hosts the OpenViking trusted gateway
+# (Phase 1). It needs PostgreSQL (MINNA_DATABASE_URL, default minna_dev) and,
+# in trusted mode, the OpenViking root key and the internal token from the
+# environment (env names documented in docs/21 and minna/ov_gateway/config.py)
+# — none of which the plain local voice stack provides, so it is deliberately
+# NOT part of the default start set.
+optional_commands={
+ 'core':([str(ROOT/'.venv/bin/python'),'-m','uvicorn','minna.api.app:app','--host','127.0.0.1','--port','18110','--no-access-log'],BUSINESS/'minna-core')}
+all_commands={**commands,**optional_commands}
+if len(sys.argv)<2 or sys.argv[1] not in ('start','stop','run'):raise SystemExit('Usage: minna_run.py start|stop|run [service ...] (services: %s; optional: %s)'%(', '.join(commands),', '.join(optional_commands)))
 if sys.argv[1]=='run' and len(sys.argv)!=3:raise SystemExit('run requires one service')
 for name in sys.argv[2:] or list(commands):
+    if sys.argv[1] in ('start','run') and name in optional_commands and name not in sys.argv[2:]:
+        raise SystemExit('optional service %r must be named explicitly'%name)
     pidfile=RUN/(name+'.pid')
     if sys.argv[1]=='stop':
         if pidfile.exists():
@@ -91,7 +103,7 @@ for name in sys.argv[2:] or list(commands):
     if sys.argv[1]!='run' and pidfile.exists():
         try:os.kill(int(pidfile.read_text()),0);print(name,'already running');continue
         except ProcessLookupError:pidfile.unlink()
-    cmd,cwd=commands[name]
+    cmd,cwd=all_commands[name]
     supervisor=[str(ROOT/'.venv/bin/python'),str(ROOT/'scripts/minna_log.py'),name,str(RUN/'logs'),*cmd]
     if sys.argv[1]=='run':
         os.chdir(cwd)

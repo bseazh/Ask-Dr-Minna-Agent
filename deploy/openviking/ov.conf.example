@@ -1,0 +1,6 @@
+{
+  "server": {
+    "auth_mode": "PLACEHOLDER_SET_dev_OR_trusted",
+    "root_api_key": "PLACEHOLDER_ROOT_API_KEY"
+  }
+}

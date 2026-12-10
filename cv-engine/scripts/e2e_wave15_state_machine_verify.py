@@ -316,6 +316,13 @@ def spawn_stack(workdir: Path, env_file: dict) -> dict | None:
     child_env = dict(os.environ)
     child_env.update(env_file)  # DASHSCOPE_* / BRAIN_INTERNAL_TOKEN, never printed
     child_env['OV_LATENCY_LOG'] = str(ov_log)
+    # Phase 1 (trusted gateway): the loopback api process doubles as the
+    # gateway — brain and api share one internal token and the brain reaches
+    # OpenViking only through the gateway base below.
+    internal_token = child_env.get('MINNA_CORE_INTERNAL_TOKEN') or secrets.token_hex(16)
+    child_env['MINNA_CORE_INTERNAL_TOKEN'] = internal_token
+    child_env['MINNA_CORE_API_BASE'] = f'http://127.0.0.1:{LOOPBACK_API_PORT}'
+    child_env['MINNA_OV_GATEWAY_BASE'] = f'http://127.0.0.1:{LOOPBACK_API_PORT}'
     brain_proc = subprocess.Popen(
         [str(VENV_PYTHON), '-m', 'uvicorn', 'minna.brain.app:app',
          '--host', '127.0.0.1', '--port', str(LOOPBACK_BRAIN_PORT),

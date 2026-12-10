@@ -13,6 +13,7 @@ leaves the whitelist synchronously before the response is written.
 from __future__ import annotations
 
 import json
+import logging
 import os
 import threading
 from datetime import datetime
@@ -35,6 +36,9 @@ from minna.domains.knowledge.schemas import (
 from minna.shared.contracts import ActorContext, PublishStatus, UserRole, hash_text
 from minna.shared.deps import require_roles
 from minna.shared.store import utc_now_iso
+
+logger = logging.getLogger(__name__)
+from minna.ov_gateway import config as ov_gateway_config
 from minna.worker import ov_ingest
 from minna.worker import queue as job_queue
 from minna.worker import transcribe as transcriber
@@ -57,15 +61,8 @@ DEFAULT_CATALOG_CATEGORY = "emotion_behavior"
 # Admin shelf: only this namespace is listable (the preset parenting books).
 OV_SHELF_URI_PREFIX = "viking://resources/"
 OV_SHELF_URI_MAX_LEN = 512
-
-
-def _selfhost_ov_base() -> str:
-    """Self-host OpenViking API base for server-side admin calls (never public)."""
-    return (
-        os.environ.get("OPENVIKING_SELFHOST_API_BASE")
-        or os.environ.get("OPENVIKING_LOCAL_API_BASE")
-        or "http://127.0.0.1:1933"
-    ).rstrip("/")
+# Same preset tree the brain/gateway treat as retrievable without whitelist.
+PRESET_BOOK_URI_PREFIX = ov_gateway_config.PRESET_BOOK_PREFIX
 
 
 class KnowledgeReviewRequest(BaseModel):
@@ -774,10 +771,14 @@ def admin_test_search(
     req: InternalSearchRequest,
     actor: ActorContext = Depends(require_roles(UserRole.UPLOADER, UserRole.REVIEWER, UserRole.OPS)),
 ):
-    """Live knowledge retrieval tester for the Admin Knowledge Workbench."""
-    import os
+    """Live knowledge retrieval tester for the Admin Knowledge Workbench.
+
+    Phase 1: retrieval goes through the trusted gateway functions in-process
+    (the admin API process owns the gateway), never a direct OpenViking call.
+    """
     import time
-    import httpx
+
+    from minna.ov_gateway import knowledge as ov_knowledge
 
     t0 = time.time()
     query = req.query.strip()
@@ -788,37 +789,30 @@ def admin_test_search(
     # OpenViking without passing through the publish whitelist, so a bare
     # ``uri in whitelist`` check wrongly flags every one of them red. Anything
     # under the preset ``parenting-books`` namespace is whitelisted by design.
-    preset_prefix = "viking://resources/parenting-books/"
-    ov_base = _selfhost_ov_base()
+    preset_prefix = PRESET_BOOK_URI_PREFIX
     hits: list[dict[str, Any]] = []
     backend = "local_published"
     try:
-        r = httpx.post(
-            f"{ov_base}/api/v1/search/search",
-            json={"query": query[:200], "limit": max(1, min(req.limit, 10))},
-            timeout=4.0,
-        )
-        if r.status_code == 200:
-            raw = (r.json().get("result") or {}).get("resources") or []
-            for h in raw:
-                uri = str(h.get("uri") or "")
-                abstract = str(h.get("abstract") or "").strip()
-                if uri.endswith((".abstract.md", ".overview.md")) or len(abstract) < 20:
-                    continue
-                hits.append(
-                    {
-                        "title": uri.rsplit("/", 1)[-1],
-                        "uri": uri,
-                        "snippet": abstract[:300],
-                        "score": h.get("score"),
-                        "in_whitelist": uri.startswith(preset_prefix)
-                        or (uri in whitelist if whitelist else True),
-                    }
-                )
-            if hits:
-                backend = "openviking_selfhosted"
-    except Exception:
-        pass
+        raw = ov_knowledge.search(query[:200], limit=max(1, min(req.limit, 10)))["sources"]
+        for h in raw:
+            uri = str(h.get("uri") or "")
+            abstract = str(h.get("abstract") or "").strip()
+            if uri.endswith((".abstract.md", ".overview.md")) or len(abstract) < 20:
+                continue
+            hits.append(
+                {
+                    "title": uri.rsplit("/", 1)[-1],
+                    "uri": uri,
+                    "snippet": abstract[:300],
+                    "score": h.get("score"),
+                    "in_whitelist": uri.startswith(preset_prefix) or uri in whitelist,
+                }
+            )
+        if hits:
+            backend = "openviking_selfhosted"
+    except Exception as exc:  # degrade to the published-local list, never 500
+        logger.warning("admin test-search gateway leg degraded: %s: %s",
+                       type(exc).__name__, str(exc)[:120])
     if not hits:
         for h in service.search_published(query, req.limit):
             hits.append(
@@ -849,11 +843,10 @@ def admin_list_ov_books(
 ):
     """Server-side shelf listing.
 
-    The gateway used to expose OpenViking at ``/openviking-api/*`` so the admin
-    shelf could call ``fs/ls`` straight from the browser. That route is gone;
-    this endpoint is the only way in, behind the admin JWT and role gate.
+    The browser never reaches OpenViking: listing goes through the trusted
+    gateway functions in-process, behind the admin JWT and role gate.
     """
-    import httpx
+    from minna.ov_gateway import knowledge as ov_knowledge
 
     target = uri.strip()
     if (
@@ -864,16 +857,12 @@ def admin_list_ov_books(
     ):
         raise HTTPException(status_code=400, detail={"code": "INVALID_URI"})
     try:
-        r = httpx.get(
-            f"{_selfhost_ov_base()}/api/v1/fs/ls", params={"uri": target}, timeout=4.0
-        )
-        r.raise_for_status()
-        raw = r.json().get("result") or []
+        raw = ov_knowledge.shelf(target)
     except Exception:
         # Never leak provider errors or URIs to the caller or the log.
         raise HTTPException(status_code=502, detail={"code": "OV_UNAVAILABLE"}) from None
     entries: list[dict[str, Any]] = []
-    for item in raw if isinstance(raw, list) else []:
+    for item in raw:
         if not isinstance(item, dict) or not item.get("isDir"):
             continue
         entries.append(

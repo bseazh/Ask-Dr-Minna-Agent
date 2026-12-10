@@ -10,8 +10,11 @@
 #      must only ever carry query_sha256/query_len — no raw utterance keys,
 #      no CJK text, no malformed lines. Violations are reported by line
 #      number + type only, never the matched content itself.
-#   4. Self-hosted OpenViking :1933 (systemd unit `openviking`) via the same
-#      POST /api/v1/search/search path brain's selfhost ladder uses.
+#   4. Self-hosted OpenViking :1933 (systemd unit `openviking`) — anonymous
+#      POST /api/v1/search/search, accepted (200) in dev auth mode and
+#      rejected (401) in trusted mode; both mean alive.
+#   5. OpenViking trusted gateway row `ov-gateway`: business API internal
+#      shelf route /api/v1/internal/ov/* with X-Internal-Token (Phase 1).
 #
 # Frontend check (Spec 13 T1.3 #4) adapts to the hosting mode:
 #   - production static hosting: when $STATIC_ROOT/index.html exists, the
@@ -42,7 +45,7 @@ while [ $# -gt 0 ]; do
     --dry-run) DRY_RUN=1 ;;
     --host) HOST="${2:?--host needs a value}"; shift ;;
     --timeout) TIMEOUT="${2:?--timeout needs a value}"; shift ;;
-    --help|-h) sed -n '2,29p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --help|-h) sed -n '2,32p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown option: $1 (see --help)" >&2; exit 2 ;;
   esac
   shift
@@ -83,15 +86,17 @@ port_open() { # port_open <port> -> 0 open / 1 closed; nc first, /dev/tcp fallba
   fi
 }
 
-http_code() { # http_code <method> <url> <body-json-or-empty> -> numeric code ("000" = no connection)
-  local method="$1" url="$2" body="$3" out
+http_code() { # http_code <method> <url> <body-json-or-empty> [extra-header] -> numeric code ("000" = no connection)
+  local method="$1" url="$2" body="$3" header="${4:-}" out
   if ! have curl; then echo "curl_missing"; return 0; fi
   if [ -n "$body" ]; then
     out="$(curl -sS -o /dev/null -w '%{http_code}' -X "$method" \
+      ${header:+-H "$header"} \
       -H 'Content-Type: application/json' -d "$body" \
       --connect-timeout "$TIMEOUT" --max-time "$TIMEOUT" "$url" 2>/dev/null)"
   else
     out="$(curl -sS -o /dev/null -w '%{http_code}' -X "$method" \
+      ${header:+-H "$header"} \
       --connect-timeout "$TIMEOUT" --max-time "$TIMEOUT" "$url" 2>/dev/null)"
   fi
   case "$out" in ''|*[!0-9]*) echo "curl_missing" ;; *) echo "$out" ;; esac
@@ -104,7 +109,8 @@ plan_http()   { echo "HTTP $1 $2 (curl, expect $3)"; }
 plan_brainlog() {
   echo "zero-raw-text audit: OV_LATENCY_LOG=${OV_LATENCY_LOG:-<unset>}, private_runtime/logs/, /tmp/ (grep raw keys / CJK / non-whitelist lines)"
 }
-plan_ov()     { echo "selfhost OpenViking $HOST:1933 (nc + POST /api/v1/search/search, expect HTTP 200)"; }
+plan_ov()     { echo "selfhost OpenViking $HOST:1933 (nc + anonymous POST /api/v1/search/search, expect HTTP 200 dev / 401 trusted)"; }
+plan_ov_gateway() { echo "OV trusted gateway $HOST:18110/api/v1/internal/ov/knowledge/shelf (X-Internal-Token, expect HTTP 200)"; }
 
 check_port() { # check_port <name> <port> <critical:yes|no>
   local name="$1" port="$2" critical="$3" label
@@ -217,7 +223,9 @@ PYEOF
 
   total_lines=0
   for f in "${files[@]}"; do
-    total_lines=$((total_lines + "$(wc -l < "$f" | tr -d ' ')"))
+    # Unquoted substitution: bash 3.2 rejects quoted operands inside $(( )) and
+    # the row would silently disappear from the report.
+    total_lines=$((total_lines + $(wc -l < "$f" | tr -d ' ')))
   done
   targets_display="$(printf '%s; ' "${files[@]}")"; targets_display="${targets_display%; }"
   record "brain-log-zero-raw" "log_audit" "$targets_display" "PASS" \
@@ -225,6 +233,9 @@ PYEOF
 }
 
 check_openviking() {
+  # Works under both auth modes: the anonymous search probe must be answered
+  # 200 (dev mode, anonymous allowed) or 401 (trusted mode, anonymous
+  # correctly rejected). Anything else means the instance is broken.
   local port=1933 code
   if ! port_open "$port"; then
     record "openviking-selfhost" "search" "$HOST:$port" "FAIL" "port closed / unreachable"
@@ -234,9 +245,50 @@ check_openviking() {
   case "$code" in
     curl_missing) record "openviking-selfhost" "search" "$HOST:$port" "WARN" "port open; curl missing, search not probed" ;;
     curl_error:*) record "openviking-selfhost" "search" "$HOST:$port" "FAIL" "search probe failed: ${code#curl_error:}" ;;
-    200) record "openviking-selfhost" "search" "$HOST:$port" "PASS" "port open, POST /api/v1/search/search -> HTTP 200" ;;
-    *) record "openviking-selfhost" "search" "$HOST:$port" "FAIL" "search probe -> HTTP $code (expected 200)" ;;
+    200) record "openviking-selfhost" "search" "$HOST:$port" "PASS" "port open, anonymous POST /api/v1/search/search -> HTTP 200 (dev auth mode)" ;;
+    401) record "openviking-selfhost" "search" "$HOST:$port" "PASS" "port open, anonymous search -> HTTP 401 (trusted mode; anonymous rejected as expected)" ;;
+    *) record "openviking-selfhost" "search" "$HOST:$port" "FAIL" "search probe -> HTTP $code (expected 200 dev / 401 trusted)" ;;
   esac
+}
+
+check_ov_gateway() {
+  # Phase 1 trusted-gateway row: business API internal route -> self-hosted
+  # OpenViking. The token is taken from the environment or /etc/minna/env and
+  # is never printed; without a token the unauthenticated probe still proves
+  # the gateway is mounted with its auth gate active (401) or reports that
+  # internal auth is disabled server-side (503).
+  local port=18110 path="/api/v1/internal/ov/knowledge/shelf" code token
+  local target="$HOST:$port$path"
+  if ! port_open "$port"; then
+    record "ov-gateway" "gateway" "$target" "FAIL" "business API port closed; gateway unreachable"
+    return 0
+  fi
+  token="${MINNA_CORE_INTERNAL_TOKEN:-}"
+  if [ -z "$token" ] && [ -r /etc/minna/env ]; then
+    token="$(grep -E '^MINNA_CORE_INTERNAL_TOKEN=' /etc/minna/env 2>/dev/null \
+      | head -1 | cut -d= -f2- | tr -d "\"'")"
+  fi
+  if [ -n "$token" ]; then
+    code="$(http_code GET "http://$HOST:$port$path" "" "X-Internal-Token: $token")"
+    case "$code" in
+      curl_missing) record "ov-gateway" "gateway" "$target" "WARN" "curl missing; gateway not probed" ;;
+      curl_error:*) record "ov-gateway" "gateway" "$target" "FAIL" "gateway probe failed: ${code#curl_error:}" ;;
+      200) record "ov-gateway" "gateway" "$target" "PASS" "internal shelf probe via gateway -> HTTP 200 (token accepted, upstream reachable)" ;;
+      401) record "ov-gateway" "gateway" "$target" "FAIL" "gateway rejected the internal token -> HTTP 401 (MINNA_CORE_INTERNAL_TOKEN mismatch)" ;;
+      502|504) record "ov-gateway" "gateway" "$target" "FAIL" "gateway up but OpenViking leg failing -> HTTP $code" ;;
+      503) record "ov-gateway" "gateway" "$target" "FAIL" "gateway returned HTTP 503 (internal auth disabled server-side: MINNA_CORE_INTERNAL_TOKEN unset on minna-api)" ;;
+      *) record "ov-gateway" "gateway" "$target" "FAIL" "gateway probe -> HTTP $code (expected 200)" ;;
+    esac
+  else
+    code="$(http_code GET "http://$HOST:$port$path" "")"
+    case "$code" in
+      curl_missing) record "ov-gateway" "gateway" "$target" "WARN" "curl missing; gateway not probed" ;;
+      curl_error:*) record "ov-gateway" "gateway" "$target" "FAIL" "gateway probe failed: ${code#curl_error:}" ;;
+      401) record "ov-gateway" "gateway" "$target" "WARN" "internal token unavailable to the watchdog; unauthenticated probe -> HTTP 401 (gateway mounted, auth gate active); authenticated leg unverified" ;;
+      503) record "ov-gateway" "gateway" "$target" "WARN" "internal token unavailable; unauthenticated probe -> HTTP 503 (gateway mounted, internal auth disabled server-side)" ;;
+      *) record "ov-gateway" "gateway" "$target" "FAIL" "gateway probe -> HTTP $code (expected 401/503 without a token)" ;;
+    esac
+  fi
 }
 
 check_static_frontend() {
@@ -291,7 +343,8 @@ EOF
     "http|brain-health|$(plan_http GET "http://$HOST:18100/health" 200)" \
     "http|business-health|$(plan_http GET "http://$HOST:18110/api/v1/health" 200)" \
     "log_audit|brain-log-zero-raw|$(plan_brainlog)" \
-    "search|openviking-selfhost|$(plan_ov)" ; do
+    "search|openviking-selfhost|$(plan_ov)" \
+    "gateway|ov-gateway|$(plan_ov_gateway)" ; do
     kind="${spec%%|*}"; rest="${spec#*|}"; name="${rest%%|*}"; what="${rest#*|}"
     printf ' %2d. [%-9s] %-22s %s\n' "$i" "$kind" "$name" "$what"
     i=$((i + 1))
@@ -320,6 +373,7 @@ check_http "business-health" GET "http://$HOST:18110/api/v1/health" "" "yes" "ok
 
 check_brain_log
 check_openviking
+check_ov_gateway
 
 # --- report -----------------------------------------------------------------
 

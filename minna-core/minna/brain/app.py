@@ -39,7 +39,6 @@ Wave 16 (three-layer session memory + soft guidance):
   professional medical/legal redlines short-circuit before the LLM.
 """
 import asyncio
-import hashlib
 import json
 import os
 import re
@@ -52,6 +51,7 @@ from fastapi.responses import StreamingResponse
 from minna.brain import guards as input_guards
 from minna.brain import memory as session_memory
 from minna.brain import state_machine as sm
+from minna.ov_gateway import config as ov_gateway_config
 from minna.brain.knowledge import (
     RetrievalResult,
     SEARCHING_LABEL,
@@ -129,7 +129,9 @@ EMERGENCIES = {
 EMERGENCY = EMERGENCIES['zh-CN']
 
 # OpenViking cloud knowledge retrieval is env-gated: when the base/key are not
-# configured the brain keeps its previous general-QA behaviour.
+# configured the brain keeps its previous general-QA behaviour. The cloud leg
+# stays a direct call (the trusted gateway only fronts the self-hosted
+# instance, Phase 1).
 OV_BASE = os.environ.get('OPENVIKING_CLOUD_API_BASE', '').rstrip('/')
 OV_KEY = os.environ.get('OPENVIKING_CLOUD_SPACE_API_KEY', '')
 OV_LATENCY_LOG = os.environ.get('OV_LATENCY_LOG', '/tmp/ov_knowledge_latency.log')
@@ -137,22 +139,18 @@ OV_LATENCY_LOG = os.environ.get('OV_LATENCY_LOG', '/tmp/ov_knowledge_latency.log
 CORE_BASE = os.environ.get('MINNA_CORE_API_BASE', 'http://127.0.0.1:18110').rstrip('/')
 # KB_FALLBACK_MODE=local|selfhosted|strict (Spec 01 dual-mode adapter).
 KB_FALLBACK_MODE = os.environ.get('KB_FALLBACK_MODE', 'local')
-OV_SELFHOST_BASE = os.environ.get('OPENVIKING_SELFHOST_API_BASE', '').rstrip('/')
+# Self-hosted OpenViking is reached through the trusted gateway inside the
+# business API (Phase 1, Spec D-5): the brain holds no root key. The gateway
+# base is read at CALL time in _retrieve via ov_gateway_config.gateway_base(),
+# so a reconfiguration (or a test patching MINNA_OV_GATEWAY_BASE) takes
+# effect on the very next turn without re-importing this module.
 
 _whitelist_cache: dict = {'uris': None, 'ts': 0.0}
 WHITELIST_TTL_SECONDS = 15.0  # delisting must take effect well inside the 60s SLA
 
-# E2E verification probes (Wave9 re-verify / Wave10 upload checks) once landed
-# in the self-host space; a parent-facing context must never absorb them.
-_TEST_PROBE_MARKERS = ('probe_', '探针', '复验')
-
-# Dr-Zhou core library (Spec 17): hits under this directory are boosted to the
-# top of the retrieval context; the other 17 parenting books stay as background.
-DR_MINNA_URI_MARK = 'dr-minna-library-xian-lian-xin-zai-jiao-lu'
-# Extra keywords for the dedicated fallback probe when the first query misses
-# the Dr-Zhou library entirely (named after its core idea).
+# Dr-Zhou library boost keywords: the deep retrieval layer owns slot pinning;
+# this constant stays as the canonical suffix (knowledge.DR_MINNA_BOOST_QUERY_SUFFIX).
 DR_MINNA_BOOST_QUERY_SUFFIX = '先連心 再教路 周敏'
-DR_MINNA_SELFHOST_LIMIT = 10
 
 # Post-generation redline: whatever the LLM echoed back, no internal path or
 # kebab-case slug may survive into the spoken answer.
@@ -173,21 +171,6 @@ _MARKDOWN_CODE_RE = re.compile(r'`([^`]*)`')
 _MARKDOWN_HEADING_RE = re.compile(r'(?m)^\s{0,3}#{1,6}\s*')
 _MARKDOWN_LIST_RE = re.compile(r'(?m)^[ \t]*(?:[-*•]|\d+[.、)])\s+')
 _HAN_RE = re.compile(r'[一-鿿]')
-
-
-def _log_latency(entry: dict):
-    """Append one JSONL line per retrieval so knowledge latency can be graphed later."""
-    try:
-        with open(OV_LATENCY_LOG, 'a') as f:
-            f.write(json.dumps(entry, ensure_ascii=False) + '\n')
-    except OSError:
-        pass
-
-
-def _is_test_probe(uri: str, text: str) -> bool:
-    """True when a retrieval hit is an E2E verification probe (uri or snippet)."""
-    hay = uri.lower() + ' ' + text.lower()
-    return any(marker in hay for marker in _TEST_PROBE_MARKERS)
 
 
 def _is_cjk(text: str) -> bool:
@@ -232,210 +215,37 @@ def _contains_ai_phrase(text: str) -> str:
 
 
 async def _published_whitelist() -> set[str]:
-    """Fetch the published-knowledge URI whitelist from minna-core (15s cache)."""
+    """Fetch the published-knowledge URI whitelist from minna-core (15s cache).
+
+    FC-16 fallback semantics: on a failed fetch the LAST SUCCESSFUL set stays
+    cached (it is not overwritten by an empty set), so a transient business-API
+    outage never widens retrieval beyond what was published before.
+    """
     now = time.time()
     if _whitelist_cache['uris'] is not None and now - _whitelist_cache['ts'] < WHITELIST_TTL_SECONDS:
         return _whitelist_cache['uris']
-    uris: set[str] = set()
     try:
         async with httpx.AsyncClient(timeout=4, trust_env=False) as client:
             r = await client.get(f'{CORE_BASE}/api/v1/internal/knowledge/whitelist')
             r.raise_for_status()
             uris = set(r.json().get('published_uris', []) or [])
     except Exception:
-        uris = _whitelist_cache['uris'] or set()
+        # Keep whatever succeeded last; never cache a failure as an empty set.
+        return _whitelist_cache['uris'] or set()
     _whitelist_cache.update({'uris': uris, 'ts': now})
     return uris
 
 
-async def _local_kb_search(query: str, limit: int = 3) -> list[dict]:
-    """Search published knowledge via minna-core internal endpoint (offline-safe)."""
-    try:
-        async with httpx.AsyncClient(timeout=6, trust_env=False) as client:
-            r = await client.post(f'{CORE_BASE}/api/v1/internal/knowledge/search',
-                                  json={'query': query[:200], 'limit': limit})
-            r.raise_for_status()
-            return r.json().get('hits', []) or []
-    except Exception:
-        return []
-
-
-def _prioritize_dr_minna(hits: list[dict]) -> tuple[list[dict], list[dict]]:
-    """Split hits into (dr-minna hits first, other-book hits)."""
-    dr = [h for h in hits if DR_MINNA_URI_MARK in str(h.get('uri', '') or '')]
-    rest = [h for h in hits if DR_MINNA_URI_MARK not in str(h.get('uri', '') or '')]
-    return dr, rest
-
-
-async def retrieve_context(query: str) -> tuple[str, int, bool]:
-    """Search knowledge and return (context block, latency_ms, dr_minna_hit).
-
-    Retrieval ladder (M1 self-host priority + Spec 17 Dr-Zhou boost):
-    1. KB_FALLBACK_MODE=local      -> minna-core published-only search, no OV call.
-    2. OPENVIKING_SELFHOST_API_BASE -> self-hosted OpenViking (:1933, 18 real
-                                      parenting books) tried FIRST with
-                                      limit=10; hits under the Dr-Zhou library
-                                      are pinned to the top (2 slots), the best
-                                      other-book hit fills the third slot. A
-                                      first query that misses the Dr-Zhou
-                                      library entirely triggers one dedicated
-                                      boost re-query merged into the same list.
-    3. OPENVIKING_CLOUD_API_BASE    -> OpenViking cloud, hits hard-filtered to the
-                                      published whitelist (draft/rejected = 0
-                                      exposure); cloud 402/quota/errors fall through.
-    4. minna-core local KB search   -> final fallback unless KB_FALLBACK_MODE=strict.
-    Privacy redline: latency logs only ever carry query_sha256/query_len.
-    """
-    if not query:
-        return '', 0, False
-    t0 = time.time()
-    status = 'ok'
-    hits: list[dict] = []
-    chunks: list[str] = []
-    mode_used = KB_FALLBACK_MODE
-    dr_minna_hit = False
-    nonlocal_dr = [False]  # boxed flag so the nested absorber can flip it
-
-    def _absorb_one(h: dict) -> bool:
-        """Absorb one qualified hit into the context (False = skipped, slot unfilled)."""
-        uri = str(h.get('uri', '') or '')
-        text = str(h.get('snippet', '') or h.get('abstract', '') or '')
-        if len(text) < 40:
-            return False
-        # Skip system files and failed page-image summaries: neither is book content.
-        if uri.endswith('.abstract.md') or uri.endswith('.overview.md'):
-            return False
-        if 'generation failed' in text or 'not ready' in text:
-            return False
-        # E2E probe uploads must never reach a parent-facing context.
-        if _is_test_probe(uri, text):
-            return False
-        if DR_MINNA_URI_MARK in uri:
-            nonlocal_dr[0] = True
-        # Spec 17 zero-citation redline: the context stays internal. No URI,
-        # no file name, no book title is ever concatenated into the block.
-        chunks.append(text.strip()[:300])
-        return True
-
-    def _absorb(dr_hits: list[dict], rest_hits: list[dict]) -> None:
-        """Spec 17 weighting: Dr-Zhou library pins the first 2 slots, other books
-        fill up to 3 total. A skipped hit (probe/too short) never consumes a slot."""
-        slots = 0
-        for h in dr_hits:
-            if slots >= 2:
-                break
-            if _absorb_one(h):
-                slots += 1
-        for h in rest_hits:
-            if slots >= 3:
-                break
-            if _absorb_one(h):
-                slots += 1
-
-    async def _selfhost_search(query_text: str) -> list[dict]:
-        # Wire the query as raw UTF-8: httpx json= ascii-escapes CJK (\uXXXX) and
-        # the self-hosted OV search then misses/504s on every Chinese query.
-        body = json.dumps({'query': query_text[:200],
-                           'limit': DR_MINNA_SELFHOST_LIMIT},
-                          ensure_ascii=False).encode('utf-8')
-        async with httpx.AsyncClient(timeout=8, trust_env=False) as client:
-            r = await client.post(f'{OV_SELFHOST_BASE}/api/v1/search/search',
-                                  content=body,
-                                  headers={'Content-Type': 'application/json'})
-            r.raise_for_status()
-            return (r.json().get('result', {}) or {}).get('resources', []) or []
-
-    async def _cloud_search() -> list[dict]:
-        cloud_body = json.dumps({'query': query[:200], 'limit': 6},
-                                ensure_ascii=False).encode('utf-8')
-        async with httpx.AsyncClient(timeout=8, trust_env=False) as client:
-            r = await client.post(f'{OV_BASE}/api/v1/search/search',
-                headers={'Authorization': 'Bearer ' + OV_KEY, 'Content-Type': 'application/json'},
-                content=cloud_body)
-            r.raise_for_status()
-            return (r.json().get('result', {}) or {}).get('resources', []) or []
-
-    if KB_FALLBACK_MODE == 'local':
-        dr_hits, rest_hits = _prioritize_dr_minna(await _local_kb_search(query))
-        _absorb(dr_hits, rest_hits)
-    else:
-        # M1: self-hosted OpenViking wins over the cloud endpoint. Its hits are the
-        # locally ingested real books, so they bypass the published whitelist by design.
-        if OV_SELFHOST_BASE:
-            mode_used = 'selfhosted'
-            try:
-                hits = await _selfhost_search(query)
-                dr_hits, rest_hits = _prioritize_dr_minna(hits)
-                if hits and not dr_hits:
-                    # Spec 17: first query surfaced something but missed the
-                    # Dr-Zhou library -> one dedicated boost re-query, merged
-                    # ahead of the first pass. Spec 19: a fully irrelevant
-                    # first query (zero hits) never earns a boost re-query.
-                    try:
-                        boost_hits = await _selfhost_search(
-                            query + ' ' + DR_MINNA_BOOST_QUERY_SUFFIX)
-                        hits = boost_hits + hits
-                    except Exception:
-                        pass
-                    dr_hits, rest_hits = _prioritize_dr_minna(hits)
-            except Exception as e:
-                status = f'selfhost_error:{type(e).__name__}'
-                hits, dr_hits, rest_hits = [], [], []
-            _absorb(dr_hits, rest_hits)
-        # Cloud next: self-host down/absent/empty, or quota-exhausted (OV 402) upstream.
-        if not chunks and OV_BASE and OV_KEY and KB_FALLBACK_MODE != 'selfhosted':
-            mode_used = 'cloud'
-            try:
-                hits = await _cloud_search()
-            except Exception as e:
-                status = f'error:{type(e).__name__}'
-                hits = []
-            # Whitelist hard isolation: never surface draft/pending/rejected/unpublished docs.
-            whitelist = await _published_whitelist()
-            filtered: list[dict] = []
-            for h in hits:
-                uri = str(h.get('uri', '') or '')
-                if uri.endswith('.abstract.md') or uri.endswith('.overview.md'):
-                    continue
-                if whitelist and uri not in whitelist:
-                    continue
-                if len(str(h.get('abstract', '') or '')) < 40:
-                    continue
-                filtered.append(h)
-            dr_hits, rest_hits = _prioritize_dr_minna(filtered)
-            _absorb(dr_hits, rest_hits)
-            if chunks:
-                status = 'ok'
-        # Cloud paid quota exhausted (e.g. OV 402) or nothing published yet -> local fallback.
-        if not chunks and KB_FALLBACK_MODE != 'strict':
-            status = status if status != 'ok' else 'fallback_local'
-            dr_hits, rest_hits = _prioritize_dr_minna(await _local_kb_search(query))
-            _absorb(dr_hits, rest_hits)
-            if chunks:
-                mode_used = 'local'
-
-    dr_minna_hit = nonlocal_dr[0]
-    latency_ms = int((time.time() - t0) * 1000)
-    # Privacy redline: never persist raw user utterance text in latency logs.
-    _log_latency({
-        'ts': time.strftime('%Y-%m-%dT%H:%M:%S'),
-        'query_sha256': hashlib.sha256(query.encode('utf-8')).hexdigest()[:16],
-        'query_len': len(query),
-        'latency_ms': latency_ms,
-        'raw_hits': len(hits),
-        'used_hits': len(chunks),
-        'status': status,
-        'mode': mode_used,
-        'dr_minna_hit': dr_minna_hit,
-    })
-    if not chunks:
-        return '', latency_ms, dr_minna_hit
-    context = '【知识库参考】\n' + '\n'.join('- ' + c for c in chunks)
-    return context, latency_ms, dr_minna_hit
 
 @app.get('/health')
 def health():
-    return {'status':'ok','mode':'connectivity-test','knowledge_loaded': bool((OV_BASE and OV_KEY) or OV_SELFHOST_BASE)}
+    # knowledge_loaded reflects the self-hosted gateway leg or the cloud leg.
+    # The gateway leg counts only when the deployment actually pointed the
+    # brain at a gateway: config.gateway_base() always answers with the 18110
+    # fallback, which is a convenience default, not a configuration signal.
+    return {'status':'ok','mode':'connectivity-test',
+            'knowledge_loaded': bool((OV_BASE and OV_KEY)
+                                     or ov_gateway_config.gateway_explicitly_configured())}
 
 
 def _normalize_channel(raw: str) -> str:
@@ -815,12 +625,18 @@ async def chat(request: Request):
             return RetrievalResult(rewritten_query=rewritten)
         try:
             # Module attrs are read at call time so tests can monkeypatch the
-            # ladder routing exactly like the legacy retrieve_context path.
+            # ladder routing; the gateway base comes from the shared config so
+            # an env reconfiguration lands on the next turn. FC-16: the
+            # published whitelist is fetched on every retrieval turn — preset
+            # books stay retrievable even when the whitelist fetch fails
+            # (last-successful cache + preset prefix).
+            whitelist = await _published_whitelist()
             return await retrieve_context_deep(
                 query, channel=channel, rewritten=rewritten, stage=stage,
-                ov_selfhost_base=OV_SELFHOST_BASE, ov_base=OV_BASE, ov_key=OV_KEY,
+                ov_gateway_base=ov_gateway_config.gateway_base(),
+                ov_base=OV_BASE, ov_key=OV_KEY,
                 kb_fallback_mode=KB_FALLBACK_MODE, core_base=CORE_BASE,
-                latency_log=OV_LATENCY_LOG)
+                whitelist_uris=whitelist, latency_log=OV_LATENCY_LOG)
         except Exception:
             # Retrieval must never break the answer path.
             return RetrievalResult(rewritten_query=rewritten)

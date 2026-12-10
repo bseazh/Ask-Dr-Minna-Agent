@@ -14,7 +14,10 @@ Covers the parent-facing surface contracts:
     standard, with colloquial Cantonese characters enforced.
 
 The fake self-host OpenViking and fake DashScope endpoints here are local
-HTTPServers so no real service is needed.
+HTTPServers so no real service is needed. Since Phase 1 (trusted gateway) the
+brain never dials OpenViking itself: the fake upstream sits behind a real
+business-API gateway process and the brain only ever sees the gateway base
+from ``minna.ov_gateway.config`` (patched here via ``MINNA_OV_GATEWAY_BASE``).
 """
 from __future__ import annotations
 
@@ -29,6 +32,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from fastapi.testclient import TestClient
 
 from minna.brain import app as brain_mod
+from minna.brain import knowledge as kb
 from minna.brain import state_machine as sm
 
 # Spec 19: dialogue turns are gated per stage. These tests exercise the
@@ -125,14 +129,37 @@ def _fake_server(handler: type):
         thread.join(timeout=5)
 
 
-def _point_selfhost_at(monkeypatch, base: str, tmp_path) -> None:
-    """Route the retrieval ladder at a fake self-host and nothing else."""
-    monkeypatch.setattr(brain_mod, 'OV_SELFHOST_BASE', base)
+@contextmanager
+def _fake_gateway(handler: type):
+    """Business-API gateway (real HTTP) in front of a fake self-host."""
+    from tests.conftest import spin_gateway_stack
+
+    base, stop = spin_gateway_stack(handler)
+    try:
+        yield base
+    finally:
+        stop()
+
+
+def _point_gateway_at(monkeypatch, base: str, tmp_path) -> None:
+    """Route the retrieval ladder at a gateway base and nothing else."""
+    # The brain reads the gateway base at call time from the shared config,
+    # so pointing the ladder means patching the env (not a module attr).
+    monkeypatch.setenv('MINNA_OV_GATEWAY_BASE', base)
     monkeypatch.setattr(brain_mod, 'OV_BASE', '')
     monkeypatch.setattr(brain_mod, 'OV_KEY', '')
     monkeypatch.setattr(brain_mod, 'KB_FALLBACK_MODE', 'cloud')
     monkeypatch.setattr(brain_mod, 'CORE_BASE', 'http://127.0.0.1:1')
     monkeypatch.setattr(brain_mod, 'OV_LATENCY_LOG', str(tmp_path / 'ov_latency.log'))
+
+
+def _retrieve(query: str, base: str, tmp_path):
+    """The deep ladder's legacy 3-tuple shape: (context, citations, dr_hit)."""
+    result = asyncio.run(kb.retrieve_context_deep(
+        query, channel='text', ov_gateway_base=base, ov_base='', ov_key='',
+        kb_fallback_mode='cloud', core_base='http://127.0.0.1:1',
+        whitelist_uris=set(), latency_log=str(tmp_path / 'ov_latency.log')))
+    return result.context_text, result.citations, result.dr_minna_hit
 
 
 def _sse_text(res) -> str:
@@ -171,11 +198,11 @@ BOOK_HIT = {
 }
 
 
-def test_retrieve_context_drops_probe_hits(monkeypatch, tmp_path):
+def test_retrieval_drops_probe_hits(monkeypatch, tmp_path):
     _FakeOVSearchHandler.hits = [PROBE_HIT, BOOK_HIT]
-    with _fake_server(_FakeOVSearchHandler) as base:
-        _point_selfhost_at(monkeypatch, base, tmp_path)
-        context, _, _ = asyncio.run(brain_mod.retrieve_context('孩子捣乱怎么办'))
+    with _fake_gateway(_FakeOVSearchHandler) as base:
+        _point_gateway_at(monkeypatch, base, tmp_path)
+        context, _, _ = _retrieve('孩子捣乱怎么办', base, tmp_path)
     assert 'probe_wave10_check' not in context
     assert '探针' not in context
     assert 'deliberately ignore' in context  # the real book hit survives
@@ -184,15 +211,15 @@ def test_retrieve_context_drops_probe_hits(monkeypatch, tmp_path):
     assert 'iy-ignore' not in context
 
 
-def test_retrieve_context_probe_in_uri_only_is_dropped(monkeypatch, tmp_path):
+def test_retrieval_probe_in_uri_only_is_dropped(monkeypatch, tmp_path):
     _FakeOVSearchHandler.hits = [{
         'uri': 'viking://resources/uploads/w9-reverify/probe_audio_transcript.md',
         'abstract': 'This transcript contains plenty of real spoken parenting '
                     'content and would look perfectly book-like to a reader.',
     }]
-    with _fake_server(_FakeOVSearchHandler) as base:
-        _point_selfhost_at(monkeypatch, base, tmp_path)
-        context, _, _ = asyncio.run(brain_mod.retrieve_context('孩子发脾气'))
+    with _fake_gateway(_FakeOVSearchHandler) as base:
+        _point_gateway_at(monkeypatch, base, tmp_path)
+        context, _, _ = _retrieve('孩子发脾气', base, tmp_path)
     assert context == ''
 
 
@@ -209,8 +236,8 @@ def test_parent_answer_strips_viking_slugs_and_book_tail(monkeypatch, tmp_path):
         '今晚你会先试哪一步？ (出处: viking://resources/parenting-books/'
         'iy-time-out-to-calm-down/a/Ignore_1.md)'
     )
-    with _fake_server(_FakeOVSearchHandler) as ov_base, _fake_server(_FakeLLMHandler) as llm_base:
-        _point_selfhost_at(monkeypatch, ov_base, tmp_path)
+    with _fake_gateway(_FakeOVSearchHandler) as ov_base, _fake_server(_FakeLLMHandler) as llm_base:
+        _point_gateway_at(monkeypatch, ov_base, tmp_path)
         monkeypatch.setenv('BRAIN_INTERNAL_TOKEN', 'test-token')
         monkeypatch.setenv('DASHSCOPE_BASE_URL', llm_base)
         monkeypatch.setenv('DASHSCOPE_API_KEY', 'test-key')
@@ -236,8 +263,8 @@ def test_unknown_slug_is_dropped_from_body(monkeypatch, tmp_path):
                     'minimum snippet length filter of the retrieval ladder.',
     }]
     _FakeLLMHandler.answer = '我理解你的担心。可以先蹲下来和孩子平视再说话。你愿意试试吗？'
-    with _fake_server(_FakeOVSearchHandler) as ov_base, _fake_server(_FakeLLMHandler) as llm_base:
-        _point_selfhost_at(monkeypatch, ov_base, tmp_path)
+    with _fake_gateway(_FakeOVSearchHandler) as ov_base, _fake_server(_FakeLLMHandler) as llm_base:
+        _point_gateway_at(monkeypatch, ov_base, tmp_path)
         monkeypatch.setenv('BRAIN_INTERNAL_TOKEN', 'test-token')
         monkeypatch.setenv('DASHSCOPE_BASE_URL', llm_base)
         monkeypatch.setenv('DASHSCOPE_API_KEY', 'test-key')
@@ -259,8 +286,8 @@ def test_ai_phrase_and_markdown_are_scrubbed(monkeypatch, tmp_path):
         '1. 参考资料：多陪孩子；\n'
         '2. 【知识库参考】就够了。'
     )
-    with _fake_server(_FakeOVSearchHandler) as ov_base, _fake_server(_FakeLLMHandler) as llm_base:
-        _point_selfhost_at(monkeypatch, ov_base, tmp_path)
+    with _fake_gateway(_FakeOVSearchHandler) as ov_base, _fake_server(_FakeLLMHandler) as llm_base:
+        _point_gateway_at(monkeypatch, ov_base, tmp_path)
         monkeypatch.setenv('BRAIN_INTERNAL_TOKEN', 'test-token')
         monkeypatch.setenv('DASHSCOPE_BASE_URL', llm_base)
         monkeypatch.setenv('DASHSCOPE_API_KEY', 'test-key')
@@ -293,11 +320,15 @@ OTHER_HIT = {
 
 
 def test_dr_minna_hits_are_pinned_to_top(monkeypatch, tmp_path):
-    """Dr-Zhou library hits win the first two context slots over other books."""
-    _FakeOVSearchHandler.hits = [OTHER_HIT, DR_HIT, DR_HIT]
-    with _fake_server(_FakeOVSearchHandler) as base:
-        _point_selfhost_at(monkeypatch, base, tmp_path)
-        context, _, dr_hit = asyncio.run(brain_mod.retrieve_context('孩子发脾气怎么先连心再教路'))
+    """Dr-Zhou library hits win the first two context slots over other books.
+
+    Two DISTINCT Dr-Zhou chunks (the ladder dedupes by uri — the boost merge
+    must not let one resource occupy two slots)."""
+    second_dr = dict(DR_HIT, uri=DR_URI.replace('core.md', 'core-2.md'))
+    _FakeOVSearchHandler.hits = [OTHER_HIT, DR_HIT, second_dr]
+    with _fake_gateway(_FakeOVSearchHandler) as base:
+        _point_gateway_at(monkeypatch, base, tmp_path)
+        context, _, dr_hit = _retrieve('孩子发脾气怎么先连心再教路', base, tmp_path)
     assert dr_hit is True
     # The two Dr-Zhou chunks come first; the other book fills the third slot.
     chunks = [line[2:] for line in context.splitlines() if line.startswith('- ')]
@@ -315,9 +346,9 @@ def test_first_query_miss_triggers_one_boost_requery(monkeypatch, tmp_path):
     _FakeOVQueryRouter.routes = {brain_mod.DR_MINNA_BOOST_QUERY_SUFFIX[:3]: [DR_HIT]}
     _FakeOVQueryRouter.default_hits = [OTHER_HIT]
     _FakeOVQueryRouter.received = []
-    with _fake_server(_FakeOVQueryRouter) as base:
-        _point_selfhost_at(monkeypatch, base, tmp_path)
-        context, _, dr_hit = asyncio.run(brain_mod.retrieve_context('孩子发脾气怎么办'))
+    with _fake_gateway(_FakeOVQueryRouter) as base:
+        _point_gateway_at(monkeypatch, base, tmp_path)
+        context, _, dr_hit = _retrieve('孩子发脾气怎么办', base, tmp_path)
     assert dr_hit is True
     assert '先連心' in context
     # First query + exactly one boost re-query, merged into the same pass.
@@ -325,7 +356,7 @@ def test_first_query_miss_triggers_one_boost_requery(monkeypatch, tmp_path):
     assert '先連心' in _FakeOVQueryRouter.received[1]
 
 
-def test_selfhost_limit_is_ten(monkeypatch, tmp_path):
+def test_gateway_search_limit_is_ten(monkeypatch, tmp_path):
     """Spec 17: the self-host search asks for limit=10 (wider recall). Spec 19:
     the boost re-query fires only when the first pass surfaced SOME hit (a
     fully irrelevant first query is never boosted again)."""
@@ -338,12 +369,12 @@ def test_selfhost_limit_is_ten(monkeypatch, tmp_path):
             seen_limits.append(json.loads(raw or b'{}').get('limit'))
             self._json(200, {'result': {'resources': [OTHER_HIT]}})
 
-    with _fake_server(LimitRecorder) as base:
-        _point_selfhost_at(monkeypatch, base, tmp_path)
-        context, _, _ = asyncio.run(brain_mod.retrieve_context('孩子发脾气'))
+    with _fake_gateway(LimitRecorder) as base:
+        _point_gateway_at(monkeypatch, base, tmp_path)
+        context, _, _ = _retrieve('孩子发脾气', base, tmp_path)
     # Both the first pass and the boost re-query use the wide recall.
     assert len(seen_limits) == 2
-    assert set(seen_limits) == {brain_mod.DR_MINNA_SELFHOST_LIMIT}
+    assert set(seen_limits) == {kb.SELFHOST_SEARCH_LIMIT}
 
 
 def test_irrelevant_first_query_never_earns_a_boost(monkeypatch, tmp_path):
@@ -359,9 +390,9 @@ def test_irrelevant_first_query_never_earns_a_boost(monkeypatch, tmp_path):
             seen_queries.append(json.loads(raw or b'{}').get('query', ''))
             self._json(200, {'result': {'resources': []}})
 
-    with _fake_server(EmptyRecorder) as base:
-        _point_selfhost_at(monkeypatch, base, tmp_path)
-        context, _, _ = asyncio.run(brain_mod.retrieve_context('完全无关的输入'))
+    with _fake_gateway(EmptyRecorder) as base:
+        _point_gateway_at(monkeypatch, base, tmp_path)
+        context, _, _ = _retrieve('完全无关的输入', base, tmp_path)
     assert len(seen_queries) == 1
     assert context == ''
 
@@ -377,8 +408,8 @@ def test_parent_answer_respects_yue_pin(monkeypatch, tmp_path):
         '唔使擔心，小朋友發脾氣嗰陣好正常。你先唞啖氣，再蹲低同佢平視，'
         '用簡短一句話講出佢嘅感受。今晚我哋想試下邊一步？'
     )
-    with _fake_server(_FakeOVSearchHandler) as ov_base, _fake_server(_FakeLLMHandler) as llm_base:
-        _point_selfhost_at(monkeypatch, ov_base, tmp_path)
+    with _fake_gateway(_FakeOVSearchHandler) as ov_base, _fake_server(_FakeLLMHandler) as llm_base:
+        _point_gateway_at(monkeypatch, ov_base, tmp_path)
         monkeypatch.setenv('BRAIN_INTERNAL_TOKEN', 'test-token')
         monkeypatch.setenv('DASHSCOPE_BASE_URL', llm_base)
         monkeypatch.setenv('DASHSCOPE_API_KEY', 'test-key')
@@ -395,8 +426,8 @@ def test_parent_answer_respects_en_pin(monkeypatch, tmp_path):
         "I hear how exhausting tonight feels. Try kneeling to your child's eye "
         'level and give one short, calm instruction. Which step will you try first?'
     )
-    with _fake_server(_FakeOVSearchHandler) as ov_base, _fake_server(_FakeLLMHandler) as llm_base:
-        _point_selfhost_at(monkeypatch, ov_base, tmp_path)
+    with _fake_gateway(_FakeOVSearchHandler) as ov_base, _fake_server(_FakeLLMHandler) as llm_base:
+        _point_gateway_at(monkeypatch, ov_base, tmp_path)
         monkeypatch.setenv('BRAIN_INTERNAL_TOKEN', 'test-token')
         monkeypatch.setenv('DASHSCOPE_BASE_URL', llm_base)
         monkeypatch.setenv('DASHSCOPE_API_KEY', 'test-key')
@@ -421,8 +452,8 @@ def test_en_pin_never_emits_chinese_prose(monkeypatch, tmp_path):
         '再给他一个可以做的选择，这样孩子会更容易冷静下来，你也不会被情绪带着走。'
         '今晚你想先试哪一步？'
     )
-    with _fake_server(_FakeOVSearchHandler) as ov_base, _fake_server(_FakeLLMHandler) as llm_base:
-        _point_selfhost_at(monkeypatch, ov_base, tmp_path)
+    with _fake_gateway(_FakeOVSearchHandler) as ov_base, _fake_server(_FakeLLMHandler) as llm_base:
+        _point_gateway_at(monkeypatch, ov_base, tmp_path)
         monkeypatch.setenv('BRAIN_INTERNAL_TOKEN', 'test-token')
         monkeypatch.setenv('DASHSCOPE_BASE_URL', llm_base)
         monkeypatch.setenv('DASHSCOPE_API_KEY', 'test-key')
@@ -442,8 +473,8 @@ def test_en_pin_via_body_language_field(monkeypatch, tmp_path):
         "I hear how hard the tantrums have been. Try naming his feeling in one "
         'short phrase, then offer two simple choices. Which one feels right to try?'
     )
-    with _fake_server(_FakeOVSearchHandler) as ov_base, _fake_server(_FakeLLMHandler) as llm_base:
-        _point_selfhost_at(monkeypatch, ov_base, tmp_path)
+    with _fake_gateway(_FakeOVSearchHandler) as ov_base, _fake_server(_FakeLLMHandler) as llm_base:
+        _point_gateway_at(monkeypatch, ov_base, tmp_path)
         monkeypatch.setenv('BRAIN_INTERNAL_TOKEN', 'test-token')
         monkeypatch.setenv('DASHSCOPE_BASE_URL', llm_base)
         monkeypatch.setenv('DASHSCOPE_API_KEY', 'test-key')

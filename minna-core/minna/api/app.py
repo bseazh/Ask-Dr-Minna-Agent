@@ -22,6 +22,7 @@ from minna.domains.plans_reports.router import router as plans_reports_router
 from minna.domains.safety_admin.router import router as safety_admin_router
 from minna.domains.session_center.router import router as session_center_router
 from minna.domains.sessions_ledger.router import require_internal_token, router as sessions_ledger_router
+from minna.ov_gateway.router import router as ov_gateway_router
 from minna.shared.deps import require_consented_parent
 from minna.shared.contracts import ActorContext
 from minna.shared.spoken_copy import spoken_copy
@@ -133,6 +134,9 @@ def create_app() -> FastAPI:
     app.include_router(sessions_ledger_router)
     app.include_router(plans_reports_router)
     app.include_router(safety_admin_router)
+    # Trusted OpenViking gateway (Phase 1, Spec D-5): the only surface that
+    # holds the OpenViking root key; every route is internal-token gated.
+    app.include_router(ov_gateway_router)
 
     @app.get(
         "/api/v1/health",

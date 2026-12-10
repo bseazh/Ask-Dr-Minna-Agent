@@ -70,6 +70,9 @@ VENV_PYTHON = MINNA_CORE / '.venv' / 'bin' / 'python'
 # port on the server itself.
 PROD_BASE = 'http://127.0.0.1:18100'
 LOOPBACK_BRAIN_PORT = 18103
+# Loopback business API (the trusted gateway process, Phase 1). Kept away
+# from the default 18110 so a real stack can run next to this script.
+LOOPBACK_CORE_PORT = 18113
 
 # ---------------------------------------------------------------------------
 # loose semantic vocabularies (topic hits, never verbatim pins)
@@ -382,8 +385,15 @@ def wait_port(port: int, deadline_s: float = 40.0) -> bool:
     return False
 
 
-def spawn_brain(workdir: Path, env: dict) -> dict | None:
-    """Spawn the brain uvicorn process; None when prerequisites are missing."""
+def spawn_brain(workdir: Path, env: dict, *, gateway_base: str = '',
+                core_base: str = '', internal_token: str = '') -> dict | None:
+    """Spawn the brain uvicorn process; None when prerequisites are missing.
+
+    ``gateway_base`` / ``core_base`` / ``internal_token`` wire the Phase 1
+    trusted gateway: the brain reaches OpenViking only through the gateway
+    with the shared internal token, and its whitelist / session-memory
+    fetches hit the loopback business API.
+    """
     if not (VENV_PYTHON.exists() and MINNA_CORE.exists()):
         log(f'!! loopback needs {VENV_PYTHON}')
         return None
@@ -395,6 +405,12 @@ def spawn_brain(workdir: Path, env: dict) -> dict | None:
     child_env = dict(os.environ)
     child_env.update(env)  # DASHSCOPE_* / BRAIN_INTERNAL_TOKEN, never printed
     child_env['OV_LATENCY_LOG'] = str(workdir / 'ov_latency.log')
+    if gateway_base:
+        child_env['MINNA_OV_GATEWAY_BASE'] = gateway_base
+    if core_base:
+        child_env['MINNA_CORE_API_BASE'] = core_base
+    if internal_token:
+        child_env['MINNA_CORE_INTERNAL_TOKEN'] = internal_token
     proc = subprocess.Popen(
         [str(VENV_PYTHON), '-m', 'uvicorn', 'minna.brain.app:app',
          '--host', '127.0.0.1', '--port', str(LOOPBACK_BRAIN_PORT),
@@ -407,6 +423,43 @@ def spawn_brain(workdir: Path, env: dict) -> dict | None:
         _stop([proc])
         return None
     return {'brain': proc, 'brain_log': brain_log}
+
+
+def spawn_core(workdir: Path, env: dict, token: str) -> dict | None:
+    """Spawn the business API (the trusted gateway) for the loopback brain.
+
+    Phase 1: brain retrieval reaches OpenViking only through the gateway, so
+    the citations gate needs this process up. Returns None (and the run keeps
+    going with the RAG leg dark) when the prerequisites are missing — core
+    needs a reachable PostgreSQL (``MINNA_DATABASE_URL``, default ``minna_dev``).
+    """
+    if not (VENV_PYTHON.exists() and MINNA_CORE.exists()):
+        log(f'!! gateway spawn needs {VENV_PYTHON}')
+        return None
+    core_log = workdir / 'core_uvicorn.log'
+    child_env = dict(os.environ)
+    child_env.update(env)  # DASHSCOPE_* / BRAIN_INTERNAL_TOKEN, never printed
+    # Both processes share the internal token; the brain gets the gateway base
+    # plus the core base (published whitelist / session memory fetches).
+    child_env['MINNA_CORE_INTERNAL_TOKEN'] = token
+    child_env['MINNA_CORE_API_BASE'] = f'http://127.0.0.1:{LOOPBACK_CORE_PORT}'
+    child_env['MINNA_OV_GATEWAY_BASE'] = f'http://127.0.0.1:{LOOPBACK_CORE_PORT}'
+    proc = subprocess.Popen(
+        [str(VENV_PYTHON), '-m', 'uvicorn', 'minna.api.app:app',
+         '--host', '127.0.0.1', '--port', str(LOOPBACK_CORE_PORT),
+         '--log-level', 'warning'],
+        cwd=str(MINNA_CORE), env=child_env,
+        stdout=open(core_log, 'wb'), stderr=subprocess.STDOUT,
+        start_new_session=True)
+    if not wait_port(LOOPBACK_CORE_PORT):
+        log(f'!! gateway (business API) spawn timed out; log: {core_log} '
+            '(needs MINNA_DATABASE_URL / PostgreSQL)')
+        _stop([proc])
+        return None
+    # The brain child env must carry the same wiring — rebuild it now that the
+    # gateway port is known-good and patch the already-running brain process
+    # env is impossible, so spawn order matters: callers run spawn_core FIRST.
+    return {'core': proc, 'core_log': core_log}
 
 
 def _stop(procs: list[subprocess.Popen]) -> None:
@@ -956,10 +1009,24 @@ def main() -> int:
             merged = dict(env_file)
             for key, value in ov_env.items():
                 merged.setdefault(key, value)
-            stack = spawn_brain(workdir, merged)
+            # Phase 1: the business API doubles as the trusted gateway; the
+            # brain reaches OpenViking only through it. A missing gateway (no
+            # PostgreSQL for core) only dims the RAG leg.
+            internal_token = secrets.token_hex(16)
+            core_stack = spawn_core(workdir, merged, internal_token)
+            if core_stack:
+                ctx['core_base'] = f'http://127.0.0.1:{LOOPBACK_CORE_PORT}'
+            else:
+                log('== gateway (business API) not available; RAG leg stays dark')
+            stack = spawn_brain(workdir, merged,
+                                gateway_base=ctx.get('core_base', ''),
+                                core_base=ctx.get('core_base', ''),
+                                internal_token=internal_token)
             if stack is None:
                 log('== loopback stack failed to start')
                 return 1
+            if core_stack:
+                stack.update(core_stack)
             ctx['stack'] = stack
             ctx['brain_base'] = args.brain_base or f'http://127.0.0.1:{LOOPBACK_BRAIN_PORT}'
             ctx['token'] = args.brain_token or env_file.get('BRAIN_INTERNAL_TOKEN', '')
@@ -984,12 +1051,16 @@ def main() -> int:
                 verdicts.extend(anchor_probe_check(ctx, ANCHOR_PROBE_TURNS))
     finally:
         if stack is not None and not args.keep_stack:
-            _stop([stack['brain']])
+            stop_list = [stack['brain']]
+            if stack.get('core') is not None:
+                stop_list.append(stack['core'])
+            _stop(stop_list)
             time.sleep(0.5)
             with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
                 sock.settimeout(1.0)
-                if sock.connect_ex(('127.0.0.1', LOOPBACK_BRAIN_PORT)) == 0:
-                    log(f'!! port {LOOPBACK_BRAIN_PORT} still accepting after teardown')
+                for port in (LOOPBACK_BRAIN_PORT, LOOPBACK_CORE_PORT):
+                    if sock.connect_ex(('127.0.0.1', port)) == 0:
+                        log(f'!! port {port} still accepting after teardown')
 
     log('')
     failed = 0

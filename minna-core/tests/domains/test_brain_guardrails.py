@@ -31,13 +31,18 @@ def test_brain_emergency_short_circuit():
 def test_brain_latency_log_never_records_raw_query(tmp_path, monkeypatch):
     log_file = tmp_path / "ov_latency.log"
     monkeypatch.setattr(brain_mod, "OV_LATENCY_LOG", str(log_file))
-    monkeypatch.setattr(brain_mod, "OV_BASE", "http://127.0.0.1:9")
-    monkeypatch.setattr(brain_mod, "OV_KEY", "dummy")
+    # Phase 1: the deep ladder reaches OpenViking only through the gateway;
+    # a dead gateway base exercises the failure path (no raw query in logs).
+    from minna.brain import knowledge as kb
 
     secret_query = "我儿子小明昨晚发脾气摔东西"
     import asyncio
 
-    asyncio.run(brain_mod.retrieve_context(secret_query))
+    asyncio.run(kb.retrieve_context_deep(
+        secret_query, channel='text', ov_gateway_base='http://127.0.0.1:9',
+        ov_base='', ov_key='', kb_fallback_mode='strict',
+        core_base='http://127.0.0.1:1', whitelist_uris=set(),
+        latency_log=str(log_file)))
     content = log_file.read_text(encoding="utf-8").strip()
     record = json.loads(content)
     assert "query" not in record

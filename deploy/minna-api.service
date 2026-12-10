@@ -11,6 +11,13 @@ WorkingDirectory=/home/ubuntu/Project/Ask-Dr-Minna-Agent-code/minna-core
 # /etc/minna/env is provisioned on the server (root:root 0600) and carries the
 # non-secret runtime knobs: MINNA_STORE_BACKEND, MINNA_DATABASE_URL,
 # BRAIN_INTERNAL_TOKEN, MINNA_BRAIN_API_BASE. Never commit its contents.
+# Phase 1 OpenViking trusted gateway (same file, still no values in the repo).
+# The OV instance itself must run auth_mode=trusted (deploy/openviking/
+# render_ov_conf.py): api_key mode rejects the ROOT key on tenant data routes.
+#   OPENVIKING_ROOT_API_KEY     secret — injected as X-API-Key towards :1933
+#   MINNA_CORE_INTERNAL_TOKEN   secret — guards /api/v1/internal/ov/* (unset = 503)
+#   MINNA_OV_ACCOUNT            service account sent as X-OpenViking-Account (dr-minna)
+#   MINNA_OV_SERVICE_USER       service user sent as X-OpenViking-User
 EnvironmentFile=/etc/minna/env
 Environment=PYTHONUNBUFFERED=1
 # The exact launch command from docs/08 §三之二 (minna-core business API, port 18110).

@@ -60,6 +60,11 @@ MIN_RELEVANCE_SCORE = 0.45
 DR_MINNA_SLUG = 'dr-minna-library-xian-lian-xin-zai-jiao-lu'
 DR_MINNA_BOOST_QUERY_SUFFIX = '先連心 再教路 周敏'
 SELFHOST_SEARCH_LIMIT = 10
+# FC-16 retrieval allowlist: the preset book tree is retrievable without a
+# published whitelist entry; every other URI needs one. Must mirror
+# minna.ov_gateway.config.PRESET_BOOK_PREFIX (kept literal so the brain stays
+# independent of the business-API process that owns the gateway config).
+PRESET_BOOK_URI_PREFIX = 'viking://resources/parenting-books/'
 SEARCH_RESERVE_S = 0.30          # keep room for the drill-down after searching
 MIN_CALL_WINDOW_S = 0.03         # below this the call is skipped, not cancelled
 
@@ -472,31 +477,42 @@ def _select_slots(dr_hits: list[dict], rest_hits: list[dict], max_slots: int = 3
     return selected
 
 
-async def _selfhost_search(client: httpx.AsyncClient, base: str, query: str) -> list[dict]:
-    # Raw UTF-8 body: httpx json= ascii-escapes CJK and the self-hosted OV
-    # search then misses/504s on every Chinese query.
-    body = json.dumps({'query': query[:200], 'limit': SELFHOST_SEARCH_LIMIT},
-                      ensure_ascii=False).encode('utf-8')
-    r = await client.post(f'{base}/api/v1/search/search',
-                          content=body,
-                          headers={'Content-Type': 'application/json'})
-    r.raise_for_status()
-    return (r.json().get('result', {}) or {}).get('resources', []) or []
+def _uri_in_allowlist(uri: str, whitelist_uris: set[str] | None) -> bool:
+    """FC-16 retrieval allowlist: the preset book tree is always retrievable,
+    everything else only through a published whitelist URI. An empty whitelist
+    therefore allows the preset tree and nothing more — a hit outside both is
+    dropped, never widened."""
+    if uri.startswith(PRESET_BOOK_URI_PREFIX):
+        return True
+    return bool(whitelist_uris) and uri in (whitelist_uris or set())
 
 
-async def _ov_content(client: httpx.AsyncClient, base: str, endpoint: str, uri: str) -> str:
-    """GET /api/v1/content/{read|overview}; returns the markdown text ('' = miss)."""
-    r = await client.get(f'{base}/api/v1/content/{endpoint}', params={'uri': uri})
-    if r.status_code != 200:
-        return ''
-    payload = r.json()
-    if str(payload.get('status', '')) != 'ok':
-        return ''
-    result = payload.get('result')
-    return result if isinstance(result, str) else ''
+_GATEWAY_BASE: dict = {'value': ''}
 
 
-async def _drill_hit(client: httpx.AsyncClient, base: str, hit: dict,
+async def _selfhost_search(query: str, whitelist_uris: set[str] | None) -> list[dict]:
+    """Search via the trusted gateway (brain never dials OpenViking itself).
+
+    The gateway re-encodes the body as raw UTF-8 towards OpenViking, so the
+    historical CJK-escaping miss/504 stays fixed on this hop as well. Hits
+    outside the FC-16 allowlist are dropped before slot selection.
+    """
+    from minna.brain import ov_client
+
+    payload = await ov_client.search(
+        query[:200], limit=SELFHOST_SEARCH_LIMIT, timeout=6.0, base=_GATEWAY_BASE['value'])
+    hits = payload.get('sources') or []
+    return [h for h in hits if _uri_in_allowlist(str(h.get('uri', '') or ''), whitelist_uris)]
+
+
+async def _ov_content(endpoint: str, uri: str) -> str:
+    """L2 read / L1 overview via the gateway; returns markdown ('' = miss)."""
+    from minna.brain import ov_client
+
+    return await ov_client.content(endpoint, uri, timeout=6.0, base=_GATEWAY_BASE['value'])
+
+
+async def _drill_hit(hit: dict,
                      deadline: float, loop: asyncio.AbstractEventLoop,
                      context_limit: int) -> tuple[str, str, str]:
     """L2 read -> L1 overview -> L0 abstract cascade for one hit.
@@ -505,9 +521,9 @@ async def _drill_hit(client: httpx.AsyncClient, base: str, hit: dict,
     usable survived. The title is taken from the raw page *before* cleaning,
     because ``clean_body`` strips the first heading line as metadata.
     Every step is ``wait_for``-bounded by the shared channel deadline, so a
-    slow :1933 can only cost the remaining budget, never the whole turn. A
-    stage only wins when its cleaned text clears the substance bar — a TOC
-    page that cleans to almost nothing cascades down to the L1 overview.
+    slow gateway upstream can only cost the remaining budget, never the whole
+    turn. A stage only wins when its cleaned text clears the substance bar —
+    a TOC page that cleans to almost nothing cascades down to the L1 overview.
     """
     uri = str(hit.get('uri', '') or '')
     abstract = str(hit.get('abstract', '') or hit.get('snippet', '') or '').strip()
@@ -520,7 +536,7 @@ async def _drill_hit(client: httpx.AsyncClient, base: str, hit: dict,
         if window < MIN_CALL_WINDOW_S:
             return ''
         return await asyncio.wait_for(
-            _ov_content(client, base, endpoint, uri), timeout=window)
+            _ov_content(endpoint, uri), timeout=window)
 
     attempts: list[tuple[str, str]] = []
     if uri.endswith('.md'):
@@ -571,7 +587,7 @@ async def retrieve_context_deep(
     rewritten: bool = False,
     *,
     stage: str = '',
-    ov_selfhost_base: str = '',
+    ov_gateway_base: str = '',
     ov_base: str = '',
     ov_key: str = '',
     kb_fallback_mode: str = 'local',
@@ -628,67 +644,66 @@ async def retrieve_context_deep(
     if not query:
         return RetrievalResult(latency_ms=0, rewritten_query=rewritten)
 
-    if ov_selfhost_base:
+    if ov_gateway_base:
         mode_used = 'selfhosted'
+        _GATEWAY_BASE['value'] = ov_gateway_base
         try:
-            async with httpx.AsyncClient(timeout=max(budget, 2.0), trust_env=False) as client:
-                hits: list[dict] = []
-                window = min(remaining() - SEARCH_RESERVE_S, budget)
-                if window < MIN_CALL_WINDOW_S:
-                    window = remaining()
+            hits: list[dict] = []
+            window = min(remaining() - SEARCH_RESERVE_S, budget)
+            if window < MIN_CALL_WINDOW_S:
+                window = remaining()
+            try:
+                hits = await asyncio.wait_for(
+                    _selfhost_search(query, whitelist_uris),
+                    timeout=max(window, MIN_CALL_WINDOW_S))
+            except Exception:
+                status = f'selfhost_error:{type(Exception).__name__}'
+                hits = []
+            dr_hits, rest_hits = _prioritize_dr_minna(hits)
+            if hits and not dr_hits and remaining() > SEARCH_RESERVE_S:
+                # Spec 19 BE-4: boost only when the first query surfaced
+                # SOME relevant hit but missed the Dr-Zhou library — a
+                # fully irrelevant first query never earns a boost re-query
+                # (no blind boost watering).
                 try:
-                    hits = await asyncio.wait_for(
-                        _selfhost_search(client, ov_selfhost_base, query),
-                        timeout=max(window, MIN_CALL_WINDOW_S))
+                    boost = await asyncio.wait_for(
+                        _selfhost_search(query + ' ' + DR_MINNA_BOOST_QUERY_SUFFIX,
+                                         whitelist_uris),
+                        timeout=max(remaining(), MIN_CALL_WINDOW_S))
+                    hits = boost + hits
                 except Exception:
-                    status = f'selfhost_error:{type(Exception).__name__}'
-                    hits = []
+                    pass
                 dr_hits, rest_hits = _prioritize_dr_minna(hits)
-                if hits and not dr_hits and remaining() > SEARCH_RESERVE_S:
-                    # Spec 19 BE-4: boost only when the first query surfaced
-                    # SOME relevant hit but missed the Dr-Zhou library — a
-                    # fully irrelevant first query never earns a boost re-query
-                    # (no blind boost watering).
-                    try:
-                        boost = await asyncio.wait_for(
-                            _selfhost_search(client, ov_selfhost_base,
-                                             query + ' ' + DR_MINNA_BOOST_QUERY_SUFFIX),
-                            timeout=max(remaining(), MIN_CALL_WINDOW_S))
-                        hits = boost + hits
-                    except Exception:
-                        pass
-                    dr_hits, rest_hits = _prioritize_dr_minna(hits)
-                selected = _select_slots(dr_hits, rest_hits)
-                if selected:
-                    drill_tasks = [
-                        _drill_hit(client, ov_selfhost_base, h, deadline, loop, context_limit)
-                        for h in selected
-                    ]
-                    # Budget-fenced concurrency: stragglers are cancelled at the
-                    # deadline, finished L2/L1 results survive.
-                    drilled = await asyncio.wait_for(
-                        asyncio.gather(*drill_tasks), timeout=max(remaining(), 0.0))
-                    for (body, depth, title), hit in zip(drilled, selected):
-                        if body:
-                            absorb(body, depth, str(hit.get('uri', '') or ''), title)
+            selected = _select_slots(dr_hits, rest_hits)
+            if selected:
+                drill_tasks = [
+                    _drill_hit(h, deadline, loop, context_limit)
+                    for h in selected
+                ]
+                # Budget-fenced concurrency: stragglers are cancelled at the
+                # deadline, finished L2/L1 results survive.
+                drilled = await asyncio.wait_for(
+                    asyncio.gather(*drill_tasks), timeout=max(remaining(), 0.0))
+                for (body, depth, title), hit in zip(drilled, selected):
+                    if body:
+                        absorb(body, depth, str(hit.get('uri', '') or ''), title)
         except Exception as exc:
             if not str(status).startswith('selfhost_error'):
                 status = f'selfhost_error:{type(exc).__name__}'
 
-    # Cloud next: self-host down/absent/empty — L0 abstract only, whitelist-gated.
+    # Cloud next: self-host down/absent/empty — L0 abstract only, allowlist-gated.
     if not body_parts and ov_base and ov_key and kb_fallback_mode != 'selfhosted':
         mode_used = 'cloud'
         try:
             async with httpx.AsyncClient(timeout=8, trust_env=False) as client:
                 hits = await asyncio.wait_for(
                     _cloud_search(client, ov_base, ov_key, query), timeout=8)
-            whitelist = whitelist_uris if whitelist_uris is not None else set()
             filtered: list[dict] = []
             for h in hits:
                 uri = str(h.get('uri', '') or '')
                 if uri.endswith('.abstract.md') or uri.endswith('.overview.md'):
                     continue
-                if whitelist and uri not in whitelist:
+                if not _uri_in_allowlist(uri, whitelist_uris):
                     continue
                 if not _passes_relevance_gate(h):
                     continue

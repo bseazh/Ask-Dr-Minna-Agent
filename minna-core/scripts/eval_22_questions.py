@@ -340,8 +340,8 @@ def write_report(questions: list[dict], results: list[dict], leakage: int) -> Pa
         f'- 评测时间：{time.strftime("%Y-%m-%d %H:%M:%S")}',
         f'- brain 端点：`{BRAIN_BASE}/v1/chat/completions`（SSE 流式）',
         f'- 问题清单：`docs/eval/ov_knowledge_question_list.md`（{total} 问）',
-        '- 知识检索：brain 侧 ladder（selfhost `:1933` → cloud → local 兜底），'
-        '每题实际模式取自 brain 检索延迟日志',
+        '- 知识检索：brain 侧 ladder（业务 API 网关（→ 自建 :1933）→ cloud → local 兜底），'
+        '与 docs/21 §6.2 口径一致；每题实际模式取自 brain 检索延迟日志',
         f'- 检索延迟日志：`{OV_LATENCY_LOG or "(disabled)"}`',
         '- 隐私红线：本报告与配套 JSONL 日志均不落问题/回答原文，只落题号、'
         'sha256 前缀与数值指标（题目原文见清单文件本身）',

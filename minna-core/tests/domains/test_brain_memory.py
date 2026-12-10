@@ -403,7 +403,7 @@ def test_answer_path_survives_a_broken_memory_endpoint(monkeypatch, tmp_path):
 
     monkeypatch.setenv("MINNA_MEMORY_UPDATE", "1")
     monkeypatch.setenv("DASHSCOPE_API_KEY", "test-key")
-    monkeypatch.setattr(brain_mod, "OV_SELFHOST_BASE", "")
+    monkeypatch.setenv("MINNA_OV_GATEWAY_BASE", "")  # gateway leg off
     monkeypatch.setattr(brain_mod, "OV_BASE", "")
     monkeypatch.setattr(brain_mod, "OV_KEY", "")
     monkeypatch.setattr(brain_mod, "KB_FALLBACK_MODE", "cloud")

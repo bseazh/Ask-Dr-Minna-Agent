@@ -10,8 +10,9 @@ Covers the minna.brain.knowledge surface:
 (e) the zero-leak citation gate (no viking://, no .md, no English slug) and
     the statistics-only latency log (query text never logged).
 
-The fake self-host OpenViking here is a local HTTPServer answering real
-HTTP — no real :1933 needed.
+The fake upstream here is a local HTTPServer answering real HTTP behind the
+gateway contract — the brain only ever talks to a gateway base, never to
+OpenViking itself.
 """
 from __future__ import annotations
 
@@ -89,14 +90,18 @@ class _FakeOVDeepHandler(BaseHTTPRequestHandler):
 
 @contextmanager
 def _fake_ov(handler: type):
-    server = HTTPServer(('127.0.0.1', 0), handler)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
+    """Fake gateway stack: business-API gateway in front of ``handler``.
+
+    The brain only ever sees a gateway base, so the fake upstream is wrapped
+    in a real gateway process (shared conftest helper).
+    """
+    from tests.conftest import spin_gateway_stack
+
+    base, stop = spin_gateway_stack(handler)
     try:
-        yield f'http://127.0.0.1:{server.server_address[1]}'
+        yield base
     finally:
-        server.shutdown()
-        thread.join(timeout=5)
+        stop()
 
 
 def _deep(base: str, tmp_path, *, query: str = '孩子发脾气怎么办', channel: str = 'text',
@@ -104,9 +109,9 @@ def _deep(base: str, tmp_path, *, query: str = '孩子发脾气怎么办', chann
     log_path = str(tmp_path / 'ov_latency_test.log')
     return asyncio.run(kb.retrieve_context_deep(
         query, channel=channel, rewritten=rewritten,
-        ov_selfhost_base=base, ov_base='', ov_key='',
+        ov_gateway_base=base, ov_base='', ov_key='',
         kb_fallback_mode='cloud', core_base='http://127.0.0.1:1',
-        latency_log=log_path))
+        whitelist_uris=set(), latency_log=log_path))
 
 
 DR_HIT = {
@@ -472,17 +477,26 @@ class TestSSEMinnaMetaFrames:
         sm.reset_all()
         state = sm.get_or_create(self.SESSION_ID)
         state.stage = sm.STAGE_4
-        with _fake_ov(_FakeOVDeepHandler) as ov_base, _fake_ov(_FakeLLM) as llm_base:
-            monkeypatch.setattr(brain_mod, 'OV_SELFHOST_BASE', ov_base)
-            monkeypatch.setattr(brain_mod, 'OV_BASE', '')
-            monkeypatch.setattr(brain_mod, 'OV_KEY', '')
-            monkeypatch.setattr(brain_mod, 'KB_FALLBACK_MODE', 'cloud')
-            monkeypatch.setattr(brain_mod, 'CORE_BASE', 'http://127.0.0.1:1')
-            monkeypatch.setattr(brain_mod, 'OV_LATENCY_LOG', str(tmp_path / 'ov_latency.log'))
-            monkeypatch.setenv('BRAIN_INTERNAL_TOKEN', 'test-token')
-            monkeypatch.setenv('DASHSCOPE_BASE_URL', llm_base)
-            monkeypatch.setenv('DASHSCOPE_API_KEY', 'test-key')
-            yield
+        # The DashScope client dials the LLM fake directly — it must NOT go
+        # through a second ``spin_gateway_stack``: that would re-point the
+        # shared ``OPENVIKING_SELFHOST_API_BASE`` env at the LLM server and
+        # the OV gateway would answer every search with zero sources.
+        from tests.conftest import _serve_http, _stop_http
+        llm_server, llm_thread, llm_base = _serve_http(_FakeLLM)
+        try:
+            with _fake_ov(_FakeOVDeepHandler) as ov_base:
+                monkeypatch.setenv('MINNA_OV_GATEWAY_BASE', ov_base)
+                monkeypatch.setattr(brain_mod, 'OV_BASE', '')
+                monkeypatch.setattr(brain_mod, 'OV_KEY', '')
+                monkeypatch.setattr(brain_mod, 'KB_FALLBACK_MODE', 'cloud')
+                monkeypatch.setattr(brain_mod, 'CORE_BASE', 'http://127.0.0.1:1')
+                monkeypatch.setattr(brain_mod, 'OV_LATENCY_LOG', str(tmp_path / 'ov_latency.log'))
+                monkeypatch.setenv('BRAIN_INTERNAL_TOKEN', 'test-token')
+                monkeypatch.setenv('DASHSCOPE_BASE_URL', llm_base)
+                monkeypatch.setenv('DASHSCOPE_API_KEY', 'test-key')
+                yield
+        finally:
+            _stop_http(llm_server, llm_thread)
 
     def _post_stream(self, messages, headers_extra=None):
         from fastapi.testclient import TestClient

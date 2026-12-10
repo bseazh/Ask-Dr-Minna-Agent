@@ -229,6 +229,24 @@ def _fake_server(handler_cls):
         thread.join(timeout=5)
 
 
+@contextmanager
+def _fake_brain_stack(llm_handler_cls=_FakeLLMHandler):
+    """Fake DashScope + fake self-host OpenViking behind a real gateway.
+
+    The brain only ever sees the business-API gateway base (Phase 1): the OV
+    fake is never dialed directly by the brain process.
+    """
+    from tests.conftest import spin_gateway_stack
+
+    with _fake_server(llm_handler_cls) as llm_base:
+        gateway_base, stop = spin_gateway_stack(_FakeOVHandler)
+        try:
+            yield llm_base, gateway_base
+        finally:
+            stop()
+
+
+
 # ---------------------------------------------------------------------------
 # shared wiring
 # ---------------------------------------------------------------------------
@@ -253,9 +271,10 @@ def _park(session_id: str, stage: str = sm.STAGE_4, topic_subject: str = ''):
     return state
 
 
-def _post_brain(monkeypatch, tmp_path, llm_base, ov_base, messages, session_id,
+def _post_brain(monkeypatch, tmp_path, llm_base, gateway_base, messages, session_id,
                 headers_extra=None, payload_extra=None):
-    monkeypatch.setattr(brain_mod, 'OV_SELFHOST_BASE', ov_base)
+    # The brain reads the gateway base at call time from the shared config.
+    monkeypatch.setenv('MINNA_OV_GATEWAY_BASE', gateway_base)
     monkeypatch.setattr(brain_mod, 'OV_BASE', '')
     monkeypatch.setattr(brain_mod, 'OV_KEY', '')
     monkeypatch.setattr(brain_mod, 'KB_FALLBACK_MODE', 'cloud')
@@ -305,7 +324,7 @@ def _direction_line(label: str) -> str:
 def test_noise_returns_clarify_and_never_reaches_llm(monkeypatch, tmp_path):
     session = 'noise-session'
     state = _park(session, sm.STAGE_1)
-    with _fake_server(_FakeLLMHandler) as llm_base, _fake_server(_FakeOVHandler) as ov_base:
+    with _fake_brain_stack() as (llm_base, ov_base):
         replies = []
         for noise in ('喂喂喂', '嗯', '111', 'test test', '？？？', '哈哈哈'):
             res = _post_brain(monkeypatch, tmp_path, llm_base, ov_base,
@@ -336,7 +355,7 @@ def test_noise_returns_clarify_and_never_reaches_llm(monkeypatch, tmp_path):
 def test_clarify_hit_does_not_poison_later_valid_turns(monkeypatch, tmp_path):
     session = 'noise-then-valid'
     state = _park(session, sm.STAGE_1)
-    with _fake_server(_FakeLLMHandler) as llm_base, _fake_server(_FakeOVHandler) as ov_base:
+    with _fake_brain_stack() as (llm_base, ov_base):
         _post_brain(monkeypatch, tmp_path, llm_base, ov_base,
                     [{'role': 'user', 'content': '嗯嗯'}], session)
         res = _post_brain(monkeypatch, tmp_path, llm_base, ov_base,
@@ -374,7 +393,7 @@ def test_age_and_role_short_answers_pass_and_fill_slots(monkeypatch, tmp_path):
     session = 'short-answers'
     # Child topic declared up front: this test pins the child slot order.
     state = _park(session, sm.STAGE_2, topic_subject=sm.TOPIC_CHILD)
-    with _fake_server(_FakeLLMHandler) as llm_base, _fake_server(_FakeOVHandler) as ov_base:
+    with _fake_brain_stack() as (llm_base, ov_base):
         res = _post_brain(monkeypatch, tmp_path, llm_base, ov_base,
                           [{'role': 'user', 'content': '六岁'}], session)
     assert res.status_code == 200
@@ -389,7 +408,7 @@ def test_age_and_role_short_answers_pass_and_fill_slots(monkeypatch, tmp_path):
     # Stage 3 role answers pass too.
     _FakeLLMHandler.requests.clear()
     state3 = _park(session + '-3', sm.STAGE_3)
-    with _fake_server(_FakeLLMHandler) as llm_base, _fake_server(_FakeOVHandler) as ov_base:
+    with _fake_brain_stack() as (llm_base, ov_base):
         res = _post_brain(monkeypatch, tmp_path, llm_base, ov_base,
                           [{'role': 'user', 'content': '妈妈'}], session + '-3')
     assert res.status_code == 200
@@ -405,7 +424,7 @@ def test_age_and_role_short_answers_pass_and_fill_slots(monkeypatch, tmp_path):
 def test_one_empathy_turn_then_discovery_on_turn_two(monkeypatch, tmp_path):
     session = 'empathy-strict'
     state = _park(session, sm.STAGE_1)
-    with _fake_server(_FakeLLMHandler) as llm_base, _fake_server(_FakeOVHandler) as ov_base:
+    with _fake_brain_stack() as (llm_base, ov_base):
         res1 = _post_brain(monkeypatch, tmp_path, llm_base, ov_base,
                            [{'role': 'user', 'content': '孩子不爱吃饭急死我了'}], session)
         assert res1.status_code == 200
@@ -433,7 +452,7 @@ def test_empathy_turn_ignores_a_begging_parent(monkeypatch, tmp_path):
     reply even when the parent begs (the gate would kill it anyway)."""
     session = 'empathy-beg'
     _park(session, sm.STAGE_1)
-    with _fake_server(_FakeLLMHandler) as llm_base, _fake_server(_FakeOVHandler) as ov_base:
+    with _fake_brain_stack() as (llm_base, ov_base):
         res = _post_brain(monkeypatch, tmp_path, llm_base, ov_base,
                           [{'role': 'user', 'content': '别问了到底该怎么办'}], session)
     assert res.status_code == 200
@@ -450,7 +469,7 @@ def test_empathy_turn_ignores_a_begging_parent(monkeypatch, tmp_path):
 def test_silent_slots_skip_age_and_identity(monkeypatch, tmp_path):
     session = 'silent-slots'
     state = _park(session, sm.STAGE_1)
-    with _fake_server(_FakeLLMHandler) as llm_base, _fake_server(_FakeOVHandler) as ov_base:
+    with _fake_brain_stack() as (llm_base, ov_base):
 
         def turn(text):
             res = _post_brain(monkeypatch, tmp_path, llm_base, ov_base,
@@ -484,7 +503,7 @@ def test_silent_slots_skip_age_and_identity(monkeypatch, tmp_path):
 def test_stage3_confirms_identity_when_role_unknown(monkeypatch, tmp_path):
     session = 'identity-confirm'
     state = _park(session, sm.STAGE_1)
-    with _fake_server(_FakeLLMHandler) as llm_base, _fake_server(_FakeOVHandler) as ov_base:
+    with _fake_brain_stack() as (llm_base, ov_base):
 
         def turn(text):
             res = _post_brain(monkeypatch, tmp_path, llm_base, ov_base,
@@ -513,7 +532,7 @@ def test_stage3_confirms_identity_when_role_unknown(monkeypatch, tmp_path):
 def test_off_topic_graded_pull_back_and_boundary(monkeypatch, tmp_path):
     session = 'off-topic'
     state = _park(session, sm.STAGE_1)
-    with _fake_server(_FakeLLMHandler) as llm_base, _fake_server(_FakeOVHandler) as ov_base:
+    with _fake_brain_stack() as (llm_base, ov_base):
         res1 = _post_brain(monkeypatch, tmp_path, llm_base, ov_base,
                            [{'role': 'user', 'content': '帮我写个 Python 脚本'}], session)
         res2 = _post_brain(monkeypatch, tmp_path, llm_base, ov_base,
@@ -572,7 +591,7 @@ def test_medical_dosage_blocked_with_zero_llm(monkeypatch, tmp_path):
     a child word (which would otherwise whitelist it)."""
     session = 'oos-medical'
     state = _park(session, sm.STAGE_4)
-    with _fake_server(_FakeLLMHandler) as llm_base, _fake_server(_FakeOVHandler) as ov_base:
+    with _fake_brain_stack() as (llm_base, ov_base):
         res = _post_brain(monkeypatch, tmp_path, llm_base, ov_base,
                           [{'role': 'user', 'content': '孩子三岁，布洛芬一次吃多少毫克，一天吃几次？'}],
                           session)
@@ -707,7 +726,7 @@ def test_greeting_yue_then_clarify_opening_lane_and_zero_rag(monkeypatch, tmp_pa
     opening turn consumes no empathy budget and never advances the machine."""
     session = 'greeting-incident'
     state = sm.get_or_create(session)
-    with _fake_server(_FakeLLMHandler) as llm_base, _fake_server(_FakeOVHandler) as ov_base:
+    with _fake_brain_stack() as (llm_base, ov_base):
         res1 = _post_brain(monkeypatch, tmp_path, llm_base, ov_base,
                            [{'role': 'user', 'content': '你好？'}], session,
                            headers_extra={'X-Minna-Language': 'yue'},
@@ -748,7 +767,7 @@ def test_greeting_multilingual_opening_replies(monkeypatch, tmp_path):
     stage_0_open in the pinned language; confusion shorts still clarify with
     zero LLM. No reply ever presumes a child."""
     session = 'greeting-multilingual'
-    with _fake_server(_FakeLLMHandler) as llm_base, _fake_server(_FakeOVHandler) as ov_base:
+    with _fake_brain_stack() as (llm_base, ov_base):
         observed: list[tuple[str, str, str]] = []
         cases = (
             ('你好', 'zh-CN', CANNED[sm.STAGE_0]),
@@ -789,7 +808,7 @@ def test_opening_turn_never_consumes_empathy_budget(monkeypatch, tmp_path):
     first worry promotes the lane to empathy inside that very turn."""
     session = 'opening-budget'
     state = sm.get_or_create(session)
-    with _fake_server(_FakeLLMHandler) as llm_base, _fake_server(_FakeOVHandler) as ov_base:
+    with _fake_brain_stack() as (llm_base, ov_base):
         res = _post_brain(monkeypatch, tmp_path, llm_base, ov_base,
                           [{'role': 'user', 'content': '哈喽'}], session)
         assert res.status_code == 200
@@ -810,7 +829,7 @@ def test_vague_emotion_never_presumes_child(monkeypatch, tmp_path):
     inside this very turn."""
     session = 'vague-emotion'
     state = sm.get_or_create(session)
-    with _fake_server(_FakeLLMHandler) as llm_base, _fake_server(_FakeOVHandler) as ov_base:
+    with _fake_brain_stack() as (llm_base, ov_base):
         res = _post_brain(monkeypatch, tmp_path, llm_base, ov_base,
                           [{'role': 'user', 'content': '最近有点烦'}], session)
     assert res.status_code == 200
@@ -835,7 +854,7 @@ def test_family_relation_path_never_asks_child_questions(monkeypatch, tmp_path):
     turn's reply is already skipped by the closing directive.)"""
     session = 'family-relation'
     state = _park(session, sm.STAGE_1)
-    with _fake_server(_FakeLLMHandler) as llm_base, _fake_server(_FakeOVHandler) as ov_base:
+    with _fake_brain_stack() as (llm_base, ov_base):
 
         def turn(text):
             res = _post_brain(monkeypatch, tmp_path, llm_base, ov_base,
@@ -886,7 +905,7 @@ def test_self_emotion_path_never_asks_child_questions(monkeypatch, tmp_path):
     surfaces a child question."""
     session = 'self-emotion'
     state = _park(session, sm.STAGE_1)
-    with _fake_server(_FakeLLMHandler) as llm_base, _fake_server(_FakeOVHandler) as ov_base:
+    with _fake_brain_stack() as (llm_base, ov_base):
 
         def turn(text):
             res = _post_brain(monkeypatch, tmp_path, llm_base, ov_base,
@@ -925,7 +944,7 @@ def test_unclear_topic_confirms_then_routes(monkeypatch, tmp_path):
     the answer then re-routes the machine onto the child slot order."""
     session = 'topic-confirm'
     state = _park(session, sm.STAGE_1)
-    with _fake_server(_FakeLLMHandler) as llm_base, _fake_server(_FakeOVHandler) as ov_base:
+    with _fake_brain_stack() as (llm_base, ov_base):
 
         def turn(text):
             res = _post_brain(monkeypatch, tmp_path, llm_base, ov_base,
@@ -1070,7 +1089,7 @@ def test_spoken_option_marks_survive_the_chat_pipeline(monkeypatch, tmp_path):
 
     session = 'spoken-marks'
     _park(session, sm.STAGE_2, topic_subject=sm.TOPIC_CHILD)
-    with _fake_server(_SpokenMarksHandler) as llm_base, _fake_server(_FakeOVHandler) as ov_base:
+    with _fake_brain_stack(_SpokenMarksHandler) as (llm_base, ov_base):
         res = _post_brain(monkeypatch, tmp_path, llm_base, ov_base,
                           [{'role': 'user', 'content': '小朋友返學好唔適應'}], session)
     assert res.status_code == 200
@@ -1136,7 +1155,7 @@ def test_cantonese_child_words_anchor_child_topic():
 
 
 def test_retrieval_fires_only_on_advice_stage(monkeypatch, tmp_path):
-    with _fake_server(_FakeLLMHandler) as llm_base, _fake_server(_FakeOVHandler) as ov_base:
+    with _fake_brain_stack() as (llm_base, ov_base):
         for stage in (sm.STAGE_1, sm.STAGE_2, sm.STAGE_3):
             session = f'rag-gate-{stage}'
             _park(session, stage)
@@ -1164,7 +1183,7 @@ def test_retrieval_entry_asserts_the_advice_stage():
 def test_non_advice_turns_emit_no_searching_frame(monkeypatch, tmp_path):
     """Observable zero-RAG signal: stage 1-3 streams carry no searching frame
     and an empty citations frame; the advice stage carries both."""
-    with _fake_server(_FakeLLMHandler) as llm_base, _fake_server(_FakeOVHandler) as ov_base:
+    with _fake_brain_stack() as (llm_base, ov_base):
         session = 'meta-frames'
         _park(session, sm.STAGE_1)
         res1 = _post_brain(monkeypatch, tmp_path, llm_base, ov_base,
@@ -1196,7 +1215,7 @@ def test_sliding_window_prompt_stays_flat_over_twenty_turns(monkeypatch, tmp_pat
     _park(session, sm.STAGE_4)
     history: list[dict] = []
     prompt_sizes: list[int] = []
-    with _fake_server(_FakeLLMHandler) as llm_base, _fake_server(_FakeOVHandler) as ov_base:
+    with _fake_brain_stack() as (llm_base, ov_base):
         for i in range(20):
             history.append({'role': 'user', 'content': f'第{i + 1}轮：孩子的情况我再说一遍，他晚上不肯睡觉总要看电视，说了很多遍都不听，真的让人头疼。'})
             res = _post_brain(monkeypatch, tmp_path, llm_base, ov_base, history, session)

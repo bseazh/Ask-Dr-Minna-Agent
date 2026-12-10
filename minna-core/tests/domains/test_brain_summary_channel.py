@@ -176,7 +176,7 @@ def test_summary_channel_emits_the_real_card(monkeypatch):
     Retrieval is skipped, so no knowledge context is requested."""
     _FakeLLMHandler.answer = SUMMARY_CARD
     with _fake_llm_server() as llm_base:
-        monkeypatch.setattr(brain_mod, "OV_SELFHOST_BASE", "")
+        monkeypatch.setenv("MINNA_OV_GATEWAY_BASE", "")  # gateway leg off
         monkeypatch.setattr(brain_mod, "OV_BASE", "")
         monkeypatch.setattr(brain_mod, "OV_KEY", "")
         res = _post_chat(monkeypatch, llm_base, {"X-Minna-Channel": "summary"})
@@ -207,7 +207,7 @@ def test_live_conversation_path_still_kills_the_card(monkeypatch):
     state.stage = sm.STAGE_1
     _FakeLLMHandler.answer = SUMMARY_CARD
     with _fake_llm_server() as llm_base:
-        monkeypatch.setattr(brain_mod, "OV_SELFHOST_BASE", "")
+        monkeypatch.setenv("MINNA_OV_GATEWAY_BASE", "")  # gateway leg off
         monkeypatch.setattr(brain_mod, "OV_BASE", "")
         monkeypatch.setattr(brain_mod, "OV_KEY", "")
         res = _post_chat(
@@ -222,7 +222,7 @@ def test_summary_channel_still_falls_back_on_blacklist_output(monkeypatch):
     rules are not lifted by the exemption."""
     _FakeLLMHandler.answer = "核心困扰：孩子哭闹。建议：这个问题我可以保证治好。沟通话术：放心。"
     with _fake_llm_server() as llm_base:
-        monkeypatch.setattr(brain_mod, "OV_SELFHOST_BASE", "")
+        monkeypatch.setenv("MINNA_OV_GATEWAY_BASE", "")  # gateway leg off
         monkeypatch.setattr(brain_mod, "OV_BASE", "")
         monkeypatch.setattr(brain_mod, "OV_KEY", "")
         res = _post_chat(monkeypatch, llm_base, {"X-Minna-Channel": "summary"})

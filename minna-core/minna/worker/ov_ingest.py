@@ -11,9 +11,12 @@ when the cloud space is unreachable, unconfigured or out of quota (HTTP 402):
   then local — and a degraded local URI is always flagged, never faked.
 - ``strict``     no fallback: the version is marked ``failed`` and the job fails.
 
-Self-host base resolution (Spec 13 gap 1): ``OPENVIKING_SELFHOST_API_BASE`` and
-the legacy ``OPENVIKING_SELFHOST_BASE`` are both accepted; when the mode is
-``selfhosted`` and neither is set, ``http://127.0.0.1:1933`` is assumed.
+Self-hosted leg (Phase 1): the worker is a separate process, so every
+self-host call goes over HTTP through the trusted gateway routes in the
+business API (``/api/v1/internal/ov/*``) with the shared internal token. The
+gateway holds the OpenViking root key and the service identity; this worker
+never dials OpenViking and never sees a key. The cloud space leg stays a
+direct call (out of gateway scope).
 
 Privacy: logs carry only sha256 fingerprints (16 hex chars) of payloads and
 identifiers, never the content itself.
@@ -48,12 +51,6 @@ MODE_CLOUD = "cloud"
 TEMP_UPLOAD_PATH = "/api/v1/resources/temp_upload"
 RESOURCES_PATH = "/api/v1/resources"
 TASKS_PATH = "/api/v1/tasks"
-# Spec 15 fix: the online OpenViking instance has no DELETE on /api/v1/resources
-# (405/404) but exposes the resources namespace over WebDAV — the same storage
-# plane temp_upload writes into. DELETE there returns 204 (404 = already gone).
-WEBDAV_RESOURCES_PATH = "/webdav/resources"
-
-SELFHOST_DEFAULT_BASE = "http://127.0.0.1:1933"
 
 POLL_INTERVAL_SECONDS = 2.0
 POLL_MAX_SECONDS = 15.0  # Spec 13: ingest parsing may take a while; poll up to 15s.
@@ -69,20 +66,13 @@ def fallback_mode() -> str:
     return mode if mode in (MODE_LOCAL, MODE_SELFHOSTED, MODE_STRICT) else MODE_LOCAL
 
 
-def selfhost_base() -> str:
-    """Unified self-host base (Spec 13: API_BASE first, legacy BASE second).
+def selfhost_enabled() -> bool:
+    """True when the self-hosted leg should be attempted (``selfhosted`` mode).
 
-    Both names exist in the wild (brain reads API_BASE, the old worker read
-    BASE) — the mismatch silently degraded every upload to ``local://``. When
-    the mode is ``selfhosted`` and neither variable is set, default to the
-    well-known local :1933 instead of disabling the self-host leg.
+    The gateway decides where the self-hosted instance actually lives; this
+    worker only decides whether the leg participates in the fallback ladder.
     """
-    base = _env("OPENVIKING_SELFHOST_API_BASE") or _env("OPENVIKING_SELFHOST_BASE")
-    if base:
-        return base.rstrip("/")
-    if fallback_mode() == MODE_SELFHOSTED:
-        return SELFHOST_DEFAULT_BASE
-    return ""
+    return fallback_mode() == MODE_SELFHOSTED
 
 
 def _credentials() -> tuple[str, str]:
@@ -119,6 +109,70 @@ def _auth_headers(api_key: str, extra: dict[str, str] | None = None) -> dict[str
     return headers
 
 
+def _gateway_request(method: str, path: str, **kwargs: Any) -> httpx.Response:
+    """One internal gateway call (worker -> business API over HTTP).
+
+    Base URL and internal token are read per call from the shared gateway
+    config, so a reconfiguration or a test patch takes effect on the next
+    call without restarting the worker.
+    """
+    from minna.ov_gateway import config as ov_gateway_config
+
+    headers = kwargs.pop("headers", {}) or {}
+    headers["X-Internal-Token"] = ov_gateway_config.internal_token()
+    url = f"{ov_gateway_config.gateway_base()}{path}"
+    with httpx.Client(trust_env=False, timeout=SUBMIT_TIMEOUT) as client:
+        return client.request(method, url, headers=headers, **kwargs)
+
+
+def _submit_two_step_gateway(filename: str, content: bytes) -> dict[str, Any]:
+    """temp_upload -> create resource via the gateway routes (self-host leg).
+
+    Same two-step shape as the direct cloud client, but the gateway injects
+    the OpenViking root key and the service identity, so the ingest worker
+    stays key-less and tenant-agnostic.
+    """
+    fp = _digest(content)
+    upload = _gateway_request(
+        "POST",
+        "/api/v1/internal/ov/resources/upload",
+        files={"file": (filename, io.BytesIO(content), _mime_for(filename))},
+    )
+    if upload.status_code >= 400:
+        raise RuntimeError(f"ov temp_upload failed: status={upload.status_code} fp={fp}")
+    temp_file_id = str((upload.json().get("result") or {}).get("temp_file_id") or "")
+    if not temp_file_id:
+        raise RuntimeError(f"ov temp_upload missing temp_file_id fp={fp}")
+
+    create = _gateway_request(
+        "POST",
+        "/api/v1/internal/ov/resources",
+        json={"temp_file_id": temp_file_id},
+    )
+    if create.status_code >= 400:
+        raise RuntimeError(f"ov resource create failed: status={create.status_code} fp={fp}")
+    result = create.json().get("result") or {}
+    logger.info("ov submitted fp=%s task=%s", fp, hash_text(str(result.get("task_id") or "")))
+    return result
+
+
+def _poll_task_gateway(task_id: str) -> str:
+    """Bounded poll through the gateway task route; terminal status or ``timeout``."""
+    deadline = time.monotonic() + POLL_MAX_SECONDS
+    while time.monotonic() < deadline:
+        time.sleep(POLL_INTERVAL_SECONDS)
+        try:
+            response = _gateway_request("GET", f"/api/v1/internal/ov/tasks/{task_id}")
+        except Exception:  # noqa: BLE001 - a single failed poll must not end the leg
+            return "poll_error"
+        if response.status_code >= 400:
+            return "poll_error"
+        status = str((response.json().get("result") or {}).get("status") or "")
+        if status in ("completed", "failed"):
+            return status
+    return "timeout"
+
+
 def _submit_two_step(base: str, api_key: str, filename: str, content: bytes) -> dict[str, Any]:
     """temp_upload -> create resource; returns the raw provider result dict."""
     fp = _digest(content)
@@ -148,8 +202,8 @@ def _submit_two_step(base: str, api_key: str, filename: str, content: bytes) -> 
     return result
 
 
-def _poll_task(base: str, api_key: str, task_id: str) -> str:
-    """Best-effort bounded poll (<= POLL_MAX_SECONDS); terminal status or ``timeout``."""
+def _poll_task_cloud(base: str, api_key: str, task_id: str) -> str:
+    """Best-effort bounded poll of the cloud space (<= POLL_MAX_SECONDS)."""
     deadline = time.monotonic() + POLL_MAX_SECONDS
     with httpx.Client(trust_env=False, timeout=SUBMIT_TIMEOUT) as client:
         while time.monotonic() < deadline:
@@ -173,17 +227,20 @@ def upload_resource(*, filename: str, content: bytes, version_id: str) -> dict[s
     base, api_key = _credentials()
     attempts: list[str] = []
 
+    # Gateway first in selfhosted mode (Spec 13: never burn the submit timeout
+    # on the known-402 cloud before the local instance).
     targets: list[tuple[str, str, str]] = []
     if mode == MODE_SELFHOSTED:
-        sh_base = selfhost_base()
-        if sh_base:
-            targets.append((sh_base, _env("OPENVIKING_SELFHOST_KEY"), MODE_SELFHOSTED))
+        targets.append(("", "", MODE_SELFHOSTED))
     if base and api_key:
         targets.append((base, api_key, MODE_CLOUD))
 
     for candidate_base, candidate_key, label in targets:
         try:
-            result = _submit_two_step(candidate_base, candidate_key, filename, content)
+            if label == MODE_SELFHOSTED:
+                result = _submit_two_step_gateway(filename, content)
+            else:
+                result = _submit_two_step(candidate_base, candidate_key, filename, content)
         except Exception as exc:  # noqa: BLE001 - provider errors must not kill the job
             reason = str(exc)[:160]
             attempts.append(f"{label}:{reason}")
@@ -192,7 +249,12 @@ def upload_resource(*, filename: str, content: bytes, version_id: str) -> dict[s
         task_id = str(result.get("task_id") or "")
         uri = str(result.get("root_uri") or "")
         if task_id:
-            logger.info("ov task fp=%s status=%s", _digest(content), _poll_task(candidate_base, candidate_key, task_id))
+            logger.info(
+                "ov task fp=%s status=%s",
+                _digest(content),
+                _poll_task_gateway(task_id) if label == MODE_SELFHOSTED
+                else _poll_task_cloud(candidate_base, candidate_key, task_id),
+            )
         if not uri:
             uri = f"viking://kb/{hash_text(version_id)}"
         return {"uri": uri, "mode": label, "degraded": False, "reason": "", "attempts": attempts}
@@ -213,101 +275,59 @@ def upload_resource(*, filename: str, content: bytes, version_id: str) -> dict[s
     }
 
 
-def _webdav_resources_path(uri: str) -> str:
-    """Map a ``viking://resources/<path>`` URI onto ``/webdav/resources/<path>``.
-
-    WebDAV only exposes the resources namespace; URIs from other namespaces
-    (e.g. legacy ``viking://kb/<hash>``) return "" and fall through to the
-    legacy API delete.
-    """
-    if not uri.startswith("viking://"):
-        return ""
-    rest = uri[len("viking://"):]
-    namespace, _, path = rest.partition("/")
-    if namespace != "resources" or not path:
-        return ""
-    return f"{WEBDAV_RESOURCES_PATH}/{path}"
-
-
-def _webdav_delete(base: str, api_key: str, uri: str) -> tuple[bool, str]:
-    """One WebDAV DELETE against the resources storage plane.
-
-    204/200 = deleted; 404 = the target is already gone, which satisfies the
-    no-orphan goal, so it counts as success (idempotent retries stay green).
-    """
-    dav_path = _webdav_resources_path(uri)
-    if not dav_path:
-        return False, "uri not in webdav resources namespace"
-    headers = _auth_headers(api_key)
-    if api_key.strip():
-        # WebDAV authenticates via X-API-Key (docs: all methods except OPTIONS).
-        headers["X-API-Key"] = api_key.strip()
-    try:
-        with httpx.Client(trust_env=False, timeout=SUBMIT_TIMEOUT) as client:
-            response = client.delete(f"{base}{dav_path}", headers=headers)
-    except Exception as exc:  # noqa: BLE001 - caller keeps trying other targets
-        return False, f"webdav:{str(exc)[:100]}"
-    if response.status_code in (200, 204):
-        return True, ""
-    if response.status_code == 404:
-        return True, "already gone"
-    return False, f"webdav:status={response.status_code}"
 
 
 def remove_resource(*, uri: str, version_id: str) -> dict[str, Any]:
     """Best-effort remote delete after an unpublish (whitelist is already updated).
 
-    Capability probe order per configured remote (Spec 15 fix): WebDAV DELETE
-    first — the online instance rejects DELETE /api/v1/resources with
-    405/404, but its WebDAV plane (same storage temp_upload writes) accepts
-    DELETE and returns 204. The legacy API delete stays as the fallback for
-    older instances and non-resources namespaces. Cloud is tried before the
-    self-host so a viking:// URI is removed wherever it was created.
+    Cloud space first (direct, out of gateway scope), then the self-hosted
+    instance through the gateway (WebDAV-first with the legacy API fallback —
+    the ordering lives inside ``ov_gateway.knowledge.delete_resource``).
     """
     if not uri or uri.startswith("local://"):
         logger.info("ov delete skipped local target=%s", hash_text(version_id))
         return {"mode": MODE_LOCAL, "deleted": False, "audited": True, "reason": "local fallback uri"}
     base, api_key = _credentials()
-    targets: list[tuple[str, str, str]] = []
+    reasons: list[str] = []
     if base and api_key:
-        targets.append((base, api_key, MODE_CLOUD))
-    sh_base = selfhost_base()
-    if sh_base:
-        targets.append((sh_base, _env("OPENVIKING_SELFHOST_KEY"), MODE_SELFHOSTED))
-    if not targets:
+        try:
+            with httpx.Client(trust_env=False, timeout=SUBMIT_TIMEOUT) as client:
+                response = client.delete(
+                    f"{base}{RESOURCES_PATH}/{hash_text(uri)}", headers=_auth_headers(api_key)
+                )
+            if response.status_code < 400:
+                return {"mode": MODE_CLOUD, "deleted": True, "audited": True, "reason": ""}
+            reasons.append(f"{MODE_CLOUD}:api_status={response.status_code}")
+        except Exception as exc:  # noqa: BLE001 - unpublish must never roll back
+            reasons.append(f"{MODE_CLOUD}:{str(exc)[:120]}")
+    if selfhost_enabled():
+        # Gateway handles WebDAV-first + legacy API fallback inside the
+        # business API process; 404 counts as already-gone (no orphan) and
+        # that distinction must survive into the audit line, so the gateway's
+        # already_gone flag is read back out of the result payload.
+        response = _gateway_request(
+            "DELETE", "/api/v1/internal/ov/resources", params={"uri": uri}
+        )
+        if response.status_code < 400:
+            body = (response.json() or {}).get("result") or {}
+            already_gone = bool(body.get("already_gone"))
+            logger.info("ov delete gone target=%s via=gateway already_gone=%s",
+                        hash_text(version_id), already_gone)
+            return {
+                "mode": MODE_SELFHOSTED,
+                "deleted": True,
+                "audited": True,
+                "reason": "already gone" if already_gone else "",
+            }
+        detail = str((response.json() or {}).get("detail") or "")[:100]
+        reasons.append(f"{MODE_SELFHOSTED}: status={response.status_code} {detail}")
+    if not reasons:
         return {
             "mode": MODE_CLOUD,
             "deleted": False,
             "audited": True,
             "reason": "OpenViking credentials not configured",
         }
-    reasons: list[str] = []
-    for candidate_base, candidate_key, label in targets:
-        deleted, webdav_reason = _webdav_delete(candidate_base, candidate_key, uri)
-        if deleted:
-            if webdav_reason:
-                logger.info("ov delete gone target=%s via=webdav", hash_text(version_id))
-            return {"mode": label, "deleted": True, "audited": True, "reason": webdav_reason}
-        if webdav_reason != "uri not in webdav resources namespace":
-            reasons.append(f"{label}:{webdav_reason}")
-        try:
-            with httpx.Client(trust_env=False, timeout=SUBMIT_TIMEOUT) as client:
-                if label == MODE_SELFHOSTED:
-                    # Legacy 0.5.x shape: DELETE /api/v1/resources?uri=...&recursive=true
-                    response = client.delete(
-                        f"{candidate_base}{RESOURCES_PATH}",
-                        params={"uri": uri, "recursive": "true"},
-                        headers=_auth_headers(candidate_key),
-                    )
-                else:
-                    response = client.delete(
-                        f"{candidate_base}{RESOURCES_PATH}/{hash_text(uri)}", headers=_auth_headers(candidate_key)
-                    )
-            if response.status_code < 400:
-                return {"mode": label, "deleted": True, "audited": True, "reason": ""}
-            reasons.append(f"{label}:api_status={response.status_code}")
-        except Exception as exc:  # noqa: BLE001 - unpublish must never roll back
-            reasons.append(f"{label}:{str(exc)[:120]}")
     return {"mode": MODE_CLOUD, "deleted": False, "audited": True, "reason": "; ".join(reasons)[:160]}
 
 

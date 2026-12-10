@@ -21,15 +21,20 @@ description: Cloud-resident operations, self-diagnosis, OpenViking knowledge pat
 ## 二、标准云端自检与排障动作
 
 ```bash
-# 1. 全栈 11 项健康探活（含端口、DB、零原文审计、自建 OpenViking :1933）
+# 1. 全栈 12 项健康探活（含端口、DB、零原文审计、自建 OpenViking :1933、OV 网关 ov-gateway）
 cd /home/ubuntu/Project/Ask-Dr-Minna-Agent-code && ./deploy/health_watchdog.sh --json
 
 # 2. 核查主机内存与磁盘余量（确保 available > 900Mi）
 free -h && df -h /
 
-# 3. 核查自建 OpenViking (:1933) 18 本育儿书与新上传资源
-curl -s "http://127.0.0.1:1933/api/v1/fs/ls?uri=viking://resources"
-curl -s -X POST http://127.0.0.1:1933/api/v1/search/search -H "Content-Type: application/json" -d '{"query":"孩子发脾气","limit":3}'
+# 3. 核查自建 OpenViking 与知识库（多租户 Phase 1 起不再匿名直连 :1933——
+#    可信模式下匿名检索会被 401 拒绝，书库与检索一律走业务 API 网关内部路由）
+curl -s http://127.0.0.1:1933/health   # 只读：版本与 auth_mode（dev / api_key 两种模式都放行）
+curl -s -H "X-Internal-Token: $MINNA_CORE_INTERNAL_TOKEN" \
+     "http://127.0.0.1:18110/api/v1/internal/ov/knowledge/shelf?uri=viking://resources/parenting-books/"
+curl -s -X POST -H "X-Internal-Token: $MINNA_CORE_INTERNAL_TOKEN" -H "Content-Type: application/json" \
+     -d '{"query":"孩子发脾气","limit":3}' \
+     "http://127.0.0.1:18110/api/v1/internal/ov/knowledge/search"
 
 # 4. 每日分钟账本只读对账
 ./deploy/daily_reconcile.sh
