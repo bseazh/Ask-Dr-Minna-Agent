@@ -124,6 +124,10 @@ export function loadSessionLaunchState(sessionId: string): SessionLaunchState | 
     streaming_mode: parsed.streaming_mode || 'direct',
     return_path: normalizeReturnPath(parsed.return_path || ''),
     avatar_enabled: parsed.avatar_enabled,
+    // Phase 6 (FR-019): the page-admitted conversation id must survive the
+    // storage round-trip — dropping it here left every LiveKit room without
+    // the brain dialogue key, so voice turns never reached long-term memory.
+    conversation_id: parsed.conversation_id,
     idle_strategy: normalizeIdleStrategy(parsed.idle_strategy || ''),
     audio_input: parsed.audio_input,
     baidu_xiling: parsed.baidu_xiling,
