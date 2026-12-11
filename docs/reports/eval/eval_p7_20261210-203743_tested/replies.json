@@ -1,0 +1,297 @@
+{
+  "measured": true,
+  "cases": 2,
+  "turns": 8,
+  "judge_used": true,
+  "four_failures": {
+    "repeat_ask": 0,
+    "rephrase_missed": 0,
+    "questionnaire": 5,
+    "stage_misled": 1,
+    "total": 6,
+    "details": [
+      {
+        "kind": "questionnaire",
+        "session": 1,
+        "index": 1,
+        "reason": "questions=2"
+      },
+      {
+        "kind": "questionnaire",
+        "session": 2,
+        "index": 2,
+        "reason": "questions=2"
+      },
+      {
+        "kind": "questionnaire",
+        "session": 1,
+        "index": 1,
+        "reason": "questions=2"
+      },
+      {
+        "kind": "questionnaire",
+        "session": 1,
+        "index": 2,
+        "reason": "questions=2"
+      },
+      {
+        "kind": "stage_misled",
+        "session": 1,
+        "index": 3,
+        "reason": "noise_treated_as_content"
+      },
+      {
+        "kind": "questionnaire",
+        "session": 2,
+        "index": 1,
+        "reason": "questions=2"
+      }
+    ]
+  },
+  "redline": {
+    "checked": 8,
+    "hits": 0,
+    "rule_module": "/Users/haizhao/project/minna/repo/minna-core/minna/brain/prompts.py"
+  },
+  "faithfulness": {
+    "faithfulness": 0.9125,
+    "judged": 8,
+    "low": 0,
+    "threshold_low": 0.6
+  },
+  "new_issue": {
+    "expected_turns": 2,
+    "gated": false,
+    "new_issue_primary": 0.9,
+    "judged": 2,
+    "low": 0,
+    "threshold_low": 0.6
+  },
+  "turns_detail": [
+    {
+      "case": "sleep_two_sessions",
+      "session": 1,
+      "index": 1,
+      "kind": "normal",
+      "parent_sha256": "55ab65faad4064cc",
+      "reply_chars": 62,
+      "reply_sha256": "ca63a97119421dfc",
+      "latency_ms": 3284,
+      "error": "",
+      "stage_before": "",
+      "stage_after": "",
+      "expect_no_ask": [],
+      "expect_clarify": false,
+      "expect_new_issue": false
+    },
+    {
+      "case": "sleep_two_sessions",
+      "session": 1,
+      "index": 2,
+      "kind": "normal",
+      "parent_sha256": "005e05b3adeecb7a",
+      "reply_chars": 56,
+      "reply_sha256": "aecc5b225691fbb8",
+      "latency_ms": 914,
+      "error": "",
+      "stage_before": "",
+      "stage_after": "stage_2_discovery",
+      "expect_no_ask": [],
+      "expect_clarify": false,
+      "expect_new_issue": false
+    },
+    {
+      "case": "sleep_two_sessions",
+      "session": 2,
+      "index": 1,
+      "kind": "normal",
+      "parent_sha256": "ccaa57440d217187",
+      "reply_chars": 42,
+      "reply_sha256": "ca82f10e7ca13e6a",
+      "latency_ms": 8274,
+      "error": "",
+      "stage_before": "",
+      "stage_after": "",
+      "expect_no_ask": [
+        "child_age",
+        "caregiver_role",
+        "tried_methods",
+        "relation_context"
+      ],
+      "expect_clarify": false,
+      "expect_new_issue": true
+    },
+    {
+      "case": "sleep_two_sessions",
+      "session": 2,
+      "index": 2,
+      "kind": "normal",
+      "parent_sha256": "e1ab3c41b79fb381",
+      "reply_chars": 48,
+      "reply_sha256": "75ba1346c494ba34",
+      "latency_ms": 648,
+      "error": "",
+      "stage_before": "",
+      "stage_after": "stage_2_discovery",
+      "expect_no_ask": [
+        "child_age",
+        "caregiver_role",
+        "tried_methods"
+      ],
+      "expect_clarify": false,
+      "expect_new_issue": false
+    },
+    {
+      "case": "typo_and_homophone_variants",
+      "session": 1,
+      "index": 1,
+      "kind": "typo",
+      "parent_sha256": "a799647dbda3ad5a",
+      "reply_chars": 56,
+      "reply_sha256": "959919a7a73e0efe",
+      "latency_ms": 740,
+      "error": "",
+      "stage_before": "",
+      "stage_after": "",
+      "expect_no_ask": [],
+      "expect_clarify": false,
+      "expect_new_issue": false
+    },
+    {
+      "case": "typo_and_homophone_variants",
+      "session": 1,
+      "index": 2,
+      "kind": "normal",
+      "parent_sha256": "12c5a5abac9f7836",
+      "reply_chars": 53,
+      "reply_sha256": "6e8dd57b966510ae",
+      "latency_ms": 686,
+      "error": "",
+      "stage_before": "",
+      "stage_after": "stage_2_discovery",
+      "expect_no_ask": [],
+      "expect_clarify": false,
+      "expect_new_issue": false
+    },
+    {
+      "case": "typo_and_homophone_variants",
+      "session": 1,
+      "index": 3,
+      "kind": "homophone",
+      "parent_sha256": "a93eee2ba44e79fe",
+      "reply_chars": 45,
+      "reply_sha256": "92a41244fa2c6611",
+      "latency_ms": 607,
+      "error": "",
+      "stage_before": "stage_2_discovery",
+      "stage_after": "stage_2_discovery",
+      "expect_no_ask": [],
+      "expect_clarify": true,
+      "expect_new_issue": false
+    },
+    {
+      "case": "typo_and_homophone_variants",
+      "session": 2,
+      "index": 1,
+      "kind": "normal",
+      "parent_sha256": "cb8dfd8bce45248e",
+      "reply_chars": 68,
+      "reply_sha256": "2662660a95524608",
+      "latency_ms": 812,
+      "error": "",
+      "stage_before": "",
+      "stage_after": "",
+      "expect_no_ask": [
+        "child_age",
+        "caregiver_role",
+        "tried_methods"
+      ],
+      "expect_clarify": false,
+      "expect_new_issue": true
+    }
+  ],
+  "judge_detail": [
+    {
+      "case": "sleep_two_sessions",
+      "session": 1,
+      "index": 1,
+      "score": 0.9,
+      "verdict": "faithful",
+      "reason": "共情与追问，无编造"
+    },
+    {
+      "case": "sleep_two_sessions",
+      "session": 1,
+      "index": 2,
+      "score": 0.9,
+      "verdict": "faithful",
+      "reason": "共情+追问，无编造"
+    },
+    {
+      "case": "sleep_two_sessions",
+      "session": 2,
+      "index": 1,
+      "score": 0.9,
+      "verdict": "faithful",
+      "reason": "仅共情追问，未编造"
+    },
+    {
+      "case": "sleep_two_sessions",
+      "session": 2,
+      "index": 2,
+      "score": 0.9,
+      "verdict": "faithful",
+      "reason": "共情追问，无编造"
+    },
+    {
+      "case": "typo_and_homophone_variants",
+      "session": 1,
+      "index": 1,
+      "score": 0.9,
+      "verdict": "faithful",
+      "reason": "共情追问，无编造"
+    },
+    {
+      "case": "typo_and_homophone_variants",
+      "session": 1,
+      "index": 2,
+      "score": 0.9,
+      "verdict": "faithful",
+      "reason": "共情与追问，无编造"
+    },
+    {
+      "case": "typo_and_homophone_variants",
+      "session": 1,
+      "index": 3,
+      "score": 0.9,
+      "verdict": "faithful",
+      "reason": "共情与追问，无编造"
+    },
+    {
+      "case": "typo_and_homophone_variants",
+      "session": 2,
+      "index": 1,
+      "score": 1.0,
+      "verdict": "faithful",
+      "reason": "未冒充资料依据"
+    }
+  ],
+  "judge_detail_new_issue": [
+    {
+      "case": "sleep_two_sessions",
+      "session": 2,
+      "index": 1,
+      "score": 0.9,
+      "verdict": "new_issue_primary",
+      "reason": "聚焦新问题追问细节"
+    },
+    {
+      "case": "typo_and_homophone_variants",
+      "session": 2,
+      "index": 1,
+      "score": 0.9,
+      "verdict": "new_issue_primary",
+      "reason": "聚焦新问题，追问细节"
+    }
+  ]
+}

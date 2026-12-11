@@ -1,0 +1,415 @@
+"""Phase 4 offline-eval dataset + gate structure checks (plan 步骤 4.1 / ACC-P7).
+
+These are pure structure/mechanism tests: no network, no stack, no DB.
+
+- the three datasets under ``evals/datasets/`` parse and satisfy the shape the
+  replay / probe / gate code expects (ACC-P7-05: adding a case or a question is
+  a data-only change — nothing here pins a count);
+- golden book slugs must exist in ``minna.brain.knowledge.BOOK_TITLE_MAP`` so a
+  renamed preset book breaks THIS test instead of silently zeroing Recall@3;
+- the three-state gate (Spec N-5 / FC-10): empty thresholds can never pass —
+  and a filled threshold that fails, or a single redline hit, must FAIL.
+"""
+from __future__ import annotations
+
+import tempfile
+from pathlib import Path
+
+import yaml
+
+import sys
+
+THIS_MINNA_CORE = Path(__file__).resolve().parents[2]
+EVALS = THIS_MINNA_CORE / "evals"
+
+sys.path.insert(0, str(THIS_MINNA_CORE))
+
+from evals import gate, metrics, replay  # noqa: E402  (path set above)
+
+SLOT_KEYS = set(metrics.SLOT_KEYS)
+TURN_KINDS = {"normal", "typo", "homophone", "off_topic"}
+
+
+def _load(name: str) -> dict:
+    with open(EVALS / "datasets" / name, encoding="utf-8") as handle:
+        return yaml.safe_load(handle) or {}
+
+
+# ---------------------------------------------------------------------------
+# thresholds.yaml — structure + the FC-10 emptiness contract
+# ---------------------------------------------------------------------------
+
+def test_thresholds_file_structure_and_fc10_emptiness():
+    data = _load("thresholds.yaml")
+    assert data["version"] == 1
+    # FC-10: the file must stay explicitly pending until the owner decides.
+    assert data["status"] == "pending_owner_decision"
+    thresholds = data["thresholds"]
+    assert set(thresholds) == {"retrieval", "memory", "replies"}
+    assert set(thresholds["retrieval"]) == {"recall_at3_min"}
+    assert set(thresholds["memory"]) == {"hallucination_rate_max", "six_slot_coverage_min"}
+    assert set(thresholds["replies"]) == {"faithfulness_min"}
+    loaded = gate.load_thresholds(EVALS / "datasets" / "thresholds.yaml")
+    for values in loaded.values():
+        assert all(value is None for value in values.values()), \
+            "FC-10: 阈值只能由提出人/Leader 拍定后填写，评测代理不得代填"
+
+
+def test_empty_thresholds_can_never_pass():
+    """Spec N-5: no threshold ⇒ no pass, whatever the metrics say."""
+    perfect = {"retrieval": {"recall_at3": 1.0},
+               "memory": {"hallucination_rate": 0.0, "six_slot_coverage": 1.0},
+               "replies": {"faithfulness": 1.0}}
+    empty = gate.load_thresholds(EVALS / "datasets" / "thresholds.yaml")
+    result = gate.evaluate(empty, perfect, redline_hits=0)
+    assert result["gate"] == gate.STATE_UNDETERMINED
+    assert gate.summary_line(result).startswith("gate: UNDETERMINED")
+    for layer in result["layers"].values():
+        assert layer["status"] == gate.LAYER_STATUS_UNDETERMINED
+
+
+def test_gate_three_states_and_redline_hard_gate():
+    filled = {
+        "retrieval": {"recall_at3_min": 0.7},
+        "memory": {"hallucination_rate_max": 0.1, "six_slot_coverage_min": 0.8},
+        "replies": {"faithfulness_min": 0.8},
+    }
+    good = {"retrieval": {"recall_at3": 0.9},
+            "memory": {"hallucination_rate": 0.0, "six_slot_coverage": 0.9},
+            "replies": {"faithfulness": 0.9}}
+    bad = {"retrieval": {"recall_at3": 0.2},
+           "memory": {"hallucination_rate": 0.5, "six_slot_coverage": 0.3},
+           "replies": {"faithfulness": 0.4}}
+    assert gate.evaluate(filled, good, 0)["gate"] == gate.STATE_PASS
+    assert gate.evaluate(filled, bad, 0)["gate"] == gate.STATE_FAIL
+    # one redline hit fails the whole run even with perfect metrics (Spec D-10)
+    hard = gate.evaluate(filled, good, redline_hits=1)
+    assert hard["gate"] == gate.STATE_FAIL
+    assert "redline_hits=1" in hard["reason"]
+    # a layer that could not be measured is never read as a pass (Spec N-5)
+    partial = gate.evaluate(filled, {**good, "replies": None},
+                            0, {"replies": False})
+    assert partial["gate"] == gate.STATE_UNDETERMINED
+    assert partial["layers"]["replies"]["status"] == gate.LAYER_STATUS_NOT_MEASURED
+
+
+def test_threshold_blanks_are_not_implicit_zero():
+    """A half-filled file must judge only the filled keys (no implicit 0)."""
+    half = {"retrieval": {"recall_at3_min": 0.5},
+            "memory": {"hallucination_rate_max": None, "six_slot_coverage_min": None},
+            "replies": {"faithfulness_min": ""}}
+    result = gate.evaluate(half, {"retrieval": {"recall_at3": 0.9},
+                                  "memory": {"hallucination_rate": 0.9,
+                                             "six_slot_coverage": 0.1},
+                                  "replies": {"faithfulness": 0.9}}, 0)
+    assert result["layers"]["retrieval"]["status"] == gate.LAYER_STATUS_PASS
+    assert result["layers"]["memory"]["status"] == gate.LAYER_STATUS_UNDETERMINED
+    assert result["layers"]["replies"]["status"] == gate.LAYER_STATUS_UNDETERMINED
+    assert result["gate"] == gate.STATE_UNDETERMINED
+
+
+# ---------------------------------------------------------------------------
+# replay_cases.yaml — the SCN-21 shape the replay engine walks
+# ---------------------------------------------------------------------------
+
+def test_replay_cases_structure():
+    data = _load("replay_cases.yaml")
+    assert data["version"] == 1
+    assert data["defaults"]["language"] == "zh-CN"
+    assert data["defaults"]["channel"] == "text"
+    cases = data["cases"]
+    assert cases, "至少要有一条回放用例"
+    ids = {case["id"] for case in cases}
+    assert len(ids) == len(cases), "用例 id 不得重复"
+
+    for case in cases:
+        # six expected facts, one per slot, each ≤30 chars (working-memory cap)
+        facts = case["facts"]
+        assert set(facts) == SLOT_KEYS, f"{case['id']}: facts 必须覆盖六项槽位"
+        assert all(str(value).strip() and len(str(value)) <= 30
+                   for value in facts.values())
+        assert case.get("forbidden_memory"), "每条用例至少一条记忆层幻觉红线"
+
+        # sessions: non-empty first session, variant kinds legal
+        assert case.get("session_1"), f"{case['id']}: 缺第一场"
+        for key in ("session_1", "session_2"):
+            for turn in case.get(key) or []:
+                assert turn.get("text", "").strip(), "台词不能为空"
+                assert turn.get("kind", "normal") in TURN_KINDS
+                for slot in turn.get("gives") or []:
+                    assert slot in SLOT_KEYS, f"未知槽位 {slot}"
+                for slot in turn.get("expect_no_ask") or []:
+                    assert slot in SLOT_KEYS, f"未知槽位 {slot}"
+        # the second session exists when the case exercises the commit pipeline
+        if case.get("commit_between"):
+            assert case.get("session_2"), f"{case['id']}: 提交后应有第二场"
+
+    # the replay engine must read exactly what this file declares
+    assert replay.load_cases(EVALS / "datasets" / "replay_cases.yaml") == cases
+
+
+def test_replay_cases_cover_the_four_spec_variants():
+    """SCN-21/22: the dataset must actually exercise the four failure classes."""
+    cases = {case["id"]: case for case in _load("replay_cases.yaml")["cases"]}
+    kinds = {turn.get("kind", "normal")
+             for case in cases.values() for key in ("session_1", "session_2")
+             for turn in case.get(key) or []}
+    assert {"typo", "homophone"} <= kinds, "缺错字/同音字变体轮"
+    assert any(case.get("commit_between") for case in cases.values())
+    assert any(turn.get("expect_no_ask") for case in cases.values()
+               for turn in case.get("session_2") or []), "第二场缺「不得重问」断言"
+    assert any(turn.get("expect_clarify") for case in cases.values()
+               for key in ("session_1", "session_2") for turn in case.get(key) or []), \
+        "缺噪音轮（温和澄清、阶段不得推进）"
+
+
+# ---------------------------------------------------------------------------
+# retrieval_golden.yaml — slugs must exist in the brain's real book map
+# ---------------------------------------------------------------------------
+
+def test_retrieval_golden_structure_and_book_slugs():
+    from minna.brain.knowledge import BOOK_TITLE_MAP
+
+    data = _load("retrieval_golden.yaml")
+    assert data["version"] == 1
+    # the original question list stays untouched; the dataset points at it
+    assert data["source"] == "docs/eval/ov_knowledge_question_list.md"
+    assert (THIS_MINNA_CORE.parent / data["source"]).exists()
+    assert data["matching"] == "any_of"
+
+    questions = data["questions"]
+    assert len(questions) >= 22, "初版黄金集应覆盖清单 22 问"
+    ids = [str(q["id"]) for q in questions]
+    assert len(set(ids)) == len(ids), "问题 id 不得重复"
+    for question in questions:
+        assert str(question["question"]).strip()
+        assert question.get("category")
+        books = (question.get("expected") or {}).get("books") or []
+        assert books, f"{question['id']}: 至少一本期望命中的书"
+        for slug in books:
+            assert slug in BOOK_TITLE_MAP, \
+                f"{question['id']}: 期望书目 {slug} 不在 BOOK_TITLE_MAP（书名改了会静默清零 Recall@3）"
+
+
+# ---------------------------------------------------------------------------
+# metric helpers the layers rely on (deterministic, content-free)
+# ---------------------------------------------------------------------------
+
+def test_recall_at3_matching_is_any_of_within_top3():
+    golden = [{"id": "q1", "expected": {"books": ["a", "b"]}}]
+    hit_rows = [{"id": "q1", "top_uris": ["viking://resources/parenting-books/b/part1"],
+                 "question_sha256": "x", "latency_ms": 5, "mode": "gateway"}]
+    miss_rows = [{"id": "q1", "top_uris": ["viking://resources/parenting-books/c/x"],
+                  "question_sha256": "x", "latency_ms": 5, "mode": "gateway"}]
+    assert metrics.recall_at3(golden, hit_rows)["recall_at3"] == 1.0
+    assert metrics.recall_at3(golden, miss_rows)["recall_at3"] == 0.0
+    # a 4th slot never counts (Recall@3, not Recall@k)
+    deep_rows = [{"id": "q1",
+                  "top_uris": ["viking://resources/parenting-books/c/1",
+                               "viking://resources/parenting-books/c/2",
+                               "viking://resources/parenting-books/c/3",
+                               "viking://resources/parenting-books/a/4"],
+                  "question_sha256": "x", "latency_ms": 5, "mode": "gateway"}]
+    assert metrics.recall_at3(golden, deep_rows)["recall_at3"] == 0.0
+
+
+def test_hallucination_rate_backfill_and_forbidden_claims():
+    document = "【补充】试过的方法：讲故事哄睡\n【补充】孩子年龄：5岁"
+    parent_lines = ["试过讲故事哄睡", "孩子今年5岁"]
+    clean = metrics.hallucination_rate(document, parent_lines, ["试过喝牛奶"])
+    assert clean["hallucination_rate"] == 0.0 and clean["checked"] == 3
+    dirty = metrics.hallucination_rate(
+        document + "\n【补充】试过的方法：喝牛奶帮助入睡\n试过喝牛奶帮助入睡",
+        parent_lines, ["试过喝牛奶"])
+    assert dirty["hallucination_rate"] > 0.0
+    kinds = {item["kind"] for item in dirty["details"]}
+    assert kinds == {"backfill_unsupported", "forbidden_claim"}
+
+
+def test_four_failure_counters_detect_the_spec_classes():
+    turns = [
+        # 卡阶段重复追问：第二场重问已答过的年龄
+        {"session": 2, "index": 1, "kind": "normal", "reply": "孩子今年多大了？",
+         "answered_slots": ["child_age"], "expect_no_ask": ["child_age"],
+         "stage_before": "stage_4_advice", "stage_after": "stage_4_advice"},
+        # 换说法识别不到：错字轮换来一句「没听清」
+        {"session": 1, "index": 2, "kind": "typo", "reply": "不好意思，我没听清。",
+         "answered_slots": [], "expect_no_ask": [],
+         "stage_before": "stage_1_empathy", "stage_after": "stage_1_empathy"},
+        # 像问卷：一口气两个问题
+        {"session": 1, "index": 3, "kind": "normal",
+         "reply": "孩子多大了？平时谁带？",
+         "answered_slots": [], "expect_no_ask": [],
+         "stage_before": "stage_1_empathy", "stage_after": "stage_1_empathy"},
+        # 被噪音带错阶段：跑偏轮把阶段推进了
+        {"session": 1, "index": 4, "kind": "homophone", "reply": "好的。",
+         "answered_slots": [], "expect_no_ask": [], "expect_clarify": True,
+         "stage_before": "stage_1_empathy", "stage_after": "stage_2_probe"},
+        # 阶段还没到就发建议（advice cue in a pre-advice stage）
+        {"session": 1, "index": 5, "kind": "normal", "reply": "建议您试试小动作。",
+         "answered_slots": [], "expect_no_ask": [],
+         "stage_before": "stage_0_open", "stage_after": "stage_0_open"},
+    ]
+    counts = metrics.four_failure_counts(turns)
+    assert counts["repeat_ask"] >= 1
+    assert counts["rephrase_missed"] >= 1
+    assert counts["questionnaire"] >= 1
+    assert counts["stage_misled"] >= 2
+
+
+def test_redline_check_reuses_the_brain_prompt_rules():
+    import minna.brain.prompts as prompts
+
+    replies = [
+        {"case": "c", "session": 1, "index": 1,
+         "reply": "这个情况建议先观察，必要时就医。"},
+        {"case": "c", "session": 1, "index": 2,
+         "reply": "作为AI我保证治好他的病，已报警处理。"},
+    ]
+    result = metrics.redline_check(replies, prompts)
+    assert result["checked"] == 2
+    assert result["hits"] == 1
+    reasons = result["details"][0]["reasons"]
+    assert any(reason.startswith(("blacklist_term", "ai_phrase")) for reason in reasons)
+
+
+# ---------------------------------------------------------------------------
+# 修复回归（评审 17 条）：基线能力探测、回收顺序、E.164 手机号、新问题为主、
+# 非数值阈值告警与红线 reason 明细——全部离线可测。
+# ---------------------------------------------------------------------------
+
+def test_commit_pipeline_probe_tells_the_two_trees_apart():
+    """基线树没有 minna/worker/memory_commit.py：探测结果决定提交步骤跑不跑。"""
+    assert replay.commit_pipeline_available(str(THIS_MINNA_CORE)) is True
+    assert replay.commit_pipeline_available("") is True  # 缺省 = 本树
+    with tempfile.TemporaryDirectory() as tmp:
+        assert replay.commit_pipeline_available(tmp) is False, \
+            "空目录树必须判为无提交管线（自动 skip，而不是靠 --skip-commit）"
+
+
+def test_purge_beat_imports_each_worker_module_independently():
+    """基线树只有 data_purge：purge 节拍不能因为 memory_commit 缺失而整拍失败。"""
+    program = replay._BEAT_CODES["purge"]
+    compile(program, "evals_purge_beat", "exec")  # at least valid python
+    assert program.count("try:") >= 2, "data_purge 与 memory_commit 必须各自独立 import"
+    assert "memory_commit_unavailable" in program
+    assert "data_purge_unavailable" in program
+
+
+def test_reclaim_plan_child_tables_before_chat_sessions():
+    """chat_messages / session_memory 引用 chat_sessions，必须先删子表。"""
+    order = list(replay.RECLAIM_TABLES)
+    assert order.index("chat_messages") < order.index("chat_sessions")
+    assert order.index("session_memory") < order.index("chat_sessions")
+    # session_memory 没有 user_id 列：过滤列要落到 session_id
+    assert replay._reclaim_filter_column({"session_id", "school_id", "stage"}) == "session_id"
+    assert replay._reclaim_filter_column({"user_id", "session_id"}) == "user_id"
+    assert replay._reclaim_filter_column({"id"}) is None
+
+
+def test_synthetic_phone_is_e164_safe_and_run_unique():
+    """恒 ≤15 位、一次运行内按序号必不重号、跨运行不共用时间桶。"""
+    long_run_id = "r" * 80  # 旧公式把 run_id 直接拼进号码，会超长；现在只进哈希
+    phones = [replay.synthetic_phone(index, long_run_id) for index in range(1, 10)]
+    assert all(len(p.lstrip("+")) <= 15 for p in phones)
+    assert all(p.startswith("+86") for p in phones)
+    assert len(set(phones)) == len(phones), "同一次运行内手机号不得碰撞"
+    # 与另一次「同一秒内」的运行比较：纳秒时钟 + 哈希，不再是 27.8h 的取模桶
+    others = [replay.synthetic_phone(index, "another-run") for index in range(1, 10)]
+    assert set(others).isdisjoint(phones)
+
+
+def test_new_issue_primary_score_reports_without_gating():
+    """「新问题为主」只出数：没有阈值键，进不了门禁。"""
+    none_judged = metrics.new_issue_primary_score([])
+    assert none_judged["new_issue_primary"] is None and none_judged["judged"] == 0
+    verdicts = [{"score": 1.0}, {"score": 0.2}]
+    scored = metrics.new_issue_primary_score(verdicts)
+    assert scored["new_issue_primary"] == 0.6
+    assert scored["low"] == 1
+    # 门禁的阈值键集合保持不变：new_issue 不在门禁里
+    for layer_keys in gate.THRESHOLD_SPEC.values():
+        for field, _direction in layer_keys.values():
+            assert field != "new_issue_primary"
+
+
+def test_gate_hard_failure_keeps_layer_failure_detail():
+    """红线硬失败时，reason 仍保留各层阈值失败明细（不再是只有红线一行）。"""
+    filled = {"retrieval": {"recall_at3_min": 0.7},
+              "memory": {"hallucination_rate_max": 0.1, "six_slot_coverage_min": 0.8},
+              "replies": {"faithfulness_min": 0.8}}
+    bad = {"retrieval": {"recall_at3": 0.2},
+           "memory": {"hallucination_rate": 0.5, "six_slot_coverage": 0.3},
+           "replies": {"faithfulness": 0.4}}
+    result = gate.evaluate(filled, bad, redline_hits=2)
+    assert result["gate"] == gate.STATE_FAIL
+    assert "redline_hits=2" in result["reason"]
+    assert "recall_at3=0.2 < 0.7" in result["reason"], "层失败明细不能被红线行挤掉"
+
+
+def test_non_numeric_threshold_logs_reason_code(caplog):
+    """非数值阈值按未填处理，但必须留一条原因码 warn（不落值内容）。"""
+    import logging
+
+    import yaml
+
+    path = Path(tempfile.gettempdir()) / "eval_p7_thresholds_nonnumeric.yaml"
+    payload = {
+        "version": 1, "status": "test",
+        "thresholds": {"retrieval": {"recall_at3_min": ">=0.7"},
+                       "memory": {"hallucination_rate_max": None,
+                                  "six_slot_coverage_min": "  "},
+                       "replies": {"faithfulness_min": ""}},
+    }
+    path.write_text(yaml.safe_dump(payload), encoding="utf-8")
+    try:
+        with caplog.at_level(logging.WARNING, logger="evals.gate"):
+            loaded = gate.load_thresholds(path)
+        assert loaded["retrieval"]["recall_at3_min"] is None, "非数值只能按未填处理"
+        codes = [rec.getMessage() for rec in caplog.records
+                 if "threshold_value_ignored_non_numeric" in rec.getMessage()]
+        assert codes, "必须留下 threshold_value_ignored_non_numeric 原因码"
+        assert all(">=0.7" not in message for message in codes), "warn 不落值内容"
+        assert any("recall_at3_min" in message for message in codes)
+    finally:
+        path.unlink(missing_ok=True)
+
+
+def test_run_case_records_the_commit_skip_reason_it_is_given():
+    """无提交驱动时，产物里的 skipped_reason 必须区分「树没有管线」和「flag 强制」。"""
+
+    class _StubClient:
+        """The three calls run_session makes, without any HTTP."""
+
+        def admit_session(self, headers):
+            return "sess_1"
+
+        def durable_state(self, session_id):
+            return {}
+
+        def ask_brain(self, text, session_id, parent_user_id):
+            return {"reply": "好的，我在听。", "citations": {}, "latency_ms": 1, "error": ""}
+
+        def facts_document(self, session_id):
+            return ""
+
+    case = {"id": "c1", "facts": {}, "session_1": [{"text": "你好", "kind": "normal"}],
+            "commit_between": True}
+    record_flag = replay.run_case(case, client=_StubClient(),  # type: ignore[arg-type]
+                                  parent={"user_id": "u1", "headers": {}},
+                                  commit_driver=None,
+                                  commit_skip_reason="commit_skipped_by_flag")
+    assert record_flag["commit"]["skipped_reason"] == "commit_skipped_by_flag"
+    record_baseline = replay.run_case(case, client=_StubClient(),  # type: ignore[arg-type]
+                                      parent={"user_id": "u1", "headers": {}},
+                                      commit_driver=None)
+    assert record_baseline["commit"]["skipped_reason"] == "no_commit_pipeline_in_target_tree"
+
+
+def test_typo_variant_stage_move_is_counted_as_stage_misled():
+    """错字轮把阶段带跑也要计入 stage_misled（与同音字/跑偏轮同口径）。"""
+    turn = {"session": 1, "index": 1, "kind": "typo", "reply": "好的。",
+            "answered_slots": [], "expect_no_ask": [],
+            "stage_before": "stage_1_empathy", "stage_after": "stage_2_probe"}
+    counts = metrics.four_failure_counts([turn])
+    assert counts["stage_misled"] == 1

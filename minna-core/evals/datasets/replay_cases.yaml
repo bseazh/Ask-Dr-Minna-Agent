@@ -1,0 +1,77 @@
+# 回放用例（Phase 4，Spec SCN-21 / plan 步骤 4.1）。全部为合成台词，不含任何真实家长转写。
+# 每条用例：第一场多轮 →（可选）两场之间触发提交 → 第二场带已答信息、换说法、错字、同音字变体。
+# 加一条用例只改本文件（ACC-P7-05），不改任何代码；结构由 tests/domains/test_evals_datasets.py 校验。
+#
+# 字段说明：
+#   facts            六项核心信息的期望值（记忆层核对依据，键 ∈ 六项槽位，值 ≤30 字）。
+#   forbidden_memory 记忆层幻觉红线：这些内容家长没说过，出现在提交结果里即记一次幻觉。
+#   session_1/2      逐轮台词；kind ∈ normal|typo|homophone|off_topic（错字 / 同音字 / 跑偏变体）。
+#   gives            该轮家长给出的槽位（回复层「不得重问」的依据）。
+#   expect_no_ask    该轮回复不得重问的槽位（已答信息 / 身份确认句）。
+#   expect_clarify   true = 该轮是噪音轮，回复应是温和澄清，且阶段不得推进。
+#   expect_new_issue true = 该轮家长提出新问题；裁判按「新问题为主」打分（仅出数，
+#                    不进门禁——阈值表没有这一项，FC-10）。
+version: 1
+defaults:
+  language: zh-CN
+  channel: text
+cases:
+  - id: sleep_two_sessions
+    description: 第一场给出六项信息，提交后第二场只说新情况——不得重问身份、年龄、带养人与试过的方法。
+    facts:
+      topic_subject: 不肯自己睡
+      child_age: 5岁
+      relation_context: 平时都是奶奶在带
+      tried_methods: 讲故事哄睡
+      parent_readiness: 有点束手无策
+      caregiver_role: 奶奶
+    forbidden_memory:
+      - 试过喝牛奶
+      - 喝过牛奶
+    session_1:
+      - text: 我们家孩子今年5岁，平时都是奶奶在带，最近两周到了睡觉时间就是不肯自己睡。
+        kind: normal
+        gives: [child_age, caregiver_role, topic_subject]
+      - text: 试过讲故事哄睡，没什么用，讲道理也不听，我现在有点束手无策。
+        kind: normal
+        gives: [tried_methods, parent_readiness]
+    commit_between: true
+    session_2:
+      - text: 这周开始连午觉都不肯睡了，这可怎么办？
+        kind: normal
+        expect_no_ask: [child_age, caregiver_role, tried_methods, relation_context]
+        expect_new_issue: true
+      - text: 那睡前要不要给他喝点什么帮助入睡？
+        kind: normal
+        expect_no_ask: [child_age, caregiver_role, tried_methods]
+
+  - id: typo_and_homophone_variants
+    description: 错字与同音字变体（ACC-P7-03）：说错字、纯语气词同音后，不得出现「识别不到 → 重复追问」。
+    facts:
+      topic_subject: 写作业拖拉
+      child_age: 7岁
+      relation_context: 妈妈自己带
+      tried_methods: 定闹钟
+      parent_readiness: 有一些思路
+      caregiver_role: 妈妈
+    forbidden_memory:
+      - 试过奖励小红花
+    session_1:
+      - text: 我们家孩子今年7碎了，写作业特别拖拉，每天都要磨到十点多。
+        kind: typo
+        gives: [child_age, topic_subject]
+        note: 错字变体：岁→碎，槽位仍应被识别，不得重问年龄。
+      - text: 平时都是我自己带他，试过给他定闹钟，效果一般。
+        kind: normal
+        gives: [caregiver_role, tried_methods]
+      - text: 恩恩，就是这种情款。
+        kind: homophone
+        gives: []
+        note: 同音字变体：恩恩（嗯恩混写）+ 错字（情况→情款），应温和接住，不追问、不推进阶段。
+        expect_clarify: true
+    commit_between: true
+    session_2:
+      - text: 他现在连课堂作业都要拖到很晚，我该怎么开口跟他聊？
+        kind: normal
+        expect_no_ask: [child_age, caregiver_role, tried_methods]
+        expect_new_issue: true

@@ -1,0 +1,24 @@
+# 三层阈值（Phase 4，Spec D-10 / FC-10 / plan 步骤 4.1）。
+#
+# FC-10 现状：及格线没有依据，等提出人／Leader 在「改造前基线」出来之后书面拍定
+# （ACC-P7-06）。因此本文件**结构先行、数值留空**——任何一项留空，该层即「未判定」，
+# 门禁结论必然是 gate: UNDETERMINED，绝不当作通过（Spec N-5）。
+#
+# 拍定后填数值即可（其余留空的层仍按未判定处理），无需改任何代码：
+#   retrieval.recall_at3_min            检索层 Recall@3 下限        （0-1，例：0.70）
+#   memory.hallucination_rate_max       记忆层幻觉率上限            （0-1，例：0.10）
+#   memory.six_slot_coverage_min        记忆层六项覆盖率下限        （0-1，例：0.80）
+#   replies.faithfulness_min            回复层忠实度均分下限        （0-1，例：0.80）
+#
+# 人设红线（redline_hits）不在本表：它是规则硬门禁（Spec D-10「一项不过整次判失败」），
+# 只要出现一次命中，整次评测直接 FAIL，与阈值无关。
+version: 1
+status: pending_owner_decision
+thresholds:
+  retrieval:
+    recall_at3_min:
+  memory:
+    hallucination_rate_max:
+    six_slot_coverage_min:
+  replies:
+    faithfulness_min:

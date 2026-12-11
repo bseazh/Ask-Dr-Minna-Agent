@@ -1,0 +1,138 @@
+{
+  "measured": true,
+  "cases": 2,
+  "commit_cases": 2,
+  "commit_pipeline_in_target_tree": false,
+  "skip_commit_flag": false,
+  "mode": "not_applicable",
+  "not_applicable_reason": "no_commit_pipeline_in_target_tree",
+  "commit_summary": [
+    {
+      "attempted": true,
+      "finished": null,
+      "job": null,
+      "elapsed_s": null,
+      "timed_out": null,
+      "skipped_reason": "no_commit_pipeline_in_target_tree",
+      "facts_document_chars": null,
+      "case": "sleep_two_sessions"
+    },
+    {
+      "attempted": true,
+      "finished": null,
+      "job": null,
+      "elapsed_s": null,
+      "timed_out": null,
+      "skipped_reason": "no_commit_pipeline_in_target_tree",
+      "facts_document_chars": null,
+      "case": "typo_and_homophone_variants"
+    }
+  ],
+  "six_slot_coverage": null,
+  "hallucination_rate": null,
+  "working_memory_reference": {
+    "six_slot_coverage": 0.5,
+    "per_case": [
+      {
+        "six_slot_coverage": 0.6667,
+        "matched": 4,
+        "total": 6,
+        "per_slot": [
+          {
+            "slot": "topic_subject",
+            "label": "核心困扰",
+            "expected": "不肯自己睡",
+            "recorded": "child",
+            "found": false
+          },
+          {
+            "slot": "child_age",
+            "label": "孩子年龄",
+            "expected": "5岁",
+            "recorded": "5岁",
+            "found": true
+          },
+          {
+            "slot": "relation_context",
+            "label": "家庭情况",
+            "expected": "平时都是奶奶在带",
+            "recorded": "奶奶带",
+            "found": false
+          },
+          {
+            "slot": "tried_methods",
+            "label": "试过的方法",
+            "expected": "讲故事哄睡",
+            "recorded": "试过讲故事哄睡，没什么用，讲道理也不听，我现在有点束手无策。",
+            "found": true
+          },
+          {
+            "slot": "parent_readiness",
+            "label": "准备程度",
+            "expected": "有点束手无策",
+            "recorded": "束手无策",
+            "found": true
+          },
+          {
+            "slot": "caregiver_role",
+            "label": "主要带养人",
+            "expected": "奶奶",
+            "recorded": "奶奶",
+            "found": true
+          }
+        ],
+        "case": "sleep_two_sessions"
+      },
+      {
+        "six_slot_coverage": 0.3333,
+        "matched": 2,
+        "total": 6,
+        "per_slot": [
+          {
+            "slot": "topic_subject",
+            "label": "核心困扰",
+            "expected": "写作业拖拉",
+            "recorded": "child",
+            "found": false
+          },
+          {
+            "slot": "child_age",
+            "label": "孩子年龄",
+            "expected": "7岁",
+            "recorded": "7岁",
+            "found": true
+          },
+          {
+            "slot": "relation_context",
+            "label": "家庭情况",
+            "expected": "妈妈自己带",
+            "recorded": "",
+            "found": false
+          },
+          {
+            "slot": "tried_methods",
+            "label": "试过的方法",
+            "expected": "定闹钟",
+            "recorded": "试过给他定闹钟，效果一般。",
+            "found": true
+          },
+          {
+            "slot": "parent_readiness",
+            "label": "准备程度",
+            "expected": "有一些思路",
+            "recorded": "",
+            "found": false
+          },
+          {
+            "slot": "caregiver_role",
+            "label": "主要带养人",
+            "expected": "妈妈",
+            "recorded": "",
+            "found": false
+          }
+        ],
+        "case": "typo_and_homophone_variants"
+      }
+    ]
+  }
+}

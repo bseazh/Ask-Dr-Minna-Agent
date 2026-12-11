@@ -1,0 +1,402 @@
+{
+  "tree_minna_core": "/Users/haizhao/project/minna/repo/minna-core",
+  "gateway_base": "http://127.0.0.1:64524",
+  "selfhost_base": "http://127.0.0.1:1933",
+  "questions": 22,
+  "rows": [
+    {
+      "id": "q01",
+      "category": "日常沟通",
+      "expected_books": [
+        "how-to-talk-so-kids-will-listen"
+      ],
+      "question_sha256": "485f1bc56f86415dfadc694c147707ff73f0b8e01f8f834a153a1d0d670b4eb1",
+      "top_uris": [
+        "viking://resources/parenting-books/dr-minna-library-xian-lian-xin-zai-jiao-lu/Dr-Minna-Library_先連心再教路_Traditional-Chinese_v0.2_2/第二章_孩子不是總在故意先分清_2more_95d8845b.md",
+        "viking://resources/parenting-books/dr-minna-library-xian-lian-xin-zai-jiao-lu/Dr-Minna-Library_先連心再教路_Traditional-Chinese_v0.2_2/第五章_很多不聽話其實可以在爆發_2more_7dac498d.md",
+        "viking://resources/parenting-books/the-explosive-child-6e/The_Explosive_Child_6th_Edition_A_New_Approach_for/7_-_Plan_B/7_-_Plan_B_25.md"
+      ],
+      "latency_ms": 359,
+      "mode": "gateway",
+      "context_chars": 2283,
+      "dr_minna_hit": true
+    },
+    {
+      "id": "q02",
+      "category": "日常沟通",
+      "expected_books": [
+        "how-to-talk-so-kids-will-listen",
+        "no-drama-discipline"
+      ],
+      "question_sha256": "c7261b3a84b27edacccaee586b04fb426395e8b4fda579541ab8880235f1c60d",
+      "top_uris": [
+        "viking://resources/parenting-books/dr-minna-library-xian-lian-xin-zai-jiao-lu/Dr-Minna-Library_先連心再教路_Traditional-Chinese_v0.2_2/第四章_危險先處理教育後補上司馬_2more_5cce32c3.md",
+        "viking://resources/parenting-books/dr-minna-library-xian-lian-xin-zai-jiao-lu/Dr-Minna-Library_先連心再教路_Traditional-Chinese_v0.2_2/第三章_情緒像水先疏導再引流.md",
+        "viking://resources/parenting-books/no-drama-discipline/No-Drama_Discipline_The_Whole-Brain_Way_to_Calm_th/Introduction_Relational_Low-Drama_Discipline/Introduction_Relational_Low-Drama_Discipline_13.md"
+      ],
+      "latency_ms": 254,
+      "mode": "gateway",
+      "context_chars": 1539,
+      "dr_minna_hit": true
+    },
+    {
+      "id": "q03",
+      "category": "日常沟通",
+      "expected_books": [
+        "how-to-talk-so-kids-will-listen",
+        "dr-minna-library-xian-lian-xin-zai-jiao-lu"
+      ],
+      "question_sha256": "501806f72f01613db3c175454b1b29bb7efcccda8acd2e4aab3daff77a264984",
+      "top_uris": [
+        "viking://resources/parenting-books/dr-minna-library-xian-lian-xin-zai-jiao-lu/Dr-Minna-Library_先連心再教路_Traditional-Chinese_v0.2_2/Dr-Minna-Library_先連心再教路_Traditional-Chine_c8ac2282/Dr-Minna-Library_先連心再教路_Traditional-Chine_c8ac2282_1.md",
+        "viking://resources/parenting-books/dr-minna-library-xian-lian-xin-zai-jiao-lu/Dr-Minna-Library_先連心再教路_Traditional-Chinese_v0.2_2/專業與安全界線_3more_9249f091.md",
+        "viking://resources/parenting-books/how-to-talk-so-kids-will-listen/How_to_Talk_So_Kids_Will_Listen_Listen_So_Kids_Wil/Chapter_1_Helping_Children_Deal_with_Thei_79a1886c/Chapter_1_Helping_Children_Deal_with_Thei_79a1886c_22.md"
+      ],
+      "latency_ms": 414,
+      "mode": "gateway",
+      "context_chars": 2277,
+      "dr_minna_hit": true
+    },
+    {
+      "id": "q04",
+      "category": "日常沟通",
+      "expected_books": [
+        "how-to-talk-so-kids-will-listen",
+        "iy-teaching-problem-solve"
+      ],
+      "question_sha256": "ebbd129c7e4db7cdf50d956b05231c6e4a6cd4834843ed2e5fdfcdc9bab14938",
+      "top_uris": [
+        "viking://resources/parenting-books/dr-minna-library-xian-lian-xin-zai-jiao-lu/Dr-Minna-Library_先連心再教路_Traditional-Chinese_v0.2_2/第七章_少講大道理多讓孩子練王陽_2more_a497f0bd.md",
+        "viking://resources/parenting-books/iy-limit-setting/Incredible_Years_-_Limit-setting/Limit-Setting/Limit-Setting_11.md",
+        "viking://resources/parenting-books/how-to-talk-so-kids-will-listen/How_to_Talk_So_Kids_Will_Listen_Listen_So_Kids_Wil/Chapter_2_Engaging_Cooperation/Chapter_2_Engaging_Cooperation_20.md"
+      ],
+      "latency_ms": 202,
+      "mode": "gateway",
+      "context_chars": 2345,
+      "dr_minna_hit": true
+    },
+    {
+      "id": "q05",
+      "category": "情绪调节",
+      "expected_books": [
+        "iy-regulate-emotion",
+        "the-whole-brain-child"
+      ],
+      "question_sha256": "acd19049df5c82aeacc252a22b473bc23a4763f6eb81da06793bee707e4afcf5",
+      "top_uris": [
+        "viking://resources/parenting-books/dr-minna-library-xian-lian-xin-zai-jiao-lu/Dr-Minna-Library_先連心再教路_Traditional-Chinese_v0.2_2/第四章_危險先處理教育後補上司馬_2more_5cce32c3.md",
+        "viking://resources/parenting-books/dr-minna-library-xian-lian-xin-zai-jiao-lu/Dr-Minna-Library_先連心再教路_Traditional-Chinese_v0.2_2/第三章_情緒像水先疏導再引流.md",
+        "viking://resources/parenting-books/no-drama-discipline/No-Drama_Discipline_The_Whole-Brain_Way_to_Calm_th/Chapter_6_Addressing_Behavior_As_Simple_a_5565b83b/Chapter_6_Addressing_Behavior_As_Simple_a_5565b83b_8.md"
+      ],
+      "latency_ms": 183,
+      "mode": "gateway",
+      "context_chars": 2270,
+      "dr_minna_hit": true
+    },
+    {
+      "id": "q06",
+      "category": "情绪调节",
+      "expected_books": [
+        "iy-regulate-emotion",
+        "the-whole-brain-child"
+      ],
+      "question_sha256": "bb90d61ede9b3f45d63cc573029eed107a1dcb63c07adc2040366ebe3295a12d",
+      "top_uris": [
+        "viking://resources/parenting-books/dr-minna-library-xian-lian-xin-zai-jiao-lu/Dr-Minna-Library_先連心再教路_Traditional-Chinese_v0.2_2/第三章_情緒像水先疏導再引流.md",
+        "viking://resources/parenting-books/iy-regulate-emotion/Incredible_Years_-_Helping_children_learn_to_regul/to_Regulate_Their_Emotions/to_Regulate_Their_Emotions_7.md",
+        "viking://resources/parenting-books/iy-regulate-emotion/Incredible_Years_-_Helping_children_learn_to_regul/to_Regulate_Their_Emotions/to_Regulate_Their_Emotions_16.md"
+      ],
+      "latency_ms": 178,
+      "mode": "gateway",
+      "context_chars": 2273,
+      "dr_minna_hit": true
+    },
+    {
+      "id": "q07",
+      "category": "情绪调节",
+      "expected_books": [
+        "iy-regulate-emotion",
+        "no-drama-discipline",
+        "iy-limit-setting"
+      ],
+      "question_sha256": "689ee2cb20d22fb04285ce6f7708c2d3db9b14d57ed51697e7b2ea55184a5625",
+      "top_uris": [
+        "viking://resources/parenting-books/dr-minna-library-xian-lian-xin-zai-jiao-lu/Dr-Minna-Library_先連心再教路_Traditional-Chinese_v0.2_2/第四章_危險先處理教育後補上司馬_2more_5cce32c3.md",
+        "viking://resources/parenting-books/dr-minna-library-xian-lian-xin-zai-jiao-lu/Dr-Minna-Library_先連心再教路_Traditional-Chinese_v0.2_2/Dr-Minna-Library_先連心再教路_Traditional-Chine_c8ac2282/Dr-Minna-Library_先連心再教路_Traditional-Chine_c8ac2282_1.md",
+        "viking://resources/parenting-books/iy-time-out-to-calm-down/Incredible_Years_-_Time-out_to_calm_down/Time_Out_to_Calm_Down/Time_Out_to_Calm_Down_3.md"
+      ],
+      "latency_ms": 189,
+      "mode": "gateway",
+      "context_chars": 2267,
+      "dr_minna_hit": true
+    },
+    {
+      "id": "q08",
+      "category": "情绪调节",
+      "expected_books": [
+        "the-whole-brain-child",
+        "no-drama-discipline",
+        "dr-minna-library-xian-lian-xin-zai-jiao-lu"
+      ],
+      "question_sha256": "c0bd95a2a985672b061941498fa09bf71fa0b15f4b808fa4c9270d0eae3997eb",
+      "top_uris": [
+        "viking://resources/parenting-books/dr-minna-library-xian-lian-xin-zai-jiao-lu/Dr-Minna-Library_先連心再教路_Traditional-Chinese_v0.2_2/第二章_孩子不是總在故意先分清_2more_95d8845b.md",
+        "viking://resources/parenting-books/dr-minna-library-xian-lian-xin-zai-jiao-lu/Dr-Minna-Library_先連心再教路_Traditional-Chinese_v0.2_2/Dr-Minna-Library_先連心再教路_Traditional-Chine_c8ac2282/Dr-Minna-Library_先連心再教路_Traditional-Chine_c8ac2282_2.md",
+        "viking://resources/parenting-books/no-drama-discipline/No-Drama_Discipline_The_Whole-Brain_Way_to_Calm_th/Introduction_Relational_Low-Drama_Discipline/Introduction_Relational_Low-Drama_Discipline_13.md"
+      ],
+      "latency_ms": 184,
+      "mode": "gateway",
+      "context_chars": 1443,
+      "dr_minna_hit": true
+    },
+    {
+      "id": "q09",
+      "category": "纪律与界限",
+      "expected_books": [
+        "no-drama-discipline",
+        "iy-natural-logical-consequences"
+      ],
+      "question_sha256": "5735f3f9b95e9de76696b123e38866e3465ba67c9e4795a726a9e61f76876c07",
+      "top_uris": [
+        "viking://resources/parenting-books/dr-minna-library-xian-lian-xin-zai-jiao-lu/Dr-Minna-Library_先連心再教路_Traditional-Chinese_v0.2_2/序管教不是把孩子壓下去.md",
+        "viking://resources/parenting-books/dr-minna-library-xian-lian-xin-zai-jiao-lu/Dr-Minna-Library_先連心再教路_Traditional-Chinese_v0.2_2/第一章_管教的目的不是贏過孩子而_2more_65e7f5e3.md",
+        "viking://resources/parenting-books/how-to-talk-so-kids-will-listen/How_to_Talk_So_Kids_Will_Listen_Listen_So_Kids_Wil/Chapter_3_Alternatives_to_Punishment/Chapter_3_Alternatives_to_Punishment_16.md"
+      ],
+      "latency_ms": 219,
+      "mode": "gateway",
+      "context_chars": 2170,
+      "dr_minna_hit": true
+    },
+    {
+      "id": "q10",
+      "category": "纪律与界限",
+      "expected_books": [
+        "iy-time-out-to-calm-down",
+        "iy-time-out-from-stress-anger"
+      ],
+      "question_sha256": "ef821e352531e3352c93387c401ffcae247a0300ad71ff6404b1e70404717c3f",
+      "top_uris": [
+        "viking://resources/parenting-books/iy-time-out-from-stress-anger/Incredible_Years_-_Time_out_from_stress_and_anger/Incredible_Years_-_Time_out_from_stress_and_anger_7.md",
+        "viking://resources/parenting-books/iy-time-out-to-calm-down/Incredible_Years_-_Time-out_to_calm_down/Time_Out_to_Calm_Down/Time_Out_to_Calm_Down_13.md",
+        "viking://resources/parenting-books/iy-time-out-to-calm-down/Incredible_Years_-_Time-out_to_calm_down/Time_Out_to_Calm_Down/Time_Out_to_Calm_Down_6.md"
+      ],
+      "latency_ms": 342,
+      "mode": "gateway",
+      "context_chars": 1777,
+      "dr_minna_hit": false
+    },
+    {
+      "id": "q11",
+      "category": "纪律与界限",
+      "expected_books": [
+        "iy-limit-setting",
+        "no-drama-discipline"
+      ],
+      "question_sha256": "dd76ac86a6fef47c43ea5278526b5325fe7b1a963cbe74a6828f2a7e78bad525",
+      "top_uris": [
+        "viking://resources/parenting-books/dr-minna-library-xian-lian-xin-zai-jiao-lu/Dr-Minna-Library_先連心再教路_Traditional-Chinese_v0.2_2/第六章_規矩要一致但人不能僵硬曾_2more_5a60c38e.md",
+        "viking://resources/parenting-books/dr-minna-library-xian-lian-xin-zai-jiao-lu/Dr-Minna-Library_先連心再教路_Traditional-Chinese_v0.2_2/第五章_很多不聽話其實可以在爆發_2more_7dac498d.md",
+        "viking://resources/parenting-books/iy-limit-setting/Incredible_Years_-_Limit-setting/Limit-Setting/Limit-Setting_9.md"
+      ],
+      "latency_ms": 179,
+      "mode": "gateway",
+      "context_chars": 2330,
+      "dr_minna_hit": true
+    },
+    {
+      "id": "q12",
+      "category": "纪律与界限",
+      "expected_books": [
+        "iy-natural-logical-consequences"
+      ],
+      "question_sha256": "7fd92b4ced4355de16e0a55b7a133e6b0068c488cf16bfe5b170cc500d57ebc3",
+      "top_uris": [
+        "viking://resources/parenting-books/iy-natural-logical-consequences/Incredible_Years_-_Natural_and_logical_consequence/Consequences/Consequences_1.md",
+        "viking://resources/parenting-books/iy-natural-logical-consequences/Incredible_Years_-_Natural_and_logical_consequence/Incredible_Years_-_Natural_and_logical_co_cb084c91.md",
+        "viking://resources/parenting-books/iy-natural-logical-consequences/Incredible_Years_-_Natural_and_logical_consequence/Consequences/Consequences_4.md"
+      ],
+      "latency_ms": 639,
+      "mode": "gateway",
+      "context_chars": 2188,
+      "dr_minna_hit": false
+    },
+    {
+      "id": "q13",
+      "category": "纪律与界限",
+      "expected_books": [
+        "iy-ignore"
+      ],
+      "question_sha256": "af049533f42d5fe5ed91269d315c40b0ff3bd87d1cd541c0fc2892dcbb74603e",
+      "top_uris": [
+        "viking://resources/parenting-books/dr-minna-library-xian-lian-xin-zai-jiao-lu/Dr-Minna-Library_先連心再教路_Traditional-Chinese_v0.2_2/Dr-Minna-Library_先連心再教路_Traditional-Chine_c8ac2282/Dr-Minna-Library_先連心再教路_Traditional-Chine_c8ac2282_1.md",
+        "viking://resources/parenting-books/iy-ignore/Incredible_Years_-_Ignore/Ignore/Ignore_1.md",
+        "viking://resources/parenting-books/iy-ignore/Incredible_Years_-_Ignore/Ignore/page3_img1.png"
+      ],
+      "latency_ms": 422,
+      "mode": "gateway",
+      "context_chars": 2136,
+      "dr_minna_hit": true
+    },
+    {
+      "id": "q14",
+      "category": "纪律与界限",
+      "expected_books": [
+        "iy-tangible-rewards"
+      ],
+      "question_sha256": "0be3a049ef500b8f3b05e970a087a69e1d1f24c00cc7001bcafb0054f7f965b4",
+      "top_uris": [
+        "viking://resources/parenting-books/iy-tangible-rewards/Incredible_Years_-Tangible_rewards/Incentives_and_Celebrations/Incentives_and_Celebrations_16.md",
+        "viking://resources/parenting-books/iy-tangible-rewards/Incredible_Years_-Tangible_rewards/Incentives_and_Celebrations/Incentives_and_Celebrations_18.md",
+        "viking://resources/parenting-books/iy-tangible-rewards/Incredible_Years_-Tangible_rewards/Incentives_and_Celebrations/Incentives_and_Celebrations_11.md"
+      ],
+      "latency_ms": 363,
+      "mode": "gateway",
+      "context_chars": 1560,
+      "dr_minna_hit": false
+    },
+    {
+      "id": "q15",
+      "category": "特定场景",
+      "expected_books": [
+        "iy-limit-setting",
+        "iy-regulate-emotion",
+        "no-drama-discipline"
+      ],
+      "question_sha256": "07320d62750156cd4b28f9b928c64f23a94919370edfb13975aedcaf3b8b2909",
+      "top_uris": [
+        "viking://resources/parenting-books/dr-minna-library-xian-lian-xin-zai-jiao-lu/Dr-Minna-Library_先連心再教路_Traditional-Chinese_v0.2_2/第三章_情緒像水先疏導再引流.md",
+        "viking://resources/parenting-books/dr-minna-library-xian-lian-xin-zai-jiao-lu/Dr-Minna-Library_先連心再教路_Traditional-Chinese_v0.2_2/第四章_危險先處理教育後補上司馬_2more_5cce32c3.md",
+        "viking://resources/parenting-books/no-drama-discipline/No-Drama_Discipline_The_Whole-Brain_Way_to_Calm_th/Introduction_Relational_Low-Drama_Discipline/Introduction_Relational_Low-Drama_Discipline_13.md"
+      ],
+      "latency_ms": 185,
+      "mode": "gateway",
+      "context_chars": 1539,
+      "dr_minna_hit": true
+    },
+    {
+      "id": "q16",
+      "category": "特定场景",
+      "expected_books": [
+        "iy-teaching-problem-solve",
+        "how-to-talk-so-kids-will-listen"
+      ],
+      "question_sha256": "130f901c8a2081f71591746219f25f176d928f6f75c79923a2b2e8f409089f06",
+      "top_uris": [
+        "viking://resources/parenting-books/dr-minna-library-xian-lian-xin-zai-jiao-lu/Dr-Minna-Library_先連心再教路_Traditional-Chinese_v0.2_2/第五章_很多不聽話其實可以在爆發_2more_7dac498d.md",
+        "viking://resources/parenting-books/the-explosive-child-6e/The_Explosive_Child_6th_Edition_A_New_Approach_for/7_-_Plan_B/7_-_Plan_B_25.md",
+        "viking://resources/parenting-books/the-explosive-child-6e/The_Explosive_Child_6th_Edition_A_New_Approach_for/7_-_Plan_B/7_-_Plan_B_24.md"
+      ],
+      "latency_ms": 209,
+      "mode": "gateway",
+      "context_chars": 2378,
+      "dr_minna_hit": true
+    },
+    {
+      "id": "q17",
+      "category": "特定场景",
+      "expected_books": [
+        "iy-problem-solving-between-adults",
+        "iy-friendship-skills",
+        "how-to-talk-so-kids-will-listen"
+      ],
+      "question_sha256": "9920b53c538a70c06066ab1013852356ad6c8346cd9780232e6bdd63d64b1331",
+      "top_uris": [
+        "viking://resources/parenting-books/dr-minna-library-xian-lian-xin-zai-jiao-lu/Dr-Minna-Library_先連心再教路_Traditional-Chinese_v0.2_2/Dr-Minna-Library_先連心再教路_Traditional-Chine_c8ac2282/Dr-Minna-Library_先連心再教路_Traditional-Chine_c8ac2282_2.md",
+        "viking://resources/parenting-books/dr-minna-library-xian-lian-xin-zai-jiao-lu/Dr-Minna-Library_先連心再教路_Traditional-Chinese_v0.2_2/第四章_危險先處理教育後補上司馬_2more_5cce32c3.md",
+        "viking://resources/parenting-books/the-explosive-child-6e/The_Explosive_Child_6th_Edition_A_New_Approach_for/10_-_Family_Matters/10_-_Family_Matters_5.md"
+      ],
+      "latency_ms": 172,
+      "mode": "gateway",
+      "context_chars": 2292,
+      "dr_minna_hit": true
+    },
+    {
+      "id": "q18",
+      "category": "特定场景",
+      "expected_books": [
+        "iy-friendship-skills"
+      ],
+      "question_sha256": "24932df20da56e52cfc1f9190ceaaed217d092a25be469af4c7312cf7d8ac504",
+      "top_uris": [
+        "viking://resources/parenting-books/dr-minna-library-xian-lian-xin-zai-jiao-lu/Dr-Minna-Library_先連心再教路_Traditional-Chinese_v0.2_2/專業與安全界線_3more_9249f091.md",
+        "viking://resources/parenting-books/iy-friendship-skills/Incredible_Years_-_Teaching_children_friendship_sk/Teaching_Children_2more_85ddf4c3.md",
+        "viking://resources/parenting-books/iy-friendship-skills/Incredible_Years_-_Teaching_children_friendship_sk/with_Peer_Problems/with_Peer_Problems_1.md"
+      ],
+      "latency_ms": 383,
+      "mode": "gateway",
+      "context_chars": 2190,
+      "dr_minna_hit": true
+    },
+    {
+      "id": "q19",
+      "category": "青少年",
+      "expected_books": [
+        "boundaries-with-teens",
+        "iy-limit-setting"
+      ],
+      "question_sha256": "eec77625e13f021f185816f73ea6e2203891f1d85b877b922401f5b19b9bed67",
+      "top_uris": [
+        "viking://resources/parenting-books/boundaries-with-teens/Boundaries_with_Teens_When_to_Say_Yes_How_to_Say_N/00251___8cb78fc04753c0922b1572e6c5d322dd/00251___8cb78fc04753c0922b1572e6c5d322dd_2.md",
+        "viking://resources/parenting-books/boundaries-with-teens/Boundaries_with_Teens_When_to_Say_Yes_How_to_Say_N/00123___2b766c5d9e5298b369f3bab53bf78d6e/00123___2b766c5d9e5298b369f3bab53bf78d6e_2.md"
+      ],
+      "latency_ms": 387,
+      "mode": "gateway",
+      "context_chars": 394,
+      "dr_minna_hit": false
+    },
+    {
+      "id": "q20",
+      "category": "青少年",
+      "expected_books": [
+        "how-to-talk-so-kids-will-listen",
+        "boundaries-with-teens",
+        "no-drama-discipline"
+      ],
+      "question_sha256": "fd5988e60a498b7419bbcdfa545c706d8ccb9c455d7e4f29452c07caa249ac4e",
+      "top_uris": [
+        "viking://resources/parenting-books/dr-minna-library-xian-lian-xin-zai-jiao-lu/Dr-Minna-Library_先連心再教路_Traditional-Chinese_v0.2_2/第三章_情緒像水先疏導再引流.md",
+        "viking://resources/parenting-books/dr-minna-library-xian-lian-xin-zai-jiao-lu/Dr-Minna-Library_先連心再教路_Traditional-Chinese_v0.2_2/第四章_危險先處理教育後補上司馬_2more_5cce32c3.md",
+        "viking://resources/parenting-books/how-to-talk-so-kids-will-listen/How_to_Talk_So_Kids_Will_Listen_Listen_So_Kids_Wil/Chapter_1_Helping_Children_Deal_with_Thei_79a1886c/Chapter_1_Helping_Children_Deal_with_Thei_79a1886c_27.md"
+      ],
+      "latency_ms": 174,
+      "mode": "gateway",
+      "context_chars": 2155,
+      "dr_minna_hit": true
+    },
+    {
+      "id": "q21",
+      "category": "爆脾气孩子",
+      "expected_books": [
+        "the-explosive-child-6e"
+      ],
+      "question_sha256": "5af7a2f514dbce37e7a11969af65381b727602d4a7c83aeec07c834c1d92072f",
+      "top_uris": [
+        "viking://resources/parenting-books/dr-minna-library-xian-lian-xin-zai-jiao-lu/Dr-Minna-Library_先連心再教路_Traditional-Chinese_v0.2_2/第一章_管教的目的不是贏過孩子而_2more_65e7f5e3.md",
+        "viking://resources/parenting-books/dr-minna-library-xian-lian-xin-zai-jiao-lu/Dr-Minna-Library_先連心再教路_Traditional-Chinese_v0.2_2/第二章_孩子不是總在故意先分清_2more_95d8845b.md",
+        "viking://resources/parenting-books/the-explosive-child-6e/The_Explosive_Child_6th_Edition_A_New_Approach_for/3_-_Lagging_Skills_and_Unsolved_Problems/3_-_Lagging_Skills_and_Unsolved_Problems_10.md"
+      ],
+      "latency_ms": 186,
+      "mode": "gateway",
+      "context_chars": 2171,
+      "dr_minna_hit": true
+    },
+    {
+      "id": "q22",
+      "category": "爆脾气孩子",
+      "expected_books": [
+        "the-explosive-child-6e",
+        "iy-tangible-rewards"
+      ],
+      "question_sha256": "011a9be7043d304593f31134787b0f478e2cf91aa05616fcb8b8598f3748f7ad",
+      "top_uris": [
+        "viking://resources/parenting-books/dr-minna-library-xian-lian-xin-zai-jiao-lu/Dr-Minna-Library_先連心再教路_Traditional-Chinese_v0.2_2/第四章_危險先處理教育後補上司馬_2more_5cce32c3.md",
+        "viking://resources/parenting-books/dr-minna-library-xian-lian-xin-zai-jiao-lu/Dr-Minna-Library_先連心再教路_Traditional-Chinese_v0.2_2/第五章_很多不聽話其實可以在爆發_2more_7dac498d.md",
+        "viking://resources/parenting-books/iy-limit-setting/Incredible_Years_-_Limit-setting/Limit-Setting/Limit-Setting_11.md"
+      ],
+      "latency_ms": 197,
+      "mode": "gateway",
+      "context_chars": 2379,
+      "dr_minna_hit": true
+    }
+  ]
+}

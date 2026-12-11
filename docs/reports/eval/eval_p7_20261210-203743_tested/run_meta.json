@@ -1,0 +1,30 @@
+{
+  "label": "tested",
+  "tree_minna_core": "/Users/haizhao/project/minna/repo/minna-core",
+  "tree_git_head": "b150f6d",
+  "cases": "/Users/haizhao/project/minna/repo/minna-core/evals/datasets/replay_cases.yaml",
+  "golden": "/Users/haizhao/project/minna/repo/minna-core/evals/datasets/retrieval_golden.yaml",
+  "config": "evals/datasets/thresholds.yaml",
+  "layers": [
+    "retrieval",
+    "memory",
+    "replies"
+  ],
+  "skip_commit": false,
+  "commit_pipeline_in_target_tree": true,
+  "judge_used": true,
+  "reimport_books": {
+    "requested": false
+  },
+  "stack": {
+    "api_base": "http://127.0.0.1:64524",
+    "brain_base": "http://127.0.0.1:64525",
+    "api_up": true,
+    "brain_up": true,
+    "spawned": true
+  },
+  "ov_base": "http://127.0.0.1:1933",
+  "ov_account": "dr-minna-eval",
+  "elapsed_s": 60.6,
+  "thresholds_state": "all_empty (UNDETERMINED by design, FC-10)"
+}

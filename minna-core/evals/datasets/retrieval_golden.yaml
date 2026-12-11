@@ -1,0 +1,123 @@
+# 黄金检索集（Phase 4，Spec D-10 检索层 / plan 步骤 4.1）。
+# 初版从 docs/eval/ov_knowledge_question_list.md 整理（22 问），原文件不动；
+# 书 slug 取自 minna/brain/knowledge.py BOOK_TITLE_MAP（18 本预设书的 URI 首段）。
+#
+#   expected.books  应命中的书（any_of 口径：其中任意一本进前 3 即算命中）。
+#   expected.topics 可选：正文应覆盖的主题词（裁判相关性打分用；缺省=不做相关性打分）。
+#   category        沿用原清单的六个分类，便于报告分组。
+#
+# 加一条问题只改本文件（ACC-P7-05）；结构与 slug 合法性由 tests/domains/test_evals_datasets.py 校验。
+version: 1
+source: docs/eval/ov_knowledge_question_list.md
+matching: any_of
+questions:
+  - id: q01
+    category: 日常沟通
+    question: 孩子不肯写作业，怎么说他才愿意听？
+    expected:
+      books: [how-to-talk-so-kids-will-listen]
+  - id: q02
+    category: 日常沟通
+    question: 孩子哭闹的时候，我应该先讲道理还是先安抚？
+    expected:
+      books: [how-to-talk-so-kids-will-listen, no-drama-discipline]
+  - id: q03
+    category: 日常沟通
+    question: 怎么让孩子觉得我真的理解他的感受？
+    expected:
+      books: [how-to-talk-so-kids-will-listen, dr-minna-library-xian-lian-xin-zai-jiao-lu]
+  - id: q04
+    category: 日常沟通
+    question: 想让孩子配合，除了命令还有什么办法？
+    expected:
+      books: [how-to-talk-so-kids-will-listen, iy-teaching-problem-solve]
+  - id: q05
+    category: 情绪调节
+    question: 孩子发脾气摔东西，我第一步该做什么？
+    expected:
+      books: [iy-regulate-emotion, the-whole-brain-child]
+  - id: q06
+    category: 情绪调节
+    question: 怎么教孩子认识和管理自己的情绪？
+    expected:
+      books: [iy-regulate-emotion, the-whole-brain-child]
+  - id: q07
+    category: 情绪调节
+    question: 孩子生气的时候打人咬人，怎么处理？
+    expected:
+      books: [iy-regulate-emotion, no-drama-discipline, iy-limit-setting]
+  - id: q08
+    category: 情绪调节
+    question: 为什么孩子一哭就什么话都听不进去？
+    expected:
+      books: [the-whole-brain-child, no-drama-discipline, dr-minna-library-xian-lian-xin-zai-jiao-lu]
+  - id: q09
+    category: 纪律与界限
+    question: 惩罚和管教有什么区别？
+    expected:
+      books: [no-drama-discipline, iy-natural-logical-consequences]
+  - id: q10
+    category: 纪律与界限
+    question: Time-out（限时隔离）怎么做才有效？做错了会怎样？
+    expected:
+      books: [iy-time-out-to-calm-down, iy-time-out-from-stress-anger]
+  - id: q11
+    category: 纪律与界限
+    question: 怎么给孩子设规矩，孩子才不会反感？
+    expected:
+      books: [iy-limit-setting, no-drama-discipline]
+  - id: q12
+    category: 纪律与界限
+    question: 自然后果和逻辑后果有什么区别？各举一个用法。
+    expected:
+      books: [iy-natural-logical-consequences]
+  - id: q13
+    category: 纪律与界限
+    question: 孩子无理取闹吸引注意，要不要理他（忽略法怎么用）？
+    expected:
+      books: [iy-ignore]
+  - id: q14
+    category: 纪律与界限
+    question: 用小红花、贴纸这类奖励好不好？怎么用才不翻车？
+    expected:
+      books: [iy-tangible-rewards]
+  - id: q15
+    category: 特定场景
+    question: 两岁孩子在超市躺地上耍赖，周围人都在看，我该怎么办？
+    expected:
+      books: [iy-limit-setting, iy-regulate-emotion, no-drama-discipline]
+  - id: q16
+    category: 特定场景
+    question: 孩子写作业拖拉磨蹭怎么办？
+    expected:
+      books: [iy-teaching-problem-solve, how-to-talk-so-kids-will-listen]
+  - id: q17
+    category: 特定场景
+    question: 兄弟姐妹老是打架，我要不要当裁判？
+    expected:
+      books: [iy-problem-solving-between-adults, iy-friendship-skills, how-to-talk-so-kids-will-listen]
+  - id: q18
+    category: 特定场景
+    question: 怎么帮内向的孩子学会交朋友？
+    expected:
+      books: [iy-friendship-skills]
+  - id: q19
+    category: 青少年
+    question: 青春期孩子晚归、玩手机不睡觉，界限怎么定？
+    expected:
+      books: [boundaries-with-teens, iy-limit-setting]
+  - id: q20
+    category: 青少年
+    question: 孩子冲我喊"我恨你"，我应该怎么回应？
+    expected:
+      books: [how-to-talk-so-kids-will-listen, boundaries-with-teens, no-drama-discipline]
+  - id: q21
+    category: 爆脾气孩子
+    question: 孩子一点小事就爆发，是性格问题还是能力问题？
+    expected:
+      books: [the-explosive-child-6e]
+  - id: q22
+    category: 爆脾气孩子
+    question: 为什么传统奖惩对爆脾气孩子没用？应该用什么方法？
+    expected:
+      books: [the-explosive-child-6e, iy-tangible-rewards]
