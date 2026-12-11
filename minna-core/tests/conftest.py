@@ -10,6 +10,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from minna.api.app import create_app
+from minna.brain import context_assembler
+from minna.brain import state_machine as sm
 from minna.shared.store import default_store
 
 # Phase 4: the test database is the only persistence the suites may touch.
@@ -75,17 +77,24 @@ def reset_postgres() -> None:
 def reset_state():
     default_store.reset()
     reset_postgres()
+    context_assembler.reset_all()
+    sm.reset_all()
     yield
     default_store.reset()
+    context_assembler.reset_all()
+    sm.reset_all()
 
 
 @pytest.fixture(autouse=True)
 def no_background_memory_update(monkeypatch):
-    """Wave 16: keep the Layer-2 background memory refresh OFF by default.
+    """Phase 3: keep the judgment's Layer-2 slot merge OFF by default.
 
-    The refresh is a fire-and-forget LLM call fired after the answer; leaving
-    it on would append extra requests to the fake LLM servers and break the
-    request-count assertions. ``test_brain_memory.py`` re-enables it.
+    The post-answer background extraction is retired; ``MINNA_MEMORY_UPDATE``
+    now gates the per-turn merged judgment's slot merge into the working
+    memory. Keeping it off by default keeps the fake LLM servers'
+    request-count assertions deterministic (a router-on test sees exactly one
+    judgment call and one answer call); ``test_brain_memory.py`` re-enables it
+    where the merged picture itself is under test.
     """
     monkeypatch.setenv("MINNA_MEMORY_UPDATE", "0")
 

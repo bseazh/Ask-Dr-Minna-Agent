@@ -18,7 +18,9 @@ export PYTHONPATH="${ROOT_DIR}"
 export MINNA_DATABASE_URL="${MINNA_DATABASE_URL:-postgresql+psycopg://localhost:5432/minna_test}"
 
 case "$TARGET" in
-  brain)           "$PYTEST_BIN" -v "${ROOT_DIR}/tests/domains/test_brain_guardrails.py" \
+  brain)           "$PYTEST_BIN" -v "${ROOT_DIR}/tests/domains/test_brain_context_assembler.py" \
+    "${ROOT_DIR}/tests/domains/test_brain_guardrails.py" \
+    "${ROOT_DIR}/tests/domains/test_brain_guideline_router.py" \
     "${ROOT_DIR}/tests/domains/test_brain_knowledge_deep.py" \
     "${ROOT_DIR}/tests/domains/test_brain_leak_redline.py" \
     "${ROOT_DIR}/tests/domains/test_brain_memory.py" \

@@ -1,0 +1,150 @@
+# 周博士对话软准则（Phase 3，Spec D-2）
+#
+# 这份文件是合并判定（guideline_router.py）的唯一准则来源：
+# - 每个阶段的进入条件、退出准则、提问预算、重问上限、可跳过情形、提问规则；
+# - 判定输出的合法取值清单（可选阶段按当前阶段给出，槽位/提问目标/打断类型在这里声明）。
+#
+# 阶段编号沿用 minna/brain/state_machine.py 的 STAGE 常量，两者必须一一对应
+# （guideline_router.load_guidelines 会校验）。预算数字也和规则状态机同源：
+# stage_1 的 ask_budget 对应 EMPATHY_TURNS_REQUIRED，stage_2 对应
+# DISCOVERY_MAX_QUESTIONS，stage_3 对应 IDENTITY_TURNS_REQUIRED。
+#
+# 合并判定只是把「这一轮该在哪个阶段回、该不该检索、该问什么」交给轻量模型，
+# 规则状态机永远是回退路径：判定超时/报错/结构非法时按 router_fallback 回到
+# 现有推进逻辑，行为与 MINNA_ROUTER_ENABLED=false 时一致。
+version: 1
+
+defaults:
+  # 同一个点最多追问次数（SCN-06 / 客户确认：追问两次没答就换方向，不纠缠）。
+  reask_limit: 2
+
+# 判定输出 ask.target 的合法取值：槽位名 + 通用的「这轮不问」。
+ask_targets:
+  - child_age
+  - tried_methods
+  - parent_readiness
+  - relation_context
+  - topic_confirm
+  - caregiver_role
+  - core_issue
+  - followup
+  - none
+
+# 打断类型（判定输出 interrupt 的合法取值）。emotion_surge 只允许退回共情。
+interrupt_types:
+  - none
+  - emotion_surge
+  - topic_change
+  - multi_event
+
+# 判定可以落进工作记忆的槽位（Layer-2 WorkingMemory 的槽位键，见 memory.SLOT_KEYS）。
+slots:
+  - topic_subject
+  - child_age
+  - relation_context
+  - tried_methods
+  - parent_readiness
+  - caregiver_role
+
+slot_values:
+  # topic_subject 的枚举与 state_machine 的 TOPIC_* 常量一致。
+  topic_subject: [child, family_relation, self_emotion]
+
+stages:
+
+  stage_0_open:
+    order: 0
+    label: 自然开场
+    enter:
+      from: ""
+      when: 会话建立后的默认阶段；家长只是打招呼、闲聊，还没说出具体困扰或情绪
+    exit_criteria:
+      - 家长说出了具体的困扰或情绪（判定里必须带家长原话证据）
+    criteria_ids: [concern_stated]
+    ask_budget: 0
+    reask_limit: 2
+    ask_rules:
+      - 不主动打听，不预设孩子和困扰，顺着家长的话自然接
+      - 家长没说困扰就不推进阶段，就当老朋友闲聊
+    skip_when:
+      - 家长第一句就说出了具体的困扰或情绪
+
+  stage_1_empathy:
+    order: 1
+    label: 情绪承接
+    enter:
+      from: stage_0_open
+      when: 家长说出了具体的困扰或情绪
+    exit_criteria:
+      - 家长的焦虑被接住了，并且愿意继续往下说（有家长原话为证）
+    criteria_ids: [empathy_acknowledged, concern_stated]
+    ask_budget: 1
+    reask_limit: 2
+    ask_rules:
+      - 本轮只做情绪承接和引导倾诉，不给任何建议
+      - 一轮最多问一件事，且必须接着家长刚说出口的内容
+    skip_when:
+      - 家长把困扰已经说得很完整，一句共情之后直接进入摸底
+      - 家长情绪平稳并且明确催促要具体方法（仍不允许直接跳到给建议）
+
+  stage_2_discovery:
+    order: 2
+    label: 信息摸底
+    enter:
+      from: stage_1_empathy
+      when: 家长的焦虑已被接住，愿意往下说
+    exit_criteria:
+      - 已经听出主要困扰是什么（有家长自己的原话为证）
+      - 已经知道家长试过什么方法、现在是有思路还是束手无策
+    criteria_ids: [core_issue_clear, methods_known, readiness_known]
+    # 与规则状态机 DISCOVERY_MAX_QUESTIONS 同源：3 个槽位，至多 3 问。
+    ask_budget: 3
+    reask_limit: 2
+    ask_rules:
+      - 一次只问一件事，绝不连着报两个问题
+      - 问题必须接住家长上一句说的内容
+      - 已经答过的槽位绝不重复问
+    skip_when:
+      - 开场时家长已经把困扰说得清楚完整
+      - 年龄、试过的方法、家长状态在一句话里都说全了
+
+  stage_3_identity:
+    order: 3
+    label: 身份确认
+    enter:
+      from: stage_2_discovery
+      when: 主要困扰已经清楚，但平时主要照顾孩子的人还不明确
+    exit_criteria:
+      - 已经知道平时主要是谁在带孩子（有家长原话为证）
+    criteria_ids: [caregiver_evidenced]
+    ask_budget: 1
+    reask_limit: 2
+    ask_rules:
+      - 先顺着家长的话接一句，再温和地确认一次身份
+      - 一次只问一件事
+    skip_when:
+      - 家长已经说明是谁在带孩子
+      - 话题是家人关系或家长自己的情绪（这时再问谁照顾孩子会很突兀）
+
+  stage_4_advice:
+    order: 4
+    label: 给出建议
+    enter:
+      from: stage_3_identity
+      when: 身份或话题对象已经清楚，可以给具体建议
+    exit_criteria:
+      - 家长拿到了一个马上能做的具体小动作
+      - 家长情绪明显回升，或话题自然结束
+    criteria_ids: [emotion_resurfaced]
+    ask_budget: 1
+    reask_limit: 2
+    ask_rules:
+      - 建议先给动作，结尾只收一个轻追问
+      - 不给诊断、不给用药建议
+      - 绝不出现书名或资料来源
+    skip_when: []
+
+# 检索约束（与知识检索白名单一致）：只有建议阶段允许检索，判定只能在该阶段置 wanted=true。
+retrieval:
+  allowed_stage: stage_4_advice
+  query_max_chars: 200

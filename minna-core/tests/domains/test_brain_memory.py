@@ -1,5 +1,6 @@
-"""Wave 16 BE: three-layer session memory (``minna.brain.memory``) and the
-Layer-3 retrieval anchor (``knowledge.build_retrieval_query``).
+"""Wave 16 + Phase 3 BE: three-layer session memory (``minna.brain.memory``),
+the Layer-3 retrieval anchor (``knowledge.build_retrieval_query``) and the
+per-turn merged judgment's slot write (``guideline_router.merge_slots``).
 
 Coverage map:
 1. ``WorkingMemory`` data-structure contract: fact dedupe/cap, slot mirror,
@@ -12,58 +13,32 @@ Coverage map:
 4. ``build_retrieval_query(messages, memory=...)``: the anchor LEADS the query
    (a bare follow-up never searches on its own words again), the no-memory
    legacy fusion is untouched;
-5. one integration test over the live brain app: the background refresh is
-   scheduled after the answer (fire-and-forget), merges a fake LLM delta into
-   the session memory, and never blocks or breaks the answer path.
+5. one integration test over the live brain app: the merged judgment runs on
+   the turn (parallel with the answer path), its slots + verbatim evidence
+   land in the working memory, and a broken judgment endpoint degrades to the
+   rule machine without breaking the answer;
+6. ``guideline_router.merge_slots`` units: value + evidence write, kill
+   switch, length caps.
 
 Redlines pinned here: the memory module logs nothing (no utterance text ever
-leaves the process), and ``MINNA_MEMORY_UPDATE=0`` is a real kill switch.
+leaves the process), ``MINNA_MEMORY_UPDATE=0`` is a real kill switch for the
+slot merge, and the retired post-answer background extraction stays gone
+(no ``schedule_working_memory_update`` anywhere).
 """
 from __future__ import annotations
 
-import asyncio
 import json
+import os
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
 
 from minna.brain import app as brain_mod
+from minna.brain import guideline_router as gr
 from minna.brain import memory as mem
 from minna.brain import state_machine as sm
 from minna.brain.knowledge import build_retrieval_query, memory_anchor_text
-
-
-# ---------------------------------------------------------------------------
-# helpers
-# ---------------------------------------------------------------------------
-
-
-class _FakeMemoryLLMHandler(BaseHTTPRequestHandler):
-    """Fake extraction-model endpoint: records payloads, returns a fixed JSON
-    delta. Also proves the memory module never logs the parent's words."""
-
-    payloads: list[dict] = []
-    delta: dict = {}
-    lock = threading.Lock()
-
-    def do_POST(self):  # noqa: N802 - http.server API
-        length = int(self.headers.get("Content-Length") or 0)
-        payload = json.loads(self.rfile.read(length) or b"{}")
-        with _FakeMemoryLLMHandler.lock:
-            _FakeMemoryLLMHandler.payloads.append(payload)
-        body = json.dumps({
-            "choices": [{"message": {"content": json.dumps(
-                _FakeMemoryLLMHandler.delta, ensure_ascii=False)}}]
-        }).encode()
-        self.send_response(200)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
-
-    def log_message(self, *args):  # silence the test console
-        pass
 
 
 # ---------------------------------------------------------------------------
@@ -303,21 +278,30 @@ def test_advance_never_consumes_the_opening_lane():
     assert state.empathy_turns == 0 and state.discovery_step == 0
 
 
-def test_memory_update_kill_switch():
-    import os
+def test_memory_update_kill_switch_gates_the_slot_merge():
+    """``MINNA_MEMORY_UPDATE`` now gates ONLY the judgment's slot merge (the
+    retired background extraction is gone — no scheduler, no task set)."""
+    assert hasattr(mem, "memory_update_enabled") is True
+    assert not hasattr(mem, "schedule_working_memory_update")
+    assert not hasattr(mem, "_BACKGROUND_TASKS")
     enabled = os.environ.get("MINNA_MEMORY_UPDATE")
+    state = sm.get_or_create("memory-kill-switch")
+    decision = gr.RouterDecision(
+        ok=True, stage=state.stage,
+        slots={"child_age": {"value": "六岁", "evidence": "他今年六岁了"}},
+    )
     try:
         os.environ["MINNA_MEMORY_UPDATE"] = "0"
         assert mem.memory_update_enabled() is False
-        # Scheduling under the kill switch is a silent no-op (no task spawned).
-        before = len(mem._BACKGROUND_TASKS)
-        mem.schedule_working_memory_update(sm.SessionDialogueState(session_id="k"), "x", "y")
-        assert len(mem._BACKGROUND_TASKS) == before
+        assert gr.merge_slots(state, decision) is False
+        assert state.child_age == "" and state.memory.slots == {}
         for flag in ("false", "off", "no"):
             os.environ["MINNA_MEMORY_UPDATE"] = flag
             assert mem.memory_update_enabled() is False
         os.environ["MINNA_MEMORY_UPDATE"] = "1"
         assert mem.memory_update_enabled() is True
+        assert gr.merge_slots(state, decision) is True
+        assert state.memory.slots[mem.SLOT_CHILD_AGE] == "六岁"
     finally:
         if enabled is None:
             os.environ.pop("MINNA_MEMORY_UPDATE", None)
@@ -326,83 +310,79 @@ def test_memory_update_kill_switch():
 
 
 # ---------------------------------------------------------------------------
-# 6. background refresh over the live brain app (fire-and-forget merge)
+# 6. merged judgment over the live brain app (slots in, answer out)
 # ---------------------------------------------------------------------------
 
 
-def test_background_refresh_merges_delta_deterministically(monkeypatch, tmp_path):
-    """The Layer-2 refresh fires AFTER the answer is out, merges the fake LLM
-    delta into the session memory, and swallows everything. The loop is driven
-    by the test, so the merge is deterministic instead of racing the runner."""
-    server = HTTPServer(("127.0.0.1", 0), _FakeMemoryLLMHandler)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    try:
-        monkeypatch.setenv("MINNA_MEMORY_UPDATE", "1")
-        monkeypatch.setenv("DASHSCOPE_BASE_URL", f"http://127.0.0.1:{server.server_address[1]}")
-        monkeypatch.setenv("DASHSCOPE_API_KEY", "test-key")
-        monkeypatch.setenv("MEMORY_LLM_MODEL", "fake-memory-model")
-        _FakeMemoryLLMHandler.delta = {
-            "core_topic": "孩子不肯上学，只肯吃炸鸡",
-            "key_facts": ["孩子年龄:六岁", "只肯吃肯德基炸鸡薯条"],
-            "running_summary": "孩子六岁，厌食只吃炸鸡，家长讲道理没用、束手无策",
-            "has_real_concern": True,
-            "slots": {"child_age": "六岁", "tried_methods": "讲道理"},
-        }
+class _FakeJudgeAnswerLLMHandler(BaseHTTPRequestHandler):
+    """One endpoint for both per-turn calls.
 
-        state = sm.get_or_create("memory-refresh-e2e")
-        sm.record_user_turn(state, "孩子六岁了，只肯吃肯德基炸鸡薯条，讲道理完全没用")
+    The merged judgment is the temperature-0.1 light-model call; everything
+    else is the main answer call. Payloads are recorded so the tests can pin
+    the per-turn model budget (<= 2 calls)."""
 
-        async def _turn():
-            # The answer is already out (the rule pass ran above) — only now
-            # is the refresh scheduled, and the test awaits the fire-and-forget
-            # task ON THE SAME loop (asyncio.run would cancel it on exit).
-            mem.schedule_working_memory_update(state, "孩子六岁了，只肯吃肯德基炸鸡薯条，讲道理完全没用",
-                                               "好的，我先听你说。")
-            pending = [t for t in list(mem._BACKGROUND_TASKS) if not t.done()]
-            if pending:
-                await asyncio.gather(*pending, return_exceptions=True)
+    payloads: list[dict] = []
+    judge_payloads: list[dict] = []
+    answer_payloads: list[dict] = []
+    judge_delta: dict = {}
+    judge_content: str = ""      # raw judgment body override (garbage tests)
+    answer_content: str = "好的，我先听你说。愿意的话，再跟我多说说他平时的样子，我想多听一点。"
+    lock = threading.Lock()
 
-        asyncio.run(_turn())
+    def do_POST(self):  # noqa: N802 - http.server API
+        length = int(self.headers.get("Content-Length") or 0)
+        payload = json.loads(self.rfile.read(length) or b"{}")
+        is_judge = payload.get("temperature") == gr.ROUTER_TEMPERATURE
+        if is_judge:
+            content = self.judge_content or json.dumps(self.judge_delta, ensure_ascii=False)
+        else:
+            content = self.answer_content
+        body = json.dumps({"choices": [{"message": {"content": content}}]}).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+        with _FakeJudgeAnswerLLMHandler.lock:
+            _FakeJudgeAnswerLLMHandler.payloads.append(payload)
+            if is_judge:
+                _FakeJudgeAnswerLLMHandler.judge_payloads.append(payload)
+            else:
+                _FakeJudgeAnswerLLMHandler.answer_payloads.append(payload)
 
-        # The LLM delta merged on top of the rule pass.
-        assert state.memory.core_topic == "孩子不肯上学，只肯吃炸鸡"
-        assert "只肯吃肯德基炸鸡薯条" in state.memory.key_facts
-        assert "孩子年龄:六岁" in state.memory.key_facts
-        assert state.memory.running_summary.startswith("孩子六岁")
-        assert state.memory.slots[mem.SLOT_TRIED_METHODS] == "讲道理"
-        assert state.memory.has_real_concern is True
-        # The extraction request reached the fake endpoint with the light
-        # model, the system contract, and the turn text ONLY inside the LLM
-        # payload (the module has no logging at all — nothing else leaves).
-        assert len(_FakeMemoryLLMHandler.payloads) == 1
-        payload = _FakeMemoryLLMHandler.payloads[0]
-        assert payload["model"] == "fake-memory-model"
-        assert payload["max_tokens"] == mem.MEMORY_MAX_TOKENS
-        assert payload["temperature"] == mem.MEMORY_TEMPERATURE
-        system_text = payload["messages"][0]["content"]
-        assert "只输出 JSON" in system_text and "绝不猜测" in system_text
-        user_text = payload["messages"][1]["content"]
-        assert "孩子六岁了" in user_text
-        assert "当前记忆:" in user_text
-    finally:
-        server.shutdown()
-        thread.join(timeout=5)
-        _FakeMemoryLLMHandler.payloads.clear()
-        _FakeMemoryLLMHandler.delta = {}
-        mem._BACKGROUND_TASKS.clear()
+    def log_message(self, *args):  # silence the test console
+        pass
+
+    @classmethod
+    def reset(cls) -> None:
+        cls.payloads.clear()
+        cls.judge_payloads.clear()
+        cls.answer_payloads.clear()
+        cls.judge_delta = {}
+        cls.judge_content = ""
+        cls.answer_content = "好的，我先听你说。愿意的话，再跟我多说说他平时的样子，我想多听一点。"
 
 
-def test_answer_path_survives_a_broken_memory_endpoint(monkeypatch, tmp_path):
-    """Redline: the background refresh NEVER breaks the answer. The extraction
-    endpoint answers with prose garbage (the JSON parse fails, the exception is
-    swallowed); the brain still streams a full reply on the same turn."""
-    import time as _time
+_JUDGE_DELTA = {
+    "criteria": {"concern_stated": True},
+    "slots": {
+        "child_age": {"value": "六岁", "evidence": "他今年六岁了"},
+        "tried_methods": {"value": "讲道理", "evidence": "讲道理完全没用"},
+    },
+    "next_stage": "stage_2_discovery",
+    "ask": {"target": "parent_readiness", "focus": "现在是有思路还是束手无策"},
+    "retrieve": {"wanted": False, "query": ""},
+    "interrupt": "none",
+    "new_issue": True,
+}
 
-    from fastapi.testclient import TestClient
 
+def _start_fake_llm(monkeypatch, tmp_path):
+    """Router ON + the fake light-model endpoint; returns the bound port."""
+    monkeypatch.setenv("MINNA_ROUTER_ENABLED", "1")
     monkeypatch.setenv("MINNA_MEMORY_UPDATE", "1")
     monkeypatch.setenv("DASHSCOPE_API_KEY", "test-key")
+    monkeypatch.setenv("MEMORY_LLM_MODEL", "fake-judge-model")
     monkeypatch.setenv("MINNA_OV_GATEWAY_BASE", "")  # gateway leg off
     monkeypatch.setattr(brain_mod, "OV_BASE", "")
     monkeypatch.setattr(brain_mod, "OV_KEY", "")
@@ -410,44 +390,84 @@ def test_answer_path_survives_a_broken_memory_endpoint(monkeypatch, tmp_path):
     monkeypatch.setattr(brain_mod, "CORE_BASE", "http://127.0.0.1:1")
     monkeypatch.setattr(brain_mod, "OV_LATENCY_LOG", str(tmp_path / "ov.log"))
     monkeypatch.setenv("BRAIN_INTERNAL_TOKEN", "test-token")
-
-    received: list[dict] = []
-    # Stage-1 empathy shape on purpose: any advice cue would fall through to
-    # the canned empathy fallback and weaken the assertion.
-    answer = ("听到你这么说，我很心疼，一个人扛着这些真的不容易。"
-              "愿意的话，再跟我多说说他平时的样子，我想多听一点。")
-
-    class _BothHandler(BaseHTTPRequestHandler):
-        """One endpoint for BOTH calls: the light extraction call (small
-        max_tokens) gets prose garbage; the main answer call gets the reply."""
-
-        def do_POST(self):  # noqa: N802 - http.server API
-            length = int(self.headers.get("Content-Length") or 0)
-            payload = json.loads(self.rfile.read(length) or b"{}")
-            received.append(payload)
-            if payload.get("max_tokens") == mem.MEMORY_MAX_TOKENS:
-                content = "我不是 JSON，我就是一段没有结构的闲聊文本。"
-            else:
-                content = answer
-            body = json.dumps({"choices": [{"message": {"content": content}}]}).encode()
-            self.send_response(200)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
-
-        def log_message(self, *args):  # silence the test console
-            pass
-
-    server = HTTPServer(("127.0.0.1", 0), _BothHandler)
+    server = HTTPServer(("127.0.0.1", 0), _FakeJudgeAnswerLLMHandler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
+    monkeypatch.setenv("DASHSCOPE_BASE_URL", f"http://127.0.0.1:{server.server_address[1]}")
+    return server, thread
+
+
+def test_judgment_slots_merge_into_working_memory_over_the_app(monkeypatch, tmp_path):
+    """Phase 3 (N-4): the merged judgment IS the Layer-2 write.
+
+    One valid turn costs exactly 2 model calls (judgment + answer), the
+    judgment's slots land in the working memory with their verbatim evidence,
+    and the machine sits on the judged stage for the next turn."""
+    from fastapi.testclient import TestClient
+
+    server, thread = _start_fake_llm(monkeypatch, tmp_path)
+    _FakeJudgeAnswerLLMHandler.judge_delta = dict(_JUDGE_DELTA)
+    # A stage-2-shaped reply (one question, no advice) survives the style gate
+    # so the assertion sees the model's own words, not the fallback template.
+    _FakeJudgeAnswerLLMHandler.answer_content = (
+        "收到，孩子不爱吃饭确实让人操心。你们之前试过讲道理这些办法吗？")
     try:
-        monkeypatch.setenv("DASHSCOPE_BASE_URL", f"http://127.0.0.1:{server.server_address[1]}")
         res = TestClient(brain_mod.app).post(
             "/v1/chat/completions",
             headers={"Authorization": "Bearer test-token",
-                     "X-Minna-Session-ID": "memory-broken-endpoint"},
+                     "X-Minna-Session-ID": "memory-judge-e2e"},
+            json={"messages": [{"role": "user",
+                                "content": "孩子今年六岁了，不爱吃饭，讲道理完全没用"}]},
+        )
+        assert res.status_code == 200
+        spoken = "".join(
+            json.loads(line.removeprefix("data: "))["choices"][0]["delta"].get("content", "")
+            for line in res.text.splitlines()
+            if line.startswith("data: {") and "minna_meta" not in line
+        )
+        assert "试过讲道理" in spoken
+        # Per-turn model budget redline: judgment + answer, nothing else.
+        assert len(_FakeJudgeAnswerLLMHandler.payloads) == 2
+        assert len(_FakeJudgeAnswerLLMHandler.judge_payloads) == 1
+        # The judgment runs on the same light tier as the retired extraction.
+        judge = _FakeJudgeAnswerLLMHandler.judge_payloads[0]
+        assert judge["model"] == "fake-judge-model"
+        assert judge["max_tokens"] == gr.ROUTER_MAX_TOKENS
+        assert judge["temperature"] == gr.ROUTER_TEMPERATURE
+        system_text = judge["messages"][0]["content"]
+        assert "只输出 JSON" in system_text and "绝不编造" in system_text
+        user_text = judge["messages"][1]["content"]
+        assert "家长最新一句" in user_text and "可选阶段" in user_text
+        # The judged stage applied (one step forward from empathy), and the
+        # answer prompt asked under it.
+        state = sm.get_or_create("memory-judge-e2e")
+        assert state.stage == sm.STAGE_2
+        assert state.discovery_step == 1
+        # The slots + verbatim evidence are the Layer-2 write.
+        assert state.memory.slots[mem.SLOT_CHILD_AGE] == "六岁"
+        assert state.memory.slots[mem.SLOT_TRIED_METHODS] == "讲道理"
+        assert state.child_age == "六岁"
+        assert any("他今年六岁了" in f for f in state.memory.key_facts)
+        assert state.memory.has_real_concern is True
+    finally:
+        server.shutdown()
+        thread.join(timeout=5)
+        _FakeJudgeAnswerLLMHandler.reset()
+
+
+def test_answer_path_survives_a_broken_judgment_payload(monkeypatch, tmp_path):
+    """Phase 3 fallback redline: an illegal judgment payload degrades to the
+    rule state machine (``router_fallback``), the answer is untouched, and the
+    garbage merges NOTHING into the memory."""
+    from fastapi.testclient import TestClient
+
+    server, thread = _start_fake_llm(monkeypatch, tmp_path)
+    _FakeJudgeAnswerLLMHandler.judge_content = "我不是 JSON，我就是一段没有结构的闲聊文本。"
+    try:
+        res = TestClient(brain_mod.app).post(
+            "/v1/chat/completions",
+            headers={"Authorization": "Bearer test-token",
+                     "X-Minna-Session-ID": "memory-broken-judge"},
             json={"messages": [{"role": "user",
                                 "content": "孩子六岁了，只肯吃肯德基炸鸡薯条，讲道理完全没用"}]},
         )
@@ -457,43 +477,21 @@ def test_answer_path_survives_a_broken_memory_endpoint(monkeypatch, tmp_path):
             for line in res.text.splitlines()
             if line.startswith("data: {") and "minna_meta" not in line
         )
-        # The parent-facing answer is complete — the broken extraction changed
-        # nothing about this turn.
         assert "多听一点" in spoken
-        # Give the background refresh its moment; it must finish quietly.
-        # (Its done-callback discards it from the set, so completion — not
-        # membership — is what the poll proves.)
-        deadline = _time.time() + 10
-        while _time.time() < deadline and any(not t.done() for t in mem._BACKGROUND_TASKS):
-            _time.sleep(0.05)
-        assert all(t.done() for t in mem._BACKGROUND_TASKS)
-        # Both calls reached the endpoint: the answer call AND the garbage
-        # extraction call — and nothing crashed, nothing surfaced.
-        roles = {tuple(m["role"] for m in p["messages"]) for p in received}
-        assert ("system", "user") in roles  # the memory extraction contract
-        # The garbage delta merged NOTHING (no invented topic/facts).
-        state = sm.get_or_create("memory-broken-endpoint")
-        assert state.memory.core_topic != "我不是 JSON"
+        # The judgment was attempted and the answer was produced — 2 calls.
+        assert len(_FakeJudgeAnswerLLMHandler.payloads) == 2
+        # The rule machine took over: empathy turn consumed, then stage 2.
+        state = sm.get_or_create("memory-broken-judge")
+        assert state.stage == sm.STAGE_2
+        assert state.empathy_turns == 1
+        # The garbage judgment merged NOTHING.
+        assert state.memory.slots.get(mem.SLOT_CHILD_AGE, "") != "闲聊文本"
         assert all("闲聊文本" not in f for f in state.memory.key_facts)
+        assert state.child_age == "六岁"  # from the RULE pass, not the judgment
     finally:
         server.shutdown()
         thread.join(timeout=5)
-        mem._BACKGROUND_TASKS.clear()
-
-
-def test_schedule_is_silent_without_a_loop_or_env(monkeypatch):
-    monkeypatch.setenv("MINNA_MEMORY_UPDATE", "1")
-    monkeypatch.delenv("DASHSCOPE_BASE_URL", raising=False)
-    monkeypatch.delenv("DASHSCOPE_API_KEY", raising=False)
-    # No running loop here (sync test): scheduling must be a silent no-op.
-    before = len(mem._BACKGROUND_TASKS)
-    mem.schedule_working_memory_update(
-        sm.SessionDialogueState(session_id="no-loop"), "孩子六岁", "好的")
-    assert len(mem._BACKGROUND_TASKS) == before
-    # Empty user text is skipped too.
-    mem.schedule_working_memory_update(
-        sm.SessionDialogueState(session_id="no-loop"), "  ", "好的")
-    assert len(mem._BACKGROUND_TASKS) == before
+        _FakeJudgeAnswerLLMHandler.reset()
 
 
 # ---------------------------------------------------------------------------
@@ -551,50 +549,76 @@ def test_eight_turn_window_still_anchors_the_first_topic():
 
 
 # ---------------------------------------------------------------------------
-# 8. background refresh: delta merge + exception silence (task-level units)
+# 8. merged judgment slot write: value + evidence merge (task-level units)
 # ---------------------------------------------------------------------------
 
 
-def test_schedule_update_merges_delta_and_swallows_a_raising_llm(monkeypatch):
-    """``schedule_working_memory_update`` merges a mocked JSON delta into the
-    working memory and NEVER lets an extraction failure touch the answer-path
-    state (stage / counters / already-merged memory stay exactly as they were)."""
-    state = sm.get_or_create("memory-schedule")
-    sm.record_user_turn(state, "孩子六岁了，只肯吃肯德基炸鸡薯条，讲道理没用")
-    stage_before, empathy_before = state.stage, state.empathy_turns
+def test_merge_slots_lands_value_and_verbatim_evidence(monkeypatch):
+    """Phase 3 (N-4): ``guideline_router.merge_slots`` is the Layer-2 write.
 
-    async def _good(_state, _user, _reply):
-        return {"core_topic": "孩子厌食，只肯吃肯德基炸鸡",
-                "key_facts": ["家长觉得束手无策"],
-                "has_real_concern": True,
-                "slots": {"tried_methods": "讲道理"}}
-
+    Slot values land in the working memory AND the state-machine slots the
+    stage prompts read; the verbatim evidence becomes a short atomic fact;
+    ``has_real_concern`` only flips to True; nothing is scheduled after the
+    answer (the post-answer extraction is retired)."""
     monkeypatch.setenv("MINNA_MEMORY_UPDATE", "1")
-    monkeypatch.setattr(mem, "_ask_memory_llm", _good)
-
-    async def _drive():
-        mem.schedule_working_memory_update(state, "孩子六岁了", "好的")
-        pending = [t for t in list(mem._BACKGROUND_TASKS) if not t.done()]
-        if pending:
-            await asyncio.gather(*pending, return_exceptions=True)
-
-    asyncio.run(_drive())
-    assert state.memory.core_topic == "孩子厌食，只肯吃肯德基炸鸡"
-    assert "家长觉得束手无策" in state.memory.key_facts
+    state = sm.get_or_create("memory-merge-slots")
+    sm.record_user_turn(state, "孩子今年六岁了，不爱吃饭")
+    stage_before, step_before = state.stage, state.discovery_step
+    decision = gr.RouterDecision(
+        ok=True, stage=state.stage,
+        criteria={"concern_stated": True},
+        slots={
+            "child_age": {"value": "六岁", "evidence": "孩子今年六岁了"},
+            "tried_methods": {"value": "讲道理", "evidence": "讲道理完全没用"},
+            # A plain-string slot value (tolerated shape) still lands.
+            "parent_readiness": {"value": "束手无策", "evidence": ""},
+        },
+        new_issue=True,
+    )
+    assert gr.merge_slots(state, decision) is True
+    assert state.memory.slots[mem.SLOT_CHILD_AGE] == "六岁"
     assert state.memory.slots[mem.SLOT_TRIED_METHODS] == "讲道理"
+    assert state.memory.slots[mem.SLOT_PARENT_READINESS] == "束手无策"
+    # The state slots the profile block renders are filled too.
+    assert state.child_age == "六岁"
+    assert state.tried_methods == "讲道理"
+    # Evidence facts are short and carry the verbatim line.
+    assert any("孩子今年六岁了" in f for f in state.memory.key_facts)
+    assert all(len(f) <= mem.FACT_MAX_CHARS for f in state.memory.key_facts)
     assert state.memory.has_real_concern is True
-    # The conversation state the reply path owns is untouched.
-    assert (state.stage, state.empathy_turns) == (stage_before, empathy_before)
+    # The rule path's own bookkeeping is untouched by a memory write.
+    assert (state.stage, state.discovery_step) == (stage_before, step_before)
 
-    async def _boom(_state, _user, _reply):
-        raise RuntimeError("memory llm exploded")
 
-    monkeypatch.setattr(mem, "_ask_memory_llm", _boom)
-    frozen = state.memory.snapshot()
-    asyncio.run(_drive())
-    assert all(t.done() for t in mem._BACKGROUND_TASKS)
-    assert state.memory.snapshot() == frozen
-    assert (state.stage, state.empathy_turns) == (stage_before, empathy_before)
+def test_merge_slots_caps_an_invented_value_and_never_fires_twice(monkeypatch):
+    """A judgment that repeats known facts merges nothing (dedupe), and an
+    over-long value is capped, never truncated into a new fact."""
+    monkeypatch.setenv("MINNA_MEMORY_UPDATE", "1")
+    state = sm.get_or_create("memory-merge-caps")
+    decision = gr.RouterDecision(
+        ok=True, stage=state.stage,
+        slots={"child_age": {"value": "六岁" * 40, "evidence": "很" * 100}},
+    )
+    assert gr.merge_slots(state, decision) is True
+    first = state.memory.snapshot()
+    assert len(state.memory.slots[mem.SLOT_CHILD_AGE]) <= mem.SLOT_VALUE_MAX_CHARS
+    # Re-applying the same decision merges nothing new.
+    assert gr.merge_slots(state, decision) is False
+    assert state.memory.snapshot() == first
+
+
+def test_merge_slots_ignores_an_unknown_slot_name(monkeypatch):
+    """Slot keys outside the tracking set never reach the memory (the judge
+    prompt only offers configured slots; a stray key cannot plant a field)."""
+    monkeypatch.setenv("MINNA_MEMORY_UPDATE", "1")
+    state = sm.get_or_create("memory-merge-unknown")
+    decision = gr.RouterDecision(
+        ok=True, stage=state.stage,
+        slots={"invented_slot": {"value": "编造", "evidence": "编造"}},
+    )
+    assert gr.merge_slots(state, decision) is False
+    assert state.memory.slots == {}
+    assert state.memory.key_facts == []
 
 
 def test_stage_0_memory_block_keeps_the_zero_presumption_principle():

@@ -1,40 +1,40 @@
-"""Layer-2 session working memory for the Dr Minna brain (Wave 16).
+"""Layer-2 session working memory for the Dr Minna brain (Wave 16, Phase 3).
 
 Three-layer conversation memory (LangGraph / Mem0-style):
 
-- Layer 1 — raw recent window: the sliding window in ``brain/app.py`` (last
-  8 turns of verbatim dialogue). Not owned here.
+- Layer 1 — raw recent window: the brain-owned online context in
+  ``brain/context_assembler.py`` (full session under 5000 chars, LLM window
+  cut from it). Not owned here.
 - Layer 2 — THIS module: one ``WorkingMemory`` per session, mounted on the
-  state-machine's ``SessionDialogueState``. It rolls forward two ways:
+  state-machine's ``SessionDialogueState``. Since Phase 3 it rolls forward
+  two ways, both BEFORE the answer goes out (no post-answer model call any
+  more — the retired background extraction was replaced by the merged
+  judgment, ``brain/guideline_router.py``):
     * a synchronous rule pass (``observe_user_turn``) — regex/wordlist level,
       zero latency, so the very first turn already carries high-confidence
       facts (「6岁」「厌食」) and the real-concern flag;
-    * a background LLM pass (``schedule_working_memory_update``) fired
-      AFTER the answer is out (``asyncio.create_task`` fire-and-forget) with
-      the light extraction model (``MEMORY_LLM_MODEL``, default
-      ``qwen-turbo``), merging a JSON delta into the memory. Zero first-token
-      latency: the reply never waits for it.
+    * the per-turn merged judgment (light model, ``memory_model_name()``)
+      hands its slots + verbatim evidence to ``guideline_router.merge_slots``,
+      which lands them here through ``merge_llm`` / ``add_fact``.
 - Layer 3 — retrieval anchoring: ``knowledge.build_retrieval_query`` leads
   the search with ``core_topic`` + ``key_facts`` (the session's main line)
   and trails the current follow-up, so a bare 「我」/「束手无策」 turn can
   never again search the library on its own.
 
 Hard redlines:
-- The background update NEVER breaks the answer path: every failure is
-  swallowed, nothing raises, nothing is awaited by the request handler.
+- No memory write ever breaks the answer path: merges are small, in-process
+  and failure-free by construction (length caps, conservative field rules).
 - No parent utterance is ever logged anywhere in this module (it has no
   logging at all).
-- ``MINNA_MEMORY_UPDATE=0|false`` is the ops kill switch for the background
-  updater (and the deterministic test hook).
+- ``MINNA_MEMORY_UPDATE=0|false`` gates the judgment's slot merge (ops kill
+  switch + deterministic test hook); the judgment's stage/retrieval decision
+  still applies when it is off.
 """
 from __future__ import annotations
 
-import asyncio
-import json
 import os
 import re
 import threading
-import time
 from dataclasses import dataclass, field
 
 # ---------------------------------------------------------------------------
@@ -69,7 +69,7 @@ SLOT_KEYS: tuple[str, ...] = (
     SLOT_CAREGIVER_ROLE,
 )
 
-# The background updater is enabled by default; MINNA_MEMORY_UPDATE=0|false
+# The judgment's slot merge is enabled by default; MINNA_MEMORY_UPDATE=0|false
 # turns it off (ops kill switch + deterministic tests).
 def memory_update_enabled() -> bool:
     return os.environ.get("MINNA_MEMORY_UPDATE", "1").strip().lower() not in ("0", "false", "off", "no")
@@ -316,118 +316,3 @@ def to_prompt_lines(memory: WorkingMemory | None) -> list[str]:
     if snap["running_summary"]:
         lines.append("最近小结:" + snap["running_summary"])
     return lines
-
-
-# ---------------------------------------------------------------------------
-# Background LLM refresh (fire-and-forget, zero first-token latency)
-# ---------------------------------------------------------------------------
-
-# Strong references keep the fire-and-forget tasks alive until they finish
-# (a bare create_task result can be garbage-collected mid-flight).
-_BACKGROUND_TASKS: set = set()
-
-_MEMORY_SYSTEM_PROMPT = (
-    "你是家庭陪伴通话的会话记忆更新器。你会看到当前记忆(JSON)、家长的最新一句话和助手刚回复的一句话。"
-    "只从家长实际说出口的内容里提取，绝不猜测、绝不编造。输出一个 JSON 对象，字段："
-    '{"core_topic":"本次通话的核心主线(<=40字,没变化就沿用原值)",'
-    '"key_facts":["<=20字的原子事实",...最多6条,只写新确认的事实,已存在的不要重复],'
-    '"running_summary":"<=180字的滚动小结(在原小结基础上更新)",'
-    '"has_real_concern":true或false(家长是否已说出实质困扰),'
-    '"slots":{"topic_subject":"child|family_relation|self_emotion","child_age":"",'
-    '"relation_context":"","tried_methods":"","parent_readiness":"","caregiver_role":""}}'
-    "只输出 JSON，不要输出任何其他文字。没把握的字段输出空字符串或省略，绝不填编造值。"
-)
-
-
-def _extract_json_object(raw: str) -> dict | None:
-    """Best-effort JSON object recovery (code fences / prose tolerated)."""
-    text = (raw or "").strip()
-    if not text:
-        return None
-    if text.startswith("```"):
-        text = re.sub(r"^```[a-zA-Z]*\s*", "", text)
-        text = re.sub(r"\s*```$", "", text)
-    start = text.find("{")
-    end = text.rfind("}")
-    if start < 0 or end <= start:
-        return None
-    try:
-        payload = json.loads(text[start:end + 1])
-    except ValueError:
-        return None
-    return payload if isinstance(payload, dict) else None
-
-
-async def _ask_memory_llm(state: object, user_text: str, assistant_reply: str) -> dict | None:
-    """One light extraction call. Returns the parsed JSON delta (None on any
-    failure). Reads the DashScope env vars at call time so tests can patch."""
-    base = os.environ.get("DASHSCOPE_BASE_URL", "")
-    key = os.environ.get("DASHSCOPE_API_KEY", "")
-    if not base or not key:
-        return None
-    import httpx
-
-    memory = getattr(state, "memory", None)
-    prior = json.dumps(memory.snapshot(), ensure_ascii=False) if memory is not None else "{}"
-    payload = {
-        "model": memory_model_name(),
-        "messages": [
-            {"role": "system", "content": _MEMORY_SYSTEM_PROMPT},
-            {"role": "user", "content": (
-                "当前记忆:" + prior
-                + "\n家长最新一句:" + user_text[:400]
-                + "\n助手刚回复:" + assistant_reply[:200]
-                + "\n请输出更新后的 JSON。"
-            )},
-        ],
-        "max_tokens": MEMORY_MAX_TOKENS,
-        "temperature": MEMORY_TEMPERATURE,
-    }
-    async with httpx.AsyncClient(timeout=MEMORY_LLM_TIMEOUT_S, trust_env=False) as client:
-        r = await client.post(
-            base.rstrip("/") + "/chat/completions",
-            headers={"Authorization": "Bearer " + key},
-            json=payload,
-        )
-        r.raise_for_status()
-        return _extract_json_object(r.json()["choices"][0]["message"]["content"])
-
-
-async def _update_working_memory(state: object, user_text: str, assistant_reply: str) -> None:
-    """Background body: merge the LLM delta into the memory. Every failure is
-    swallowed — this task must never surface anywhere in the answer path."""
-    try:
-        payload = await _ask_memory_llm(state, user_text, assistant_reply)
-        if payload is not None:
-            memory = getattr(state, "memory", None)
-            if memory is not None and memory.merge_llm(payload):
-                # The session stays alive in the TTL sweep while memory flows.
-                try:
-                    state.updated_at = time.time()
-                except Exception:
-                    pass
-    except Exception:
-        # Never break the conversation because a background refresh failed.
-        return
-
-
-def schedule_working_memory_update(
-    state: object, user_text: str, assistant_reply: str
-) -> None:
-    """Fire-and-forget Layer-2 refresh AFTER the answer is already out.
-
-    Silently no-ops when the kill switch is set, when no loop is running
-    (sync contexts), or when the memory LLM env is missing — the reply the
-    parent hears never depends on this completing (or even starting).
-    """
-    if not memory_update_enabled():
-        return
-    if state is None or not (user_text or "").strip():
-        return
-    try:
-        loop = asyncio.get_running_loop()
-    except RuntimeError:
-        return
-    task = loop.create_task(_update_working_memory(state, user_text, assistant_reply))
-    _BACKGROUND_TASKS.add(task)
-    task.add_done_callback(_BACKGROUND_TASKS.discard)

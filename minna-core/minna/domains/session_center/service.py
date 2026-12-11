@@ -213,6 +213,57 @@ def fetch_session_owner(session_id: str) -> dict[str, Any] | None:
     return dict(row) if row is not None else None
 
 
+# Cap on the internal transcript read (Phase 3 / D-4 brain context refill):
+# the brain keeps 5000 chars online, so 200 turns is a generous ceiling.
+TRANSCRIPT_MAX_TURNS = 200
+
+
+def fetch_session_transcript(session_id: str) -> dict[str, Any]:
+    """Phase 3 (D-4): the durable archive read back as turns, ordered by
+    turn_no then insert order (a parent line before its minna reply).
+
+    The cap keeps the NEWEST turns: the window is taken DESC and reversed in
+    Python, so a conversation longer than ``TRANSCRIPT_MAX_TURNS`` serves the
+    most recent ``TRANSCRIPT_MAX_TURNS`` messages (an ASC LIMIT would serve
+    only the oldest ones and a refilled brain would forget the latest talk).
+    Within one turn the DESC/ASC reversal preserves the parent-before-minna
+    order (created_at/id tiebreak both ways).
+
+    Read-only companion of ``append_archive_message``: the brain refills its
+    online context here after a restart instead of trusting a client window.
+    Returns ``{"session_id", "found", "turns": [{role, content, turn_no}]}``
+    with ``found=False`` for an unknown conversation — the caller degrades to
+    its own fallback, so a missing row is a payload, not an error. Content is
+    served over the internal token gate only and never logged.
+    """
+    with get_engine().connect() as conn:
+        exists = conn.execute(
+            text("SELECT 1 FROM chat_sessions WHERE id = :sid"), {"sid": session_id}
+        ).first()
+        rows = None
+        if exists is not None:
+            rows = conn.execute(
+                text(
+                    "SELECT role, content, turn_no FROM chat_messages "
+                    "WHERE session_id = :sid AND role IN ('parent', 'minna') "
+                    "ORDER BY turn_no DESC, created_at DESC, id DESC "
+                    "LIMIT :limit"
+                ),
+                {"sid": session_id, "limit": TRANSCRIPT_MAX_TURNS},
+            ).mappings().all()
+    if rows is None:
+        return {"session_id": session_id, "found": False, "turns": []}
+    turns = [
+        {
+            "role": str(row["role"]),
+            "content": str(row["content"] or ""),
+            "turn_no": int(row["turn_no"] or 0),
+        }
+        for row in reversed(rows)
+    ]
+    return {"session_id": session_id, "found": True, "turns": turns}
+
+
 # ---------------------------------------------------------------------------
 # durable dialogue memory (FR-021 / D-21)
 # ---------------------------------------------------------------------------

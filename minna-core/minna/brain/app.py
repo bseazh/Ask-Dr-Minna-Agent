@@ -24,12 +24,14 @@ Spec 19 (Wave 15) additions:
   plus the structured profile block, so 20+ turn sessions stay flat in tokens.
 
 Wave 16 (three-layer session memory + soft guidance):
-- Layer 1: the sliding window grows to the last 8 turns (16 messages, tail 400
-  chars each) so turn 7+ still sees what was said on turn 2.
+- Layer 1: the LLM window stays at the last 8 turns (16 messages, tail 400
+  chars each) so turn 7+ still sees what was said on turn 2. Since Phase 3
+  the window is cut from the brain-owned context (``context_assembler``),
+  not from whatever the client resent.
 - Layer 2: one ``WorkingMemory`` per session (``brain/memory.py``) is mounted
-  on the state, distilled in the background (``session_memory.
-  schedule_working_memory_update``, fire-and-forget after the answer is out)
-  and injected as 【会话记忆与软引导准则】 next to the stage prompt.
+  on the state and injected as 【会话记忆与软引导准则】 next to the stage
+  prompt; since Phase 3 the merged judgment's slots + evidence feed it and
+  the post-answer background extraction is gone.
 - Layer 3: ``build_retrieval_query`` leads the search with the memory anchor
   so bare follow-up turns stop searching the library on their own words.
 - Soft guidance: a new ``stage_0_open`` default stage greets and chats like an
@@ -37,9 +39,32 @@ Wave 16 (three-layer session memory + soft guidance):
   discovery keyword-kill are gone, discovery/identity decode at 0.45.
 - Minimal front gate: only noise, prompt probing / tool instructions and
   professional medical/legal redlines short-circuit before the LLM.
+
+Phase 3 (OpenViking integration, Spec D-3/D-4/N-4):
+- Merged judgment (``guideline_router``) runs IN PARALLEL with the rule state
+  machine on every valid turn and picks the stage the reply is answered under
+  (max one step forward, back only to empathy), the single follow-up question,
+  the interrupt type and the retrieval wish. ``MINNA_ROUTER_ENABLED=false``
+  (default) keeps the judgment path inactive: zero extra model calls and zero
+  judgment fallbacks, and the rule machine stays as the fallback
+  (``router_fallback`` reason code) on timeout / error / illegal payload. The
+  switch is NOT a whole-Phase-3 freeze: the brain-owned context, the homophone
+  noise normalisation and the retired background extraction are unconditional
+  changes of their own.
+- The judgment's slots + verbatim evidence ARE the Layer-2 memory write — the
+  post-answer background extraction is retired, so a dialogue turn costs at
+  most 2 model calls (judgment + answer; the shape retry is skipped when the
+  judgment ran).
+- Online context (``context_assembler``) is brain-owned: the full session is
+  kept under MINNA_CONTEXT_MAX_CHARS (5000) with the Wave-16 LLM window cut
+  from it, refilled from the internal transcript interface after a restart,
+  degrading to the client window with a reason code.
+- Noise interception stays structural: guard-verdict turns return before the
+  judgment, the retrieval, the stage advance and the ask budget.
 """
 import asyncio
 import json
+import logging
 import os
 import re
 import time
@@ -48,7 +73,9 @@ import httpx
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import StreamingResponse
 
+from minna.brain import context_assembler
 from minna.brain import guards as input_guards
+from minna.brain import guideline_router
 from minna.brain import longterm_memory
 from minna.brain import memory as session_memory
 from minna.brain import state_machine as sm
@@ -128,6 +155,16 @@ EMERGENCIES = {
     'en': "Let's pause here. If anyone might get hurt right now, please contact your local emergency services or someone nearby who can help — don't wait for this AI.",
 }
 EMERGENCY = EMERGENCIES['zh-CN']
+
+# Reason codes only (context source decisions, judgment fallbacks). Never
+# dialogue content, never ids beyond the session hash.
+logger = logging.getLogger('minna.brain.app')
+
+
+def _hash_session(session_id: str) -> str:
+    import hashlib
+
+    return hashlib.sha256(str(session_id).encode('utf-8')).hexdigest()[:16]
 
 # OpenViking cloud knowledge retrieval is env-gated: when the base/key are not
 # configured the brain keeps its previous general-QA behaviour. The cloud leg
@@ -427,22 +464,47 @@ async def _report_internal_alert(parent_user_id: str, session_id: str) -> None:
 _PERSIST_TASKS: set = set()
 
 
+# F4 (review): the cold-start reads below run serially BEFORE the judgment
+# task and the retrieval gather, so a slow business API used to cost up to 3s
+# (the legacy httpx timeout) on the FIRST turn of a cold session — straight
+# through the 2000ms voice budget. The reads themselves are one indexed SELECT
+# (milliseconds); they now share ONE deadline of 1.0s per turn (chosen over
+# parallelizing them: the refill must stay behind the guards so a noise turn
+# can never seed the context, and the answer window must see the archive).
+# On a timeout the turn degrades exactly like a failure (client-window
+# context, no durable restore), never an error.
+COLD_START_READ_TIMEOUT_S = 1.0
+
+
+def _cold_start_budget(deadline: float | None) -> float:
+    """Remaining cold-start read budget in seconds. ``deadline=None`` (callers
+    outside the turn flow) keeps the full per-read budget."""
+    if deadline is None:
+        return COLD_START_READ_TIMEOUT_S
+    return max(0.05, deadline - time.monotonic())
+
+
 def _core_internal_headers() -> dict:
     token = os.environ.get('MINNA_CORE_INTERNAL_TOKEN', '')
     return {'X-Internal-Token': token} if token else {}
 
 
-async def _fetch_session_memory(session_id: str) -> dict | None:
+async def _fetch_session_memory(session_id: str,
+                                deadline: float | None = None) -> dict | None:
     """Read the durable memory at turn start (cache miss on a keyed session,
-    e.g. after a brain restart). Returns None on ANY failure."""
+    e.g. after a brain restart). Returns None on ANY failure — including the
+    shared cold-start budget, so a hung business API delays the first response
+    by at most COLD_START_READ_TIMEOUT_S across BOTH cold reads."""
     if _is_oneoff_session(session_id) or not _core_internal_headers():
         return None
     try:
         async with httpx.AsyncClient(timeout=3, trust_env=False) as client:
-            r = await client.get(
-                f'{CORE_BASE}/api/v1/internal/sessions/{session_id}/memory',
-                headers=_core_internal_headers(),
-            )
+            r = await asyncio.wait_for(
+                client.get(
+                    f'{CORE_BASE}/api/v1/internal/sessions/{session_id}/memory',
+                    headers=_core_internal_headers(),
+                ),
+                timeout=_cold_start_budget(deadline))
             r.raise_for_status()
             payload = r.json()
         return payload if payload.get('found') else None
@@ -513,6 +575,99 @@ def _schedule_turn_persistence(session_id: str, state, user_text: str, answer: s
     task.add_done_callback(_PERSIST_TASKS.discard)
 
 
+# ---------------------------------------------------------------------------
+# Phase 3 (D-4): brain-owned online context. The FULL session lives in the
+# brain process (``context_assembler``); a cold session refills from the
+# business API's internal read-only transcript interface, and only a refill
+# failure degrades to the client window — logged as a reason code, never text.
+# ---------------------------------------------------------------------------
+
+CONTEXT_REASON_REFILL_FAILED = 'context_refill_unavailable'
+CONTEXT_REASON_CLIENT_WINDOW = 'context_client_window'
+
+
+async def _fetch_session_transcript(
+        session_id: str, deadline: float | None = None
+) -> tuple[list[tuple[str, str]], str]:
+    """Read the durable archive back as (role, content) turns.
+
+    Returns (turns, status) with status in: ``ok`` (turns returned), ``empty``
+    (reachable, nothing archived yet), ``skipped`` (one-off / no internal
+    token) or ``failed`` (unreachable / slow / bad payload). The read is
+    bounded by the shared cold-start deadline: the refill runs serially before
+    the retrieval, so a hung business API must not eat the first-response
+    budget."""
+    if _is_oneoff_session(session_id) or not _core_internal_headers():
+        return [], 'skipped'
+    try:
+        async with httpx.AsyncClient(timeout=3, trust_env=False) as client:
+            r = await asyncio.wait_for(
+                client.get(
+                    f'{CORE_BASE}/api/v1/internal/sessions/{session_id}/transcript',
+                    headers=_core_internal_headers(),
+                ),
+                timeout=_cold_start_budget(deadline))
+            r.raise_for_status()
+            payload = r.json()
+        if not payload.get('found'):
+            return [], 'empty'
+        turns: list[tuple[str, str]] = []
+        for item in payload.get('turns') or []:
+            role = str(item.get('role') or '')
+            content = str(item.get('content') or '')
+            if role in ('parent', 'minna') and content:
+                turns.append(('user' if role == 'parent' else 'assistant', content))
+        return turns, 'ok'
+    except Exception:
+        return [], 'failed'
+
+
+def _client_window_seed_turns(client_window: list[dict],
+                              current_user_text: str) -> list[tuple[str, str]]:
+    """(role, content) pairs for the cold-start seed, WITHOUT this turn's line.
+
+    The client window always carries the CURRENT parent line (``user`` is its
+    last user message) and the app appends that line right after the seed —
+    the seed must drop its own copy, or a cold first turn would enter the
+    context (and the answer prompt) twice."""
+    turns = [(str(m['role']), str(m['content'])) for m in client_window]
+    if current_user_text:
+        for index in range(len(turns) - 1, -1, -1):
+            role, content = turns[index]
+            if role == 'user' and content == current_user_text:
+                turns.pop(index)
+                break
+    return turns
+
+
+async def _seed_session_context(session_id: str, client_window: list[dict],
+                                current_user_text: str = '',
+                                deadline: float | None = None) -> None:
+    """Cold-start fill of the brain-owned context (called once per session).
+
+    Keyed sessions prefer the durable archive; a one-off session (and any
+    refill failure) falls back to the client window — minus this turn's own
+    line, which the caller appends right after. The reason code is logged
+    without content so ops can see which context source answered."""
+    if context_assembler.has_session(session_id):
+        return
+    turns, status = await _fetch_session_transcript(session_id, deadline=deadline)
+    if turns:
+        context_assembler.seed(session_id, turns)
+        return
+    context_assembler.seed(
+        session_id, _client_window_seed_turns(client_window, current_user_text))
+    if not client_window or status in ('ok', 'skipped'):
+        # ``skipped`` = one-off / no internal token: the client window is the
+        # only source there, not a degradation. ``ok`` + no turns = a brand-new
+        # conversation with nothing archived yet.
+        return
+    logger.info('brain context fallback session_hash=%s reason=%s',
+                _hash_session(session_id),
+                CONTEXT_REASON_REFILL_FAILED if status == 'failed'
+                else CONTEXT_REASON_CLIENT_WINDOW)
+
+
 @app.post('/v1/chat/completions')
 async def chat(request: Request):
     if request.headers.get('authorization') != 'Bearer '+os.environ['BRAIN_INTERNAL_TOKEN']:
@@ -529,8 +684,12 @@ async def chat(request: Request):
     # from 3 turns to 8 turns (16 messages), each message tail-kept to 400
     # chars, so turn 7+ still sees what was said on turn 2. Token cost stays
     # bounded and the structured profile/memory blocks carry the distilled rest.
-    conversation=[{'role':m['role'],'content':str(m.get('content',''))[-400:]} for m in messages[-16:] if m.get('role') in ('user','assistant')]
-    user=next((m['content'] for m in reversed(conversation) if m['role']=='user'),'')
+    # Phase 3 (D-4): this client window is now only the PARSING source and the
+    # degraded fallback — the online context source is the brain-owned
+    # assembler (set on the valid-turn path below); the summary leg keeps
+    # reading the client transcript verbatim.
+    client_window=[{'role':m['role'],'content':str(m.get('content',''))[-400:]} for m in messages[-16:] if m.get('role') in ('user','assistant')]
+    user=next((m['content'] for m in reversed(client_window) if m['role']=='user'),'')
     # Spec 17 BE-3: X-Minna-Language header wins, body language field is the
     # fallback; unknown/empty pins to zh-CN.
     language = normalize_language(
@@ -554,21 +713,32 @@ async def chat(request: Request):
     # Wave 14: the summary leg carries a whole transcript, not a question —
     # retrieval would only add noise, so it is skipped entirely.
     is_summary = channel == 'summary'
+    if is_summary:
+        # Phase 3 (D-4): the read-back card is not a dialogue turn — it reads
+        # the client-provided transcript verbatim and never touches the
+        # brain-owned context.
+        conversation=client_window
 
     # Spec 19 BE-1/BE-2: dialogue turns run the guards and the state machine
     # BEFORE any retrieval or main-LLM work. The summary leg is a read-back of
     # a finished conversation, not a turn — it bypasses both entirely.
     state=None
     stage=None
+    judge_task=None
+    decision=None
     if not is_summary:
         # FR-021: a keyed session the process has never seen (brain restart,
         # another worker) hydrates its stage + facts from the durable
         # session_memory before the turn runs. One-off sessions skip the
         # lookup — there is nothing to restore from.
+        # F4: BOTH cold-start reads below (durable memory + transcript refill)
+        # share this ONE deadline, so a hung business API costs the first
+        # response at most COLD_START_READ_TIMEOUT_S in total, not per read.
+        cold_start_deadline=time.monotonic()+COLD_START_READ_TIMEOUT_S
         state_known=sm.known_session(session_id)
         state=sm.get_or_create(session_id)
         if not state_known:
-            restored=await _fetch_session_memory(session_id)
+            restored=await _fetch_session_memory(session_id, deadline=cold_start_deadline)
             if restored:
                 sm.restore_memory(state, restored)
             # Phase 2 (D-7): the durable-facts document is fetched ONCE per
@@ -615,12 +785,54 @@ async def chat(request: Request):
         # parent already mentioned is skipped by the stage prompt this turn.
         sm.record_user_turn(state, user)
         stage=state.stage
+        # Phase 3 (D-4): the brain-owned context is the online source of this
+        # turn's window. A cold session (brain restart / one-off) seeds first
+        # — from the durable transcript, else from the client window with a
+        # reason code — then this turn's parent line enters the store. Guard
+        # verdicts above returned already, so a noise turn can neither seed
+        # nor pollute the context.
+        await _seed_session_context(session_id, client_window, user,
+                                    deadline=cold_start_deadline)
+        context_assembler.append_turn(session_id, 'user', user)
+        conversation=context_assembler.window(session_id)
+        # Phase 3 (D-3): the merged judgment starts IN PARALLEL with the rule
+        # path from this moment (same wall clock as the retrieval below) and
+        # is bounded by MINNA_ROUTER_TIMEOUT_S. It only ever starts on a VALID
+        # turn: the guard short-circuits above return before this line, so a
+        # noise turn structurally triggers zero judgment calls.
+        judge_task=None
+        if guideline_router.enabled():
+            judge_task=asyncio.ensure_future(guideline_router.judge_turn(
+                state, user, context_assembler.recent_lines(session_id)))
+        else:
+            judge_task=None
+
+    async def _drop_judge_task() -> None:
+        """F11: never leave the judgment task orphaned. A turn body that
+        raises (or a consumer that never awaits the task) would otherwise let
+        the model call run to its own timeout and log a「never retrieved」task
+        warning. The turn awaits the task BEFORE this runs on the happy path,
+        so a done task is only dropped, never cancelled twice."""
+        nonlocal judge_task
+        task, judge_task = judge_task, None
+        if task is None or task.done():
+            return
+        task.cancel()
+        try:
+            await task
+        except BaseException:  # noqa: BLE001 - cleanup must not mask the turn error
+            pass
 
     # Wave 16 Layer 3: the retrieval query leads with the session's core
     # topic + key facts, so a bare follow-up (「讲道理，束手无策」) searches
     # the library on the session main line instead of on its own words.
-    query, rewritten = build_retrieval_query(
-        conversation, memory=state.memory if state is not None else None)
+    try:
+        query, rewritten = build_retrieval_query(
+            conversation, memory=state.memory if state is not None else None)
+    except BaseException:
+        # F11: the judgment is already in flight — clean it up, then re-raise.
+        await _drop_judge_task()
+        raise
     # Spec 19 BE-4 retrieval gate: ONLY the advice stage reaches OpenViking.
     # stage stays None on the summary leg, so both gates close there too.
     rag_allowed = stage == sm.STAGE_4
@@ -646,25 +858,93 @@ async def chat(request: Request):
             # Retrieval must never break the answer path.
             return RetrievalResult(rewritten_query=rewritten)
 
-    async def _recall_longterm() -> list:
+    async def _recall_longterm(allowed: bool | None = None, recall_query: str = '') -> list:
         """Phase 2 (D-7): episodic recall, run parallel to the book retrieval.
 
         Same wall clock as ``_retrieve()`` (its own 6s upstream budget), empty
         list on any failure or while the master switch is off. One-off
-        sessions and the summary leg never recall.
+        sessions and the summary leg never recall. Phase 3: ``allowed``/
+        ``recall_query`` exist for the promoted-advice turn, where the judgment
+        (not the rule stage) opens the gate.
         """
-        if not rag_allowed or state is None:
+        gate = rag_allowed if allowed is None else allowed
+        if not gate or state is None:
             return []
         try:
-            payload = await longterm_memory.recall_episodic(query, session_id)
+            payload = await longterm_memory.recall_episodic(recall_query or query, session_id)
             return list(payload.get("memories") or [])
         except Exception:
             return []
+
+    async def _retrieve_promoted(promoted_query: str) -> RetrievalResult:
+        """Phase 3 (D-3): the ONE turn where the judgment entered the advice
+        stage earlier than the rule machine waits for this extra retrieval —
+        same stage assertion and same budgeted drill-down as ``_retrieve``,
+        only entered with the judged stage (advice) instead of the rule one.
+        """
+        try:
+            whitelist = await _published_whitelist()
+            return await retrieve_context_deep(
+                promoted_query, channel=channel, rewritten=rewritten,
+                stage=sm.STAGE_4,
+                ov_gateway_base=ov_gateway_config.gateway_base(),
+                ov_base=OV_BASE, ov_key=OV_KEY,
+                kb_fallback_mode=KB_FALLBACK_MODE, core_base=CORE_BASE,
+                whitelist_uris=whitelist, latency_log=OV_LATENCY_LOG)
+        except Exception:
+            # Retrieval must never break the answer path.
+            return RetrievalResult(rewritten_query=rewritten)
+
+    async def _take_judgment() -> object:
+        """Phase 3 (D-3): await the parallel judgment (None on the rule path).
+
+        A valid decision applies its slots + evidence to the Layer-2 memory
+        and moves the machine to the judged stage BEFORE the answer, so the
+        reply is generated under the judged stage prompt and the profile block
+        agrees with it (Spec 19 BE-2 keeps its meaning: one stage per turn).
+        ``decision`` lands in the enclosing scope for the post-answer step.
+        """
+        nonlocal decision, stage
+        if judge_task is None:
+            return None
+        decision = await judge_task
+        if state is None or not getattr(decision, 'ok', False):
+            return decision
+        guideline_router.merge_slots(state, decision)
+        stage = guideline_router.apply_reply_stage(state, decision.stage)
+        return decision
+
+    async def _finalize_retrieval(result: RetrievalResult, recalls: list) -> tuple[RetrievalResult, list]:
+        """Phase 3 (D-3): the judgment gets the last word on retrieval.
+
+        - rule machine already in advice (``rag_allowed``) and the judgment
+          says no retrieval -> what came back is DISCARDED (context-only turn);
+        - judgment enters advice earlier than the rule machine and wants the
+          books -> this turn waits the one extra retrieval;
+        - anything else keeps the rule behaviour unchanged.
+        """
+        if state is None or decision is None or not getattr(decision, 'ok', False):
+            return result, recalls
+        if decision.retrieve_wanted and not rag_allowed:
+            promoted_query = decision.retrieve_query or query
+            return await asyncio.gather(
+                _retrieve_promoted(promoted_query),
+                _recall_longterm(allowed=True, recall_query=promoted_query))
+        if rag_allowed and not decision.retrieve_wanted:
+            return RetrievalResult(rewritten_query=rewritten), recalls
+        return result, recalls
 
     async def _generate_answer(result: RetrievalResult, summary: bool = False, stage: str | None = None) -> str:
         # Spec 19 BE-4 layered fallbacks: dialogue turns land on the natural
         # line of the stage they were answered in; the summary card keeps the
         # Wave 14 fallback wording.
+        def _judgment_ran() -> bool:
+            # Phase 3 model budget: a dialogue turn costs at most 2 model calls
+            # (judgment + answer). When the merged judgment already spent one,
+            # the answer skips its shape retry; the post-answer style gate
+            # still runs and still lands on the stage fallback line.
+            return bool(summary is False and decision is not None and getattr(decision, 'ok', False))
+
         fallback_answer=(
             FALLBACKS[language] if summary
             else (_stage_2_fallback(state, language) if stage == sm.STAGE_2 else stage_fallback(stage, language))
@@ -745,7 +1025,7 @@ async def chat(request: Request):
             else:
                 retry_system=system+'\n【回答句式（必须严格遵守）】第一句先共情接住情绪；中间只给 1 个马上能做的小动作，全程用你自己的大白话'\
                                          '（绝不说「根据」「书」「资料」「知识库」这类词，不提书名）；最后必须以一个问句结尾（用"？"）。'
-            retry_budget = 2 if summary else 1
+            retry_budget = 2 if summary else (0 if _judgment_ran() else 1)
             for _ in range(retry_budget):
                 gate_passed=style_check(answer, language, summary=summary,
                                         stage=None if summary else stage)['passed']
@@ -789,74 +1069,107 @@ async def chat(request: Request):
 
     # Spec 18: non-stream JSON responses carry the same minna_meta block.
     if body.get('stream') is False:
-        # Phase 2 (D-7): episodic recall rides the same wall clock as the book
-        # retrieval; the master switch off means _recall_longterm is a no-op.
-        result, _recalls = await asyncio.gather(_retrieve(), _recall_longterm())
-        if state is not None:
-            state.longterm_recalls=_recalls
-        answer = await _generate_answer(result, summary=is_summary, stage=stage)
-        if state is not None:
-            sm.advance(state)
-            # Wave 16 Layer 2: fire-and-forget working-memory refresh AFTER the
-            # answer is out — zero first-token latency, failures swallowed.
-            session_memory.schedule_working_memory_update(state, user, answer)
-            # FR-021/FR-022: durable memory + archive, same fire-and-forget contract.
-            _schedule_turn_persistence(session_id, state, user, answer,
-                                       _citations_payload(result), language,
-                                       int((time.time()-turn_started)*1000))
-        return {
-            'choices': [{'index': 0, 'message': {'role': 'assistant', 'content': answer},
-                         'finish_reason': 'stop'}],
-            'minna_meta': _citations_payload(result),
-        }
+        try:
+            # Phase 2 (D-7): episodic recall rides the same wall clock as the book
+            # retrieval; the master switch off means _recall_longterm is a no-op.
+            # Phase 3 (D-3): the merged judgment runs on the same wall clock —
+            # retrieval, recall and judgment are all in flight together.
+            result, _recalls = await asyncio.gather(_retrieve(), _recall_longterm())
+            await _take_judgment()
+            result, _recalls = await _finalize_retrieval(result, _recalls)
+            if state is not None:
+                state.longterm_recalls=_recalls
+            answer = await _generate_answer(result, summary=is_summary, stage=stage)
+            if not is_summary:
+                context_assembler.append_turn(session_id, 'assistant', answer)
+            if state is not None:
+                if decision is not None and getattr(decision, 'ok', False):
+                    # Phase 3: the judged stage was applied before the answer, so
+                    # the machine is already where the judgment put it — no rule
+                    # advance on top of it.
+                    pass
+                else:
+                    sm.advance(state)
+                # FR-021/FR-022: durable memory + archive, same fire-and-forget contract.
+                _schedule_turn_persistence(session_id, state, user, answer,
+                                           _citations_payload(result), language,
+                                           int((time.time()-turn_started)*1000))
+            return {
+                'choices': [{'index': 0, 'message': {'role': 'assistant', 'content': answer},
+                             'finish_reason': 'stop'}],
+                'minna_meta': _citations_payload(result),
+            }
+        finally:
+            # F11: the turn body raised or finished — either way the judgment
+            # task must not outlive it.
+            await _drop_judge_task()
 
     async def events():
-        # Real-time knowledge channel: the frontend shows the searching state
-        # while :1933 is queried, then receives the structured citations before
-        # any LLM sentence. Meta frames carry no speakable content; the answer
-        # below still passes the Spec 17 scrub + style gates unchanged.
-        # Spec 19: only the advice stage actually retrieves, so the searching
-        # frame is emitted ONLY there — a missing searching frame plus an
-        # empty citations frame is the observable zero-RAG signal. Summary
-        # legs keep the Wave 14 two-empty-frames shape.
-        if rag_allowed:
-            yield _sse_meta({'stage': 'searching', 'label': SEARCHING_LABEL})
-        # Phase 2 (D-7): same parallel recall as the non-stream path.
-        result, _recalls = await asyncio.gather(_retrieve(), _recall_longterm())
-        if state is not None:
-            state.longterm_recalls=_recalls
-        yield _sse_meta(_citations_payload(result))
-        answer = await _generate_answer(result, summary=is_summary, stage=stage)
-        # Spec 19 BE-2: the reply is fully generated and gated under the
-        # CURRENT stage — only now does the machine advance, so the probing
-        # question really starts on the turn after the 3rd empathy turn.
-        if state is not None:
-            sm.advance(state)
-            # Wave 16 Layer 2: same fire-and-forget refresh on the streamed path.
-            session_memory.schedule_working_memory_update(state, user, answer)
-            # FR-021/FR-022: durable memory + archive on the streamed path too.
-            _schedule_turn_persistence(session_id, state, user, answer,
-                                       _citations_payload(result), language,
-                                       int((time.time()-turn_started)*1000))
-        # Buffer and check before any audio downstream can be generated. Every
-        # streamed sentence passes the same scrubber (Spec 17: sync + streamed).
-        if is_summary:
-            # Wave 14: the summary card is read back as text, never streamed
-            # into TTS, and its three-line layout is part of the contract —
-            # the per-sentence loop would strip the newlines between lines.
-            spoken=_sanitize_spoken_reply(answer, language)
-            if spoken:
-                event={'choices':[{'index':0,'delta':{'content':spoken},'finish_reason':None}]}
-                yield 'data: '+json.dumps(event,ensure_ascii=False)+'\n\n'
-        else:
-            for sentence in re.findall(r'[^。！？!?]+[。！？!?]?|[。！？!?]',answer):
-                spoken=_sanitize_spoken_reply(sentence, language)
-                if not spoken:
-                    continue
-                event={'choices':[{'index':0,'delta':{'content':spoken},'finish_reason':None}]}
-                yield 'data: '+json.dumps(event,ensure_ascii=False)+'\n\n'
-        yield 'data: '+json.dumps({'choices':[{'index':0,'delta':{},'finish_reason':'stop'}]})+'\n\n'
-        yield 'data: [DONE]\n\n'
+        try:
+            # Real-time knowledge channel: the frontend shows the searching state
+            # while :1933 is queried, then receives the structured citations before
+            # any LLM sentence. Meta frames carry no speakable content; the answer
+            # below still passes the Spec 17 scrub + style gates unchanged.
+            # Spec 19: only the advice stage actually retrieves, so the searching
+            # frame is emitted ONLY there — a missing searching frame plus an
+            # empty citations frame is the observable zero-RAG signal. Summary
+            # legs keep the Wave 14 two-empty-frames shape.
+            if rag_allowed:
+                yield _sse_meta({'stage': 'searching', 'label': SEARCHING_LABEL})
+            # Phase 2 (D-7): same parallel recall as the non-stream path.
+            # Phase 3 (D-3): and the merged judgment on the same wall clock.
+            result, _recalls = await asyncio.gather(_retrieve(), _recall_longterm())
+            await _take_judgment()
+            promoted = bool(decision is not None and getattr(decision, 'ok', False)
+                            and decision.retrieve_wanted and not rag_allowed)
+            if promoted:
+                # The judgment entered advice earlier than the rule machine: the
+                # searching frame goes out now, before the one extra retrieval.
+                yield _sse_meta({'stage': 'searching', 'label': SEARCHING_LABEL})
+            result, _recalls = await _finalize_retrieval(result, _recalls)
+            if state is not None:
+                state.longterm_recalls=_recalls
+            yield _sse_meta(_citations_payload(result))
+            answer = await _generate_answer(result, summary=is_summary, stage=stage)
+            if not is_summary:
+                # Phase 3 (D-4): the minna line joins the brain-owned context, so
+                # the next turn (and the judgment prompt) sees it even if the
+                # client never resends it.
+                context_assembler.append_turn(session_id, 'assistant', answer)
+            # Spec 19 BE-2: the reply is fully generated and gated under the
+            # CURRENT stage — only now does the rule machine advance (and only on
+            # the rule path; a valid judgment already placed the machine before
+            # the answer).
+            if state is not None:
+                if decision is None or not getattr(decision, 'ok', False):
+                    sm.advance(state)
+                # FR-021/FR-022: durable memory + archive on the streamed path too.
+                _schedule_turn_persistence(session_id, state, user, answer,
+                                           _citations_payload(result), language,
+                                           int((time.time()-turn_started)*1000))
+            # Buffer and check before any audio downstream can be generated. Every
+            # streamed sentence passes the same scrubber (Spec 17: sync + streamed).
+            if is_summary:
+                # Wave 14: the summary card is read back as text, never streamed
+                # into TTS, and its three-line layout is part of the contract —
+                # the per-sentence loop would strip the newlines between lines.
+                spoken=_sanitize_spoken_reply(answer, language)
+                if spoken:
+                    event={'choices':[{'index':0,'delta':{'content':spoken},'finish_reason':None}]}
+                    yield 'data: '+json.dumps(event,ensure_ascii=False)+'\n\n'
+            else:
+                for sentence in re.findall(r'[^。！？!?]+[。！？!?]?|[。！？!?]',answer):
+                    spoken=_sanitize_spoken_reply(sentence, language)
+                    if not spoken:
+                        continue
+                    event={'choices':[{'index':0,'delta':{'content':spoken},'finish_reason':None}]}
+                    yield 'data: '+json.dumps(event,ensure_ascii=False)+'\n\n'
+            yield 'data: '+json.dumps({'choices':[{'index':0,'delta':{},'finish_reason':'stop'}]})+'\n\n'
+            yield 'data: [DONE]\n\n'
+        finally:
+            # F11: covers the happy path (task already consumed and done) and
+            # an aborted stream alike — no orphaned judgment call either way.
+            await _drop_judge_task()
     return StreamingResponse(events(),media_type='text/event-stream')
 
 

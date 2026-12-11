@@ -68,9 +68,9 @@ class GuardResult:
     """One guard decision. ``reply`` is parent-facing text (templates only)."""
 
     verdict: str
-    reason_code: str  # 'empty' | 'pure_symbol' | 'filler' | 'mic_repeat' |
-                      # 'low_info_phrase' | 'test_word' | 'meaningless_short' |
-                      # 'off_topic_tool' | 'prompt_probe' |
+    reason_code: str  # 'empty' | 'pure_symbol' | 'filler' | 'filler_homophone' |
+                      # 'mic_repeat' | 'low_info_phrase' | 'test_word' |
+                      # 'meaningless_short' | 'off_topic_tool' | 'prompt_probe' |
                       # 'out_of_scope_medical' | 'out_of_scope_legal'
     reply: str = ""   # spoken line for clarify / out_of_scope / off_topic
                       # ('' for pass)
@@ -81,8 +81,27 @@ class GuardResult:
 # ---------------------------------------------------------------------------
 
 # Single-character spoken fillers with no informational content. 「喂」 is the
-# phone answer word: "喂喂喂" is the classic mic test burst.
-_FILLER_CHARS = set("嗯啊哦呃噢喔哎唉欸哈嘿唔诶嘛呀哇喂嘿啦")
+# phone answer word: "喂喂喂" is the classic mic test burst. Phase 3 adds the
+# interjections the replay set showed slipping through (咦/哟/嚯/呣/咯/噻).
+_FILLER_CHARS = set("嗯啊哦呃噢喔哎唉欸哈嘿唔诶嘛呀哇喂嘿啦咦哟嚯呣咯噻")
+
+# Phase 3 (Spec 19 BE-1 replay set): ASR homophone slips of the filler words —
+# the recognizer returns a WRONG character for a pure interjection, the turn
+# carries zero information, yet the old filler check missed it (「恩恩」 for
+# 「嗯嗯」, 「阿阿」 for 「啊啊」, 「位位位」 for 「喂喂喂」, 「鸭鸭」 for
+# 「呀呀」). Rule-only handling: when EVERY character of the turn is either a
+# known filler or in this table, the turn is canonicalized to fillers and
+# re-tested by the same noise rules. Nothing is stored; the raw text never
+# leaves the request.
+_HOMOPHONE_CANONICAL: dict[str, str] = {
+    "恩": "嗯", "吾": "唔",
+    "阿": "啊", "蛤": "哈", "鸭": "呀", "押": "呀",
+    "拉": "啦", "吗": "嘛", "么": "嘛",
+    "额": "呃", "饿": "呃", "俄": "呃",
+    "偶": "哦", "欧": "哦", "呕": "哦", "窝": "哦",
+    "位": "喂", "未": "喂", "魏": "喂", "卫": "喂", "维": "喂",
+    "黑": "嘿", "垭": "呀", "伢": "呀",
+}
 
 # Wave 15.2 low-information phrases (exact full match after symbol stripping):
 # Cantonese/Mandarin confusion back-channels and bare acknowledgements that
@@ -95,6 +114,8 @@ _LOW_INFO_PHRASES: frozenset[str] = frozenset({
     "听不清", "聽不清", "听不到", "聽不到", "听唔清", "聽唔清", "听唔到", "聽唔到",
     "好的", "好呀", "好嘅", "好喔", "明白", "收到", "係呀", "係嘅", "唔係",
     "嗯好", "哦哦", "这样", "這樣", "这样啊", "這樣啊", "係咁", "OK", "ok",
+    # Phase 3: homophone spellings of the same back-channels (replay set).
+    "恩恩", "恩好", "啊哦", "噢噢", "喔嚯", "哇哦", "诶嘿", "欸嘿",
 })
 
 # Punctuation / symbols / whitespace that carry no content once stripped.
@@ -199,6 +220,21 @@ def _strip_symbols(text: str) -> str:
     return _STRIP_CHARS_RE.sub("", (text or "")).strip()
 
 
+def _canonicalize_fillers(cleaned: str) -> str:
+    """Phase 3: homophone canonicalization for pure-interjection turns.
+
+    When EVERY character is a known filler or an ASR homophone slip of one,
+    the turn is rewritten in canonical fillers so the noise rules see 「嗯嗯」
+    instead of 「恩恩」. Any substantive character anywhere (a real word, a
+    child word, a slot answer) leaves the text untouched — this can only ever
+    fire on zero-information interjection bursts, never on a real answer.
+    """
+    known = _FILLER_CHARS | _HOMOPHONE_CANONICAL.keys()
+    if not cleaned or not all(ch in known for ch in cleaned):
+        return cleaned
+    return "".join(_HOMOPHONE_CANONICAL.get(ch, ch) for ch in cleaned)
+
+
 def _is_noise(text: str) -> str:
     """Return a noise reason code ('' = not noise). Order matters: the cheap
     checks run first and every rule is content-blind (no utterance logging)."""
@@ -211,11 +247,19 @@ def _is_noise(text: str) -> str:
     # All filler characters (嗯 / 嗯嗯 / 哈哈 / 喂喂 / 哎呀呀 in filler chars).
     if cleaned and all(ch in _FILLER_CHARS for ch in cleaned):
         return "filler"
+    # Phase 3 (Spec 19 BE-1 replay set): ASR homophone slips of pure
+    # interjections (「恩恩」「阿阿」「位位位」「鸭鸭」) are the same noise
+    # with a wrong character — canonicalize and re-test.
+    canonical = _canonicalize_fillers(cleaned)
+    if canonical != cleaned:
+        if canonical and all(ch in _FILLER_CHARS for ch in canonical):
+            return "filler_homophone"
     # Wave 15.2 low-information phrases: Cantonese/Mandarin confusion back-
     # channels and bare acknowledgements (啥意思 / 咩呀 / 怎么了 / 好的 / 收到).
     # The pending-slot whitelist runs BEFORE this in classify_input, so a
     # stage-2/3 valid short answer is never killed by these.
-    if cleaned in _LOW_INFO_PHRASES or cleaned.lower() in _LOW_INFO_PHRASES:
+    if cleaned in _LOW_INFO_PHRASES or canonical in _LOW_INFO_PHRASES \
+            or cleaned.lower() in _LOW_INFO_PHRASES:
         return "low_info_phrase"
     # One character repeated >= 2 times (喂喂喂 / 背背背 / 啊啊啊 / 111).
     if 2 <= len(cleaned) <= 8 and len(set(cleaned)) == 1:
@@ -238,7 +282,7 @@ def _is_noise(text: str) -> str:
 
 
 def _has_substantive_word(cleaned: str) -> bool:
-    han = [ch for ch in cleaned if _HAN_RE.match(ch)]
+    han = [ch for ch in _canonicalize_fillers(cleaned) if _HAN_RE.match(ch)]
     if han and any(ch not in _FILLER_CHARS for ch in han):
         return True
     for word in _EN_WORD_RE.findall(cleaned):

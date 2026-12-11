@@ -11,6 +11,9 @@ never bypass it.
   dialogue memory (FR-021 / D-21).
 - ``GET /api/v1/internal/sessions/{id}/owner`` — the trusted parent identity
   bound to a conversation id (FR-020 / D-05).
+- ``GET /api/v1/internal/sessions/{id}/transcript`` — read-only archive
+  read-back the brain refills its online context from after a restart
+  (Phase 3 / D-4).
 """
 from __future__ import annotations
 
@@ -74,6 +77,18 @@ class SessionOwnerResponse(BaseModel):
     mode: str
     channel: str | None
     status: str
+
+
+class TranscriptTurn(BaseModel):
+    role: Literal["parent", "minna"]
+    content: str
+    turn_no: int
+
+
+class TranscriptResponse(BaseModel):
+    session_id: str
+    found: bool
+    turns: list[TranscriptTurn] = []
 
 
 def _not_found(session_id: str) -> HTTPException:
@@ -168,3 +183,18 @@ def internal_get_session_owner(
         "channel": owner.get("channel"),
         "status": owner["status"],
     }
+
+
+@router.get(
+    "/api/v1/internal/sessions/{session_id}/transcript",
+    summary="内部接口：会话档案回读（Phase 3 / D-4 大脑上下文重建）",
+    response_model=TranscriptResponse,
+)
+def internal_get_session_transcript(
+    session_id: str,
+    _token: None = Depends(require_internal_token),
+):
+    """Read-only companion of the archive write: the brain refills its online
+    context from here after a restart. An unknown session is a
+    ``found=False`` payload (the caller degrades), not a 404."""
+    return center.fetch_session_transcript(session_id)
