@@ -10,6 +10,7 @@ so PostgreSQL is the only store.
 """
 from __future__ import annotations
 
+import logging
 import os
 import secrets
 from datetime import datetime, timezone
@@ -18,6 +19,7 @@ from typing import Any, Literal
 from fastapi import APIRouter, Depends, Header, HTTPException
 from pydantic import BaseModel
 
+from minna.domains.memory_commit import service as memory_commit_service
 from minna.domains.session_center import service as center
 from minna.domains.sessions_ledger import persistence as pg
 from minna.shared.contracts import (
@@ -31,6 +33,18 @@ from minna.shared.contracts import (
 from minna.shared.deps import get_store, require_consented_parent
 from minna.shared.ledger import resolve_balance_seconds
 from minna.shared.store import StateStore, new_id
+
+logger = logging.getLogger("minna.sessions_ledger")
+MAX_LOG_CHARS = 160
+
+
+def _hash(value: str) -> str:
+    """``sha256[:16]`` — the only form a session/user id may take in logs
+    (same fingerprint every other module logs with, e.g. memory_commit)."""
+    import hashlib
+
+    return hashlib.sha256(str(value).encode("utf-8")).hexdigest()[:16]
+
 
 router = APIRouter(tags=["domain:sessions_ledger"])
 
@@ -412,6 +426,27 @@ def _evaluate_usage_tick(
     }
 
 
+def _enqueue_memory_commit_best_effort(
+    session_id: str, user_id: str | None, school_id: str | None
+) -> None:
+    """Queue a long-term-memory commit for a conversation being ended.
+
+    Phase 2 (Spec D-6): best effort by contract — any failure is logged with a
+    reason code and swallowed, because the ended-session backfill sweep
+    re-queues a missed commit on the next worker tick anyway.
+    """
+    try:
+        memory_commit_service.enqueue_commit(
+            session_id, reason_code=memory_commit_service.REASON_EXPLICIT_FINISH,
+            user_id=user_id, school_id=school_id,
+        )
+    except Exception as exc:  # noqa: BLE001 - commit trigger must not break billing
+        logger.warning(
+            "memory_commit enqueue failed session_hash=%s reason=%s",
+            _hash(session_id), str(exc)[:MAX_LOG_CHARS],
+        )
+
+
 @router.post(
     "/api/v1/sessions/{session_id}/tick",
     summary="上报已用秒数：评估 2 分钟语音提醒与零余额降级到免费语音",
@@ -446,6 +481,10 @@ def finish_session(
     s = _load_owned_session(session_id, actor, store)
     deduct = req.billable_seconds if s["mode"] == InteractionStage.L3_DIGITAL_HUMAN.value else 0
     ledger_row: dict[str, Any] | None = None
+    # Phase 2 (Spec D-6, trigger 1): an explicit finish is a commit trigger.
+    # Best effort — an enqueue failure never blocks the billing path (the
+    # ended-session backfill sweep catches a missed commit on the next tick).
+    _enqueue_memory_commit_best_effort(session_id, actor.user_id, actor.school_id)
     pg.update_session(
         session_id,
         status=SessionStatus.ENDED.value,
@@ -786,6 +825,10 @@ def internal_finish_session(
     s = _load_internal_session(session_id, req.user_id, store)
     deduct = req.billable_seconds if s["mode"] == InteractionStage.L3_DIGITAL_HUMAN.value else 0
     ledger_row: dict[str, Any] | None = None
+    # Phase 2 (Spec D-6, trigger 2): same best-effort commit trigger as the
+    # parent-facing finish; failures are swallowed (never block the engine
+    # hook, the backfill sweep is the safety net).
+    _enqueue_memory_commit_best_effort(session_id, req.user_id, s["school_id"])
     pg.update_session(
         session_id,
         status=SessionStatus.ENDED.value,

@@ -17,6 +17,8 @@ SEARCH_PATH = "/api/v1/internal/ov/knowledge/search"
 FIND_PATH = "/api/v1/internal/ov/knowledge/find"
 CONTENT_PATH = "/api/v1/internal/ov/knowledge/content"
 SHELF_PATH = "/api/v1/internal/ov/knowledge/shelf"
+MEMORY_RECALL_PATH = "/api/v1/internal/ov/memory/recall"
+MEMORY_FACTS_PATH = "/api/v1/internal/ov/memory/facts"
 
 
 class GatewayUnavailable(Exception):
@@ -85,3 +87,58 @@ async def content(endpoint: str, uri: str, *, session_id: str = "",
         return ''
     result = payload.get('result')
     return result if isinstance(result, str) else ''
+
+
+async def recall_memory(
+    query: str,
+    *,
+    session_id: str,
+    limit: int = 3,
+    timeout: float = 6.0,
+    base: str = "",
+) -> dict:
+    """Gateway ``memory/recall``: top-k episodic memories of this parent.
+
+    Returns ``{"memories": [...], "elapsed_ms": int}``; memories are the
+    parent's own committed events, so they only travel over the internal
+    route and never reach a log line.
+    """
+    body = {"query": str(query or "")[:200], "session_id": session_id, "limit": max(1, int(limit))}
+    raw = json.dumps(body, ensure_ascii=False).encode("utf-8")
+    try:
+        async with httpx.AsyncClient(timeout=timeout, trust_env=False) as client:
+            r = await client.post(f"{_gateway(base)}{MEMORY_RECALL_PATH}", content=raw,
+                                  headers={**_headers(), "Content-Type": "application/json"})
+    except httpx.HTTPError as exc:
+        raise GatewayUnavailable(f"gateway unreachable: {type(exc).__name__}", reason="unreachable") from exc
+    if r.status_code >= 400:
+        raise GatewayUnavailable(
+            f"gateway recall -> {r.status_code}", status=r.status_code, reason=f"upstream_{r.status_code}")
+    payload = r.json()
+    result = payload.get("result") or {}
+    return {"memories": result.get("memories") or [], "elapsed_ms": int(result.get("elapsed_ms") or 0)}
+
+
+async def memory_facts(*, session_id: str, timeout: float = 6.0, base: str = "") -> dict:
+    """Gateway ``memory/facts``: the durable-facts document of this parent.
+
+    ``{"exists": bool, "length": int, "content": str}``; ``exists`` is False
+    for a parent with nothing committed yet.
+    """
+    try:
+        async with httpx.AsyncClient(timeout=timeout, trust_env=False) as client:
+            r = await client.get(f"{_gateway(base)}{MEMORY_FACTS_PATH}",
+                                 params={"session_id": session_id}, headers=_headers())
+    except httpx.HTTPError as exc:
+        raise GatewayUnavailable(f"gateway unreachable: {type(exc).__name__}", reason="unreachable") from exc
+    if r.status_code >= 400:
+        raise GatewayUnavailable(
+            f"gateway facts -> {r.status_code}", status=r.status_code, reason=f"upstream_{r.status_code}")
+    payload = r.json()
+    result = payload.get("result") or {}
+    return {
+        "exists": bool(result.get("exists")),
+        "length": int(result.get("length") or 0),
+        "content": str(result.get("content") or ""),
+        "mod_time": str(result.get("mod_time") or ""),
+    }

@@ -1,5 +1,5 @@
 [Unit]
-Description=Minna background worker (knowledge ingest + data purge tick loop)
+Description=Minna background worker (knowledge ingest + data purge + memory commit tick loop)
 Documentation=file:///home/ubuntu/Project/Ask-Dr-Minna-Agent-code/docs/08_部署与测试入口.md
 After=network-online.target postgresql.service minna-api.service
 Wants=network-online.target
@@ -10,13 +10,16 @@ User=ubuntu
 WorkingDirectory=/home/ubuntu/Project/Ask-Dr-Minna-Agent-code/minna-core
 EnvironmentFile=/etc/minna/env
 Environment=PYTHONUNBUFFERED=1
-# The worker entry points are the real functions minna.worker.queue and
-# minna.worker.data_purge expose (docs: "callers (tests, cron, systemd timer,
-# admin trigger) drive the pipeline one tick at a time"). This unit drives
-# both ticks every 30s in one resident python process; job-level failures are
-# swallowed inside the tools, so only infrastructure errors (e.g. DB down)
-# terminate the process — systemd then back-restarts it.
-ExecStart=/home/ubuntu/Project/Ask-Dr-Minna-Agent-code/cv-engine/.venv/bin/python -c "import time; from minna.worker import queue, data_purge; [(queue.process_pending_once('minna-worker'), data_purge.process_pending_once('minna-purge-worker'), time.sleep(30)) for _ in iter(int, 1)]"
+# The worker entry points are the real functions minna.worker.queue,
+# minna.worker.data_purge and minna.worker.memory_commit expose (docs:
+# "callers (tests, cron, systemd timer, admin trigger) drive the pipeline one
+# tick at a time"). This unit drives all three ticks every 30s in one resident
+# python process; job-level failures are swallowed inside the tools, so only
+# infrastructure errors (e.g. DB down) terminate the process — systemd then
+# back-restarts it. Phase 2: the third beat is the long-term-memory commit
+# loop; it no-ops while MINNA_LONGTERM_MEMORY_ENABLED is off (production
+# default), so this line ships before the feature is switched on.
+ExecStart=/home/ubuntu/Project/Ask-Dr-Minna-Agent-code/cv-engine/.venv/bin/python -c "import time; from minna.worker import queue, data_purge, memory_commit; [(queue.process_pending_once('minna-worker'), data_purge.process_pending_once('minna-purge-worker'), memory_commit.process_pending_once('minna-memory-worker'), time.sleep(30)) for _ in iter(int, 1)]"
 Restart=on-failure
 RestartSec=15
 KillMode=control-group

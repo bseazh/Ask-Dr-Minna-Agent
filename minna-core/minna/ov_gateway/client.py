@@ -29,12 +29,26 @@ DEFAULT_TIMEOUT = 10.0
 
 
 class OVUpstreamError(Exception):
-    """Normalized upstream failure; ``reason`` carries a short cause code."""
+    """Normalized upstream failure; ``reason`` carries a short cause code.
 
-    def __init__(self, message: str, *, status: int | None = None, reason: str = "") -> None:
+    ``upstream_code`` is the ``error.code`` the upstream error body named
+    (``None`` when the body carried none or could not be parsed): a bare HTTP
+    status alone is not enough to decide "this thing does not exist", so the
+    idempotent-success paths key on this code instead.
+    """
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        status: int | None = None,
+        reason: str = "",
+        upstream_code: str | None = None,
+    ) -> None:
         super().__init__(message)
         self.status = status
         self.reason = reason or f"{type(message).__name__}"
+        self.upstream_code = upstream_code
 
 
 def trusted_headers(
@@ -65,6 +79,24 @@ def fingerprint(text: str | None) -> str:
     if not text:
         return ""
     return hashlib.sha256(str(text).encode("utf-8")).hexdigest()[:16]
+
+
+def upstream_error_code(response: httpx.Response) -> str | None:
+    """``error.code`` of an OpenViking error body; ``None`` when absent.
+
+    The 0.5.x instance answers ``{"error": {"code": "NOT_FOUND", ...}}``; a
+    route-level 404 (plain body, non-dict ``error`` or non-JSON body) carries
+    no code, and callers must treat that as "unknown failure", not as proof
+    that the resource never existed.
+    """
+    try:
+        payload = response.json()
+    except ValueError:
+        return None
+    error = payload.get("error") if isinstance(payload, dict) else None
+    if isinstance(error, dict) and error.get("code"):
+        return str(error["code"])
+    return None
 
 
 def log_latency(
@@ -141,6 +173,7 @@ def request(
             f"openviking {method} {path} -> {response.status_code}",
             status=response.status_code,
             reason=f"upstream_{response.status_code}",
+            upstream_code=upstream_error_code(response),
         )
     try:
         body = response.json()

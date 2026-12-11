@@ -187,9 +187,11 @@ def test_consecutive_admits_continue_the_live_conversation():
 def test_purge_list_leads_with_session_memory():
     # Phase 5 (FR-023): the durable dialogue memory is purged with the rest
     # of the conversation, first (FK order: it references chat_sessions).
+    # Phase 2: the OpenViking commit-state tables join the purge; the
+    # deferred kind='purge' upstream-deletion queue is deliberately absent.
     assert data_purge.PURGE_TABLES == (
-        'session_memory', 'chat_messages', 'chat_sessions', 'action_plans', 'session_reports',
-        'payment_proofs',
+        'session_memory', 'memory_commit_jobs', 'parent_memory_settings', 'chat_messages',
+        'chat_sessions', 'action_plans', 'session_reports', 'payment_proofs',
     )
 
 

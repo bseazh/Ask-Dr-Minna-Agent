@@ -139,3 +139,48 @@ def gateway_explicitly_configured() -> bool:
 def internal_token() -> str:
     """Internal token guarding /api/v1/internal/* routes; empty = disabled."""
     return (os.environ.get(INTERNAL_TOKEN_ENV) or "").strip()
+
+
+# --- Phase 2: long-term-memory switches (Spec D-6 / D-7 / FC-15) ------------
+
+# Deployment-wide master switch for the long-term memory read AND write path.
+# Default OFF: with it unset, the brain makes zero extra calls, the worker
+# never enqueues and existing behaviour is byte-for-byte what it was before.
+LONGTERM_MEMORY_ENABLED_ENV = "MINNA_LONGTERM_MEMORY_ENABLED"
+
+# A conversation idle this long is committed to long-term memory (trigger 3).
+MEMORY_COMMIT_IDLE_SECONDS_ENV = "MINNA_MEMORY_COMMIT_IDLE_SECONDS"
+DEFAULT_COMMIT_IDLE_SECONDS = 300
+
+# Retention: committed memories older than this many days are deleted
+# (FC-15). Unset = the whole retention mechanism stays disabled.
+MEMORY_RETENTION_DAYS_ENV = "MINNA_MEMORY_RETENTION_DAYS"
+
+_TRUTHY = {"1", "true", "yes", "on"}
+
+
+def longterm_memory_enabled() -> bool:
+    """True only when the deployment explicitly switched long-term memory on."""
+    return (os.environ.get(LONGTERM_MEMORY_ENABLED_ENV) or "").strip().lower() in _TRUTHY
+
+
+def commit_idle_seconds() -> int:
+    """Idle window before a still-open conversation is committed."""
+    raw = (os.environ.get(MEMORY_COMMIT_IDLE_SECONDS_ENV) or "").strip()
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        return DEFAULT_COMMIT_IDLE_SECONDS
+    return max(30, value)
+
+
+def memory_retention_days() -> int | None:
+    """Configured retention window in days, or ``None`` when disabled."""
+    raw = (os.environ.get(MEMORY_RETENTION_DAYS_ENV) or "").strip()
+    if not raw:
+        return None
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        return None
+    return value if value > 0 else None

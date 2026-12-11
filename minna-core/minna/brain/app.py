@@ -49,6 +49,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import StreamingResponse
 
 from minna.brain import guards as input_guards
+from minna.brain import longterm_memory
 from minna.brain import memory as session_memory
 from minna.brain import state_machine as sm
 from minna.ov_gateway import config as ov_gateway_config
@@ -570,6 +571,10 @@ async def chat(request: Request):
             restored=await _fetch_session_memory(session_id)
             if restored:
                 sm.restore_memory(state, restored)
+            # Phase 2 (D-7): the durable-facts document is fetched ONCE per
+            # session restore — a no-op (zero calls) while the master switch
+            # is off, and swallowed on any gateway failure.
+            state.longterm_facts=await longterm_memory.session_facts(session_id)
         pending_slot=sm.pending_question(state)
         guard=input_guards.classify_input(
             user, stage=state.stage, pending_question=pending_slot, language=language,
@@ -641,6 +646,21 @@ async def chat(request: Request):
             # Retrieval must never break the answer path.
             return RetrievalResult(rewritten_query=rewritten)
 
+    async def _recall_longterm() -> list:
+        """Phase 2 (D-7): episodic recall, run parallel to the book retrieval.
+
+        Same wall clock as ``_retrieve()`` (its own 6s upstream budget), empty
+        list on any failure or while the master switch is off. One-off
+        sessions and the summary leg never recall.
+        """
+        if not rag_allowed or state is None:
+            return []
+        try:
+            payload = await longterm_memory.recall_episodic(query, session_id)
+            return list(payload.get("memories") or [])
+        except Exception:
+            return []
+
     async def _generate_answer(result: RetrievalResult, summary: bool = False, stage: str | None = None) -> str:
         # Spec 19 BE-4 layered fallbacks: dialogue turns land on the natural
         # line of the stage they were answered in; the summary card keeps the
@@ -663,10 +683,15 @@ async def chat(request: Request):
             if summary:
                 system=build_summary_rules_block()+build_language_block(language)
             else:
+                # Phase 2 (D-7): committed long-term memory as background only —
+                # an empty string (prompt unchanged) while the master switch is
+                # off or the parent has nothing committed yet.
+                longterm_block=longterm_memory.longterm_prompt_block(state)
                 system=(DR_MINNA_PERSONA+build_language_block(language)+return_block
                         +'\n\n'+build_profile_block(state)
                         +'\n\n'+STATE_PROMPTS[stage]
-                        +'\n\n'+build_memory_guidance_block(state))
+                        +'\n\n'+build_memory_guidance_block(state)
+                        +('\n\n'+longterm_block if longterm_block else ''))
             if result.context_text: system+='\n\n'+KNOWLEDGE_INSTRUCTION+'\n\n'+result.context_text
 
             async def _ask_llm(prompt_system: str, temperature: float = 0.3) -> str:
@@ -764,7 +789,11 @@ async def chat(request: Request):
 
     # Spec 18: non-stream JSON responses carry the same minna_meta block.
     if body.get('stream') is False:
-        result = await _retrieve()
+        # Phase 2 (D-7): episodic recall rides the same wall clock as the book
+        # retrieval; the master switch off means _recall_longterm is a no-op.
+        result, _recalls = await asyncio.gather(_retrieve(), _recall_longterm())
+        if state is not None:
+            state.longterm_recalls=_recalls
         answer = await _generate_answer(result, summary=is_summary, stage=stage)
         if state is not None:
             sm.advance(state)
@@ -792,7 +821,10 @@ async def chat(request: Request):
         # legs keep the Wave 14 two-empty-frames shape.
         if rag_allowed:
             yield _sse_meta({'stage': 'searching', 'label': SEARCHING_LABEL})
-        result = await _retrieve()
+        # Phase 2 (D-7): same parallel recall as the non-stream path.
+        result, _recalls = await asyncio.gather(_retrieve(), _recall_longterm())
+        if state is not None:
+            state.longterm_recalls=_recalls
         yield _sse_meta(_citations_payload(result))
         answer = await _generate_answer(result, summary=is_summary, stage=stage)
         # Spec 19 BE-2: the reply is fully generated and gated under the

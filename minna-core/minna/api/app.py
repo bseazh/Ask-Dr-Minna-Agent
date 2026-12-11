@@ -14,6 +14,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
 from minna.db.session import ping_database
+from minna.domains.session_center import service as center
 from minna.domains.admin_users.router import router as admin_users_router
 from minna.domains.auth_consent.router import router as auth_consent_router
 from minna.domains.catalog.router import router as catalog_router
@@ -176,6 +177,18 @@ def create_app() -> FastAPI:
             raise HTTPException(status_code=400, detail={"code": "EMPTY_MESSAGE"})
         language = (req.language or "").strip()
 
+        # Phase 2 (Spec SCN-15 isolation gate): a session key names ONE
+        # conversation owned by ONE parent. Someone else's key is refused here
+        # (403) before the brain ever sees it, so neither the answer nor the
+        # long-term-memory read can cross parents. An unknown key passes — the
+        # brain then keys a fresh session and long-term memory simply has
+        # nothing to read.
+        session_key = _sanitize_session_id(req.session_id)
+        if session_key:
+            owner = center.fetch_session_owner(session_key)
+            if owner is not None and str(owner.get("user_id")) != actor.user_id:
+                raise HTTPException(status_code=403, detail={"code": "SESSION_NOT_OWNED"})
+
         async def relay() -> AsyncIterator[bytes]:
             # Identity travels as a bare header (no PII beyond the internal user id)
             # so brain can fetch the M8 return-greeting for this parent.
@@ -191,7 +204,6 @@ def create_app() -> FastAPI:
                 "X-Parent-User-Id": actor.user_id,
                 "X-Minna-Channel": "text",
             }
-            session_key = _sanitize_session_id(req.session_id)
             if session_key:
                 headers["X-Minna-Session-ID"] = session_key
             payload = {

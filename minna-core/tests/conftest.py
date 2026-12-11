@@ -29,6 +29,9 @@ BUSINESS_TABLES = (
     "session_memory",
     "session_reports",
     "action_plans",
+    # Phase 2 commit-state tables FK -> chat_sessions/users: truncate first.
+    "memory_commit_jobs",
+    "parent_memory_settings",
     "chat_messages",
     "chat_sessions",
     "media_catalog_items",
@@ -126,37 +129,91 @@ class _FakeOVUpstreamHandler(BaseHTTPRequestHandler):
     seen_auth: list = []
     seen_webdav_deletes: list = []
     seen_api_deletes: list = []
+    seen_fs_deletes: list = []
+    created_sessions: set = set()
     root_uri = "viking://resources/uploads/wave8-doc.md"
 
     def do_POST(self):  # noqa: N802 - http.server API
         length = int(self.headers.get("Content-Length") or 0)
         body = self.rfile.read(length) if length else b""
         self._record("POST", self.path, body)
+        payload: dict = {}
+        try:
+            payload = json.loads(body) if body else {}
+        except ValueError:
+            payload = {}
         if self.path == "/api/v1/resources/temp_upload":
             self.seen_auth.append(self.headers.get("Authorization"))
             self._json(200, {"result": {"temp_file_id": "tmp_wave8"}})
         elif self.path == "/api/v1/resources":
             self._json(200, {"result": {"task_id": "task_wave8", "root_uri": self.root_uri}})
         elif self.path == "/api/v1/search/search":
-            self._json(200, {"result": {"sources": self.search_sources}})
+            if payload.get("context_type") == "memory":
+                # OV 0.5.6 buckets the list-mode reply; memory hits live in
+                # ``memories`` and only appear when the caller asked for the
+                # memory context type.
+                self._json(200, {"result": {"memories": self.memory_hits, "total": len(self.memory_hits)}})
+            else:
+                self._json(200, {"result": {"sources": self.search_sources}})
         elif self.path == "/api/v1/search/find":
             self._json(200, {"result": {"sources": self.find_sources}})
+        elif self.path == "/api/v1/sessions":
+            session_id = str(payload.get("session_id") or "")
+            if session_id in self.created_sessions:
+                self._json(409, {"error": {"code": "ALREADY_EXISTS"}})
+            else:
+                self.created_sessions.add(session_id)
+                self._json(200, {"result": {"session_id": session_id, "uri": f"viking://user/{self.headers.get('X-OpenViking-User')}/sessions/{session_id}"}})
+        elif self.path == "/api/v1/content/write":
+            self.written_files.append(payload.get("uri"))
+            self._json(200, {"result": {"uri": payload.get("uri")}})
+        elif "/messages/batch" in self.path:
+            messages = payload.get("messages") or []
+            self._json(200, {"result": {"added": len(messages)}})
+        elif self.path.endswith("/commit"):
+            session_id = self.path.split("/")[-2]
+            user = self.headers.get("X-OpenViking-User")
+            self._json(200, {"result": {
+                "status": "accepted",
+                "task_id": self.commit_task_id,
+                "archive_uri": f"viking://user/{user}/sessions/{session_id}/archives/archive_1",
+            }})
+        elif self.path.endswith("/retry"):
+            self._json(200, {"result": {"task_id": self.retry_task_id}})
         else:
             self._json(404, {"error": "not found"})
+
+    def do_PATCH(self):  # noqa: N802 - http.server API
+        length = int(self.headers.get("Content-Length") or 0)
+        body = self.rfile.read(length) if length else b""
+        self._record("PATCH", self.path, body)
+        self._json(200, {"result": {"session_id": self.path.split("/")[-2]}})
 
     def do_GET(self):  # noqa: N802 - http.server API
         self._record("GET", self.path, b"")
         from urllib.parse import parse_qs, urlparse
 
         parsed = urlparse(self.path)
-        if parsed.path == "/api/v1/tasks/task_wave8":
-            self._json(200, {"result": {"status": "completed"}})
+        query = parse_qs(parsed.query)
+        if parsed.path.startswith("/api/v1/tasks/"):
+            self._json(200, {"result": {"status": self.task_status}})
         elif parsed.path == "/api/v1/content/read":
-            self._json(200, {"status": "ok", "result": self.bodies.get("read", "")})
+            uri = (query.get("uri") or [""])[0]
+            if uri.endswith("memory_diff.json"):
+                self._json(200, {"status": "ok", "result": self.memory_diff_doc})
+            else:
+                self._json(200, {"status": "ok", "result": self.bodies.get("read", "")})
         elif parsed.path == "/api/v1/content/overview":
             self._json(200, {"status": "ok", "result": self.bodies.get("overview", "")})
         elif parsed.path == "/api/v1/fs/ls":
             self._json(200, {"status": "ok", "result": self.shelf_entries})
+        elif parsed.path == "/api/v1/fs/stat":
+            self._json(200, {"result": {"name": "profile.md", "size": 120,
+                                        "modTime": self.profile_mod_time, "isDir": False}})
+        elif "/archives/" in parsed.path and not parsed.path.endswith("/retry"):
+            self._json(200, {"result": {"archive_id": parsed.path.rstrip("/").split("/")[-1],
+                                        "status": "failed",
+                                        "messages_sha256": self.archive_sha256}})
         else:
             self._json(404, {"error": "not found"})
 
@@ -174,6 +231,12 @@ class _FakeOVUpstreamHandler(BaseHTTPRequestHandler):
         if urlparse(self.path).path == "/api/v1/resources" and query.get("uri"):
             self.seen_api_deletes.append(query["uri"][0])
             self._json(200, {"result": {"uri": query["uri"][0], "estimated_deleted_count": 1}})
+        elif urlparse(self.path).path == "/api/v1/fs" and query.get("uri"):
+            self.seen_fs_deletes.append(query["uri"][0])
+            self._json(200, {"result": {"uri": query["uri"][0], "estimated_deleted_count": 1}})
+        elif urlparse(self.path).path.startswith("/api/v1/sessions/"):
+            self.deleted_sessions.append(urlparse(self.path).path.rsplit("/", 1)[-1])
+            self._json(200, {"result": {"session_id": urlparse(self.path).path.rsplit("/", 1)[-1]}})
         else:
             self._json(404, {"error": "not found"})
 
@@ -218,6 +281,41 @@ class _FakeOVUpstreamHandler(BaseHTTPRequestHandler):
             "modTime": "2026-12-10 10:00:00",
         }
     ]
+
+    # --- Phase 2 session/memory plane canned payloads ---
+    # task_status: terminal state a poll sees (a test may set "running" first).
+    task_status = "completed"
+    commit_task_id = "task_mem1"
+    retry_task_id = "task_mem2"
+    archive_sha256 = "a" * 64
+    profile_mod_time = "2026-12-10T09:30:00Z"
+    # memory_diff.json body: counts + memory types only ever leave the diff.
+    memory_diff_doc = json.dumps({
+        "summary": {"adds": 1, "updates": 1},
+        "operations": {
+            "adds": [{"memory_type": "profile", "uri": "viking://user/p/memories/profile.md"}],
+            "updates": [{"memory_type": "events", "uri": "viking://user/p/memories/events/e1"}],
+        },
+    }, ensure_ascii=False)
+    # profile.md as the committed facts document (what read returns for it).
+    memory_hits = [
+        {
+            "uri": "viking://user/p/memories/events/e1.md",
+            "score": 0.78,
+            "memory_type": "events",
+            "abstract": "上次聊过孩子不肯睡觉，讲道理没用。",
+            "content": "上次聊过孩子不肯睡觉，讲道理没用。",
+        },
+        {
+            "uri": "viking://user/p/memories/events/e2.md",
+            "score": 0.21,
+            "memory_type": "events",
+            "abstract": "低分记忆，应被阈值过滤。",
+            "content": "低分记忆。",
+        },
+    ]
+    written_files: list = []
+    deleted_sessions: list = []
 
     # --- bookkeeping ---
 
@@ -299,7 +397,11 @@ def _stop_fastapi(server, thread) -> None:
 
 # Canned payload attrs a test may retarget on ``_FakeOVUpstreamHandler``;
 # ``fake_ov_upstream`` restores them so one test never leaks into the next.
-_FAKE_OV_PAYLOAD_ATTRS = ("search_sources", "find_sources", "bodies", "shelf_entries")
+_FAKE_OV_PAYLOAD_ATTRS = (
+    "search_sources", "find_sources", "bodies", "shelf_entries",
+    "task_status", "commit_task_id", "retry_task_id", "archive_sha256",
+    "profile_mod_time", "memory_diff_doc", "memory_hits",
+)
 
 _FAKE_OV_PAYLOAD_DEFAULTS = {
     name: getattr(_FakeOVUpstreamHandler, name) for name in _FAKE_OV_PAYLOAD_ATTRS
@@ -318,6 +420,10 @@ def fake_ov_upstream(monkeypatch):
     _FakeOVUpstreamHandler.seen_auth = []
     _FakeOVUpstreamHandler.seen_webdav_deletes = []
     _FakeOVUpstreamHandler.seen_api_deletes = []
+    _FakeOVUpstreamHandler.seen_fs_deletes = []
+    _FakeOVUpstreamHandler.created_sessions = set()
+    _FakeOVUpstreamHandler.written_files = []
+    _FakeOVUpstreamHandler.deleted_sessions = []
     for name, default in _FAKE_OV_PAYLOAD_DEFAULTS.items():
         setattr(_FakeOVUpstreamHandler, name, default)
     server, thread, base = _serve_http(_FakeOVUpstreamHandler)
@@ -371,6 +477,9 @@ def fake_ov_seen(fake_ov_gateway):
         "auth": _FakeOVUpstreamHandler.seen_auth,
         "webdav": _FakeOVUpstreamHandler.seen_webdav_deletes,
         "api": _FakeOVUpstreamHandler.seen_api_deletes,
+        "fs": _FakeOVUpstreamHandler.seen_fs_deletes,
+        "written": _FakeOVUpstreamHandler.written_files,
+        "deleted_sessions": _FakeOVUpstreamHandler.deleted_sessions,
         "handler": _FakeOVUpstreamHandler,
     }
 

@@ -346,6 +346,69 @@ class JobQueue(Base):
     finished_at: Mapped[object | None] = mapped_column(DateTime(timezone=True))
 
 
+class MemoryCommitJob(Base):
+    """OpenViking long-term-memory commit state machine (Spec D-6, Phase 2).
+
+    One row per commit cycle: the worker claims ``pending`` rows, syncs only
+    the turns past ``synced_turns`` (watermark), fires the two-phase commit
+    and tracks the upstream task id. ``kind`` distinguishes commit jobs from
+    ``purge`` jobs — a deferred OpenViking deletion queued when consent was
+    withdrawn while upstream was unreachable (Spec N-6: registered and
+    queryable, never silent). No transcript or memory text is stored here:
+    ids, counts, reason codes and timestamps only.
+    """
+
+    __tablename__ = "memory_commit_jobs"
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    school_id: Mapped[str] = mapped_column(String(40), default="sz_pilot")
+    kind: Mapped[str] = mapped_column(String(20), default="commit")  # commit / purge
+    # No FK on session_id on purpose: a kind='purge' job (consent withdrawal)
+    # deliberately outlives the locally deleted chat_sessions row so the
+    # upstream deletion can still be retried after the local purge.
+    session_id: Mapped[str | None] = mapped_column(String(40))
+    # Queue-style table (no FKs, like ``job_queue``): a kind='purge' job must
+    # outlive both the conversation row and the user row it refers to.
+    user_id: Mapped[str] = mapped_column(String(40))
+    status: Mapped[str] = mapped_column(String(20), default="pending")
+    # pending / accepted / completed / skipped / failed / cancelled
+    upstream_task_id: Mapped[str | None] = mapped_column(String(80))
+    archive_uri: Mapped[str | None] = mapped_column(String(300))
+    synced_turns: Mapped[int] = mapped_column(Integer, default=0)
+    total_turns: Mapped[int] = mapped_column(Integer, default=0)
+    archive_retry_used: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=sa_text("false")
+    )
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    reason_code: Mapped[str | None] = mapped_column(String(60))
+    not_before: Mapped[object | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[object] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[object] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    finished_at: Mapped[object | None] = mapped_column(DateTime(timezone=True))
+
+
+class ParentMemorySetting(Base):
+    """Per-parent long-term-memory switch (Spec D-9 read side).
+
+    Missing row == memory ON for that parent; an explicit row with
+    ``memory_enabled=False`` turns reads and commits off for that user only.
+    ``last_commit_at`` backs the retention-expiry sweep, which only runs when
+    ``MINNA_MEMORY_RETENTION_DAYS`` is configured (default: disabled).
+    """
+
+    __tablename__ = "parent_memory_settings"
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    school_id: Mapped[str] = mapped_column(String(40), default="sz_pilot")
+    user_id: Mapped[str] = mapped_column(String(40), ForeignKey("users.id"), unique=True)
+    memory_enabled: Mapped[bool] = mapped_column(
+        Boolean, default=True, server_default=sa_text("true")
+    )
+    last_commit_at: Mapped[object | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[object] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[object] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
 # ---------------------------------------------------------------------------
 # Performance indexes installed by the initial migration but not previously
 # declared on the models. Declaring them keeps ``alembic check`` honest: the
@@ -359,3 +422,9 @@ Index("ix_job_queue_claim", JobQueue.status, JobQueue.created_at)
 # archive rows by these columns on every worker tick.
 Index("ix_session_memory_expires", SessionMemory.expires_at)
 Index("ix_chat_messages_session_created", ChatMessage.session_id, ChatMessage.created_at)
+# Phase 2 (Spec D-6): the worker claims pending commit jobs by status+debounce
+# and the retention sweep walks parent_memory_settings by last_commit_at.
+Index("ix_memory_commit_jobs_claim", MemoryCommitJob.status, MemoryCommitJob.not_before)
+Index("ix_memory_commit_jobs_session", MemoryCommitJob.session_id)
+Index("ix_memory_commit_jobs_user", MemoryCommitJob.user_id)
+Index("ix_parent_memory_settings_expiry", ParentMemorySetting.last_commit_at)

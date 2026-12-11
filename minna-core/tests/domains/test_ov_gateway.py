@@ -362,6 +362,41 @@ def test_worker_delete_leg_goes_through_gateway(fake_ov_gateway, fake_ov_seen):
     assert fake_ov_seen["webdav"], "gateway must try the WebDAV plane first"
 
 
+def test_session_delete_treats_upstream_404_as_already_gone(monkeypatch):
+    """A withdrawal purge retries deferred jobs, so a 404 whose error body
+    names NOT_FOUND for a session that no longer exists (never created, or a
+    lost reply after a real delete) must settle the job. A route-level 404
+    with no error code is an unknown failure, NOT proof the session is gone —
+    it stays retryable, or the purge would silently give up on a wedged
+    upstream."""
+    from minna.ov_gateway import client, session_manager
+
+    def upstream_not_found(*args, **kwargs):
+        raise client.OVUpstreamError("DELETE /api/v1/sessions/x -> 404",
+                                     status=404, reason="upstream_404",
+                                     upstream_code="NOT_FOUND")
+
+    monkeypatch.setattr(session_manager.client, "request", upstream_not_found)
+    result = session_manager.delete_session("ses_gone", "usr_parent")
+    assert result == {"deleted": True, "already_gone": True, "session_id": "ses_gone"}
+
+    def upstream_bare_404(*args, **kwargs):
+        raise client.OVUpstreamError("DELETE /api/v1/sessions/x -> 404",
+                                     status=404, reason="upstream_404")
+
+    monkeypatch.setattr(session_manager.client, "request", upstream_bare_404)
+    with pytest.raises(client.OVUpstreamError):
+        session_manager.delete_session("ses_gone", "usr_parent")
+
+    def upstream_500(*args, **kwargs):
+        raise client.OVUpstreamError("DELETE /api/v1/sessions/x -> 500",
+                                     status=500, reason="upstream_500")
+
+    monkeypatch.setattr(session_manager.client, "request", upstream_500)
+    with pytest.raises(client.OVUpstreamError):
+        session_manager.delete_session("ses_gone", "usr_parent")
+
+
 # ---------------------------------------------------------------------------
 # zero direct connect (static scan)
 # ---------------------------------------------------------------------------

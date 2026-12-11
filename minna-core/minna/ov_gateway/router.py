@@ -17,7 +17,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Response, UploadF
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
-from minna.ov_gateway import client, config, identity, knowledge
+from minna.ov_gateway import client, config, identity, knowledge, memory, session_manager
 
 router = APIRouter(prefix="/api/v1/internal/ov", tags=["ov-gateway"])
 
@@ -44,6 +44,44 @@ class CommitResourceRequest(BaseModel):
 
 class DeleteResourceRequest(BaseModel):
     uri: str
+
+
+# --- Phase 2: session plane (async commit pipeline) -------------------------
+
+class SessionCreateRequest(BaseModel):
+    session_id: str
+
+
+class SessionMessagesRequest(BaseModel):
+    messages: list[dict[str, Any]]
+
+
+class SessionCommitRequest(BaseModel):
+    keep_recent_count: int = 0
+
+
+class ArchiveRetryRequest(BaseModel):
+    expected_messages_sha256: str
+
+
+# --- Phase 2: memory plane (read side + withdrawal) ------------------------
+
+class MemoryRecallRequest(BaseModel):
+    query: str
+    session_id: str
+    limit: int = 3
+    threshold: float | None = None
+
+
+class MemoryWriteRequest(BaseModel):
+    uri: str
+    content: str
+    session_id: str
+
+
+class MemoryDeleteRequest(BaseModel):
+    user_id: str
+    scope: str = "memories"
 
 
 def require_internal_token(
@@ -214,3 +252,264 @@ def _parent_or_404(session_id: str) -> str:
 def dumps_compact(body: dict[str, Any]) -> bytes:
     """Exposed for tests: the raw-body encoding the gateway forwards."""
     return json.dumps(body, ensure_ascii=False).encode("utf-8")
+
+
+# ---------------------------------------------------------------------------
+# Phase 2 session plane: the async commit pipeline drives these from the
+# worker process. Identity is always re-derived from the conversation id, so
+# a caller can never address another parent's upstream session.
+# ---------------------------------------------------------------------------
+
+@router.post("/sessions/create", dependencies=[Depends(require_internal_token)])
+def session_create(request: SessionCreateRequest) -> Any:
+    """Create the upstream conversation: 4-type whitelist, auto commit OFF."""
+    parent_user_id = _parent_or_404(request.session_id)
+    try:
+        identity.require_uri_allowed(identity.ov_user_uri(parent_user_id), parent_user_id)
+        result = session_manager.create_session(request.session_id, parent_user_id)
+    except identity.GatewayIdentityError as exc:
+        return _uri_error(exc)
+    except client.OVUpstreamError as exc:
+        return _upstream_error(exc)
+    return {"status": "ok", "result": result}
+
+
+@router.post("/sessions/{session_id}/messages", dependencies=[Depends(require_internal_token)])
+def session_add_messages(session_id: str, request: SessionMessagesRequest) -> Any:
+    """Append new turns (batches of 100) to the upstream conversation."""
+    parent_user_id = _parent_or_404(session_id)
+    try:
+        appended = session_manager.add_messages(session_id, parent_user_id, request.messages)
+    except identity.GatewayIdentityError as exc:
+        return _uri_error(exc)
+    except client.OVUpstreamError as exc:
+        return _upstream_error(exc)
+    return {"status": "ok", "result": {"appended": appended}}
+
+
+@router.post("/sessions/{session_id}/commit", dependencies=[Depends(require_internal_token)])
+def session_commit(session_id: str, request: SessionCommitRequest) -> Any:
+    """Two-phase commit, phase one: accepted + task handle, no waiting."""
+    parent_user_id = _parent_or_404(session_id)
+    try:
+        result = session_manager.commit(
+            session_id, parent_user_id, keep_recent_count=request.keep_recent_count)
+    except identity.GatewayIdentityError as exc:
+        return _uri_error(exc)
+    except client.OVUpstreamError as exc:
+        return _upstream_error(exc)
+    return {"status": "ok", "result": result}
+
+
+@router.get("/sessions/{session_id}/tasks/{task_id}", dependencies=[Depends(require_internal_token)])
+def session_task_status(session_id: str, task_id: str) -> Any:
+    """One extraction-progress poll for the parent's own commit task."""
+    parent_user_id = _parent_or_404(session_id)
+    try:
+        result = session_manager.task_status(task_id, parent_user_id)
+    except identity.GatewayIdentityError as exc:
+        return _uri_error(exc)
+    except client.OVUpstreamError as exc:
+        return _upstream_error(exc)
+    return {"status": "ok", "result": result}
+
+
+@router.get("/sessions/{session_id}/memory_diff", dependencies=[Depends(require_internal_token)])
+def session_memory_diff(session_id: str, archive_uri: str) -> Any:
+    """Commit diff reduced to counts and memory-type keys (never the text).
+
+    ``archive_uri`` is the one the commit reply handed back and the worker
+    stored on the job row; the allowlist check proves it lives inside the
+    owning parent's namespace before anything is read. Next to the summary the
+    route answers the URIs the diff touched (``changed_uris`` — storage ids,
+    never the operation payloads): the pipeline needs them to re-read those
+    documents for the child real-name scrub (FC-14).
+    """
+    parent_user_id = _parent_or_404(session_id)
+    try:
+        identity.require_uri_allowed(archive_uri, parent_user_id)
+        diff = session_manager.read_memory_diff(archive_uri, parent_user_id)
+    except identity.GatewayIdentityError as exc:
+        return _uri_error(exc)
+    except client.OVUpstreamError as exc:
+        return _upstream_error(exc)
+    return {"status": "ok", "result": {
+        "summary": session_manager.summarize_memory_diff(diff),
+        "changed_uris": session_manager.memory_diff_targets(diff),
+    }}
+
+
+@router.get("/sessions/{session_id}/archives/{archive_id}", dependencies=[Depends(require_internal_token)])
+def session_archive_detail(session_id: str, archive_id: str) -> Any:
+    """Archive detail; ``messages_sha256`` authorizes exactly one retry."""
+    parent_user_id = _parent_or_404(session_id)
+    try:
+        result = session_manager.archive_detail(session_id, archive_id, parent_user_id)
+    except identity.GatewayIdentityError as exc:
+        return _uri_error(exc)
+    except client.OVUpstreamError as exc:
+        return _upstream_error(exc)
+    return {"status": "ok", "result": result}
+
+
+@router.post("/sessions/{session_id}/archives/{archive_id}/retry", dependencies=[Depends(require_internal_token)])
+def session_archive_retry(session_id: str, archive_id: str, request: ArchiveRetryRequest) -> Any:
+    """One hash-bound archive retry of a failed extraction."""
+    parent_user_id = _parent_or_404(session_id)
+    try:
+        result = session_manager.retry_archive(
+            session_id, archive_id, request.expected_messages_sha256, parent_user_id)
+    except identity.GatewayIdentityError as exc:
+        return _uri_error(exc)
+    except client.OVUpstreamError as exc:
+        return _upstream_error(exc)
+    return {"status": "ok", "result": result}
+
+
+@router.delete("/sessions/{session_id}", dependencies=[Depends(require_internal_token)])
+def session_delete(session_id: str, user_id: str = "") -> Any:
+    """Delete the upstream conversation copy (withdrawal / cleanup).
+
+    The parent always comes from the conversation row (D-8: callers assert
+    nothing). The optional ``user_id`` query param exists ONLY for the
+    deferred withdrawal purge: by the time it runs, the local conversation row
+    is already gone, so the pipeline's stored owner stands in — but (a) if the
+    row still exists it must MATCH, and (b) with the row gone the claim is
+    accepted only when a pending ``kind='purge'`` job actually binds this
+    conversation to that parent, otherwise the delete is refused (403), so no
+    caller can rename the owner of a conversation.
+    """
+    owner = identity.resolve_parent_user_id(session_id)
+    user_id = str(user_id or "").strip()
+    if owner and user_id and owner != user_id:
+        raise HTTPException(status_code=403, detail={"code": "OV_SESSION_OWNER_MISMATCH"})
+    if owner:
+        parent_user_id = owner
+    else:
+        # Fallback: the local row is gone. Only the withdrawal queue may
+        # nominate an owner here — a pending purge row is the one record that
+        # ties this conversation id to this parent. Deferred import, same as
+        # ``memory.read_allowed``: the gateway surface stays loadable without
+        # the pipeline module.
+        from minna.domains.memory_commit import service as memory_commit_service
+
+        if not user_id or not memory_commit_service.has_pending_purge_job(session_id, user_id):
+            raise HTTPException(
+                status_code=403 if user_id else 404,
+                detail={"code": "OV_SESSION_OWNER_MISMATCH" if user_id else "OV_SESSION_NOT_FOUND"},
+            )
+        parent_user_id = user_id
+    if not parent_user_id:
+        raise HTTPException(status_code=404, detail={"code": "OV_SESSION_NOT_FOUND"})
+    try:
+        result = session_manager.delete_session(session_id, parent_user_id)
+    except identity.GatewayIdentityError as exc:
+        return _uri_error(exc)
+    except client.OVUpstreamError as exc:
+        return _upstream_error(exc)
+    return {"status": "ok", "result": result}
+
+
+# ---------------------------------------------------------------------------
+# Phase 2 memory plane: brain read side + consent-withdrawal deletion.
+# ---------------------------------------------------------------------------
+
+@router.post("/memory/recall", dependencies=[Depends(require_internal_token)])
+def memory_recall(request: MemoryRecallRequest) -> Any:
+    """Top-k episodic memories from the parent's own namespace."""
+    parent_user_id = _parent_or_404(request.session_id)
+    if not memory.read_allowed(parent_user_id):
+        # Per-parent switch off (or unreadable): the empty answer, same shape
+        # as "no memory yet", so the conversation proceeds unchanged (D-9).
+        return {"status": "ok", "result": {"memories": [], "elapsed_ms": 0}}
+    try:
+        result = memory.recall_episodic(
+            request.query,
+            parent_user_id,
+            limit=request.limit,
+            threshold=request.threshold,
+        )
+    except identity.GatewayIdentityError as exc:
+        return _uri_error(exc)
+    except client.OVUpstreamError as exc:
+        return _upstream_error(exc)
+    return {"status": "ok", "result": result}
+
+
+@router.get("/memory/facts", dependencies=[Depends(require_internal_token)])
+def memory_facts(session_id: str) -> Any:
+    """The durable-facts document, fetched once per session restore."""
+    parent_user_id = _parent_or_404(session_id)
+    if not memory.read_allowed(parent_user_id):
+        # Same empty shape as "no memory yet" (D-9 per-parent switch).
+        return {"status": "ok", "result": {"exists": False, "length": 0,
+                                           "content": "", "mod_time": ""}}
+    try:
+        result = memory.fetch_facts(parent_user_id)
+    except identity.GatewayIdentityError as exc:
+        return _uri_error(exc)
+    except client.OVUpstreamError as exc:
+        return _upstream_error(exc)
+    return {"status": "ok", "result": result}
+
+
+@router.get("/memory/file", dependencies=[Depends(require_internal_token)])
+def memory_file(uri: str, session_id: str) -> Any:
+    """One raw memory file inside the owning parent's namespace.
+
+    Same D-9 read gate as ``facts``/``recall``: with the per-parent switch off
+    (or unreadable) the empty "no memory yet" shape answers and nothing leaves
+    the namespace.
+    """
+    parent_user_id = _parent_or_404(session_id)
+    if not memory.read_allowed(parent_user_id):
+        return {"status": "ok", "result": {"exists": False, "content": ""}}
+    try:
+        content = memory.fetch_memory_file(uri, parent_user_id)
+    except identity.GatewayIdentityError as exc:
+        return _uri_error(exc)
+    except client.OVUpstreamError as exc:
+        return _upstream_error(exc)
+    return {"status": "ok", "result": {"exists": content is not None, "content": content or ""}}
+
+
+@router.post("/memory/write", dependencies=[Depends(require_internal_token)])
+def memory_write(request: MemoryWriteRequest) -> Any:
+    """Backfill one memory file (fixed-format six-slot supplement).
+
+    Gated by the same per-parent switch: a parent who turned long-term memory
+    off gets no backfill writes either — the pipeline reads ``written`` as a
+    refusal, never as a gateway failure.
+    """
+    parent_user_id = _parent_or_404(request.session_id)
+    if not memory.read_allowed(parent_user_id):
+        return {"status": "ok", "result": {"written": False}}
+    try:
+        result = memory.write_memory_file(request.uri, request.content, parent_user_id)
+    except identity.GatewayIdentityError as exc:
+        return _uri_error(exc)
+    except client.OVUpstreamError as exc:
+        return _upstream_error(exc)
+    return {"status": "ok", "result": {"written": True}}
+
+
+@router.post("/memory/delete", dependencies=[Depends(require_internal_token)])
+def memory_delete(request: MemoryDeleteRequest) -> Any:
+    """Delete one parent's committed memories (consent withdrawal).
+
+    The parent id arrives from the consent/withdrawal flow itself (there is no
+    conversation id at that point); the route is internal-token gated and the
+    URI allowlist still confines the delete to that parent's namespace.
+    """
+    parent_user_id = str(request.user_id or "").strip()
+    if not parent_user_id:
+        raise HTTPException(status_code=400, detail={"code": "OV_PARENT_UNRESOLVED"})
+    try:
+        identity.require_uri_allowed(
+            identity.ov_user_uri(parent_user_id, memory.MEMORY_SUBTREE_TAIL), parent_user_id)
+        result = memory.delete_parent_memory(parent_user_id, scope=request.scope)
+    except identity.GatewayIdentityError as exc:
+        return _uri_error(exc)
+    except client.OVUpstreamError as exc:
+        return _upstream_error(exc)
+    return {"status": "ok", "result": {"uri": result["uri"], "deleted": result["deleted"]}}

@@ -36,9 +36,18 @@ from minna.domains.session_center import service as session_center
 logger = logging.getLogger("minna.worker.data_purge")
 
 # FK order: session_memory and chat_messages both reference chat_sessions,
-# so they go first. Phase 5 added session_memory (FR-023).
+# so they go first. Phase 5 added session_memory (FR-023). Phase 2 added the
+# OpenViking commit-state tables: memory_commit_jobs carries NO foreign keys
+# on purpose (a kind='purge' job must outlive the conversation and user rows
+# it points at), and parent_memory_settings references users. Both tables are
+# listed below, but their deletes keep the kind='purge' rows (see
+# ``persistence.purge_user_rows``): pending ones ARE the deferred
+# upstream-deletion queue (Spec N-6) and finished ones stay as the only record
+# that the upstream copies really were deleted.
 PURGE_TABLES = (
     "session_memory",
+    "memory_commit_jobs",
+    "parent_memory_settings",
     "chat_messages",
     "chat_sessions",
     "action_plans",

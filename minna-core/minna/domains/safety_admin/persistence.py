@@ -27,7 +27,7 @@ from typing import Any
 from sqlalchemy import delete, select, text
 from sqlalchemy.exc import IntegrityError
 
-from minna.db.models import AuditLog, ChatMessage, ChatSession, ActionPlan, MinuteLedger, PaymentProof, SessionMemory, SessionReport
+from minna.db.models import AuditLog, ChatMessage, ChatSession, ActionPlan, MemoryCommitJob, MinuteLedger, ParentMemorySetting, PaymentProof, SessionMemory, SessionReport
 from minna.db.session import get_engine, get_session_factory
 from minna.shared.contracts import hash_text
 from minna.shared.store import new_id
@@ -530,6 +530,11 @@ def purge_user_rows(user_id: str) -> dict[str, int]:
     ``chat_sessions``; everything else is independent. One transaction so a
     half-purged user can never be observed. Proof *files* are removed by the
     worker via ``fetch_user_proof_keys`` (keys must be read before this runs).
+
+    Phase 2: the OpenViking commit-state rows go too (they reference the
+    user's chat_sessions). ``kind='purge'`` rows are all kept — pending ones
+    ARE the deferred upstream-deletion queue (Spec N-6) and the finished ones
+    stay as the only record that the upstream copies really were deleted.
     """
     counts: dict[str, int] = {}
     with get_session_factory()() as session:
@@ -552,6 +557,22 @@ def purge_user_rows(user_id: str) -> dict[str, int]:
         )
         counts["chat_sessions"] = int(
             session.execute(delete(ChatSession).where(ChatSession.user_id == user_id)).rowcount or 0
+        )
+        # Phase 2 (Spec D-6/N-6): commit-state rows + the per-parent memory
+        # switch die with the user; pending kind='purge' jobs stay queued so
+        # the deferred OpenViking deletion is still retried.
+        counts["memory_commit_jobs"] = int(
+            session.execute(
+                delete(MemoryCommitJob).where(
+                    MemoryCommitJob.user_id == user_id,
+                    MemoryCommitJob.kind != "purge",
+                )
+            ).rowcount or 0
+        )
+        counts["parent_memory_settings"] = int(
+            session.execute(
+                delete(ParentMemorySetting).where(ParentMemorySetting.user_id == user_id)
+            ).rowcount or 0
         )
         counts["action_plans"] = int(
             session.execute(delete(ActionPlan).where(ActionPlan.user_id == user_id)).rowcount or 0

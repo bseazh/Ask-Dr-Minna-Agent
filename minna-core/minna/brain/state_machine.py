@@ -188,6 +188,13 @@ class SessionDialogueState:
     caregiver_role: str = ""      # 妈妈/爸爸/爷爷/奶奶/外公/外婆/...
     # Wave 16 Layer-2 working memory (rule facts + background LLM refresh).
     memory: WorkingMemory = field(default_factory=WorkingMemory)
+    # Phase 2 (Spec D-7): the parent's own committed long-term memory — the
+    # facts document fetched ONCE per session restore, the episodic recall per
+    # turn (in parallel with the book retrieval). Both stay empty while the
+    # MINNA_LONGTERM_MEMORY_ENABLED master switch is off (default); the prompt
+    # renders them as background only.
+    longterm_facts: dict = field(default_factory=dict)
+    longterm_recalls: list = field(default_factory=list)
     empathy_turns: int = 0
     discovery_step: int = 0       # questions asked inside stage 2
     identity_turns: int = 0       # confirmation turns inside stage 3

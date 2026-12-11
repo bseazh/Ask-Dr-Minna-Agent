@@ -16,6 +16,7 @@ Business rules (Spec 02 redlines):
 """
 from __future__ import annotations
 
+import logging
 import os
 import re
 from typing import Any
@@ -61,6 +62,8 @@ _CN_MOBILE_RE = re.compile(r"^1[3-9]\d{9}$")
 _E164_RE = re.compile(r"^\+[1-9]\d{6,14}$")
 _HKMO_DIGITS_RE = re.compile(r"^\d{8}$")
 _REGION_CODES = ("+852", "+853", "+86")
+
+logger = logging.getLogger("minna.auth_consent")
 
 
 def normalize_phone_or_account(raw: str, country_code: str = "+86") -> str:
@@ -556,6 +559,24 @@ def withdraw_consent(
         )
         user.consent_version = None
         session.commit()
+    # Phase 2 (Spec N-6): the parent's OpenViking copies die with the consent.
+    # Queueing the upstream deletions is DB-only, so it cannot fail because
+    # OpenViking is down — the rows are registered ``pending`` and the worker
+    # retries them until they succeed (never silent, always queryable).
+    # MUST run before the async purge removes the conversation rows: the
+    # session ids are read from ``chat_sessions`` here.
+    try:
+        from minna.domains.memory_commit import service as memory_commit_service
+
+        memory_commit_service.enqueue_purge_jobs_for_user(
+            actor_user_id, actor_school_id,
+            reason_code=memory_commit_service.REASON_WITHDRAWN,
+        )
+    except Exception as exc:  # noqa: BLE001 - withdrawal itself must not break
+        logger.warning(
+            "memory_commit purge queue failed user_hash=%s reason=%s",
+            actor_user_id[:20], str(exc)[:200],
+        )
     # Move the token watermark past every outstanding JWT (users.token_invalid_before).
     revoke_all_user_tokens(actor_user_id)
     return {"deletion_request_id": del_id}
