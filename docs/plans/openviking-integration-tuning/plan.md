@@ -1,266 +1,548 @@
 # Plan: 周博士对话质量调优——检索接线、召回评判、跨会话回访、语言跟随、书库重处理
 
-Status: draft · Date: 2026-12-11
-Reviewed by: 待提出人审核 · Accepted by: —
+Status: draft（修订 2，待 D-1 ~ D-5 拍板与技术复审后方可转为 `accepted`） · Date: 2026-12-11
+Reviewed by: 待提出人审核 · Accepted by: （仅 accepted 时填写）
 
-方案依据：`intent/openviking-integration-tuning/intent.md@working-tree` + `intent/openviking-integration-tuning/spec.md@working-tree`（提出人 2026-12-11 accepted；场景 T-1~T-15、需求 M1-M13、验收 AC-T1~AC-T9 以 spec.md 为准）。
+方案依据：
+- Spec：`intent/openviking-integration-tuning/spec.md@3a36cba`（提出人 2026-12-11 签核 accepted；场景 T-1~T-15、需求 M1-M13、S1-S3、验收 AC-T1~AC-T9 均以该文件为准）
+- Intent：`intent/openviking-integration-tuning/intent.md@3a36cba`（提出人 2026-12-11 accepted）
+- 修订记录：修订 1（`main@3a36cba`）→ **修订 2（本版）**：在全量逐行复核代码与 6 本试点 PDF 实体后重写，排除了修订 1 遗漏的 6 处运行时阻塞暗雷、修正了 3 处 Spec/v1 与实码的偏差，并把 5 项需要编码前拍板的冲突/边界摆到台面。不修改需求范围。
+
+---
+
+## 先读这里：修订 2 深挖出的 5 项前置裁决与 6 处排雷
+
+### A. 接受前必须拍板的 5 项（D-1 ~ D-5，详情见文末裁决清单）
+
+| 编号 | 冲突/待决点 | 实码证据（已逐行打开核实） | 推荐方案 |
+|---|---|---|---|
+| **D-1** | **M2「citations 对家长可见」vs Spec 17「零引用面」+ 前端零引用卡** | `brain/app.py:129-136` `KNOWLEDGE_INSTRUCTION` 与 `prompts.py:583-586` `_CITATION_SURFACE_RE` 硬禁正文提书名；`cv-engine/frontend/src/pages/parent/TextChatPage.vue:142-151` 不消费 `onMeta`、`e2e/wave14-citations.spec.ts:165-167` 反向断言页面零引用卡；同时 Spec 明确「本期无前端页面改动」（`spec.md:105`） | **推荐 A**：锁定 AC-T1「citations 可见」= SSE/JSON `minna_meta.citations` 结构化字段非空（供客户端与评测消费），回复正文继续守 Spec 17 零书名红线、前端不动；若需家长端展示引用卡另起前端 Intent |
+| **D-2** | **评测栈未开判断器，且默认 0.8s 预算 < 实测 ~0.9s** | `brain/guideline_router.py:348-350` `MINNA_ROUTER_ENABLED` 默认 OFF；`evals/run_eval.py:746-763` 未注入该开关（历史评测判断器未运行）；`OVERNIGHT_REPORT.md:14,47` 实测 qwen-flash 判定 ~0.9s > 默认 `MINNA_ROUTER_TIMEOUT_S=0.8s`，开启会每轮超时回退（可跑入库探针 `scripts/router_judge_latency_probe.py` 复测） | **推荐**：① `evals/run_eval.py` 默认注入 `MINNA_ROUTER_ENABLED=1` + `MINNA_ROUTER_TIMEOUT_S=2.0`（支持 `--router-off`/`--router-timeout`）；② 生产仍保持默认关，文字通道灰发时由运维配置 `MINNA_ROUTER_TIMEOUT_S=1.5` |
+| **D-3** | **M1 非 advice 知识直问提前检索的通道范围（保护语音首响与 AC-T9）** | 语音与文字共用 `brain/app.py`；语音通道检索预算仅 `VOICE_RETRIEVAL_BUDGET_S=0.8s`，若非 advice 轮也在语音触发 `judge → _retrieve_promoted` 串行检索会拉长首响，且 AC-T9 要求「语音通道行为与改造前一致」 | **推荐 A**：非 advice 阶段知识直问提前检索仅对 `channel == "text"` 放行（`voice` 保持仅 advice 阶段检索，零延迟回退，严格满足 AC-T9）；若需语音同步放开选 B 并补测语音首响 |
+| **D-4** | **3 处 Spec/v1 描述与实码不符的工程勘误（不改产品目标）** | ① T-9：`brain/memory.py:128` 仅守卫常量，真实写入点是 `state_machine.py:86,414` → `memory.py:293` → `domains/memory_commit/service.py:939-963` 回填 `【补充】核心困扰：child`，且 `state.topic_subject` 枚举被动态槽位路由强依赖，不可改成中文；② T-13：`worker/ov_ingest.py:396-418` 只是管理端 20k 字预览，18 本书实际是原始 PDF 字节经 `scripts/ov_reimport_books.py:77-121` 导入，6 本试点 PDF 均有完整文本层，4 本 IY 零召回主因是无书签（`outlines=-1`）+ 双栏 OCR 噪字 + 英文正文；③ T-7：`TextChatPage.vue:200-217` 已有三语选择器，并非「永远 zh-CN」 | 确认按实码链路落盘：① 保留 `topic_subject` 路由枚举、独立持久化 `core_issue` 家长原话短片段写入文档；② 新增离线转书脚本 + 扩展 `ov_reimport_books.py` 走网关删旧重导 `.md`；③ 文字通道按 M7「输入检测覆盖请求 pin，检测不出才回落 pin」 |
+| **D-5** | **离线转书脚本依赖 `pdfplumber` 的运行环境** | `cv-engine/.venv` 无 PDF 解析库；本机 OV uv 工具环境（`/Users/haizhao/.local/share/uv/tools/openviking/bin/python`）已自带 `pdfplumber` | **推荐 A**：转书脚本默认用 OV uv python 或独立开发工具环境运行，不把 PDF 解析库加进线上 `minna-core` 运行依赖 |
+
+### B. 修订 2 相对修订 1 额外排掉的 6 处运行时阻塞暗雷
+
+1. **知识直问轮遭三重夹击被静默抹成兜底句**：修订 1 认为 `_finalize_retrieval` 与生成层「预期零改动」——实码中 `STATE_PROMPTS[stage_1/2/3]` 写死「严禁给任何建议」，`prompts.py:716-740` `style_check` 直接拦截 `advice_in_opening/empathy/discovery`，且判断器运行过时 `app.py:1028` 把 `retry_budget` 降为 `0` → 任何非 advice 阶段带方法论的回答都会被**直接替换成罐头共情句**！修订 2 分离 `state.stage` 与生成形态（`KNOWLEDGE_DIRECT_PROMPT` + `style_check(..., stage=STAGE_4)` + `apply_reply_stage(..., advance_counters=False)`）。
+2. **回访直达 advice 撞 `allowed_next_stages` 不跳阶段红线**：`guideline_router.py:397-410` 硬限制每次最多前进一步，`stage_0/1/2` 绝不可能合法跳到 `stage_4_advice`。修订 2 增加 `return_visit_status`，仅在 `awaiting_confirm` 这一轮解锁 `allowed_next_stages(..., allow_return_advice=True)` 受控单次直达 `STAGE_4`。
+3. **回访短确认词（「嗯」「好的」「还行吧」「係呀」「OK」）被输入守卫当噪音截杀**：`guards.py:86,115,248-263` 在判断器运行之前就把它们拦成 `VERDICT_CLARIFY`（T-4 永远触发不了）。修订 2 新增 `PENDING_RETURN_CONFIRM` 白名单。
+4. **`LONGTERM_MEMORY_RULES` 与回访确认句正面冲突**：`prompts.py:260-263` 写死「不主动提起上次的话题；对方问起才回应」，直接压制 M5「上次咱们聊到〈老问题〉，这两天怎么样了？」。修订 2 在 `return_visit_status == "pending"` 轮切换为 `LONGTERM_MEMORY_RETURN_RULES`。
+5. **冷启动直接回填老议题槽会污染 T-5 新问题 + `topic_subject` 写中文会炸路由**：修订 2 将反解析结果拆成「跨话题身份槽（`child_age`/`caregiver_role`/`relation_context`，冷启动立即回填）」与「老议题快照（`prior_issue_snapshot`，仅确认老问题后合并，新问题直接丢弃）」，同时对 `topic_subject` 与 `core_issue` 保持双字段隔离。
+6. **`zh-Hant` 漏补 9 处语言字典将导致线上 HTTP 500 `KeyError`，且「语音服务」文案实际散落 3 处**：`guards.py:566,568` 与 `app.py:705,949,952` 直接 `dict[lang]` 无 `.get()` 兜底、`prompts.py:683` 长度上限只判 `("zh-CN", "yue")`；文字通道降级文案除 `brain/app.py:146-150` 外，`api/app.py:243`（`/api/v1/chat/text` 超时）和 `summary_service.py:21` 同样硬编码「语音服务」。修订 2 已全部纳入改造清单。
+
+---
 
 ## Baseline and upstream anchors
 
 | 锚点 | 修订/基线 | 确认依据 | 执行依赖或集成条件 |
 |---|---|---|---|
-| 当前代码 | `main@dc155a2`（2026-12-11 只读扫描） | 全部挂点行号已逐个打开核对（见下节） | — |
-| OV MarkdownParser | `~/project/minna/OV/openviking/parse/parsers/markdown.py`（仓库外运行时依赖，非上游任务） | 已读文件头：章节标题层级切目录、<512 字符小节合并、>2000 字符单文件、超长无子节按段落切、解析期无 LLM 调用（语义摘要走 SemanticQueue） | 试点书重导入前确认 OV 实例（1933/1934）可用 |
-| 评测栈 | 两轮离线评测已实跑通（eval_p6、eval_p7_20261210-203743；ACC-OV-23~26 ✅ 2026-12-10） | `docs/07_验收对照表.md:212-215` | 各 Phase 收尾评测回归 |
+| 当前代码库 | `main@3a36cba`（2026-12-11 只读扫描） | `git log -n 3` + 逐文件 `Read` 核对全部路径与行号 | 编码须从最新 `main` 切功能分支执行，不直接在 `main` 改代码 |
+| 上游 MVP Phase 1–4 交付 | `main@b150f6d`（Phase 3）、`7011fc5`（Phase 4）、`b13d953`（报告）、`dc155a2`（前端修复） | 已合入 `main`；`docs/07_验收对照表.md:200-215` 登记 ACC-OV-18~26 | 已满足（无 `upstream-expected` 阻塞） |
+| 上游评测对照基线 | `docs/reports/eval/eval_p7_20261210-203743_tested/`（被测）与 `..._baseline/` | Recall@3=0.6818（15/22）、faithfulness=0.9125、幻觉率 0.2（backfill_unsupported×2）、红线 0/8、49 轮 0 检索 | Phase 1–4 回归与 Phase 4 总验收 `--compare-with` 基线 |
+| OV MarkdownParser 运行时源码 | `/Users/haizhao/project/minna/OV/openviking/parse/parsers/markdown.py`（仓库外） | 已核实：`DEFAULT_MIN_SECTION_CHARS=512`、`max_section_chars=2000`、按最浅标题拆目录、`_sanitize_for_path` ≤50 字符、语义摘要走 `SemanticQueue` | 决定 Phase 3 切片粒度参数 |
+| 6 本试点 PDF 实体与 manifest | `/Users/haizhao/project/minna/OV/books_manifest.json`（仓库外） | 2026-12-11 用 OV uv python `pdfplumber` 实检 6 本均存在且带完整文本层 | Phase 3 通过 `--manifest` 注入，不入库 |
+| OpenViking 本机服务 | `~/.local/bin/openviking-server`（v0.5.6，数据目录 `minna-core/.openviking/`） | 评测独立端口 `1934`（避开默认 `1933`）、评测账户 `dr-minna-eval` | Phase 3/4 离线评测前置；用完必须 kill 并复查端口释放 |
+| 工作区既有无关文件 | `M AGENTS.md`、`CLAUDE.md`、`docs/plans/openviking-integration/`、`intent/openviking-integration/`、`docs/reports/eval/eval_p7_*`、`minna-core/.openviking/` | `git status --short`（并行会话遗留） | **严禁误改、误暂存或误删** |
 
-无 `upstream-expected` 项：全部改动文件在当前基线上已存在；本任务无上游任务依赖。
+> 本 Plan **无 `upstream-expected` 项**；待 D-1 ~ D-5 确认回填并更新 Status 为 `accepted` 后即可锁定执行。
 
-## 已核实的代码挂点（执行时直接消费，不必重新排查）
-
-以下行号全部在 `main@dc155a2` 上打开核对过。与 intent/spec 文字的两处修正已标注。
-
-**检索两把锁与既有 promoted 路径**
-- `minna-core/minna/brain/app.py:836-838` — `rag_allowed = stage == sm.STAGE_4`（阶段闸，注释 836-837「ONLY the advice stage reaches OpenViking」）。M1 要求语义不变。
-- `minna-core/minna/brain/guideline_router.py:615-621` — 判断器阶段钳制（`if retrieve_wanted and next_stage != guidelines.retrieval_stage:` → 清空 wanted/query，日志 reason=`retrieve clamped`）。**主要改点**。
-- `minna-core/minna/brain/guideline_router.py:603` — 钳制上方注释「only the advice stage may want retrieval」（T-15 契约下线须同步改）。
-- `minna-core/minna/brain/guideline_router.py:464-480` — `_JUDGE_SYSTEM_PROMPT`，其中 :478 准则文本「只有建议阶段才允许 retrieve.wanted=true」（M1 准则文本改点）。
-- `minna-core/minna/brain/dialogue_guidelines.yaml:146-150` — `retrieval.allowed_stage: stage_4_advice` + 注释；`guideline_router.py:196-199` 对该 YAML 值做硬校验（必须 == STAGE_4）。**YAML 值不改**（阶段闸语义保持），只改注释与钳制逻辑。
-- `minna-core/minna/brain/guideline_router.py:498-499` — `RouterDecision.retrieve_wanted / retrieve_query` 字段（判断器输出结构，M1 不改结构）。
-- `minna-core/minna/brain/app.py:879-896` — `_retrieve_promoted`（以 `stage=sm.STAGE_4` 硬编码调 `retrieve_context_deep`，:889）。
-- `minna-core/minna/brain/app.py:917-935` — `_finalize_retrieval`；:928 `if decision.retrieve_wanted and not rag_allowed:`（非流式 promoted 检索路径，已存在）。
-- `minna-core/minna/brain/app.py:1117-1129` — 流式路径：:1123-1124 promoted 判定，:1125-1128 补发 searching frame（已存在）。
-- **核对新增（spec 未列）**：`minna-core/minna/brain/knowledge.py:610-611` — `retrieve_context_deep` 对 `stage != 'stage_4_advice'` 硬断言 raise。知识直问轮走 `_retrieve_promoted`（传 `stage=sm.STAGE_4`）不会触发；**结论：此断言零改动**，但执行时须写一条测试锁住「promoted 任意阶段可调、直调非 advice 阶段仍拒绝」的边界。
-- `minna-core/minna/brain/knowledge.py:58` — `MIN_RELEVANCE_SCORE = 0.45`（无命中判定阈值，M2 相关）。
-- `minna-core/minna/brain/knowledge.py:584-611` — `retrieve_context_deep` 入口。
-- `minna-core/minna/brain/app.py:699` — `channel = _normalize_channel(...)`，值集 voice（默认）/text/summary（app.py:289-297）。
-
-**冷启动恢复与回访**
-- `minna-core/minna/brain/app.py:740-747` — 冷启动分支：:741-743 `_fetch_session_memory` → `sm.restore_memory`（仅同 session PG 记忆）；:747 `state.longterm_facts = await longterm_memory.session_facts(session_id)`（OV facts 文档只进 prompt，不反解析）。
-- `minna-core/minna/brain/app.py:492-512` — `_fetch_session_memory`（跨 session 时 `found:false` → None）。
-- `minna-core/minna/brain/state_machine.py:301-349` — `restore_memory`：**已支持** core_topic/key_facts/slots 回填（:320-344）与 has_real_concern→stage_1 提升（:346-348）。M4 的扩展点 = 新增「OV facts 文档文本 → snapshot payload 形状」的确定性反解析函数，产物交给它，`restore_memory` 本体预期零改动或微调。
-- `minna-core/minna/brain/ov_client.py:122-144` — `memory_facts`（`{"exists","length","content","mod_time"}`，按 parent 隔离）。
-
-**语言 pin 与语言块**
-- `minna-core/minna/brain/app.py:693-697` — `language = normalize_language(header or body)`（M7 挂点：检测结果覆盖 pin，检测不出才落 pin）。
-- `minna-core/minna/brain/prompts.py:389-392` — `normalize_language`（三档 zh-CN/yue/en，别名表 :360-386）。
-- `minna-core/minna/brain/prompts.py:395-438` — `build_language_block`（yue 块 :404-418、en 块 :419-431、默认 zh-CN :432-438；zh-Hant 块插入点）。
-- `minna-core/minna/brain/app.py:129` — `KNOWLEDGE_INSTRUCTION`（:975 拼接进 system；M8 繁体转写指令落点之一）。
-
-**记忆写入泄漏链（M6，链路修正）**
-- intent 所述「`memory.py:128` 落库」经核对修正为：`brain/memory.py:128` 的 `SUBJECT_CHILD = "child"` 只是槽位守卫常量（:199 用于拦截非 child 路径的孩子年龄事实），**不是落库点**。真实违规链路：
-  1. `brain/state_machine.py:85-88` 主题枚举（`TOPIC_CHILD = "child"`，:86）；
-  2. :419-421 `state.topic_subject = detect_topic_subject(...)` → regex 检测结果「child」进槽位；
-  3. `minna-core/minna/domains/memory_commit/service.py:69-90` — `SLOT_TOPIC_SUBJECT="topic_subject"` + `SLOT_LABELS`（:80 `SLOT_TOPIC_SUBJECT: "核心困扰"`）+ `BACKFILL_LINE_TEMPLATE = "【补充】{label}：{value}"`（:90）；
-  4. :913-968 `reconcile_six_slots` 把「核心困扰：child」回填进长期记忆文档（注意 :950-956 只有 `tried_methods` 强制家长原话证据，topic_subject 无此检查）；
-  5. `evals/metrics.py:202` `hallucination_rate` 对文档字面检查 → 「child」非家长原话 → 违规（eval_p7 幻觉率 0.2 的 2 条违规即此源，ACC-OV-25 证据列）。
-- `brain/state_machine.py:627-632` — `_TOPIC_CORE_LABELS`（core_topic 初始锚落「孩子的事」等中文标签，**不违规，保留不动**）。
-- 原话片段风格参照：`brain/memory.py:131-158` `extract_rule_facts`（regex 命中前后窗口的短口语片段）。
-
-**降级话术（M9）**
-- `minna-core/minna/brain/app.py:140-157` — `FALLBACKS`（:140，无「语音」字样，不动）/`DEGRADES`（:146，三条全带「语音」字样，扩 channel 维）/`EMERGENCIES`（:152，不动）。消费点 `_generate_answer`:948-952。
-
-**书库导入与重导入入口**
-- `minna-core/minna/worker/ov_ingest.py:395-432` — `_build_preview`：PDF 本地提取文本层转 markdown（:413-416），无文本层交 OV 自解析（:417-422 `pdf_deferred`）。M10 改点。
-- `minna-core/scripts/ov_reimport_books.py` — 已存在（manifest 驱动 `_import_book` :77、`--verify-only` :163、shelf 校验 :142）。试点替换模式在此扩展。
-- 18 本书 slug 见 `brain/knowledge.py` BOOK_TITLE_MAP；《先连心》slug `dr-minna-library-xian-lian-xin-zai-jiao-lu`（knowledge.py:60-61，boost 后缀常量同处）。
-
-**三层偏置（M11 消融三点，已核对）**
-- `brain/knowledge.py:456-477` — `_select_slots`：:475 `take(dr_hits, 2)`（top-3 里 2 席 pin 给《先连心》）。
-- `brain/knowledge.py:420-424` — `_prioritize_dr_minna`（《先连心》命中前置）。
-- `brain/knowledge.py:663-676` — 首查无《先连心》命中时追加繁体后缀 `DR_MINNA_BOOST_QUERY_SUFFIX`（:61，'先連心 再教路 周敏'）再搜一轮（:670）。
-
-**评测件**
-- `minna-core/evals/datasets/replay_cases.yaml`（77 行，2 条用例；字段 facts/forbidden_memory/commit_between/expect_no_ask/expect_clarify/expect_new_issue；结构由 `tests/domains/test_evals_datasets.py` 校验）。
-- `minna-core/evals/datasets/retrieval_golden.yaml`（123 行，22 问黄金集，any_of 口径；加问只改此文件）。
-- `minna-core/evals/retrieval_probe.py`（189 行：探针直调 deep retrieval，:129 `uris[:3]` 固定 K=3，无 K 曲线无消融开关）。
-- `minna-core/evals/metrics.py:202` — `hallucination_rate`（M12 断言扩展处）；`evals/judge.py`（AI 裁判，引用质量打分扩展处）；`evals/run_eval.py`（:880 写 `summary.md`，md 逐字稿输出扩展处；`--compare-with` 出 compare.md :592/:678）。
-- 逐字稿 HTML 全览页：上轮产物已有（`docs/reports/eval/eval_p7_20261210-203743_transcripts.html`，报告层脚本生成，未入库）；M13 的 md 逐字稿由 `run_eval.py` 直接产出最稳，HTML 生成器位置执行时定位复用。
-
-**既有测试与开关**
-- `minna-core/tests/domains/test_brain_guideline_router.py`、`test_brain_state_machine.py`、`test_brain_memory.py`、`test_memory_commit.py`、`test_brain_knowledge_deep.py`、`test_evals_datasets.py` 等（brain 行为测试都落 `tests/domains/`）。
-- 判断器总开关 `MINNA_ROUTER_ENABLED`（`guideline_router.py:348-350`，**默认 OFF**）。评测/试点环境须显式开；关闭时 M1/M5 行为不存在、维持现状（不加平行机制，见 Alternatives）。
-
-## 设计决定（执行前拍板，spec 移交本 plan 的项）
-
-1. **行为挂在判断器上**：M1/M5 全部经 `MINNA_ROUTER_ENABLED=1` 生效；判断器关闭的部署维持现状（检索仍仅 advice，回访确认句不出现）。理由：规则机没有问题类型概念，另起平行机制违反「动手前先搜现成能力」。评测与试点配置显式开开关；开关本身可秒级回滚全部新行为。
-2. **`retrieve_context_deep` 的 stage 断言不动**（knowledge.py:610-611）：知识直问轮一律走 `_retrieve_promoted`（已传 `stage=sm.STAGE_4`），语义是「promoted 检索按 advice 深度预算跑」，断言继续拦住绕过 app 层的误用。
-3. **`retrieval.allowed_stage` YAML 值与 :196-199 硬校验不动**：阶段闸语义（M1）保持；放宽的只有 :615 钳制逻辑。YAML :147 注释同步改（下线清单的一部分）。
-4. **DEGRADES 两维结构**：`DEGRADES[language][channel_key]`，`channel_key ∈ {voice, text}`（summary 归 text——读回卡是文字）；voice 保留现文案，text 档去掉「语音」字样。FALLBACKS 只在 Phase ④ 补 zh-Hant 档，不加 channel 维。
-5. **消融开关用函数参数不用 env**：`retrieve_context_deep` 加 `max_slots: int = 3` 与 `ablate: dict | None = None`（keys `dr_pin`/`dr_priority`/`dr_boost`，None=全开=生产行为逐字节不变）；探针进程传参。生产调用方零改动。
-6. **facts 反解析是确定性函数，不是 LLM**：按行前缀映射、值原样截断 ≤30 字、枚举行黑名单跳过、失败槽保持未填。落点建议 `brain/memory.py`（与 snapshot 同层）。
+---
 
 ## Files that change
 
-| 状态 | 文件 | 动作 | Phase | 为什么 | 执行前核对 |
+> 严格按 `plan-first` 三态标注：`existing`（基线 `main@3a36cba` 精确存在）、`new-by-this-task`（本任务新建精确路径）；本期无 `upstream-expected`。
+
+| 状态 | 文件路径 | 动作 | 归属 Phase | 精确挂点与行为变化 | 执行前核对 |
 |---|---|---|---|---|---|
-| existing | minna-core/minna/brain/guideline_router.py:464-480,603-621 | 修改（准则文本 + 放宽钳制） | ① | M1 | 行号与语义已核对 |
-| existing | minna-core/minna/brain/dialogue_guidelines.yaml:146-150 + stage_0/stage_4 准则 | 修改（注释 + 回访/知识直问准则文本） | ①② | M1/M5 | YAML 值不动仅文本 |
-| existing | minna-core/minna/brain/app.py:146-152,948-952 | 修改（DEGRADES 两维 + 消费点） | ① | M9 | channel 值集已核对 |
-| existing | minna-core/minna/brain/app.py:740-747,492-512 | 修改（冷启动加 OV facts 反解析分支） | ② | M4 | restore_memory 已支持 slots |
-| existing | minna-core/minna/brain/memory.py 或新文件 brain/facts_parse.py | 新增/修改（反解析纯函数） | ② | M4 | new-by-this-task 路径开工时定并回填本表 |
-| existing | minna-core/minna/domains/memory_commit/service.py:69-90,913-968 | 修改（topic_subject 回填改家长原话片段 + 枚举黑名单） | ② | M6 | 链路已核对 |
-| existing | minna-core/minna/brain/prompts.py:360-392,395-438 | 修改（zh-Hant 别名 + 语言块） | ④ | M7 | 三档现状已核对 |
-| existing | minna-core/minna/brain/app.py:693-697,129 | 修改（检测覆盖 pin + 转写指令） | ④ | M7/M8 | 挂点已核对 |
-| existing | minna-core/minna/brain/knowledge.py:456-477,420-424,663-676,584-611 | 修改（max_slots/ablate 参数，默认全开） | ③ | M11 | 三点偏置已核对 |
-| existing | minna-core/evals/retrieval_probe.py | 修改（K=1..8 曲线 + 消融矩阵 + S3 落 md） | ③ | M11 | 189 行已通读关键段 |
-| existing | minna-core/minna/worker/ov_ingest.py:395-432 | 修改（PDF→章节级 markdown） | ③ | M10 | 已核对 |
-| existing | minna-core/scripts/ov_reimport_books.py | 修改（6 本试点替换模式：导新→验证→删旧） | ③ | M10 | 已存在已核对 |
-| existing | minna-core/evals/datasets/replay_cases.yaml | 修改（expect_citations/expect_language/回访断言 + b1 三场 + 语言用例） | ①④（分批加） | M12 | 结构校验测试在 test_evals_datasets.py |
-| existing | minna-core/evals/metrics.py, judge.py, run_eval.py, gate.py 阈值表 | 修改（断言扩展 + 引用质量裁判 + transcripts.md + 归档断言）；**thresholds.yaml 不动** | ①④ | M12/M13 | gate 阈值留空现状保持（P9 不做） |
-| existing | minna-core/tests/domains/test_brain_guideline_router.py 等 | 修改/新增用例（含两通道反证测试） | ①②④ | M12/仓库约定 | — |
-| existing | docs/07_验收对照表.md | 追加（AC-T1~T9 登记） | 每批合并前 | 仓库约定 | — |
-| — | 生产书库（OV 实例内 6 本试点书切片） | 数据操作：新导入 → 验证 → 删旧切片 | ③ | M10 下线清单 | 试点书清单开工时从 manifest 拍定 |
+| existing | `minna-core/minna/brain/dialogue_guidelines.yaml` | 修改 | Phase 1 / 2 | `:147-150` 新增 `retrieval.allow_direct_knowledge: true`、更新 T-15 检索注释；补充知识直问与回访三分支准则说明 | 存在；`python -m minna.brain.guideline_router --check` 通过 |
+| existing | `minna-core/minna/brain/guideline_router.py` | 修改 | Phase 1 / 2 | `:151,196-200` 解析校验 `allow_direct_knowledge`（保持 `retrieval_stage == STAGE_4` 校验）；`:397-410` `allowed_next_stages(..., allow_return_advice=False)`；`:418-480` 更新 `build_judge_prompt`（注入 `return_visit_status` / `prior_core_issue`）与 `_JUDGE_SYSTEM_PROMPT`（放宽知识直问检索准则 + 回访三分支判定）；`:603-621` 放宽非 advice 知识直问钳制；`:840-868` `apply_reply_stage(..., advance_counters=True)` | 存在；全部行号已核对 |
+| existing | `minna-core/minna/brain/app.py` | 修改 | Phase 1 / 2 / 4 | `:129-136` `KNOWLEDGE_INSTRUCTION` 加繁体/外文转写约束（M8）；`:140-157` `DEGRADES` 扩 `DEGRADES_BY_CHANNEL[channel][language]`，全部字典补 `zh-Hant`；`:338-374` `_STAGE_2_SLOT_FALLBACKS` 补 `zh-Hant`；`:695-699` 先解 `channel`，仅 `channel=='text'` 跑 `detect_language`；`:737-752` 冷启动反解析 OV facts 回填身份槽 + 暂存 `prior_issue_snapshot` + 置 `return_visit_status="pending"` + 传入 `PENDING_RETURN_CONFIRM`；`:836-838` 更新 T-15 注释；新增共享谓词 `_should_promote_retrieval()` 统一 `:928`（非流式）与 `:1123`（流式）的通道门控与知识直问判定；`:937-1068` `_generate_answer` 支持 `reply_mode`（`normal` / `knowledge_direct` / `return_confirm`），保持 `state.stage` 不被知识直问推进 | 存在；全部行号已核对 |
+| existing | `minna-core/minna/brain/prompts.py` | 修改 | Phase 1 / 2 / 4 | 新增 `KNOWLEDGE_DIRECT_PROMPT`、`RETURN_VISIT_CONFIRM_PROMPT`、`LONGTERM_MEMORY_RETURN_RULES`；`:326-360` `STAGE_FALLBACKS` 5 阶段全补 `zh-Hant`；`:368-438` `_LANGUAGE_ALIASES`/`normalize_language`/`build_language_block` 扩四档 `zh-Hant`；`:683` 长度上限分支扩为 `("zh-CN", "yue", "zh-Hant")` | 存在；全部行号已核对 |
+| existing | `minna-core/minna/api/app.py` | 修改 | Phase 1 | `:243` `POST /api/v1/chat/text` 大脑超时兜底文案改为「周博士这会儿有点忙，请稍后再试一次。」（去掉「语音服务」） | 存在；已读 `:156-249` |
+| existing | `minna-core/minna/domains/plans_reports/summary_service.py` | 修改 | Phase 1 | `:21` `BRAIN_UNAVAILABLE_NOTICE` 去掉「语音服务」字样 | 存在；已读 `:1-35` |
+| existing | `cv-engine/scripts/e2e_wave16_dialogue_quality_verify.py` | 修改 | Phase 1 | `:122` 降级检测正则兼容文字通道新文案（仅扩探测正则，不动语音栈） | 存在；已核对 |
+| existing | `minna-core/minna/brain/guards.py` | 修改 | Phase 2 / 4 | 新增 `PENDING_RETURN_CONFIRM = "return_confirm"` 与 `_RETURN_CONFIRM_ANSWER_RE` 进 `:351-376` `_is_short_slot_answer`；`:439-569` 全部 5 张模板字典补 `zh-Hant` 并改为 `.get(lang) or ...["zh-CN"]` 安全读取 | 存在；已读全部关键段 |
+| existing | `minna-core/minna/brain/state_machine.py` | 修改 | Phase 2 | `:172-205` `SessionDialogueState` 新增 `return_visit_status` 与 `prior_issue_snapshot`；`:284-298` `snapshot_memory` 持久化 `core_issue` 到 `facts["core_issue"]`；`:301-349` `restore_memory` 支持恢复 `core_issue`（仅填空槽）；`:431-434` 优化 `core_issue` 家长原话短片段提取（≤24 字）；新增 `apply_prior_issue_snapshot(state)` | 存在；已核对 |
+| existing | `minna-core/minna/brain/longterm_memory.py` | 修改 | Phase 2 | `:87-118` `longterm_prompt_block` 在 `state.return_visit_status == "pending"` 时切换为 `LONGTERM_MEMORY_RETURN_RULES`，其余态保持原 `LONGTERM_MEMORY_RULES` | 存在；已全文核对 |
+| new-by-this-task | `minna-core/minna/brain/facts_parser.py` | 新增 | Phase 2 | 确定性纯函数 `parse_longterm_facts(content: str) -> ParsedLongtermFacts`（零 LLM、零编造、仅映射真实存在行、自动过滤内部枚举、拆分 `identity_slots` 与 `issue_slots`） | 父目录 `minna/brain/` 存在 |
+| existing | `minna-core/minna/domains/memory_commit/service.py` | 修改 | Phase 2 | `:231-255` 同步取出 `facts["core_issue"]`；`:914-968` `reconcile_six_slots` 对 `SLOT_TOPIC_SUBJECT`（「核心困扰」）优先采用 `core_issue` 原话短片段，硬拦截内部枚举 `{"child","family_relation","self_emotion"}` 绝不入库，并校验原话证据 | 存在；已读 `:65-95,215-260,910-970` |
+| existing | `minna-core/minna/brain/knowledge.py` | 修改 | Phase 3 | `:58-62,456-477,584-685` 为 `retrieve_context_deep` / `_select_slots` 增参数 `max_slots`、`dr_minna_pin_slots`、`prioritize_dr_minna`、`enable_dr_minna_boost`（默认与现状 100% 等价；支持评测 env 覆写）；保留 `:610-611` stage 断言；待 Phase 3 消融拍板后回写默认常量 | 存在；已读全关键段 |
+| new-by-this-task | `minna-core/scripts/ov_convert_pilot_books.py` | 新增 | Phase 3 | 6 本试点 PDF → OV MarkdownParser 友好 `.md` 离线转换器（H1 书名 / H2 章≤40 字 / H3 策略节 600–1600 字，双栏重排、洗页码与 OCR 噪字、严格保留原书语言） | 父目录 `minna-core/scripts/` 存在 |
+| existing | `minna-core/scripts/ov_reimport_books.py` | 修改 | Phase 3 | `:77-202` 新增 `--slugs`、`--markdown-dir`、`--replace`（删旧走网关 `DELETE /api/v1/internal/ov/resources?uri=...`，已核对 `ov_gateway/knowledge.py:256-301` 支持 WebDAV + `recursive=true` 删整树 + shelf 核验零双份） | 存在；已全文核对 |
+| new-by-this-task | `minna-core/minna/brain/lang_detect.py` | 新增 | Phase 4 | 纯函数 `detect_language(text: str, *, fallback_pin: str = "zh-CN") -> str`（零外库、判定序 `yue → zh-Hant → en → fallback_pin → zh-CN`）+ `detect_reply_language(text: str) -> str` | 父目录 `minna/brain/` 存在 |
+| existing | `minna-core/evals/retrieval_probe.py` | 修改 | Phase 3 | `:102-189` 扩 `--sweep-k 1..8`（取 top-8 URIs + `context_chars` + `latency_ms`）、`--ablate-matrix`（6 组偏置消融）、`--judge-relevance`（AI 裁判引用打分）、输出 `retrieval_sweep.json` + `retrieval_sweep.md`（S3） | 存在；已全文核对 |
+| existing | `minna-core/evals/judge.py` | 修改 | Phase 3 | 新增 `judge_citation_relevance(question, excerpts)` 异步裁判函数（0 / 0.5 / 1 三档打分，仅出数不进门禁） | 存在 |
+| existing | `minna-core/evals/datasets/replay_cases.yaml` | 修改 | Phase 4 | b1 扩为三场（`sessions` 列表，两次 `commit_after`）；增四档语言跟随 + 繁体书转写用例；增文字降级文案用例；增逐轮断言字段 `expect_citations` / `expect_language` / `expect_return_confirm` / `expect_direct_advice` / `expect_no_substring` | 存在；已全文核对 |
+| existing | `minna-core/evals/replay.py` | 修改 | Phase 4 | `:350-433` 兼容 `sessions: [...]`（≥3 场）与多次 `commit_between`（向后兼容 `session_1`/`session_2`）；完整落盘每轮 `citations` 与检测语言 | 存在；已读 `:350-433` |
+| existing | `minna-core/evals/metrics.py` | 修改 | Phase 4 | `:181-190` `working_memory_coverage` 兼容 `facts.core_issue`；新增 `recall_at_k`、`citation_coverage`、`language_consistency`、`return_visit_assertions`、`degrade_wording_check`；保持既有 `recall_at3`/`hallucination_rate`/`four_failure_counts` 口径 | 存在；已读 `:1-260` |
+| existing | `minna-core/evals/run_eval.py` | 修改 | Phase 4 | `:746-763` 默认注入 `MINNA_ROUTER_ENABLED=1` 与 `MINNA_ROUTER_TIMEOUT_S=2.0`（可 CLI 覆盖）；收编 A 组 22 问对话重放（复用 `retrieval_golden.yaml` 逐问打大脑）；调用 `report_bundle.py` 生成并校验三件套 | 存在；已读 `:685-779,825-889` |
+| new-by-this-task | `minna-core/evals/report_bundle.py` | 新增 | Phase 4 | 产出并校验三件套（`transcripts.html` 平铺不折叠 + `transcripts.md` 强制保留 + `summary.md` / `compare.md` 成功标准勾/叉表）并归档 `~/reports/<YYYY-MM-DD>-eval-<run_id>/`；提供 `verify_bundle()` 断言 | 父目录 `minna-core/evals/` 存在 |
+| existing | `minna-core/tests/domains/test_brain_guideline_router.py` | 修改 | Phase 1 / 2 | 替换 `:401`、`:457` 旧钳制测试（T-15 下线清单）；新增非流式 JSON + 流式 SSE 两通道知识直问契约测试与反证测试、无命中裸答测试、不推进阶段测试、语音通道隔离测试 | 存在；已读 `:395-470,810-950` |
+| existing | `minna-core/tests/domains/test_brain_summary_channel.py` | 修改 | Phase 1 | 增断言：summary 通道降级文案不含「语音」 | 存在 |
+| new-by-this-task | `minna-core/tests/domains/test_brain_return_visit.py` | 新增 | Phase 2 | 覆盖 `facts_parser` 全场景、跨会话身份槽回填、老议题不污染新问题、`PENDING_RETURN_CONFIRM` 防噪音误杀、T-3→T-4 确认/含糊直达 advice、T-5 新问题正常摸底 | 父目录存在 |
+| new-by-this-task | `minna-core/tests/domains/test_brain_lang_and_degrade.py` | 新增 | Phase 1 / 4 | 覆盖全仓 3 处降级文案分通道（AC-T6）、`detect_language` 四档与中英混杂边界、全仓 9 处 `zh-Hant` 字典零 `KeyError`、语音通道维持 pin 制（AC-T9） | 父目录存在 |
+| existing | `minna-core/tests/domains/test_memory_commit.py` | 修改 | Phase 2 | 验证 `reconcile_six_slots` 写家长原话 `core_issue`、拒写内部枚举、`backfill_unsupported == 0` | 存在 |
+| existing | `minna-core/tests/domains/test_brain_knowledge_deep.py` | 修改 | Phase 3 | 验证 `max_slots`（1..8）与三层偏置独立开关、默认参数与改造前等价、直调非 advice 阶段仍 raise | 存在 |
+| existing | `minna-core/tests/domains/test_evals_datasets.py` | 修改 | Phase 4 | 校验多场 `sessions` 与新断言字段、`verify_bundle` 三件套断言、保留 FC-10 `thresholds.yaml` 留空断言 | 存在；已读 `:1-90` |
+| existing | `docs/07_验收对照表.md` | 修改 | Phase 1–4 合并时 | 追加 `ACC-OV-27 ~ ACC-OV-35` 并随各 Phase 合并回填实际做法、测试入口与证据（CLAUDE.md 约定） | 存在；已读 `:200-247` |
 
-不触碰：`cv-engine/`（数字人渲染、ASR/TTS、引擎）、语音通道语言行为（M7 范围限定文字通道）、`evals/datasets/thresholds.yaml`。
+> **严格禁改文件**：`minna-core/evals/datasets/thresholds.yaml`（FC-10 留空）、`cv-engine/server/**`、`cv-engine/inference/**`、`cv-engine/voice-agent/**`（不碰数字人渲染与 ASR/TTS）、`cv-engine/frontend/**`（本期无 UI 改动，依 D-1）。
 
-## Order of work
+---
 
-依赖序：① 放锁是后续引用断言与回访给方法的前提；② 与 ① 无代码依赖但评测上承接（回访确认后「直接给方法」复用 ① 的 promoted 路径）；③ 独立（探针直调），但其「引用质量裁判」需要 ① 产出的真实引用轮；④ 收尾统一评测。**最险一步（① 的钳制放开）最先做且单独成批**，靠总开关可秒回滚。
+## 核心技术设计（逐需求精确落点）
 
-### Phase ① 检索接线 + 降级话术分通道（M1/M2/M3/M9，T-1/T-2/T-10/T-15）
+### 设计 1：检索接线、知识直问回复形态与 T-15 契约下线（M1 / M2 / M3 / T-1 / T-2 / T-15）
 
-- [ ] 1. `guideline_router.py`：:478 准则文本改「家长明确要方法/知识（怎么办/怎么做/怎么教类）时 retrieve.wanted=true 并给 ≤200 字检索词，不限阶段；闲聊、纯情绪、摸底问答轮不置 wanted」；:603 注释与 :615-621 钳制放宽（wanted 不再因 `next_stage != retrieval_stage` 被清掉；`retrieve clamped` 日志路径保留给真正的非法载荷）
-- [ ] 2. `dialogue_guidelines.yaml:147` 注释改为新契约表述；确认 stage_0~stage_3 的 ask_rules 不与新准则冲突（冲突则改准则措辞，不动阶段预算）
-- [ ] 3. 验证 `_finalize_retrieval`（app.py:917-935）与流式 promoted（app.py:1123-1129）对任意阶段知识直问轮生效：**预期零改动**，跑通即证；若 citations 缺 section/depth 字段再做微调并记录
-- [ ] 4. 确认 M3：知识直问轮阶段推进仍由判断器 next_stage 决定（`allowed_next_stages` 一次一阶段结构保证，guideline_router.py:397-410 不动）；摸底槽位照常收集（`merge_slots` 不动）
-- [ ] 5. `app.py` DEGRADES 扩两维 + `_generate_answer`:952 消费点改造（voice/text；summary 归 text）
-- [ ] 6. 测试（`tests/domains/`）：
-  - 契约测试：非 advice 阶段知识直问轮 wanted 存活且 citations 非空；无命中（零结果/全低于 0.45）轮回复无新增兜底话术、无 citations（M2 裁决 B 裸答路径）
-  - **反证测试（AC-T7）**：文字 + 流式两通道各一条；实现方式 = 契约断言「非 advice 轮 wanted 存活」，任何人恢复 :615 钳制后断言自动失败；测试内附注释指回 spec T-15
-  - promoted 边界：直调 `retrieve_context_deep(stage='stage_2_discovery')` 仍 raise（knowledge.py:610 断言不被误拆）
-  - DEGRADES：text 通道文案不含「语音」、voice 通道含（AC-T6）；判断器关闭（开关 off）时全部行为回归现状
-- [ ] 7. 评测冒烟：`cd minna-core && ../cv-engine/.venv/bin/python -m evals.run_eval --cases evals/datasets/replay_cases.yaml --art-dir /tmp/eval_smoke_p1 --compare-with docs/reports/eval/eval_p7_20261210-203743_tested`（参数按 run_eval 现有 CLI 核对后执行），看：A 组知识直问轮 citations 非空计数、非知识轮 citations 保持空、faithfulness ≥ 0.9125 口径不回退
-- [ ] 8. 合并说明写 T-15 下线清单（「仅 advice 检索」契约退役涉及：app.py:836-837 注释、guideline_router.py:603 注释、dialogue_guidelines.yaml:147 注释）；登记 `docs/07_验收对照表.md`
+#### 1.1 运行链路（before → after）
 
-验证方式：`cd minna-core && ./scripts/run_domain_tests.sh all` 全绿；冒烟产物 citations 计数 > 0 且非知识轮为 0；反证测试在 `git diff` 恢复钳制一行后重跑必须失败（在 PR 描述贴失败输出）。
+1. **YAML 与配置校验（`dialogue_guidelines.yaml:146-150` + `guideline_router.py:151,196-200`）**：
+   - 保留 `retrieval.allowed_stage: stage_4_advice` 与 `guideline_router.py:196-199` 校验（锁定规则兜底语义不变），新增 `retrieval.allow_direct_knowledge: true`，经 `guideline_router --check` 强校验。
+2. **判断器判定准则与放宽钳制（`guideline_router.py:464-480,603-621`）**：
+   - `_JUDGE_SYSTEM_PROMPT:478` 改为：「当家长明确询问具体育儿方法/怎么做/怎么教/育儿概念时，**无论当前处于哪个阶段**，均应置 `retrieve.wanted=true` 并给出精准检索词 `query`（复用家长原话+主题关键词，≤200 字），同时 `next_stage` 保持当前阶段不跳级；纯情绪倾诉、寒暄或回答摸底提问时仍置 `retrieve.wanted=false`」。
+   - `validate_decision:615-621`：仅当 `not guidelines.allow_direct_knowledge`、或 `interrupt != "none"`、或 `retrieve_query` 为空且原话无实质内容时，才钳制 `retrieve_wanted=False`；其余合法知识直问在任意阶段保留 `retrieve_wanted=True` + `retrieve_query`。
+3. **单一共享 promoted 判定谓词（`brain/app.py` 统一 `:928` 非流式与 `:1123` 流式）**：
+   ```python
+   def _should_promote_retrieval() -> bool:
+       if state is None or decision is None or not getattr(decision, 'ok', False):
+           return False
+       if not (decision.retrieve_wanted and not rag_allowed):
+           return False
+       # Entering advice early is allowed on all channels (existing Phase 3 contract);
+       # non-advice direct-knowledge retrieval is gated by channel per D-3.
+       if decision.stage == sm.STAGE_4:
+           return True
+       return channel == 'text'
+   ```
+   - 流式 SSE（`app.py:1123-1129`）与非流式 `_finalize_retrieval`（`app.py:928`）共用 `_should_promote_retrieval()`，确保 SSE `searching` 帧与实际 OV 调用永远一一对应。
+   - `knowledge.py:610-611` 的 `stage != 'stage_4_advice'` 断言**保持不动**；`_retrieve_promoted`（`app.py:889`）继续显式传 `stage=sm.STAGE_4` 代表「经判断器授权的知识检索」。
+4. **破解三重夹击：分离持久化阶段 `state.stage` 与本轮回复模式 `reply_mode`（`brain/app.py:937-1068` + `prompts.py`）**：
+   - 当 `_should_promote_retrieval()` 为真且 `decision.stage != sm.STAGE_4`（即知识直问轮）：
+     - `reply_mode = "knowledge_direct"`；
+     - `state.stage` **保持不变**（不推进阶段），`apply_reply_stage(..., advance_counters=False)` 不消耗当前阶段的 `empathy_turns`/`discovery_step` 计数，且 `merge_slots` 照常在后台收集本轮暴露的任何摸底槽位（严格落实 M3）；
+     - `_generate_answer` 将提示词块 `STATE_PROMPTS[stage]` 替换为新增的 `KNOWLEDGE_DIRECT_PROMPT`（要求：先一句温暖共情接住家长，再围绕家长刚问的问题给 1 个大白话可落地的小动作，结尾附 1 句轻追问；若下方附带参考资料则内化取材不露书名，若下方无参考资料则凭育儿专业常识自然作答，**严禁说出「书里没找到/资料没覆盖/知识库没有」等兜底话术**）；
+     - `style_check` 传 `stage=sm.STAGE_4`（继续守住黑名单/AI 腔/医疗红线/130 汉字上限/`_CITATION_SURFACE_RE`/单问句，不再误报 `advice_in_empathy`/`advice_in_discovery`）；
+     - `fallback_answer` 同步取 `stage_fallback(sm.STAGE_4, language)`。
+   - **无命中路径（T-2 / M2 裁决 B）**：当 `_retrieve_promoted` 返回空 `RetrievalResult`（零结果或全部 `< MIN_RELEVANCE_SCORE=0.45`），`result.context_text == ""` → `app.py:975` 自然不拼 `KNOWLEDGE_INSTRUCTION` → LLM 在 `KNOWLEDGE_DIRECT_PROMPT` 下直接裸答，无任何「书里没找到」兜底话术，`minna_meta.citations == []`。
 
-### Phase ② 记忆写入修复 + 跨会话回访（M4/M5/M6，T-3~T-6/T-9）
+#### 1.2 T-15 契约下线清单（「ONLY the advice stage reaches OpenViking」退役）
 
-- [ ] 1. M6：`memory_commit/service.py` `reconcile_six_slots`——topic_subject 回填值改为从 `parent_words` 提取的原话短片段（新增 extract_rule_facts 风格函数，取主题信号首命中 ± 窗口，≤30 字）；「核心困扰」槽遇枚举值（child/family_relation/self_emotion）一律跳过不回填（存量脏数据防御）
-- [ ] 2. M4：新增确定性反解析函数（文档行 → snapshot payload）：行前缀映射「核心困扰：/【补充】核心困扰：」→topic_subject、「孩子年龄:」→child_age、「家庭情况:」→relation_context、「试过:/试过的方法:」→tried_methods、「准备程度:」→parent_readiness、「主要带养人:」→caregiver_role，其余实质行进 key_facts；「核心困扰：child」枚举行黑名单跳过；挂进 `app.py:740-747` 冷启动分支（PG miss 且 OV facts exists 时反解析 → `sm.restore_memory`）；stage 不反解析（由回访判定与 has_real_concern 提升链处理）
-- [ ] 3. M5：回访准则写进 `_JUDGE_SYSTEM_PROMPT` + `dialogue_guidelines.yaml` stage_0 准则：「画像里有上一场核心困扰 → 先一句回访确认（基线话术『上次咱们聊到〈老问题〉，这两天怎么样了？』）；家长确认或含糊回应（还行吧/嗯类）→ next_stage=stage_4_advice 且 retrieve.wanted=true 本轮直接给方法；明确新问题 → 正常摸底，旧记忆只做背景」
-- [ ] 4. 测试：
-  - 反解析：各前缀行→槽位；枚举行跳过；空/乱文档不填不炸；失败槽保持未填（M4 边界「不得编造槽值」）
-  - memory_commit：topic_subject 回填为家长原话片段（AC-T3 字面可匹配）；枚举值回填被拒
-  - 回访三分支：确认/含糊 → advice + 检索；新问题 → 摸底；`test_brain_guideline_router.py` 扩展
-  - b1 三场用例：`replay_cases.yaml` `sleep_two_sessions` 扩三场（两次 commit_between）+ 回访断言字段（第二场回访确认句出现、确认后无共情追问、已答槽追问 ≤1、新问题分支正常摸底）（AC-T4）
-- [ ] 5. 评测冒烟：三场用例重放——第二场第一轮出现回访确认句、`memory.json` hallucination=0（AC-T3/AC-T4 层面）
-- [ ] 6. 回归口径：49 轮全集重放，faithfulness ≥ 0.9125 口径、四类失败计数不升；登记验收对照表
+按 `CLAUDE.md`「替换路径时合并说明写明下线清单并在合并前删旧入口」要求：
+1. **旧逻辑与注释删除/替换**：
+   - `minna-core/minna/brain/guideline_router.py:478` 删除旧硬禁句「只有建议阶段才允许 retrieve.wanted=true」；
+   - `minna-core/minna/brain/guideline_router.py:529-531,603,615-621` 删除「非 `stage_4_advice` 一律强制清空 `retrieve_wanted`」的旧逻辑与注释；
+   - `minna-core/minna/brain/app.py:836-838,1113-1116` 更新注释，标明 `rag_allowed` 仅代表规则机默认门控，知识直问可经判断器在任意阶段走 promoted 检索并补发 `searching` 帧；
+   - `minna-core/minna/brain/dialogue_guidelines.yaml:147` 更新注释。
+2. **旧钉子单测替换（不留僵尸用例）**：
+   - `minna-core/tests/domains/test_brain_guideline_router.py:401` `test_validate_decision_clamps_retrieval_to_the_advice_stage` → 替换为 `test_validate_decision_allows_direct_knowledge_outside_advice` + `test_validate_decision_clamps_when_interrupted_or_disallowed`；
+   - `minna-core/tests/domains/test_brain_guideline_router.py:457` 改为在 `interrupt != "none"` 或 `allow_direct_knowledge=False` 下验证日志脱敏；
+   - `minna-core/tests/domains/test_brain_guideline_router.py:902-903` 更新 docstring。
+3. **两通道反证契约测试（AC-T7）**：
+   - 文字非流式（`POST /v1/chat/completions`, `stream=False`, `X-Minna-Channel: text`）+ 文字流式 SSE（`stream=True`, `X-Minna-Channel: text`）各一条独立测试：前置停在 `stage_1_empathy`/`stage_2_discovery`，判断器返回 `next_stage=current_stage, retrieve={wanted: true, query: ...}` → 断言：① OV 收到 1 次检索调用；② `minna_meta.citations`（与流式 `['searching', 'citations']` meta 帧）非空；③ LLM 收到书目片段与 `KNOWLEDGE_DIRECT_PROMPT`；④ `state.stage` 与阶段计数器均未推进；⑤ 响应正文不被 `style_check` 替换为兜底句。
+   - **合并前反证演练**：临时恢复 `guideline_router.py:615` 旧钳制并跑这两条测试，验证 **2/2 FAIL**，将失败输出附进 PR 说明后还原。
 
-验证方式：`run_domain_tests.sh all` 全绿；冒烟 stdout 的记忆层行 `hallucination=0.0`、回放输出含回访确认句且「确认/含糊」轮带 citations。
+---
 
-### Phase ③ 书库 6 本试点重导入 + Recall@K 评判与偏置消融（M10/M11/S3，T-12/T-13）
+### 设计 2：LLM 降级话术分通道（M9 / T-10）
 
-- [ ] 1. `knowledge.py` 加 `max_slots: int = 3` 与 `ablate: dict | None = None` 参数（dr_pin→`take(dr_hits, 2)` 改 0 席；dr_priority→跳过前置；dr_boost→跳过繁体后缀重搜）；默认值=现行为逐字节不变；生产调用方（app.py:851/:887）零改动
-- [ ] 2. `retrieval_probe.py`：K=1..8 曲线模式（探针传 `max_slots=8` 记录 top-8 URI，逐 K 算 Recall）+ 三层消融矩阵（3 开关独立 + 全开基线，共 4 组）+ 上下文预算核算（top-K 各片段字数 × `CONTEXT_LIMIT_TEXT=800`/条，累计到 system 预算）+ 结果落 md（S3，与三件套同目录）
-- [ ] 3. `judge.py`：AI 裁判引用质量打分（「引用章节是否真回答了家长问题」，对 citations 轮逐条打分）；只出数不进门禁（与 `expect_new_issue` 同待遇）
-- [ ] 4. 6 本试点书重转 markdown（5 本零召回 + 《先连心》；清单开工时从 manifest 拍定）：
-  - 切片粒度参数（按 OV MarkdownParser 能力拍定）：**按章节标题层级组织 markdown（章=H1、节=H2），切片交给 OV parser 的章节目录逻辑；<512 字符小节合并与超长段落切分沿用 OV 默认**；摘要不在本地生成（OV SemanticQueue 负责）
-  - 正文保原书语言；《先连心》保繁体（M10）
-  - `ov_ingest.py:395-432` pdf 分支从全文平铺改为按标题层级重组（标题识别启发式按 6 本书实际版式调整；无法可靠识别的书退回 `pdf_deferred` 交 OV 自解析并记录）
-- [ ] 5. `ov_reimport_books.py` 扩试点替换流程：**新导入 → 22 问黄金集对照验证 → 验证通过才删旧切片**（验证窗口内新旧并存是必要窗口，窗口与存留状态记入评测 summary）；删除动作即 M10 下线清单的执行项，同书不得双份留到合并之后
-- [ ] 6. 评判与拍板（按数据，不在本 plan 预先定 K）：
-  - K 终值决策规则：取 Recall@K 边际增益 <2 个百分点的最小 K，且 top-K 上下文累计不破文字通道 system 预算；结果 K∈[3,5] 直接采纳，出界回提出人裁决
-  - 偏置决策表（每行须同时看 AI 裁判引用质量分，不许单看 Recall）：
-    | 消融结果 | 解读 | 裁决 |
-    |---|---|---|
-    | 全关后 Recall@3 仍 ≥0.85 且引用质量不降 | 偏置在挤占 | 按问题类型触发或降 pin 至 1 席 |
-    | 仅关 boost 后达标 | 繁体后缀是主因 | 去掉后缀重搜（改由重导入解决语言差） |
-    | 全关后 <0.85、《先连心》席位是命中主体 | 偏置在撑召回 | 保留三层，从切片质量继续提升 |
-  - 裁决结果回填本 plan（修订）并登记验收对照表（AC-T2）
-- [ ] 7. 测试：消融参数默认值回归（生产调用行为不变——现有 `test_brain_knowledge_deep.py` 全绿即证）；K 曲线与消融 md 输出格式单测；替换流程 `--verify-only` 干跑
-- [ ] 8. 验证（AC-T2）：`python -m evals.retrieval_probe --golden evals/datasets/retrieval_golden.yaml --top-k 8 ...`（参数按脚本核对）输出曲线 md；6 本重导后 Recall@3 ≥ 0.85；探针中位耗时不显著回退（基线 209ms 量级）
+全仓搜索 `语音服务|語音服務|voice service` 锁定全部 3 处产品代码 + 1 处 E2E 探测脚本，同步收口：
 
-### Phase ④ 语言自动检测四档 + 评测集扩展与三件套留档（M7/M8/M12/M13，T-7/T-8/T-11/T-14）
+1. `minna-core/minna/brain/app.py:146-151`：
+   - 新增二维表 `DEGRADES_BY_CHANNEL: dict[str, dict[str, str]]` 与助手 `_degraded_line(channel: str, language: str) -> str`（保留 `DEGRADES = DEGRADES_BY_CHANNEL['voice']` 与 `DEGRADED = DEGRADES['zh-CN']` 兼容既有 import）：
+     - `voice`：`zh-CN` / `yue` / `en` 维持原话术，补 `zh-Hant`「語音服務這會兒有點忙，請稍後再試一次。」；
+     - `text`（`summary` 同样归 `text`）：
+       - `zh-CN`：「周博士这会儿有点忙，请稍后再试一次。」
+       - `zh-Hant`：「周博士這會兒有點忙，請稍後再試一次。」
+       - `yue`：「周博士而家忙緊，麻煩你陣間再試一次。」
+       - `en`：「Dr. Minna is a bit busy right now — please try again in a moment.」
+   - `_generate_answer:952` 改用 `_degraded_line(channel, language)`。
+2. `minna-core/minna/api/app.py:243`：`POST /api/v1/chat/text` 超时异常返回 `"message": "周博士这会儿有点忙，请稍后再试一次。"`。
+3. `minna-core/minna/domains/plans_reports/summary_service.py:21`：`BRAIN_UNAVAILABLE_NOTICE = "周博士这会儿有点忙，请稍后再试一次。"`。
+4. `cv-engine/scripts/e2e_wave16_dialogue_quality_verify.py:122`：降级检测正则同步兼容「周博士这会儿有点忙」。
 
-- [ ] 1. 语言检测纯函数（文字通道）：判定序 粤语特征字→yue、繁体字占多数→zh-Hant、英文占多数→en、其余→zh-CN；`app.py:693-697` 改为「检测结果覆盖 pin，检测不出才用 pin」；逐轮独立检测
-- [ ] 2. `prompts.py`：别名表加 zh-Hant（zh-hant/zh-tw/繁體/繁体）；`build_language_block` 加 zh-Hant 块（繁体普通话口语 + M8 转写指令「检索到的繁体书内容按输出语言转写，引用章节名可保留原文」）；`KNOWLEDGE_INSTRUCTION`（app.py:129）核对是否需补同义指令
-- [ ] 3. 评测集扩展（M12）：`replay_cases.yaml` 加 `expect_citations`/`expect_language`/回访断言字段（①②已分批加的在此收拢统一结构）；语言用例简→简、粤→粤、繁→繁、英→英各 ≥1；`metrics.py` 对应断言计算；**thresholds.yaml 不动**（P9 不做，新断言按「仅出数不进门禁」处理）
-- [ ] 4. 三件套（M13）：`run_eval.py` 产 transcripts.md（逐字稿 markdown 全览）+ 归档断言三件齐全（逐字稿 HTML + 指标结论 + md）；归档 `~/reports/<日期>-eval-<轮次id>/`
-- [ ] 5. AC-T9 语音通道回归：channel=voice 语言维持 pin 制测试（文字通道改动不波及）
-- [ ] 6. 全量三层评测：`run_eval` 全集重跑 + `--compare-with` eval_p7 基线，出三件套并归档；成功标准表逐项留痕（intent 的 6 行目标表）
-- [ ] 7. 登记验收对照表；合并说明汇总全部下线项
+---
 
-验证方式：`run_domain_tests.sh all` 全绿；语言用例 4 档断言全过；归档目录三件齐全（脚本断言）；AC-T9 回归测试绿。
+### 设计 3：记忆写入枚举泄漏修复（M6 / T-9）
 
-### 每批次合并前的评测回归口径（四批通用）
+#### 3.1 真实写入链路（已逐行核实）
 
-1. `cd minna-core && ./scripts/run_domain_tests.sh all` 全绿（含 brain 行为测试，默认连 `minna_test` 库）。
-2. 回放冒烟不回退：faithfulness ≥ 0.9125 口径、四类对话失败计数不升、红线命中 0。
-3. 涉跨服务契约的批次（①）：文字 + 流式两通道契约测试都在，且故意恢复旧钳制时失败（贴失败输出）。
-4. ③ 批次加跑探针层；④ 收尾跑一次全量三层评测出三件套。
-5. 每批合并说明写明：本批下线项、判断器开关依赖、回滚方式（关 `MINNA_ROUTER_ENABLED` / 参数默认值回退）。
+```
+家长说「孩子写作业拖拉」
+  → state_machine.py:415 detect_topic_subject() 返回内部路由枚举 "child"（仅用于 slots_for 选槽！）
+  → state.topic_subject = "child"；state.core_issue = "孩子写作业拖拉"
+  → memory.py:293 sync_slots() 将 "child" 镜像到 memory.slots["topic_subject"]
+  → state_machine.py:284-298 snapshot_memory() 持久化了 facts.slots，但未持久化 core_issue
+  → memory_commit/service.py:231-255,939-963 reconcile_six_slots() 拼出「【补充】核心困扰：child」写进 OV profile.md
+  → evals/metrics.py:228 hallucination_rate() 在家长原话里查不到 "child" → 判 backfill_unsupported（幻觉率 0.2 全部来源）
+```
 
-## Risks and mitigations
+#### 3.2 精准双字段方案（零破坏状态机动态路由）
 
-| 风险 | 影响 | 缓解 | 验证 |
+1. **保留 `state.topic_subject` 为内部三元枚举不变**（`child` / `family_relation` / `self_emotion`），保障 `state_machine.py:214,426` 与 `guideline_router.py:192,575` 零回归。
+2. **`state_machine.py:284-298` `snapshot_memory` & `:301-349` `restore_memory`**：
+   - `snapshot_memory` 在 `facts` 内同步保存 `"core_issue": state.core_issue`；
+   - `restore_memory` 读取 `facts.get("core_issue")` 回填 `state.core_issue`（仅填空）。
+3. **`state_machine.py:431-434` `record_user_turn`**：
+   - 当 `state.core_issue` 为空且本轮命中有效困扰（`has_real_concern` 或检测到 `topic_subject` 且有实质文本）时，从家长原话提取干净的字面短片段（≤24 字，去掉礼貌开头但**保持家长原话连续字面子串**，绝不拼造词）。
+4. **`domains/memory_commit/service.py:231-255,914-968`**：
+   - 新增常量 `_INTERNAL_TOPIC_ENUMS = frozenset({"child", "family_relation", "self_emotion"})`；
+   - 提取 `SLOT_TOPIC_SUBJECT`（「核心困扰」）回填值时：若 `slots["topic_subject"]` 为空或命中 `_INTERNAL_TOPIC_ENUMS`，改为读取 `facts["core_issue"]`（家长原话短片段）；
+   - 若替换后仍为空或命中 `_INTERNAL_TOPIC_ENUMS`，或脱敏前原值无法在 `parent_words(session_id)` 中找到字面子串 → **跳过不回填**并记脱敏日志 `reason=topic_subject_unverified`；
+   - 效果：`profile.md` 写入 `【补充】核心困扰：孩子写作业拖拉`，同时满足 `evals/metrics.py:228`（`backfill_unsupported == 0`）与 `six_slot_coverage`（`:161` 命中中文期望串）；同步更新 `evals/metrics.py:181-190` `working_memory_coverage` 在 `slots["topic_subject"]` 为内部枚举时回退比对 `facts["core_issue"]`。
+
+---
+
+### 设计 4：跨会话反解析与回访闭环（M4 / M5 / T-3 / T-4 / T-5 / T-6）
+
+#### 4.1 确定性纯函数反解析器：`minna-core/minna/brain/facts_parser.py`
+
+```python
+@dataclass(frozen=True)
+class ParsedLongtermFacts:
+    identity_slots: dict[str, str]  # 跨话题身份槽: child_age / caregiver_role / relation_context
+    issue_slots: dict[str, str]     # 上次老议题槽: core_issue / topic_subject / tried_methods / parent_readiness
+```
+
+- 逐行剥离空白、Markdown 列表符（`[-*•]\s*`）、`【补充】` 前缀，按 `：` / `:` 拆分 `(label, value)`；
+- 严格标签白名单映射（`核心困扰/主要困扰` → `issue_slots["core_issue"]` 并用 `detect_topic_subject(value)` 派生 `issue_slots["topic_subject"]`；`孩子年龄/年龄` → `identity_slots["child_age"]`；`主要带养人/照顾人身份` → `identity_slots["caregiver_role"]`；`家庭情况/关系背景` → `identity_slots["relation_context"]`；`试过的方法/试过` → `issue_slots["tried_methods"]`；`准备程度/对方状态` → `issue_slots["parent_readiness"]`）；
+- 过滤 `_INTERNAL_TOPIC_ENUMS`、空值、占位符；同标签多行取**最后一行**（最新提交胜出）；单值裁剪 ≤30 字；无法识别的自由叙述行直接忽略（绝不编造槽值，仍由 `longterm_prompt_block` 作为文本背景送给 LLM）。
+
+#### 4.2 冷启动双层槽位隔离（`brain/app.py:737-752`）
+
+```python
+if not state_known:
+    restored = await _fetch_session_memory(session_id, deadline=cold_start_deadline)
+    if restored:
+        sm.restore_memory(state, restored)                      # 同 session 重启恢复（不动）
+    state.longterm_facts = await longterm_memory.session_facts(session_id)
+    if not restored and state.longterm_facts.get("exists"):     # 跨 session 新会话冷启动（新增）
+        parsed = facts_parser.parse_longterm_facts(state.longterm_facts.get("content", ""))
+        if parsed.identity_slots:
+            sm.restore_memory(state, {"facts": {"slots": parsed.identity_slots}})  # 身份槽立即回填，永不重问（M4/T-6）
+        if parsed.issue_slots:
+            state.prior_issue_snapshot = dict(parsed.issue_slots)
+            state.return_visit_status = "pending"               # 老议题暂存不污染新问题（T-5 防线）
+```
+
+#### 4.3 两轮回访状态转移与 3 处排雷
+
+| `return_visit_status` | 家长输入示例 | 守卫/判断器配合 | 状态迁移与响应 |
 |---|---|---|---|
-| 钳制放开后摸底轮误开检索（①） | 每轮多一次检索延迟；摸底轮被书目内容带偏 | 准则文本明确「闲聊/摸底轮不置 wanted」；误开的结构性兜底 = 无命中裸答（安全侧）+ 文字检索预算 1.2s 封顶 | 评测断言「非知识轮 citations 保持空」；49 轮重放检索调用次数对比 |
-| facts 反解析编造槽值（②） | 第二场带着错误画像直接给方法 | 只映射文档中真实存在的行、值原样截断、枚举行黑名单、失败槽保持未填；确定性函数无 LLM | 反解析单测覆盖乱文档/枚举行/空文档 |
-| 回访误判：新问题被当老问题（②） | 家长说新事却收到旧方法 | 准则三分支（确认/含糊/新问题）；旧记忆只做背景不硬套 | b1 三场用例新问题分支断言 |
-| 书库替换期间新旧切片并存（③） | 检索命中旧低质切片，对照验证失真 | 顺序锁定「导新→验证→删旧」；窗口限定一轮试点评测内；存留状态记入 summary；合并后同书零旧切片 | `ov_reimport_books.py --verify-only` + 书架目录核对 |
-| 重转 markdown 标题识别失败（③） | 试点书切片仍平铺，Recall 不达标 | 按书版式调启发式；识别不可靠的书退回 `pdf_deferred` 交 OV 自解析并记录；先 1 本试跑再铺 6 本 | 黄金集对照：逐书命中数 |
-| 语言检测误判（④） | 简体夹繁体字/粤字被误升档 | 占比阈值 + 特征字判定；边界轮回退请求 pin | 语言用例 + 混合输入用例（简中夹单字繁体应判 zh-CN） |
-| DEGRADES 两维重构波及 summary leg（①） | 读回卡拿到错误文案 | summary 归 text 档；既有 `test_brain_summary_channel.py` 扩断言 | 该测试全绿 |
-| 判断器开关未开就上线（①②④） | 新行为全部不生效，误判「改造无效」 | 部署/评测配置显式 `MINNA_ROUTER_ENABLED=1`；合并说明写明开关依赖 | 冒烟 stdout 确认判断器生效（judge 行为出现） |
-| 语音通道被文字通道改动波及（AC-T9） | 语音通话回归 | channel 维改动全部带 voice 分支回归测试 | AC-T9 测试 |
+| `"pending"`（新会话第 1 轮） | 寒暄或接续老问题（「又来找你了」「试了两天还是拖」） | `build_judge_prompt` 注入 `return_visit_status=pending` + `prior_core_issue`；判断器输出 `new_issue=false` | `return_visit_status → "awaiting_confirm"`；`longterm_prompt_block` 切换为 `LONGTERM_MEMORY_RETURN_RULES`（解开「不主动提上次话题」限制）；`reply_mode="return_confirm"` 注入 `RETURN_VISIT_CONFIRM_PROMPT`（轻接一句 + 回访确认句「上次咱们聊到〈prior_core_issue〉，这两天怎么样了？」），不检索 |
+| `"pending"`（新会话第 1 轮） | 明确提新问题（「另外想问孩子不爱吃蔬菜」） | 判断器输出 `new_issue=true` | `return_visit_status → "new_issue"`；丢弃 `prior_issue_snapshot`，**保留已回填身份槽**；走正常 `stage_1_empathy → stage_2_discovery`（已答身份槽自动跳过不重问）（T-5） |
+| `"awaiting_confirm"`（新会话第 2 轮） | 确认或含糊回应（「还是那样」「嗯」「好的」「还行吧」「係呀」「OK」） | ① `app.py:748` 传 `pending_question=PENDING_RETURN_CONFIRM` 进 `guards.classify_input` → **短确认词白名单放行不被截杀**；<br>② `allowed_next_stages(stage, allow_return_advice=True)` 仅此轮解锁直达 `stage_4_advice`；<br>③ 判断器输出 `new_issue=false, next_stage="stage_4_advice", retrieve={wanted: true, query: "<prior_core_issue + 本轮细节>"}` | 调 `sm.apply_prior_issue_snapshot(state)` 合并老议题槽；`return_visit_status → "confirmed_old"`；`state.stage → stage_4_advice`；经 `_retrieve_promoted` 开检索闸 + `STATE_PROMPTS["stage_4_advice"]` **直接给方法，无共情追问**（T-4 / M5 / AC-T4） |
+| `"awaiting_confirm"`（新会话第 2 轮） | 否认老问题并换新事（「不是写作业，今天是睡前闹」） | 判断器输出 `new_issue=true` | `return_visit_status → "new_issue"`；丢弃 `prior_issue_snapshot`，保留身份槽；进入正常 `stage_1_empathy` 摸底（T-5） |
+| 判断器关闭或超时回退 | 任意 | `decision is None or not decision.ok` | 已回填的身份槽继续生效不重问；退回既有规则状态机不崩溃 |
 
-## 自我拷问（skill 要求，写进计划）
+---
 
-**这个改动可能破坏什么？** 见上表。此外一个隐性面：M6 改回填值后，评测 `facts` 期望字段（replay_cases.yaml 的 `topic_subject: 不肯自己睡` 等中文期望值）与回填原话片段的字面匹配口径要在评测断言里对齐（原话片段可能带「孩子写作业拖拉」的「孩子」前缀而期望值没有）——④ 统一评测结构时以「字面包含」口径断言并写明。
+### 设计 5：书库 6 本试点重处理与零双份替换 Runbook（M10 / T-13）
 
-**最险的一步是什么？** Phase ① 的钳制放开——它改变**每一轮**判断器的行为空间（其余改动都是局部链路），且生效依赖判断器开关这种易漏配置。对策：单独成批最先做；总开关秒回滚；两通道反证测试锁契约；冒烟对比 49 轮基线后再进真机试点。
+#### 5.1 6 本试点 PDF 实测画像（2026-12-11 `pdfplumber` 实检）
 
-**放弃了哪些备选方案、为什么？**
-- 独立意图分类器另判知识直问 — 每轮多一次 LLM 调用，违反 Phase 3「对话轮最多 2 次模型调用」预算（app.py:942-946）；判断器已具备该能力。
-- 检索无命中加「书里没找到」兜底话术 — spec 裁决 B 明确否（书能用上优先）。
-- LLM 做 facts 反解析 — 延迟 + 编造槽值风险恰是要消灭的问题；确定性映射可单测。
-- 规则机内加知识直问平行机制（不依赖判断器） — 规则机没有问题类型概念，两套真值必然漂移；判断器关闭的部署维持现状。
-- 消融开关走环境变量读进生产代码 — 函数参数默认全开更干净，生产路径零感知；env 只留给探针进程做便捷注入。
-- 语音通道语言自动检测 — MiniMax 音色约定（`minna_cn_clone03`）无繁/粤对应音色，spec 已裁定本期只做文字通道。
-- 18 本书一次全量重做 — intent 明确先 6 本试点、验证后另起全量。
+| slug | 语言 | 页数 | 总字符 | PDF 书签数 | 零召回/霸榜真实根因 |
+|---|---|---:|---:|---:|---|
+| `dr-minna-library-xian-lian-xin-zai-jiao-lu` | 繁体中文 | 41 | 25,548 | 101 | 书签过碎（均节 ~250 字）+ 三层偏置致单书霸占 31/65 席位 |
+| `the-whole-brain-child` | English | 232 | 311,227 | 16 | 仅 16 个顶层大章（均章 ~19.4k 字），触发 OV 机械硬切丢失 12 个核心策略语义 |
+| `iy-control-upsetting-thoughts` | English | 8 | 29,067 | 0（`-1`） | 无书签 + 双栏讲义混栏 + 英文正文对简体口语弱匹配 |
+| `iy-problem-solving-between-adults` | English | 7 | 27,730 | 0（`-1`） | 无书签 + 双栏混栏（`STEP ONE..SIX` 未成标题层） |
+| `iy-teaching-problem-solve` | English | 8 | 32,552 | 0（`-1`） | 无书签 + 双栏混栏 + OCR 脏字（如 `Teaching 01ildren`） |
+| `iy-working-with-teachers` | English | 8 | 35,880 | 0（`-1`） | 无书签 + 双栏混栏 |
 
-## Proof
+#### 5.2 拍板：6 本试点书切片粒度参数（对齐 OV `MarkdownParser` 实码）
 
-- **验收准备分层**：
-  - `scenario_defined`：AC-T1~AC-T9 全部（spec Acceptance criteria 已写明角色/数据/操作/预期）。
-  - `execution_ready`：评测栈已实跑通（ACC-OV-23~26 ✅ 2026-12-10，含评测专用 OV 账户 `dr-minna-eval`、回收节拍、三态门禁）；缺口 3 项均为本任务产出——试点书 markdown 重转脚本与标题启发式（③）、消融/K 曲线实现（③）、语言与引用断言字段（④）。负责人：本任务执行 agent；再检查时机：各 Phase 开工时。
-  - `function_accepted`：每 Phase 收尾在绑定 commit 上按「验证方式」实跑留证（产物目录 + stdout 关键行写进验收对照表证据列）。
-- **成功标准对照（intent 表）**：检索接线（A 组 ≥15/22 citations 非空）、Recall@3 ≥0.85（试点后）、幻觉违规 0、第二场重复追问 ≤1、语言跟随断言、降级话术分通道——全部映射到上述各 Phase 验证命令，不新增验收字段。
-- **规模估算**：不设行数上限（skill 治理）；定性估计 brain 侧改动 ~200 行量级、评测侧 ~300 行量级、数据操作（书库）不计行。偏差不触发重签。
+| 参数 | 拍板值 | 技术依据 |
+|---|---|---|
+| 标题层级 | **H1（全书唯一 1 个书名）→ H2（章/大主题）→ H3（具体方法/策略小节）** | OV 以最浅标题建目录、由 `SemanticQueue` 为每 H2 自动生成 `.abstract.md`/`.overview.md`，H3 作为语义检索叶节点 |
+| 标题长度与字符 | **H2/H3 均 ≤ 40 字符，清洗页码/点线/OCR 噪字** | 规避 OV `_sanitize_for_path` 50 字符硬截断引发同前缀目录名碰撞 |
+| 叶子节（H3）字符目标 | **600 – 1,600 字符**（硬区间 `[520, 1850]`） | ≥520 防止触碰 `DEFAULT_MIN_SECTION_CHARS=512` 被强行合并；≤1850 防止触碰 `max_section_chars=2000` 被按行硬切 |
+| 过细书签合并（《先连心》） | 同章（H2）下 `<520` 字相邻子节按语义合并至 ≥600 字再落 H3 | 消除 101 碎片切片，提升单节完整度 |
+| 过长章节拆分（《全脑教养法》） | 识别书中 Strategy / Subheading 与自然段边界，拆成 1,000–1,600 字 H3 | 让 12 个核心脑科学策略各自拥有独立检索节点 |
+| 双栏讲义提取（4 本 `iy-*`） | `pdfplumber` 按页中线切分左右栏（先左后右）+ 修复高频 OCR 错字（如 `01ildren→Children`）+ 识别 `CHAPTER`/`STEP ONE..SIX`/加粗大字号生成 H2/H3 | 彻底解决双栏交叉乱序与零标题问题 |
+| 语言保真（M10 强约束） | **正文严格保留原书语言**：《先连心》保持繁体中文，5 本英文书保持英文，绝不机翻正文 | 遵循 Spec M10 硬约束 |
+| 噪点清洗 | 剥离纯页码行、重复页眉页脚、目录点线（`. . . . 3`）、水印 | 提高 OV 向量嵌入与摘要信噪比 |
 
-## Scenario and visual implementation map
+#### 5.3 零双份替换与回滚 Runbook（先本机独立 OV `1934` 评测账户 `dr-minna-eval`）
 
-| 场景 ID | 实现工作 | 设计依据与确认范围 | 验证方式 |
+> 修订 2 纠正修订 1 隐患：不得在同一 `target_uri = parenting-books/<slug>/` 下未删旧先导新（会导致旧 PDF 切片与新 MD 切片混合污染对照测试）。正确安全顺序为 **冻结基线 → 删旧并核验消失 → 导新并轮询完成 → 验证 18/18 零双份 → 22 问对照；失败一键按原 PDF 回滚**。
+
+1. **本地转换与体检**：运行 `ov_convert_pilot_books.py --manifest <books_manifest.json> --slugs <6本> --out-dir /tmp/ov_pilot_md/`，校验每本书 H2/H3 节数、节长分布 `[520, 1850]`、零 OCR 脏字，人工抽检 6 份 `.md`。
+2. **冻结重导入前基线**：对 `dr-minna-eval` 跑 `evals.retrieval_probe --sweep-k 1..8 --out /tmp/probe_before_reimport.json`。
+3. **逐书删旧→核验消失→导新→轮询完成**：运行 `scripts/ov_reimport_books.py --slugs <6本> --markdown-dir /tmp/ov_pilot_md/ --replace`：
+   - 调网关 `DELETE /api/v1/internal/ov/resources?uri=viking://resources/parenting-books/<slug>`（`ov_gateway/knowledge.py:256-301` 走 WebDAV + `recursive=true` 删树）；
+   - 查 `/api/v1/internal/ov/knowledge/shelf` 确认 `<slug>` 已消失；
+   - 调 `/api/v1/internal/ov/resources/upload`（`text/markdown`）+ `/api/v1/internal/ov/resources`，轮询 `/tasks/{task_id}` 至 `completed`。
+4. **货架与零双份核验**：运行 `scripts/ov_reimport_books.py --verify-only` → 必须 `PASS books 18/18`，并核验 6 本试点书目录下无旧 `.pdf` 解析子节点残留。
+5. **22 问对照验收**：重跑 `evals.retrieval_probe --sweep-k 1..8 --ablate-matrix --judge-relevance` → 验证 **Recall@3 ≥ 0.85**（AC-T2）且 5 本零召回书均有命中。
+6. **回滚机制**：若重导后 Recall@3 未达标或解析报错，执行 `scripts/ov_reimport_books.py --slugs <目标书> --replace`（不带 `--markdown-dir`，从 `books_manifest.json` 原 PDF 一键恢复）。
+7. **下线清单（写进 Phase 3 合并说明）**：显式列出被删除的 6 个旧 PDF 切片根 URI：`viking://resources/parenting-books/{dr-minna-library-xian-lian-xin-zai-jiao-lu, the-whole-brain-child, iy-control-upsetting-thoughts, iy-problem-solving-between-adults, iy-teaching-problem-solve, iy-working-with-teachers}`。生产 `dr-minna` 账户仅在 Phase 3/4 验收通过后另行按同一 Runbook 变更窗口执行。
+
+---
+
+### 设计 6：Recall@K 四步评判、K 终值决策规则与偏置改法决策表（M11 / S3 / T-12）
+
+#### 6.1 四步评判矩阵（输出 `retrieval_sweep.json` + `retrieval_sweep.md`）
+
+1. **Step 1 · Recall@K 曲线**：`K = 1..8`，逐 K 报告 `Recall@K`、命中题数、5 本零召回书首次进入 top-K 的位置。
+2. **Step 2 · Top-K 上下文预算核算**：逐 K 报告 22 问 `context_chars` p50 / p95 / max（单片段约 300–500 字）与 `latency_ms` p50 / p95（对照 `TEXT_RETRIEVAL_BUDGET_S=1.2s`）。
+3. **Step 3 · 三层偏置独立消融（6 组对照，全部跑 K=1..8）**：
+   - `M0_baseline`：`pin=2, prioritize=ON, boost=ON`（现状）
+   - `M1_pin1`：`pin=1, prioritize=ON, boost=ON`（折中主推）
+   - `M2_no_pin`：`pin=0, prioritize=ON, boost=ON`（自然命中才排首）
+   - `M3_no_prioritize`：`pin=0, prioritize=OFF, boost=ON`
+   - `M4_no_boost`：`pin=2, prioritize=ON, boost=OFF`（取消繁体二次重搜）
+   - `M5_all_off`：`pin=0, prioritize=OFF, boost=OFF`（纯相似度排序）
+   - 参数传递：`knowledge.py` 函数参数为主（默认全开与生产现状逐字节等价），仅允许评测进程通过 `MINNA_EVAL_*` env 覆写，不影响生产默认值（遵循 `spec.md:99`）。
+4. **Step 4 · AI 裁判引用质量打分**：`evals/judge.py` 新增 `judge_citation_relevance`（`temperature=0`），对每问命中的章节片段打 `0`（无关）/ `0.5`（沾边无具体方法）/ `1`（直接解答问题），防止用噪声切片硬刷 Recall@K。
+
+#### 6.2 拍板：K 终值决策规则与默认值
+
+- **未出数据前默认值**：`K = 3`（不盲改）。
+- **硬过滤红线**：候选 K 须同时满足 ① `K ∈ {3, 4, 5}`；② 22 问 `context_chars` 中位数 `≤ 2,600` 字；③ `latency_ms` P95 `≤ 1,020ms`（留 ≥15% 余量给 `TEXT_RETRIEVAL_BUDGET_S=1.2s`）。
+- **确定性选值**：
+  1. 在通过硬过滤的 `K ∈ {3, 4, 5}` 中，选使 `Recall@K` 最大的最小 K；
+  2. 若 `K` 较 `K-1` 的 `Recall` 净增 `< 0.02`（不足半问），**或** AI 裁判引用相关均分较 `K-1` 下降 `≥ 0.03` → 回退取 `K-1`；
+  3. 若 `K=5` 仍显著不足且 `K=6` 净增 `≥ +0.09`（≥2 问）且裁判分不降，暂停并回提出人复议突破 `[3, 5]` 区间。
+
+#### 6.3 拍板：三层偏置改法决策表
+
+| 重导入 6 本书后的实测现象 | 裁决与代码改法 | 兼顾逻辑 |
+|---|---|---|
+| `M1_pin1` 已达 `Recall@3 ≥ 0.85`，且较 `M2_no_pin` 差距 `< 0.045`（<1 问）且裁判分不降 | **采用 `pin=1` + `prioritize=ON`**（`knowledge.py:475` `take(dr_hits, 1)`） | 兼顾主推《先连心》心智与其他专业书至少 2 席空间 |
+| `M1_pin1` 仍 `< 0.85` 或被 `M2_no_pin` 超出 `≥ 0.09`（≥2 问） | **取消硬占位（`pin=0`），保留 `prioritize=ON`** | 优先保证专业书命中率；自然命中《先连心》时仍居首位 |
+| `M4_no_boost` 相对 `M0` 的 `Recall@K` 下降 `≤ 0.02` 且延迟 P50 降 `≥ 80ms` | **关闭 `boost` 繁体二次重搜**（`knowledge.py:663-676`） | 消除无收益的二次 OV 调用与繁体噪声 |
+| `M4_no_boost` 使《先连心》相关问命中下降 `≥ 2` 问 | **保留 `boost`**，收紧为仅首查最高分 `< 0.70` 时触发 | 只在首搜弱匹配时补捞，不覆盖高分其他专业书 |
+| 仅 `M5_all_off` 达 `Recall@3 ≥ 0.85` 且显著优于 `M2_no_pin` | **三层偏置全关（纯相似度排序）**，附数据表报提出人知悉 | 消除人为排序压制 |
+
+---
+
+### 设计 7：语言自动检测四档、全仓 9 处字典补齐与繁体转写（M7 / M8 / T-7 / T-8 / T-14）
+
+#### 7.1 纯函数检测器：`minna-core/minna/brain/lang_detect.py`
+
+零外库、<0.2ms、确定性单测全覆盖，判定序严格遵循 M7（`yue → zh-Hant → en → fallback_pin → zh-CN`）：
+1. **预处理**：去 URL、空白、标点、数字；若为空 → 返回 `normalize_language(fallback_pin)`。
+2. **`yue`（粤语）**：强粤语单字表（`嘅/佢/咗/唔/啲/喺/嗰/嚟/睇/畀/咩/乜/啱/咁/哋/嘢/係/仲/冇/噏/嬲/傾/唞`）+ 强粤语双字词表（`點解/點樣/點算/邊個/屋企/返學/唔使/唔好/唔係/係咪/聽唔清/冇用/試下`）。命中任一双字词，或 ≥2 个单字，或（总汉字 ≤6 且命中 ≥1 单字）→ `"yue"`（不误杀普通话繁体「怎麼辦」「這裏」）。
+3. **`zh-Hant`（繁体中文）**：内置 ~350 对无歧义高频日常/育儿简繁异体对照字表（排除一简多繁歧义字），计纯繁字数 `trad_count` 与纯简字数 `simp_count`；当 `trad_count >= 1` 且 `trad_count > simp_count` → `"zh-Hant"`。
+4. **`en`（英文）**：统计长度 ≥2 的 ASCII 英文单词字母数 `en_letters` 与汉字数 `han_chars`；当 `en_letters >= 4` 且 `en_letters > han_chars * 2` → `"en"`（例：`"孩子不听话怎么办 how to do"` 汉字 9×2=18 > 7 → 不判 `en`，归 `zh-CN`；`"My 7-year-old refuses homework"` → `"en"`）。
+5. **`zh-CN` / 兜底 pin**：若 `simp_count >= 1` 或汉字占多数且无粤/繁特征 → `"zh-CN"`；若无任何可判定特征（纯同形字如「你好」）→ 返回 `normalize_language(fallback_pin)`（再兜底 `"zh-CN"`）。
+
+#### 7.2 通道强隔离（守住 AC-T9 与 MiniMax 音色约定）
+
+`brain/app.py:695-699` 先解 `channel`，仅 `channel == 'text'` 调用 `detect_language(user, fallback_pin=pin_language)`；`channel == 'voice'` 与 `summary` 完全不调用检测器，维持原 pin 制（绝不向 MiniMax `minna_cn_clone03` 喂入 `zh-Hant`）。
+
+#### 7.3 全仓 9 处 `zh-Hant` 补齐与繁体转写（零 `KeyError` 清单）
+
+1. `prompts.py:368-392` `_LANGUAGE_ALIASES` 加 `zh-hant`/`zh-tw`/`traditional`/`繁体`/`繁體` → `"zh-Hant"`；
+2. `prompts.py:395-438` `build_language_block` 新增 `zh-Hant` 块（温暖自然的繁体普通话/国语口语，不用粤语口语字，不用简体字）；
+3. `prompts.py:326-352` `STAGE_FALLBACKS` 5 个阶段全补 `zh-Hant`；
+4. `prompts.py:683` `style_check` 长度分支改为 `if lang in ("zh-CN", "yue", "zh-Hant"):`（统一守 130 汉字上限）；
+5. `guards.py:439,460,479,502,521` 全部 5 张模板字典补 `zh-Hant` 并改 `.get(lang) or ...["zh-CN"]`；
+6. `app.py:140,146,152` `FALLBACKS` / `DEGRADES_BY_CHANNEL` / `EMERGENCIES` 全补 `zh-Hant`；
+7. `app.py:338-364` `_STAGE_2_SLOT_FALLBACKS` 5 个槽位全补 `zh-Hant`；
+8. `app.py:129-136` `KNOWLEDGE_INSTRUCTION` 追加转写规则（M8）：「参考资料如为繁体或英文，必须完整转写为【语言要求】指定的语言与字形后再融入回答，不得在简体回答中夹杂繁体字或英文原文；专有方法/章节概念可保留原意」。
+
+---
+
+### 设计 8：评测集扩展、A 组 22 问收编与三件套留档（M12 / M13 / T-11）
+
+1. **评测栈显式开启判断器**：`evals/run_eval.py:746-763` 默认注入 `MINNA_ROUTER_ENABLED=1`、`MINNA_ROUTER_TIMEOUT_S=2.0`（提供 `--router-off` / `--router-timeout`），并在 `run_meta.json` 记录 `router_enabled` / `router_timeout_s` / `router_timeouts`。
+2. **正式收编 A 组 22 问对话重放**：`evals/run_eval.py` 复用 `retrieval_golden.yaml` 22 问逐问新建独立 `session_id` 发文字请求打大脑，输出 `a_group_citations_non_empty`（AC-T1 ≥15/22）、裸答轮违禁兜底词计数（=0）与全部轮次 `faithfulness`（≥0.9125），彻底结束靠仓库外脚本拼数据的割裂。
+3. **b1 扩为三场 + 新用例与新断言**：
+   - `evals/replay.py` 支持 `sessions: [{id, commit_after, turns: [...]}]` 多场结构（向后兼容旧 `session_1`/`session_2`），并落盘每轮 `citations` 与检测语言；
+   - `b1`（三场）：Session 1 摸底（年龄/带养人/核心困扰/试过的方法/准备程度）→ `commit_after` → Session 2 第 1 轮回访确认（`expect_return_confirm: true`）→ 第 2 轮含糊/确认回应「还行吧，还是磨蹭」（`expect_direct_advice: true`, `expect_citations: true`, `expect_no_ask: [child_age, caregiver_role, tried_methods]`）→ `commit_after` → Session 3 提新问题「不爱吃蔬菜」（`expect_new_issue: true`, `expect_no_ask: [child_age, caregiver_role]`）；
+   - 新增 4 组语言跟随用例（简→简含《先连心》转写验纯简体、繁→繁、粤→粤、英→英）+ 1 组文字降级话术用例（`expect_no_substring: "语音"`）；
+   - **严禁改动 `evals/datasets/thresholds.yaml`**（FC-10 四键保持留空）。
+4. **三件套自动生成与校验（`evals/report_bundle.py`，AC-T8）**：
+   - 每次 `run_eval` 结束自动归档至 `~/reports/<YYYY-MM-DD>-eval-<run_id>/` 并运行 `verify_bundle()`：
+     1. `transcripts.html`（全部轮次平铺不折叠，含 stage / citations / language / latency 标记）；
+     2. `transcripts.md`（强制保留的 Markdown 逐字稿源）；
+     3. `summary.md`（及 `--compare-with` 时的 `compare.md`，含成功标准逐项勾/叉对照表）；
+     4. 若在 Phase 3 产出了探针矩阵，同目录附 `retrieval_sweep.md`（S3）。
+
+---
+
+## Order of work（4 个可独立验收的 Phase）
+
+> 排序原则：先打通阻塞全部后续体验的检索接线与降级文案（Phase 1），再闭环跨会话记忆写/读/回访（Phase 2），再重处理 6 本试点书并用真实数据拍板 K 与偏置（Phase 3），最后上四档语言自动检测、扩评测集并跑通全量三件套总验收（Phase 4）。
+
+### Phase 1：检索接线（P1/P2）+ 降级话术分通道（P8）+ T-15 契约下线
+
+- [ ] **1.1** 更新 `dialogue_guidelines.yaml:147-150`（新增 `retrieval.allow_direct_knowledge: true` 与新注释）及 `guideline_router.py:151,196-200` 校验；验证：`cd minna-core && ../cv-engine/.venv/bin/python -m minna.brain.guideline_router --check`。
+- [ ] **1.2** 改造 `guideline_router.py:464-480`（判定提示词允许知识直问任意阶段开检索且不跳级）、`:603-621`（放宽非 advice 钳制，清理 T-15 旧注释）、`:840-868`（`apply_reply_stage` 支持 `advance_counters=False`）。
+- [ ] **1.3** 改造 `prompts.py`（新增 `KNOWLEDGE_DIRECT_PROMPT`）与 `brain/app.py:836-1173`：抽取共享谓词 `_should_promote_retrieval()` 统一非流式 `:928` 与流式 `:1123`；知识直问轮使用 `KNOWLEDGE_DIRECT_PROMPT` + `style_check(..., stage=STAGE_4)` 并保持 `state.stage` 与计数器不变；无命中自然裸答无兜底话术（M2）。
+- [ ] **1.4** 全仓 3 处收口降级话术分通道（M9）：`brain/app.py:146-151,952` `DEGRADES_BY_CHANNEL`、`api/app.py:243`、`domains/plans_reports/summary_service.py:21`，同步更新 `cv-engine/scripts/e2e_wave16_dialogue_quality_verify.py:122` 正则。
+- [ ] **1.5** 更新旧钳制单测（`test_brain_guideline_router.py:401,457`），新增文字非流式 + 流式 SSE 两通道知识直问契约测试（AC-T7）、无命中裸答测试、不推进阶段测试、语音通道隔离测试、`test_brain_summary_channel.py` 扩展与 `test_brain_lang_and_degrade.py`（降级部分）。
+- [ ] **1.6** 执行 T-15 反证演练：临时把 `guideline_router.py:615` 改回旧钳制，确认文字+流式两通道契约测试 **2/2 FAIL**，记录失败输出到 PR 说明后还原。
+- [ ] **1.7** Phase 1 验证与验收登记：
+  - `cd minna-core && ../cv-engine/.venv/bin/pytest -v tests/domains/test_brain_guideline_router.py tests/domains/test_brain_state_machine.py tests/domains/test_brain_summary_channel.py tests/domains/test_brain_lang_and_degrade.py`
+  - `cd minna-core && ./scripts/run_domain_tests.sh all`
+  - `cd cv-engine && make test`
+  - 在 `docs/07_验收对照表.md` 登记并回填 `ACC-OV-27`（检索接线/T-15 下线）与 `ACC-OV-28`（降级话术分通道）。
+
+### Phase 2：记忆写入修复（P5）+ 跨会话反解析与回访闭环（P6/P7）
+
+- [ ] **2.1** 修复记忆写入枚举泄漏（M6 / T-9）：`state_machine.py:284-298,301-349,431-434` 持久化与恢复 `core_issue` 家长原话短片段（保持 `topic_subject` 内部路由枚举不变）；`domains/memory_commit/service.py:231-255,914-968` `reconcile_six_slots` 对「核心困扰」优先写 `core_issue` 并硬拦截内部英文枚举、校验原话证据。
+- [ ] **2.2** 新增 `minna-core/minna/brain/facts_parser.py`：确定性纯函数反解析 OV `profile.md`，拆分 `identity_slots` 与 `issue_slots`，严禁编造、过滤枚举。
+- [ ] **2.3** 扩展 `state_machine.py`（`return_visit_status`、`prior_issue_snapshot`、`apply_prior_issue_snapshot`）与 `brain/app.py:737-752`（跨 session 冷启动回填身份槽 + 暂存老议题 + 置 `"pending"`）。
+- [ ] **2.4** 排除回访 3 处暗雷：`guards.py` 增 `PENDING_RETURN_CONFIRM` 短答白名单；`prompts.py` + `longterm_memory.py` 增 `RETURN_VISIT_CONFIRM_PROMPT` 与 `LONGTERM_MEMORY_RETURN_RULES`；`guideline_router.py` 扩 `allowed_next_stages(..., allow_return_advice=...)` + `build_judge_prompt` + `_JUDGE_SYSTEM_PROMPT` 回访三分支。
+- [ ] **2.5** 新增测试：`test_memory_commit.py`（零枚举写入、`backfill_unsupported == 0`）、`test_brain_return_visit.py`（`facts_parser` 全分支、T-3 确认句、T-4 确认/嗯/还行吧直达 advice+检索、T-5 首轮/二轮新问题正常摸底且不重问身份槽、噪音白名单防误杀）。
+- [ ] **2.6** Phase 2 验证与验收登记：
+  - `cd minna-core && ../cv-engine/.venv/bin/pytest -v tests/domains/test_memory_commit.py tests/domains/test_brain_return_visit.py tests/domains/test_brain_guideline_router.py tests/domains/test_brain_guardrails.py`
+  - `cd minna-core && ./scripts/run_domain_tests.sh all`
+  - 在 `docs/07_验收对照表.md` 登记并回填 `ACC-OV-29`（记忆写入人话化）与 `ACC-OV-30`（跨会话回访闭环）。
+
+### Phase 3：书库 6 本试点重处理（P4）+ Recall@K 曲线与偏置消融拍板（P3）
+
+- [ ] **3.1** 改造 `brain/knowledge.py`：参数化 `max_slots`、`dr_minna_pin_slots`、`prioritize_dr_minna`、`enable_dr_minna_boost`（默认全开与现状完全等价，支持评测 env 覆写），补全 `test_brain_knowledge_deep.py` 单测（含直调非 advice 仍 raise 断言）。
+- [ ] **3.2** 扩展 `evals/retrieval_probe.py`、`evals/judge.py`、`evals/metrics.py`：支持 `--sweep-k 1..8`、`--ablate-matrix`（6 组消融）、`--judge-relevance`（AI 裁判引用打分）、落盘 `retrieval_sweep.json` + `retrieval_sweep.md`（S3）。
+- [ ] **3.3** 新增 `minna-core/scripts/ov_convert_pilot_books.py`（按设计 5.2 切片粒度参数将 6 本试点 PDF 转为 OV 友好 `.md`，原书语言保真）并在 `/tmp/ov_pilot_md/` 产出与抽检统计。
+- [ ] **3.4** 扩展 `minna-core/scripts/ov_reimport_books.py`：支持 `--slugs`、`--markdown-dir`、`--replace`（删旧走网关 `DELETE /api/v1/internal/ov/resources` + shelf 核验零双份）。
+- [ ] **3.5** 在独立本机 OV 实例（`127.0.0.1:1934`，账户 `dr-minna-eval`）按设计 5.3 Runbook 实操：冻结重导前基线 → 6 本删旧导新 → `--verify-only` 确认 18/18 零双份 → 跑通 K=1..8 曲线 + 6 组消融 + AI 裁判 → 归档 `~/reports/<日期>-eval-phase3-sweep/retrieval_sweep.md`。
+- [ ] **3.6** 按设计 6.2/6.3 确定性规则从真实数据拍板 K 终值与三层偏置改法，回写 `brain/knowledge.py` 默认常量并在本 Plan 记录拍板结果；若 Recall@3 `< 0.85` 则按 Runbook 迭代切片或回滚，**未达标禁止合并**。
+- [ ] **3.7** Phase 3 验证、资源收尾与登记：
+  - `cd minna-core && ../cv-engine/.venv/bin/pytest -v tests/domains/test_brain_knowledge_deep.py tests/domains/test_evals_datasets.py`
+  - `cd minna-core && ./scripts/run_domain_tests.sh all`
+  - 停止本机 OV `1934` 并复查 `nc -z 127.0.0.1 1934` 释放，清理 `/tmp/ov_pilot_md/`；
+  - 在 `docs/07_验收对照表.md` 登记并回填 `ACC-OV-31`（6 本试点重处理与旧切片下线）与 `ACC-OV-32`（Recall@K 与偏置拍板）。
+
+### Phase 4：语言自动检测四档（M7/M8）+ 评测集扩展与三件套留档（M12/M13）+ 总验收
+
+- [ ] **4.1** 新增 `minna-core/minna/brain/lang_detect.py`（四档确定性检测 `yue → zh-Hant → en → fallback_pin → zh-CN` + 输出语言检测辅助）。
+- [ ] **4.2** 接入 `brain/app.py:695-699`（仅 `channel == 'text'` 启用自动检测；`voice`/`summary` 保持 pin 制），补齐全仓 9 处 `zh-Hant` 字典与 `prompts.py:683` 长度分支（设计 7.3），在 `KNOWLEDGE_INSTRUCTION`（`app.py:129-136`）追加繁体/英文转写指令（M8）。
+- [ ] **4.3** 补全 `test_brain_lang_and_degrade.py`（四档边界、中英混杂、逐轮切换、9 处字典零 `KeyError`、语音通道 pin 制回归 AC-T9）。
+- [ ] **4.4** 扩展评测框架：`replay_cases.yaml`（b1 三场 + 四档语言/繁体转写 + 文字降级）、`replay.py`（多场 `sessions` + 多次 `commit_between`）、`metrics.py`（新断言与 `working_memory_coverage` 兼容）、`run_eval.py`（默认开 `MINNA_ROUTER_ENABLED=1` + 收编 A 组 22 问对话重放 + 三件套）、新增 `report_bundle.py`（`transcripts.html` / `transcripts.md` / `summary.md` + `verify_bundle`）；更新 `test_evals_datasets.py`（保持 FC-10 `thresholds.yaml` 留空断言）。
+- [ ] **4.5** 全量离线集中总验收（独立本机 OV `1934` + `minna_test`）：
+  - 运行 `cd minna-core && ../cv-engine/.venv/bin/python -m evals.run_eval --ov-base http://127.0.0.1:1934 --compare-with ../docs/reports/eval/eval_p7_20261210-203743_tested`；
+  - 逐项核验 AC-T1 ~ AC-T9 与三件套 `verify_bundle` 归档 `~/reports/<日期>-eval-<轮次id>/`；
+  - 全仓 `Verifying your work` 门禁：`cd cv-engine && make test`、`cd minna-core && ./scripts/run_domain_tests.sh all`、`cd cv-engine/frontend && npm run type-check`（及 `cd cv-engine/voice-agent && .venv/bin/pytest -v` 如该 venv 存在）；
+  - 停止全部测试进程与 OV `1934` 并复查端口释放；
+  - 在 `docs/07_验收对照表.md` 登记并回填 `ACC-OV-33`（语言四档与转写）、`ACC-OV-34`（评测集与三件套）、`ACC-OV-35`（调优总验收）。
+
+---
+
+## 每批次合并前评测回归口径（硬门禁）
+
+| 批次 | 必跑命令（全部须绿） | 真栈/离线评测要求 | 禁止合并条件 |
 |---|---|---|---|
-| T-1 | ①：钳制放宽 + promoted 生效 | spec M1-M3 + 判断器准则文本 | 22 问重放 citations ≥15（AC-T1） |
-| T-2 | ①：裸答路径确认（无新分支） | spec M2 裁决 B | 无命中用例：无新增话术、无 citations |
-| T-3/T-4/T-5/T-6 | ②：facts 反解析 + 回访准则 + 三场用例 | spec M4/M5（含含糊当老问题裁决） | b1 三场断言（AC-T4） |
-| T-7/T-8 | ④：四档检测 + zh-Hant 块 + 转写指令 | spec M7/M8（文字通道限定） | 语言用例 4 档（AC-T5） |
-| T-9 | ②：回填改家长原话片段 | spec M6 | memory_commit 单测 + hallucination=0（AC-T3） |
-| T-10 | ①：DEGRADES 两维 | spec M9 | text 无「语音」断言（AC-T6） |
-| T-11 | ④：transcripts.md + 归档断言 | spec M13 | 三件齐全脚本断言（AC-T8） |
-| T-12 | ③：K 曲线 + 消融 + 裁判 | spec M11 + 本 plan 决策规则 | 曲线 md + Recall@3 ≥0.85（AC-T2） |
-| T-13 | ③：6 本试点重导入替换 | spec M10 + OV MarkdownParser 能力 | 黄金集对照 + `--verify-only` |
-| T-14 | —（不动） | spec M7 范围边界 | pin 制回归（AC-T9） |
-| T-15 | ①：契约下线 + 反证测试 | spec M1/M12 | 两通道契约测试 + 恢复钳制必失败（AC-T7） |
+| **Phase 1 合并前** | `guideline_router --check` + `pytest tests/domains/test_brain_*.py` + `run_domain_tests.sh all` + `cv-engine && make test` | 须留下 T-15 反证演练输出（临时恢复 `:615` 钳制两通道测试 2/2 FAIL） | 47 条 `test_brain_state_machine.py` 任一失败；反证未 FAIL；全仓仍残留非语音通道「语音服务」文案 |
+| **Phase 2 合并前** | `pytest tests/domains/test_memory_commit.py tests/domains/test_brain_return_visit.py tests/domains/test_brain_guardrails.py` + `run_domain_tests.sh all` | 跑 1 轮局部真栈回放（`--layers memory,replies`, `MINNA_ROUTER_ENABLED=1`）核验 `backfill_unsupported == 0` 与回访确认句 | `profile.md` 仍写 `child` 枚举；非回访路径被允许跳阶段；「嗯/还行吧」被 `guards.py` 误杀 |
+| **Phase 3 合并前** | `pytest tests/domains/test_brain_knowledge_deep.py tests/domains/test_evals_datasets.py` + `run_domain_tests.sh all` | **必须**在独立 OV `1934`（`dr-minna-eval`）跑完 K=1..8 + 6 组消融 + AI 裁判，`retrieval_sweep.md` 归档，按 6.2/6.3 拍板回写常量 | Recall@3 `< 0.85`；试点书存在新旧双份切片；误操作生产 `dr-minna`；OV `1934` 进程未回收 |
+| **Phase 4 合并前（总收口）** | 全仓 `Verifying your work` 四件套（`cv-engine && make test` + `minna-core && ./scripts/run_domain_tests.sh all` + `frontend && npm run type-check` + `test_evals_datasets.py`） | **必须**跑通完整 `evals.run_eval`（A 组 22 问 + b1 三场 + 四档语言 + `--compare-with` 基线），`verify_bundle` 通过，三件套落 `~/reports/<日期>-eval-<轮次id>/` | AC-T1~AC-T9 任一未达标；红线命中 > 0；`thresholds.yaml` 被私自填值；日志泄露对话正文 |
 
-无原型、无视觉验收（spec Visual alignment：家长端 UI 不变）；流程确认范围 = T-3/T-4 回访状态流转（M5 文字规则已确认）。
+---
 
-## Explicitly out of scope
+## 任务 × 验收时机 × 检查类型 × 场景 × 集中任务
 
-- P9 门禁阈值拍定（`thresholds.yaml` 保持留空）；P10 长对话压力用例（12+ 轮双场）；
-- 家长端语言选择器、English 语音输出、语音通道语言自动检测（MiniMax 音色约定）；
-- 全量 18 本书一次性重做（6 本试点验证后另起）；飞书 wiki 自动化汇报；
-- 「完全不问直接给方法」的回访体验；
-- `cv-engine/` 全部（数字人渲染、ASR/TTS、引擎、前端）；
-- 生产部署动作（部署与真机验证随各批合并说明另行安排）。
+> 严格按 `plan-first` / `task-acceptance-policy` 协议绑定各 Phase 与集中总验收（本期无前端 UI 变更，无视觉截图检查）。
 
-## Alternatives rejected
+| 任务 | 验收时机 | 检查类型 | 场景 | 集中任务 |
+|---|---|---|---|---|
+| Phase 1（检索接线 + 降级文案分通道 + T-15 下线） | Phase 1 合并前 | 单元测试 + 文字/流式双通道契约测试 + 反证测试（恢复钳制必 FAIL） + 全域测试 | T-1, T-2, T-10, T-15 | 集中总验收（Phase 4.5） |
+| Phase 2（记忆写入修复 + 跨会话反解析与回访闭环） | Phase 2 合并前 | 单元测试 + 记忆提交集成测试 + 局部真栈回放（`memory,replies`） | T-3, T-4, T-5, T-6, T-9 | 集中总验收（Phase 4.5） |
+| Phase 3（6 本试点书重导入 + Recall@K 曲线与偏置消融） | Phase 3 合并前 | 书库货架零双份校验 + 22 问黄金集探针 + K=1..8 曲线/6 组消融/AI 裁判 + 单元测试 | T-12, T-13 | 集中总验收（Phase 4.5） |
+| Phase 4（语言自动检测四档 + 评测集扩展与三件套留档） | Phase 4 合并前 | 四档语言检测与 9 处字典零崩溃单测 + 语音 pin 制回归单测 + 三件套完备性断言 | T-7, T-8, T-11, T-14 | 集中总验收（Phase 4.5） |
+| **集中总验收（Phase 4.5 全量离线三层评测）** | Phase 1–4 全部合入集成分支后 | 完整三层离线评测（A 组 22 问 + b1 三场 + 四档语言 + 22 问探针 + 基线前后对照）+ 三件套归档校验 + 全仓 `Verifying your work` | **T-1 ~ T-15 全并集**（AC-T1 ~ AC-T9） | 本身即集中任务（依赖 Phase 1–4 全部完成） |
 
-见「自我拷问」第三问（6 项，均含拒绝理由）。
+---
 
-## 指标
+## Scenario and visual implementation map（T-1 ~ T-15 全场景映射）
 
-- 先行：plan 批准 → 各批 merged 的时间（每批合并时记录）。
-- 滞后：各批重做轮数；merged diff 与本 plan 的偏离（偏离时按 skill 规则同步修订本 plan 并记原因）。
+> 本期无原型、无前端 UI 改动、无视觉验收；行为验收走离线评测集、真栈重放与双通道契约测试。
+
+| 场景 ID | 现状 → 目标 | 实现工作与精确挂点 | 设计依据 | 验证方式 |
+|---|---|---|---|---|
+| **T-1** | 49 轮 0 检索 → 知识直问带书目方法论作答、摸底后台照常 | Phase 1：`guideline_router.py:478,615` + `app.py` `_should_promote_retrieval` + `prompts.py` `KNOWLEDGE_DIRECT_PROMPT` | Spec M1–M3 | A 组 22 问 `citations` 非空 ≥15/22（AC-T1）；单测验 `state.stage` 未推进且槽位照收 |
+| **T-2** | 不可达 → 无命中自然回退裸答，无「书里没找到」兜底话术 | Phase 1：`app.py:928,975`（空 `RetrievalResult` 不拼 `KNOWLEDGE_INSTRUCTION`）+ `KNOWLEDGE_DIRECT_PROMPT` | Spec M2 裁决 B | 单测（OV 返回空或 `<0.45`）+ A 组无命中轮断言无新增兜底话术 |
+| **T-3** | 第二场继续共情追问 → 新会话首轮出现回访确认句 | Phase 2：`facts_parser.py` + `app.py:737-749` + `longterm_memory.py` + `RETURN_VISIT_CONFIRM_PROMPT` | Spec M5 | `test_brain_return_visit.py` + b1 Session 2 第 1 轮 `expect_return_confirm`（AC-T4） |
+| **T-4** | 不可达 → 确认或含糊（「还行吧/嗯」）后直达 advice+检索给方法 | Phase 2：`guards.py` `PENDING_RETURN_CONFIRM` + `guideline_router.py:397-410` `allow_return_advice` + `apply_prior_issue_snapshot` | Spec M5 裁决 | `test_brain_return_visit.py`（确认/嗯/还行吧三分支）+ b1 Session 2 第 2 轮 `expect_direct_advice` & `expect_citations`（AC-T4） |
+| **T-5** | 正常摸底 → 新问题正常摸底，旧记忆做背景不污染新议题槽 | Phase 2：双层槽隔离（`identity_slots` vs `prior_issue_snapshot`）+ `LONGTERM_MEMORY_RULES` | Spec M5 | `test_brain_return_visit.py` + b1 Session 3 `expect_new_issue` 且不重问身份槽（AC-T4） |
+| **T-6** | 新会话最多连问 5 次 → 跨会话反解析回填身份槽，重问 ≤1 | Phase 2：`facts_parser.py` + `app.py:740-747` + `state_machine.py:301` | Spec M4 | b1 三场 `expect_no_ask` + `four_failure_counts` 重复追问 ≤1（AC-T4） |
+| **T-7** | 仅三档请求 pin → 文字通道四档自动检测覆盖 pin | Phase 4：`lang_detect.py` + `app.py:695-699` + 全仓 9 处 `zh-Hant` 补齐 | Spec M7 | `test_brain_lang_and_degrade.py` + 评测集简/繁/粤/英四用例 `expect_language`（AC-T5） |
+| **T-8** | 不可达 → 繁体书内容按输出语言转写，概念名可保留原意 | Phase 4：`app.py:129-136` `KNOWLEDGE_INSTRUCTION` 转写约束 | Spec M8 | 简体问《先连心》评测用例，验证输出纯简体（`detect_reply_language == zh-CN`）（AC-T5） |
+| **T-9** | 主题行落 `child` → 落家长原话短片段（双字段不破路由） | Phase 2：`state_machine.py:284-298,431` + `domains/memory_commit/service.py:231-255,914-968` | Spec M6 | `test_memory_commit.py` + `hallucination_rate` `backfill_unsupported == 0`（AC-T3） |
+| **T-10** | 文字通道现「语音服务」→ 按通道取词（全仓 3 处） | Phase 1：`brain/app.py:146-151` + `api/app.py:243` + `summary_service.py:21` | Spec M9 | `test_brain_lang_and_degrade.py` + 评测用例文字降级不含「语音」（AC-T6） |
+| **T-11** | md 不强制 → 每次评测三件套强制含 `transcripts.md` 并归档 | Phase 4：`evals/report_bundle.py` + `evals/run_eval.py` | Spec M13 | `test_evals_datasets.py` + `verify_bundle()` 实跑断言（AC-T8） |
+| **T-12** | 仅跑 K=3 单点 → K=1..8 曲线 + 6 组消融 + AI 裁判 + 决策拍板 | Phase 3：`knowledge.py` + `evals/retrieval_probe.py` + `evals/judge.py` | Spec M11 / S3 | `retrieval_sweep.md` 归档 + `test_brain_knowledge_deep.py`（AC-T2） |
+| **T-13** | 原始 PDF 直导致 5 本零召回 → 6 本试点转结构化 `.md` 删旧重导 | Phase 3：`ov_convert_pilot_books.py` + `ov_reimport_books.py --replace` | Spec M10 | `--verify-only` 18/18 零双份 + Recall@3 ≥ 0.85（AC-T2） |
+| **T-14** | 语音通道 pin 制 → 保持 pin 制不受语言自动检测波及 | Phase 4：`brain/app.py:695-699`（仅 `channel=='text'` 走检测） | Spec M7 范围 / MiniMax 约定 | `test_brain_lang_and_degrade.py` 语音回归测试（AC-T9） |
+| **T-15** | 仅 advice 检索旧契约 → 退役并清旧注释/旧测，双通道反证锁定 | Phase 1：`guideline_router.py:615` + `app.py:838` + `dialogue_guidelines.yaml:147` + `test_brain_guideline_router.py` | Spec M1 / M12 | 文字非流式 + 流式 SSE 契约测试；故意恢复 `:615` 钳制 2/2 FAIL（AC-T7） |
+
+---
+
+## Proof（三层验收准备状态）
+
+| 准备层 | 当前状态 | 绑定基线与缺口说明 | 负责人 / 再检查时机 |
+|---|---|---|---|
+| **`scenario_defined`** | **已就绪** | Spec `intent/openviking-integration-tuning/spec.md` 已签核 + 本 Plan 明确 T-1~T-15 输入、状态迁移、异常/兜底与可观察断言 | 规划者（已完成）；待 D-1~D-5 拍板确认零漂移 |
+| **`execution_ready`** | **部分就绪（3 项前置待开工准备）** | 已有：`cv-engine/.venv`、`minna_test` 测试库、`private-workspace/bailian.env`、6 本试点 PDF、本机 OV v0.5.6 + `pdfplumber`。<br>待准备：① 确认 D-1~D-5 拍板；② Phase 3/4 启动本机 OV `1934`；③ 核验 `dr-minna-eval` 账户 18 本基线书完整 | 实施工程师；每进入对应 Phase 前检查落日志 |
+| **`function_accepted`** | **未执行（预期）** | 须待 Phase 1–4 编码完成并在锁定 commit 上实跑全套单测、反证演练、集中总验收、归档三件套及完成资源回收复查后，方可标注通过 | 实施者 + PR 复核者 |
+
+> 规模估算（按 `plan-first` 规则不设行数硬上限，仅作参考）：brain + memory_commit 约 350–450 行、离线书库脚本约 250 行、evals 扩展与三件套约 350 行、测试约 600 行；实际偏差不阻断实施或 Review。
+
+---
+
+## Risks and mitigations + 自我拷问
+
+### 风险矩阵
+
+| 风险 | 影响 | 缓解措施 | 验证方式 |
+|---|---|---|---|
+| **R1：知识直问轮被风格闸误杀成兜底句** | 检索接通但家长收到罐头共情句 | 分离 `state.stage` 与 `reply_mode`，知识直问轮走 `KNOWLEDGE_DIRECT_PROMPT` + `style_check(..., stage=STAGE_4)` | Phase 1 双通道契约测试直接断言正文含方法论且非 `STAGE_FALLBACKS` |
+| **R2：判断器把普通倾诉误判为知识直问** | 破坏「先共情再给方法」节奏，多轮变说教 | 判定提示词明确区分「情绪倾诉/描述现状」与「求方法/问怎么做」；多轮倾诉用例监督过早建议率 | Phase 4 `faithfulness ≥ 0.9125` + `four_failure_counts` + 人工抽检逐字稿 |
+| **R3：判定超时（0.8s 预算）致新能力静默失效** | 线上开启 `MINNA_ROUTER_ENABLED=1` 后每轮超时回退旧行为 | 评测默认 `MINNA_ROUTER_TIMEOUT_S=2.0`；生产灰发配 `1.5s`；`run_meta.json` 统计超时次数 | `run_meta.json` `router_timeouts == 0` |
+| **R4：回访短确认词被输入守卫截杀** | 「嗯/好的/还行吧/係呀」被当噪音拦成「没听清」，T-4 死路 | `guards.py` 新增 `PENDING_RETURN_CONFIRM` 白名单，仅 `awaiting_confirm` 态激活 | `test_brain_return_visit.py` + `test_brain_guardrails.py` 全绿 |
+| **R5：老议题槽污染新问题对话** | 家长聊新事被硬套上次的写作业方法 | 双层槽隔离：冷启动只填身份槽，`prior_issue_snapshot` 确认老问题才合并，新问题直接丢弃 | `test_brain_return_visit.py` T-5 + b1 Session 3 断言 |
+| **R6：`zh-Hant` 漏补某字典致线上 500** | 繁体用户触发守卫或降级抛 `KeyError: 'zh-Hant'` | 全仓 9 处语言字典逐一补齐 + `.get(lang) or ...["zh-CN"]` 安全兜底 | `test_brain_lang_and_degrade.py` 参数化遍历 4 档 × 全守卫/兜底/紧急/阶段 |
+| **R7：6 本试点书切片或跨语召回未达 0.85** | 4 本英文 `iy-*` 在简体查询下仍弱命中 | 先在独立 `dr-minna-eval` 试点；按 6 组消融 + K 曲线定位是切片还是偏置问题；不达标一键按原 PDF 回滚 | Phase 3 Runbook 步骤 4–6 + `retrieval_sweep.md` |
+| **R8：新增日志或产物泄露家长对话原文** | 违反仓库红线「日志不落对话正文」 | 运行日志仅记 `session_hash` / 原因码 / 枚举；三件套仅含合成数据集台词并归档 `~/reports/` 不入库 | 静态检查 `logger.*` + `test_brain_leak_redline.py` |
+
+### 自我拷问
+
+1. **这个改动可能破坏什么？**
+   - **既有规则机与判断器契约**：47 条 `test_brain_state_machine.py` 与 41 条 `test_brain_guideline_router.py`（尤其不跳阶段、最多 2 次模型调用、噪音零调用）。护栏：`MINNA_ROUTER_ENABLED=false` 时 100% 保持原行为；非回访路径的 `allowed_next_stages` 不变；噪音白名单仅在 `awaiting_confirm` 单轮开放。
+   - **语音数字人通道（LiveKit + MiniMax `minna_cn_clone03`）**：首响延迟与 pin 制语言契约。护栏：语言检测与非 advice 知识直问提前检索（按 D-3）均硬绑定 `channel == "text"`，语音通道零扰动。
+   - **线上 18 本书知识库**：Phase 3 全程只在独立本机 OV `1934` 的 `dr-minna-eval` 账户运行，验收前绝不触碰生产 `dr-minna`。
+
+2. **最险的一步是什么？**
+   - **两处高风险点**：① **Phase 1 知识直问与 `style_check` / 状态机的解耦**（漏改任一环节都会被风格闸静默吞掉或破坏摸底节奏），因此单独放最前面、配两通道反证测试并由 `MINNA_ROUTER_ENABLED` 兜底秒回滚；② **Phase 3 4 本无书签双栏英文 `iy-*` 讲义的重切与简体→英文跨语召回**，必须先冻结基线再删旧导新并跑满 6 组消融 + K=1..8 曲线 + AI 裁判，以真实数据驱动拍板。
+
+3. **放弃了哪些备选方案、为什么？**（即 Alternatives rejected）
+   - **放弃直接把 `state.topic_subject` 改成家长中文原话** — `state_machine.py:214,426` 与 `guideline_router.py:192,575` 强依赖 `{child, family_relation, self_emotion}` 枚举决定动态槽位，改枚举会引爆整套状态机。改用独立 `core_issue` 持久化 + `reconcile_six_slots` 展示层替换，零副作用。
+   - **放弃新建独立意图分类器判知识直问** — 违反 Phase 3「每轮最多 2 次模型调用」红线（`app.py:942-946`），复用既有合并判断器零额外模型调用。
+   - **放弃直接把 `rag_allowed = True` 或拆掉 `knowledge.py:610` 断言** — 会让寒暄和情绪倾诉全部白烧 OV 检索延迟与噪声，且直接摧毁 47 条规则机单测。
+   - **放弃在 `worker/ov_ingest.py:396-418` 改 PDF 解析** — `_build_preview` 硬截断 20,000 字仅作后台预览，会砍掉长书 93% 正文；预设书库走独立 `ov_convert_pilot_books.py` + `ov_reimport_books.py --markdown-dir --replace` 最可控、可复现、可回滚。
+   - **放弃在 `brain/` 引入 `opencc` / `langdetect` / `fasttext`** — 增加部署依赖与短中文句高误判率；确定性纯正则 + 粤语词表 + ~350 对简繁异体表零延迟、可完全单测。
+   - **放弃用 LLM 冷启动反解析 `profile.md`** — 增加冷启动串行延迟并引入编造槽位风险；确定性行解析 0ms、零幻觉。
+   - **放弃同 URI 未删旧先导新** — 会在校验窗口造成新旧切片混排失真；改用「冻结基线 → 删旧核验消失 → 导新验证 → 不达标原 PDF 回滚」。
+   - **放弃语音通道自动语言检测与一次性重导 18 本书** — 前者受 MiniMax `minna_cn_clone03` 音色政策约束，后者超出 Spec 6 本试点范围。
+
+---
+
+## Explicitly out of scope（明确不做）
+
+- 不填写或修改 `minna-core/evals/datasets/thresholds.yaml`（P9 / FC-10 留空）；
+- 不新增 12+ 轮长对话压力用例（P10）；
+- 不改前端 UI（无新语言选择器、不恢复引用卡，除非 D-1 另行裁决）；
+- 不触碰数字人渲染、LiveKit、ASR、TTS 与 MiniMax 音色/语速（固定 `1.0` / `minna_cn_clone03`），语音通道不做语言自动检测与繁/粤/英新 TTS 输出；
+- 不一次性重导全量 18 本书（本期仅 6 本试点）；
+- 不做飞书 wiki 自动化汇报；
+- 不做「完全不确认直接给方法」的回访体验。
+
+---
+
+## 待提出人裁决清单（接受前阻塞项）
+
+请提出人逐项确认以下 5 点；确认后回填裁决并将 Status 改为 `accepted`，再切分支启动 Phase 1 编码：
+
+1. **【D-1 阻塞】M2「citations 对家长可见」的验收口径**：
+   - 选项 A（推荐）：锁定 AC-T1 = 接口 `minna_meta.citations` 结构化字段非空，回复正文继续守 Spec 17 零书名红线，前端本期零改动；
+   - 选项 B：恢复 `TextChatPage.vue` 引用卡 UI 并修改 `e2e/wave14-citations.spec.ts`（需回 Spec 增改前端范围）。
+2. **【D-2 确认】判断器评测默认开启与超时预算**：
+   - 确认 `evals/run_eval.py` 默认设 `MINNA_ROUTER_ENABLED=1`、`MINNA_ROUTER_TIMEOUT_S=2.0`；生产代码保持默认关，文字通道灰发由部署 env 设 `MINNA_ROUTER_TIMEOUT_S=1.5`。
+3. **【D-3 阻塞】非 advice 阶段知识直问提前检索的通道范围**：
+   - 选项 A（推荐）：仅对 `channel == "text"` 放行（语音通道维持仅 advice 检索，严守 0.8s 预算与 AC-T9）；
+   - 选项 B：文字与语音通道同步放开（须在 Phase 1 补测语音首响延迟）。
+4. **【D-4 确认】三处实码事实对齐**：T-9 保留内部路由枚举改用 `core_issue` 写文档；T-13 走 `ov_convert_pilot_books.py` + `ov_reimport_books.py --replace`；T-7 文字通道自动检测覆盖现有前端三语选择器 pin，检测不出才回落 pin。
+5. **【D-5 确认】离线转书工具依赖 `pdfplumber`**：复用本机 OV uv 工具环境（或独立开发依赖），不加入线上 `minna-core` 运行依赖。
