@@ -41,8 +41,8 @@
     "rollback": "不回滚: 回滚使 Recall@3 退回 0.6818; 重导收益为正 (the-whole-brain-child 首次进入 K=5→K=3; 两本历史全 K 零命中书恢复原始可检)"
   },
   "tests": {
-    "pytest": "tests/domains/test_brain_knowledge_deep.py + tests/domains/test_evals_datasets.py → 80 passed（3 次运行一致）",
-    "domain_suite": "共享 minna_test：7 failed/522 passed/4 skipped/4 errors（种子行污染，media_catalog_items_pkey UniqueViolation）；全新库对照 minna_test_p3（alembic 迁移后）：domains 533 passed / 4 skipped / 0 failed + integration ladder 1 passed；对照库已回收",
+    "pytest": "tests/domains/test_brain_knowledge_deep.py + tests/domains/test_evals_datasets.py → 80 passed（3 次运行一致；合并前口径，合并后见 post_merge_tests）",
+    "domain_suite": "共享 minna_test：7 failed/522 passed/4 skipped/4 errors（种子行污染，media_catalog_items_pkey UniqueViolation）；全新库对照 minna_test_p3（alembic 迁移后）：domains 533 passed / 4 skipped / 0 failed + integration ladder 1 passed；对照库已回收（合并前口径——合并入 main@573fa03 后该污染已消除，见 post_merge_tests）",
     "detail": ".pipeline/p3-tests.log"
   },
   "cleanup": {
@@ -53,6 +53,19 @@
     "kept": "worktree minna-core/.openviking/（261MB，含 18 本书库，untracked）保留给 Phase 4 总验收复用"
   },
   "commit": "9d6670b",
+  "closure": {
+    "note": "收口（2026-12-12）：6 个未提交文件（knowledge.py 参数化 + 探针三件套 + 测试，+1257 行）补提交 21d4561；merge main@573fa03（P1 检索接线 + P2 记忆回访）→ merge commit 219e215，基线自 main@3a377e3 对齐到 573fa03",
+    "supplementary_commit": "21d4561",
+    "merge_base_before": "3a377e3",
+    "merged_main": "573fa03",
+    "merge_commit": "219e215",
+    "conflicts": "唯一内容冲突 docs/07_验收对照表.md（统计表 + 变更记录 v12 撞号）——union 三行调优统计、P3 条目改号 v14 置顶；metrics.py/test_evals_datasets.py/plan.md 由 git 自动合并，人工核验两侧全保留"
+  },
+  "post_merge_tests": {
+    "pytest": "81 passed（P3 的 80 + P2 新增 test_return_confirm_turns_are_evidence_not_failures）",
+    "domain_suite": "共享 minna_test：574 passed / 4 skipped + integration ladder 1 passed（合并后全绿，收口前的种子行污染已被 P2 侧修复消除，无需对照库）",
+    "cv_engine": "make proto（Python+Go）零 diff；make test 退出 0（pytest 231 passed/7 skipped + go test 全 PASS）"
+  },
   "leftovers": [
     "生产 dr-minna 账户的重灌按同一 Runbook 另行变更窗口执行 (plan 5.3 step 7)",
     "R2 规则缺陷 (缺 'M2_no_pin 显著更差则不得触发' 守卫) 与 K=4 参考值待提出人复议",
