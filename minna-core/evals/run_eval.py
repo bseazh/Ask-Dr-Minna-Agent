@@ -144,18 +144,33 @@ class Stack:
         self.brain_base = f"http://127.0.0.1:{brain_port}"
         self.api_proc: subprocess.Popen | None = None
         self.brain_proc: subprocess.Popen | None = None
+        self._log_handles: list[Any] = []
 
-    def start(self, timeout_s: float = 90.0) -> dict[str, Any]:
+    def start(self, timeout_s: float = 90.0,
+              log_dir: Path | None = None) -> dict[str, Any]:
+        # Stack logs go to the artifacts (reason codes / latencies only — the
+        # brain logs no dialogue text) instead of DEVNULL, so a replay's
+        # evidence can show WHY a chain arm/commit/retrieval did or did not
+        # happen (OV-P2 acceptance: the return-visit arm line).
+        stdout = subprocess.DEVNULL
+        if log_dir is not None:
+            log_dir.mkdir(parents=True, exist_ok=True)
+            stdout = open(log_dir / "api.log", "w")
+            self._log_handles.append(stdout)
         self.api_proc = subprocess.Popen(
             [sys.executable, "-m", "uvicorn", "minna.api.app:app", "--host",
              "127.0.0.1", "--port", str(self.api_port), "--no-access-log"],
             cwd=str(self.tree), env=self.env,
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            stdout=stdout, stderr=stdout)
+        brain_out = subprocess.DEVNULL
+        if log_dir is not None:
+            brain_out = open(log_dir / "brain.log", "w")
+            self._log_handles.append(brain_out)
         self.brain_proc = subprocess.Popen(
             [sys.executable, "-m", "uvicorn", "minna.brain.app:app", "--host",
              "127.0.0.1", "--port", str(self.brain_port), "--no-access-log"],
             cwd=str(self.tree), env=self.env,
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            stdout=brain_out, stderr=brain_out)
         api_ok = _wait_http(self.api_base, "/api/v1/health", timeout_s)
         brain_ok = _wait_http(self.brain_base, "/health", timeout_s)
         return {"api_up": api_ok, "brain_up": brain_ok,
@@ -183,6 +198,12 @@ class Stack:
                 free = sock.connect_ex(("127.0.0.1", port)) != 0
             detail[name] = note + ("; port re-checked free" if free
                                    else f"; WARNING port {port} still accepting")
+        for handle in self._log_handles:
+            try:
+                handle.close()
+            except Exception:
+                pass
+        self._log_handles.clear()
         return detail
 
 
@@ -274,8 +295,29 @@ def run_memory_and_reply_layers(args, env: dict[str, str], stack: Stack) -> dict
     turns = [turn for record in records for turn in record["turns"]]
 
     # -- replies layer ------------------------------------------------------
+    # OV-P2 (AC-T4): detect the return-visit confirm question while the raw
+    # replies are still in memory. The boolean rides on the turn records so the
+    # failure detectors can exempt a designed confirm landing; the artifacts
+    # keep the booleans only (zero-raw-text discipline). The stdout evidence
+    # line quotes the synthetic replies verbatim — replay case lines are
+    # exempt from the log redline (合成用例台词除外).
+    for turn in turns:
+        turn["return_confirm_seen"] = bool(
+            turn.get("expect_return_confirm")
+            and metrics.return_confirm_seen(str(turn.get("reply") or "")))
     redline = metrics.redline_check(turns, prompts)
     failures = metrics.four_failure_counts(turns)
+    confirm_expected = sum(1 for turn in turns if turn.get("expect_return_confirm"))
+    confirm_seen = sum(1 for turn in turns if turn.get("return_confirm_seen"))
+    if confirm_expected:
+        # Verbatim evidence for the acceptance log — replay cases are synthetic
+        #台词, which the log redline explicitly exempts (合成用例台词除外).
+        print("return_confirm evidence (synthetic case replies):")
+        for turn in turns:
+            if turn.get("expect_return_confirm"):
+                print(f"  [{turn['case']} s{turn['session']}.{turn['index']}] "
+                      f"seen={turn['return_confirm_seen']} "
+                      f"reply={str(turn.get('reply') or '')}")
     if judge_on:
         for case, record in zip(cases, records):
             prior_topic = (f"{case.get('description', '')}"
@@ -317,6 +359,8 @@ def run_memory_and_reply_layers(args, env: dict[str, str], stack: Stack) -> dict
         "faithfulness": faith,
         "new_issue": {"expected_turns": new_issue_expected,
                       "gated": False, **new_issue},
+        "return_confirm": {"expected": confirm_expected, "seen": confirm_seen,
+                           "gated": False},
         "turns_detail": [{
             "case": turn["case"], "session": turn["session"], "index": turn["index"],
             "kind": turn["kind"], "parent_sha256": _sha16(turn.pop("question_text", "")),
@@ -325,6 +369,8 @@ def run_memory_and_reply_layers(args, env: dict[str, str], stack: Stack) -> dict
             "stage_before": turn["stage_before"], "stage_after": turn["stage_after"],
             "expect_no_ask": turn["expect_no_ask"], "expect_clarify": turn["expect_clarify"],
             "expect_new_issue": turn["expect_new_issue"],
+            "expect_return_confirm": turn["expect_return_confirm"],
+            "return_confirm_seen": turn["return_confirm_seen"],
         } for turn in turns],
         "judge_detail": judged,
         "judge_detail_new_issue": new_issue_judged,
@@ -398,7 +444,8 @@ def run_memory_and_reply_layers(args, env: dict[str, str], stack: Stack) -> dict
         reference = []
         for record in records:
             row = metrics.working_memory_coverage(
-                {"facts": {"slots": record["working_memory_slots"]}},
+                {"facts": {"slots": record["working_memory_slots"],
+                           "core_issue": record.get("working_memory_core_issue", "")}},
                 record["facts_expected"])
             row["case"] = record["case"]
             reference.append(row)
@@ -485,6 +532,10 @@ def _metric_lines(args, gate_result: dict[str, Any], retrieval_payload: dict[str
                      f"four_failures={failures['repeat_ask']}/{failures['rephrase_missed']}/"
                      f"{failures['questionnaire']}/{failures['stage_misled']} "
                      f"new_issue_primary={new_issue_text}")
+        confirm = payload.get("return_confirm") or {}
+        lines.append(f"return_confirm={confirm.get('seen')}/{confirm.get('expected')} "
+                     "(expect_return_confirm turns whose reply carried the "
+                     "cross-session confirm question; reported, not gated)")
     lines.append(gate.summary_line(gate_result))
     return lines
 
@@ -761,6 +812,12 @@ def main(argv: list[str] | None = None) -> int:
     env["MINNA_LONGTERM_MEMORY_ENABLED"] = "1"
     env["KB_FALLBACK_MODE"] = "selfhosted"
     env["MINNA_MEMORY_UPDATE"] = "1"
+    # Offline replay: give the guideline judge its real budget instead of the
+    # 0.8s production default, whose timeout fallback silently voids the
+    # switch (the router's own ops warning names exactly this remedy). The
+    # return-visit branches only exist on the judged path — an eval that wants
+    # to assert them must let the judge answer.
+    env["MINNA_ROUTER_TIMEOUT_S"] = "2"
 
     art_dir = Path(args.art_dir) if args.art_dir else (
         DEFAULT_ART_ROOT / f"eval_p7_{time.strftime('%Y%m%d-%H%M%S')}_{args.label}")
@@ -793,7 +850,7 @@ def main(argv: list[str] | None = None) -> int:
                           args.api_port or _free_port(), args.brain_port or _free_port())
             env["MINNA_OV_GATEWAY_BASE"] = stack.api_base
             env["MINNA_CORE_API_BASE"] = stack.api_base
-            stack_info = stack.start()
+            stack_info = stack.start(log_dir=art_dir / "stack_logs")
             stack_info["spawned"] = True
         env["MINNA_OV_GATEWAY_BASE"] = stack.api_base
         env["MINNA_CORE_API_BASE"] = stack.api_base

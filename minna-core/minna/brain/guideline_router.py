@@ -404,11 +404,20 @@ def warn_budget_once() -> None:
     )
 
 
-def allowed_next_stages(current_stage: str) -> tuple[str, ...]:
+def allowed_next_stages(current_stage: str, *, allow_return_advice: bool = False) -> tuple[str, ...]:
     """Stage candidates for one turn: stay, ONE step forward, or back to
     empathy. This is the structural 「不跳阶段」 guarantee — the judge only
     ever sees legal candidates, and the payload is re-validated against the
-    same set."""
+    same set.
+
+    OV-P2 (Design 4.3, mine B.2): ``allow_return_advice=True`` adds the
+    advice stage as a legal candidate for exactly ONE turn — the
+    ``awaiting_confirm`` return-visit turn, where the parent just confirmed
+    the OLD problem and the plan mandates going straight to advice instead
+    of re-walking the probing ladder. The unlock is granted per turn by the
+    caller from ``state.return_visit_status``; it is never persisted, so the
+    ladder contract is untouched everywhere else.
+    """
     if current_stage not in sm.STAGES:
         return (sm.STAGE_0,)
     index = sm.STAGES.index(current_stage)
@@ -417,6 +426,8 @@ def allowed_next_stages(current_stage: str) -> tuple[str, ...]:
         candidates.append(sm.STAGES[index + 1])
     if index > 1:
         candidates.append(sm.STAGE_1)
+    if allow_return_advice and current_stage != sm.STAGE_4 and sm.STAGE_4 not in candidates:
+        candidates.append(sm.STAGE_4)
     return tuple(candidates)
 
 
@@ -441,7 +452,22 @@ def build_judge_prompt(
         stage_line += f",提问预算 {rule.ask_budget},重问上限 {rule.reask_limit}"
     stage_line += ")"
 
-    lines = [stage_line, "可选阶段(只能从中选一个):" + ",".join(allowed_next_stages(current))]
+    # OV-P2 (Design 4.3): the return-visit state rides into the judgment —
+    # the judge must know an old issue exists (pending) or that the parent is
+    # answering the confirm question (awaiting_confirm), and on the latter it
+    # may send the machine straight to advice for this one turn.
+    return_status = str(getattr(state, "return_visit_status", "") or "")
+    prior_issue = str((getattr(state, "prior_issue_snapshot", None) or {}).get("core_issue") or "").strip()
+    allow_return_advice = return_status == sm.RETURN_VISIT_AWAITING_CONFIRM
+    lines = [stage_line,
+             "可选阶段(只能从中选一个):"
+             + ",".join(allowed_next_stages(current, allow_return_advice=allow_return_advice))]
+    if return_status == sm.RETURN_VISIT_PENDING and prior_issue:
+        lines.append(f"return_visit_status:{return_status}"
+                     f"(新会话;家长上次聊过「{prior_issue}」还没解决,本轮像是回来继续聊)")
+    elif allow_return_advice and prior_issue:
+        lines.append(f"return_visit_status:{return_status}"
+                     f"(上一轮已问过「上次聊的{prior_issue}这两天怎么样」,本轮家长在回应这句话)")
     lines.append("提问目标候选:" + ",".join(guidelines.ask_targets))
     lines.append("打断类型候选:" + ",".join(guidelines.interrupt_types))
     lines.append("槽位候选:" + ",".join(guidelines.slots))
@@ -489,6 +515,12 @@ _JUDGE_SYSTEM_PROMPT = (
     "都应置 retrieve.wanted=true 并给出精准检索词 query（复用家长原话加主题关键词，不超过200字），"
     "同时 next_stage 保持当前阶段不跳级；"
     "纯情绪倾诉、寒暄或回答摸底提问时仍置 retrieve.wanted=false；"
+    "回访判定：上下文给出 return_visit_status=pending 时，家长接着上次的老问题说话或寒暄接续"
+    "（没有提出全新问题）就置 new_issue=false，明确提出全新问题时置 new_issue=true 并以新问题为主；"
+    "上下文给出 return_visit_status=awaiting_confirm 时，家长确认或含糊回应"
+    "（如「还是那样」「嗯」「还行吧」）就置 new_issue=false、next_stage 选 stage_4_advice、"
+    "retrieve.wanted=true 且 query 写上次的核心困扰加本轮细节，"
+    "家长否认老问题或改说新事情时置 new_issue=true；"
     "只输出 JSON，不要输出任何其他文字，绝不编造家长没说过的话。"
 )
 
@@ -532,7 +564,7 @@ def _fallback(
 
 def validate_decision(
     payload: object, current_stage: str, guidelines: Guidelines | None = None,
-    *, session_id: str = "",
+    *, session_id: str = "", allow_return_advice: bool = False,
 ) -> RouterDecision:
     """Validate one judgment payload against the YAML value space.
 
@@ -597,9 +629,10 @@ def validate_decision(
             }
 
     # next_stage: in the candidate set for THIS stage (max one forward,
-    # backward only to empathy).
+    # backward only to empathy; OV-P2 adds the one-turn advice unlock on the
+    # awaiting_confirm return-visit turn).
     next_stage = payload.get("next_stage")
-    if next_stage not in allowed_next_stages(stage):
+    if next_stage not in allowed_next_stages(stage, allow_return_advice=allow_return_advice):
         return _fallback(DETAIL_INVALID + ":stage", stage)
 
     # ask: null/absent/empty -> no question; otherwise a single object.
@@ -783,8 +816,12 @@ async def judge_turn(
         return RouterDecision(ok=False, stage=current, reason=REASON_FALLBACK,
                               detail=DETAIL_LLM_ERROR,
                               elapsed_ms=int((time.monotonic() - started) * 1000))
-    decision = validate_decision(payload, current, guidelines,
-                                 session_id=str(getattr(state, "session_id", "")))
+    decision = validate_decision(
+        payload, current, guidelines,
+        session_id=str(getattr(state, "session_id", "")),
+        allow_return_advice=(getattr(state, "return_visit_status", "")
+                             == sm.RETURN_VISIT_AWAITING_CONFIRM),
+    )
     decision.elapsed_ms = int((time.monotonic() - started) * 1000)
     if decision.ok:
         logger.info(

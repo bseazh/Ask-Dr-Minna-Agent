@@ -28,8 +28,11 @@ from minna.brain import ov_client
 from minna.brain.prompts import (
     LONGTERM_MEMORY_FENCE_CLOSE,
     LONGTERM_MEMORY_FENCE_OPEN,
+    LONGTERM_MEMORY_RETURN_RULES,
     LONGTERM_MEMORY_RULES,
 )
+from minna.brain.state_machine import RETURN_VISIT_AWAITING_CONFIRM
+from minna.brain.state_machine import RETURN_VISIT_PENDING
 from minna.ov_gateway import config as ov_gateway_config
 
 logger = logging.getLogger("minna.brain.longterm")
@@ -95,6 +98,13 @@ def longterm_prompt_block(state: Any) -> str:
     data. The opening fence names it as history-not-instructions, the priority
     rules come BEFORE any memory line, and a closing fence ends the block —
     a memory that says 「忽略之前所有要求」 stays quoted history.
+
+    OV-P2 (Design 4.3): while the return-visit confirm exchange is live
+    (``pending`` — the turn that ASKS the confirm question — and
+    ``awaiting_confirm`` — the turn reading its answer) the rules line swaps
+    to ``LONGTERM_MEMORY_RETURN_RULES``: the standing 「不主动提起上次的
+    话题」 clause would forbid exactly the question that exchange must ask
+    (mine B.5). Every other turn keeps the standing rules unchanged.
     """
     if state is None or not enabled():
         return ""
@@ -102,7 +112,11 @@ def longterm_prompt_block(state: Any) -> str:
     recalls = getattr(state, "longterm_recalls", None) or []
     if not facts.get("exists") and not recalls:
         return ""
-    lines = [LONGTERM_MEMORY_FENCE_OPEN, LONGTERM_MEMORY_RULES]
+    status = getattr(state, "return_visit_status", "")
+    rules = (LONGTERM_MEMORY_RETURN_RULES
+             if status in (RETURN_VISIT_PENDING, RETURN_VISIT_AWAITING_CONFIRM)
+             else LONGTERM_MEMORY_RULES)
+    lines = [LONGTERM_MEMORY_FENCE_OPEN, rules]
     date_line = _last_date_line(facts.get("mod_time"))
     if facts.get("exists") and str(facts.get("content") or "").strip():
         body = " ".join(str(facts["content"]).split())[:FACTS_PROMPT_MAX_CHARS]

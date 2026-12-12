@@ -76,6 +76,15 @@ SLOT_KEYS: tuple[str, ...] = (
     SLOT_TOPIC_SUBJECT, SLOT_CHILD_AGE, SLOT_RELATION_CONTEXT,
     SLOT_TRIED_METHODS, SLOT_PARENT_READINESS, SLOT_CAREGIVER_ROLE,
 )
+# OV-P2 (Design 3.2): the topic-subject slot carries an INTERNAL 3-enum
+# (child / family_relation / self_emotion) used for slot routing only. It is
+# never parent-facing, so a raw enum value must never reach the committed
+# profile document — the 「核心困扰」 backfill falls back to the session's
+# durable core-issue fragment (the parent's own literal words) instead, and
+# is skipped outright when even that carries no parent-word evidence.
+_INTERNAL_TOPIC_ENUMS: frozenset[str] = frozenset(
+    {"child", "family_relation", "self_emotion"}
+)
 SLOT_LABELS = {
     SLOT_TOPIC_SUBJECT: "核心困扰",
     SLOT_CHILD_AGE: "孩子年龄",
@@ -228,8 +237,8 @@ def parent_words(session_id: str) -> str:
     return "\n".join(str(row[0] or "") for row in rows)
 
 
-def slot_values(session_id: str) -> dict[str, str]:
-    """The six working-memory slots of the conversation (may be empty)."""
+def _read_working_facts(session_id: str) -> dict:
+    """The durable ``session_memory.facts`` payload of the conversation."""
     with get_engine().connect() as conn:
         row = conn.execute(
             text("SELECT facts FROM session_memory WHERE session_id = :sid"),
@@ -245,7 +254,12 @@ def slot_values(session_id: str) -> dict[str, str]:
             facts = json.loads(facts)
         except ValueError:
             return {}
-    slots = (facts or {}).get("slots") if isinstance(facts, dict) else None
+    return facts if isinstance(facts, dict) else {}
+
+
+def slot_values(session_id: str) -> dict[str, str]:
+    """The six working-memory slots of the conversation (may be empty)."""
+    slots = (_read_working_facts(session_id) or {}).get("slots")
     if not isinstance(slots, dict):
         return {}
     return {
@@ -253,6 +267,15 @@ def slot_values(session_id: str) -> dict[str, str]:
         for key, value in slots.items()
         if key in SLOT_KEYS and str(value or "").strip()
     }
+
+
+def core_issue_text(session_id: str) -> str:
+    """OV-P2 (Design 3.2): the session's durable core-issue fragment — a
+    short LITERAL piece of the parent's own words (empty when the session
+    never stated one). The 「核心困扰」 backfill falls back to it when the
+    topic-subject slot only carries the internal enum."""
+    value = str((_read_working_facts(session_id) or {}).get("core_issue") or "").strip()
+    return value[:60]
 
 
 # ---------------------------------------------------------------------------
@@ -920,6 +943,12 @@ def reconcile_six_slots(session_id: str, parent_user_id: str) -> tuple[int, int]
       not 试过的方法 — a proposed method the parent never tried stays out);
     - the committed facts document does not carry the value yet.
 
+    OV-P2 (Design 3.2): 「核心困扰」 additionally refuses the internal
+    topic-subject enum — it falls back to the session's durable core-issue
+    fragment and is skipped with ``reason=topic_subject_unverified`` when even
+    that is missing or lacks parent-word evidence, so a routing enum can never
+    be written into the parent's profile as if it were their words.
+
     The child's real name is removed from the value before it is written — and
     from the committed document the backfill reads and rewrites, so a name the
     extraction lifted into it is never copied straight back in.
@@ -928,6 +957,7 @@ def reconcile_six_slots(session_id: str, parent_user_id: str) -> tuple[int, int]
     if not slots:
         return 0, 0
     evidence = parent_words(session_id)
+    core_issue = core_issue_text(session_id)
     names = _child_name_candidates(evidence)
     uri = profile_uri(parent_user_id)
     payload = gateway.memory_file(uri, session_id)
@@ -949,6 +979,22 @@ def reconcile_six_slots(session_id: str, parent_user_id: str) -> tuple[int, int]
                 _hash(session_id), key,
             )
             continue
+        # OV-P2 (Design 3.2): the internal topic-subject enum never reaches
+        # the document. The 「核心困扰」 line falls back to the durable
+        # core-issue fragment, and ONLY a value the parent literally said is
+        # written — anything unverifiable is skipped with a reason code.
+        if key == SLOT_TOPIC_SUBJECT and (
+                value.lower() in _INTERNAL_TOPIC_ENUMS or value not in evidence):
+            value = core_issue
+            if (not value
+                    or value.lower() in _INTERNAL_TOPIC_ENUMS
+                    or value not in evidence):
+                logger.info(
+                    "memory_commit slot skipped session_hash=%s slot=%s "
+                    "reason=topic_subject_unverified",
+                    _hash(session_id), key,
+                )
+                continue
         cleaned, was_scrubbed = _strip_child_name(value, evidence)
         scrubbed += int(was_scrubbed)
         if cleaned in document:

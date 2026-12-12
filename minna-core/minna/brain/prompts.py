@@ -62,11 +62,13 @@ __all__ = [
     "OPENING_EMPATHY_WORDS",
     "RETURN_GREETING_TEMPLATE",
     "KNOWLEDGE_DIRECT_PROMPT",
+    "RETURN_VISIT_CONFIRM_PROMPT",
     "STATE_PROMPTS",
     "STYLE_RULES_PROMPT",
     "SUMMARY_RULES_PROMPT",
     "build_language_block",
     "LONGTERM_MEMORY_RULES",
+    "LONGTERM_MEMORY_RETURN_RULES",
     "build_memory_guidance_block",
     "build_profile_block",
     "build_return_context_block",
@@ -281,6 +283,28 @@ KNOWLEDGE_DIRECT_PROMPT = (
 LONGTERM_MEMORY_RULES = (
     "使用规则:旧记忆只是背景,这次对方说的话才是重点;不套用上次的结论,"
     "不主动提起上次的话题;对方问起才回应,并且说明那是之前聊过的。"
+)
+
+# OV-P2 (Design 4.3): the pending return-visit turn's rules. The standing
+# 「不主动提起上次的话题」 line would forbid exactly the confirm question this
+# turn must ask, so the block swaps in this variant while
+# ``state.return_visit_status == "pending"`` (longterm_memory renders it).
+LONGTERM_MEMORY_RETURN_RULES = (
+    "使用规则:旧记忆只是背景,这次对方说的话才是重点;不套用上次的结论。"
+    "本轮可以自然提起上次聊过的事:先轻接一句对方刚说的话,再问一句上次那件事这两天怎么样了;"
+    "提到旧事时说明那是之前聊过的,不翻旧账、不给建议。"
+)
+
+# OV-P2 (Design 4.3, T-3): the pending turn's task prompt — a light hand-back
+# plus THE ONE confirm question about the old issue, no retrieval, no advice,
+# no new topic. ``{prior_issue}`` is filled with the parent's own literal
+# fragment parsed from the committed facts (never invented here).
+RETURN_VISIT_CONFIRM_PROMPT = (
+    "【本轮任务·回访确认】对方是回来继续聊的老朋友，上次聊过「{prior_issue}」这件事还没解决。"
+    "本轮只做一件事：先用一句温暖的话轻接对方刚说的内容，再自然地问一句上次那件事这两天怎么样了"
+    "（例如「上次咱们聊到{prior_issue}，这两天怎么样了？」，用你自己的口语说出来，不要照念示例）。"
+    "全句只保留这 1 个问号，问完就收尾；不检索、不给任何建议、不展开新话题，"
+    "也不重复问对方已经说过的孩子年龄、家庭情况这些信息。"
 )
 
 # Injection fence (FC-14 companion): the memory block carries UPSTREAM text —

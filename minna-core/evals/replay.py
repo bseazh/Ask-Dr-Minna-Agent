@@ -355,9 +355,15 @@ def run_case(case: dict[str, Any], client: ReplayClient, parent: dict[str, Any],
     sessions: dict[str, str] = {}
     answered: list[str] = []
 
+    # Memory-layer evidence: EVERY line the synthetic parent sent is a parent
+    # line — typo/homophone variants included. Those turns are real speech the
+    # commit pipeline legitimately extracts from (its own evidence gate runs
+    # over the session's actual user turns), so excluding them here would flag
+    # supported backfills as hallucinations (OV-P2: the typo case's opening
+    # line 「…每天都要磨到十点多」 is a `typo` turn). `kind` stays on the turn
+    # records for the reply-layer failure detectors; it never gates evidence.
     parent_rows = [str(turn.get("text") or "") for session_key in ("session_1", "session_2")
-                   for turn in (case.get(session_key) or [])
-                   if str(turn.get("kind") or "normal") == "normal"]
+                   for turn in (case.get(session_key) or [])]
 
     def run_session(key: str, label: int) -> dict[str, Any] | None:
         lines = list(case.get(key) or [])
@@ -380,6 +386,11 @@ def run_case(case: dict[str, Any], client: ReplayClient, parent: dict[str, Any],
                 "expect_no_ask": list(line.get("expect_no_ask") or []),
                 "expect_clarify": bool(line.get("expect_clarify")),
                 "expect_new_issue": bool(line.get("expect_new_issue")),
+                # OV-P2 (AC-T4): the case pins the turns where the cross-session
+                # return-visit confirm question must land (design 4.3 row 1).
+                # Detection happens in run_eval while the raw reply is still in
+                # memory; artifacts keep only the booleans.
+                "expect_return_confirm": bool(line.get("expect_return_confirm")),
                 "answered_slots": list(answered),
                 "stage_before": stage_before, "stage_after": stage_after,
                 "reply": outcome["reply"], "citations": outcome["citations"],
@@ -425,6 +436,10 @@ def run_case(case: dict[str, Any], client: ReplayClient, parent: dict[str, Any],
         "commit": commit,
         "committed_document": committed_document,
         "working_memory_slots": ((working_memory.get("facts") or {}).get("slots") or {}),
+        # OV-P2 (Design 3.2): the durable core-issue fragment rides along so
+        # the working-memory reference can judge the human-readable value
+        # when the topic-subject slot carries only the internal enum.
+        "working_memory_core_issue": str((working_memory.get("facts") or {}).get("core_issue") or ""),
         "working_memory_stage": _stage(working_memory),
         "turns": turns,
         "session_1_turns": (session_1 or {}).get("turns", 0),

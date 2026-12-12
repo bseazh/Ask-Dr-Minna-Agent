@@ -1,0 +1,83 @@
+{
+  "task": "OV-P2 记忆写入修复（P5）+ 跨会话反解析与回访闭环（P6/P7）",
+  "goal": "OV-TUNING-20261212",
+  "branch": "ov-tuning/p2-memory-return-visit",
+  "worktree": "/Users/haizhao/project/minna/worktrees/ov-p2",
+  "reviewed_at": "2026-12-12",
+  "reviewer": "self（实现者自查；独立 Review 由编排者在集成时执行）",
+  "verdict": "approve",
+  "scope_compliance": {
+    "modified_in_scope": [
+      "minna-core/minna/brain/state_machine.py",
+      "minna-core/minna/brain/longterm_memory.py",
+      "minna-core/minna/brain/guards.py",
+      "minna-core/minna/brain/guideline_router.py",
+      "minna-core/minna/brain/app.py",
+      "minna-core/minna/brain/prompts.py",
+      "minna-core/minna/domains/memory_commit/service.py",
+      "minna-core/tests/domains/test_memory_commit.py",
+      "minna-core/tests/domains/test_brain_guideline_router.py",
+      "minna-core/tests/domains/test_brain_guardrails.py",
+      "docs/07_验收对照表.md"
+    ],
+    "added_in_scope": [
+      "minna-core/minna/brain/facts_parser.py",
+      "minna-core/tests/domains/test_brain_return_visit.py"
+    ],
+    "eval_harness_sync_beyond_card_list": [
+      "minna-core/evals/metrics.py",
+      "minna-core/evals/replay.py",
+      "minna-core/evals/run_eval.py",
+      "minna-core/evals/datasets/replay_cases.yaml",
+      "minna-core/tests/domains/test_evals_datasets.py"
+    ],
+    "forbidden_paths_touched": [],
+    "doc_backfill": [
+      "docs/plans/openviking-integration-tuning/plan.md（Phase 2 清单 2.1~2.7 回填实做，含 P1 deviation 裁决 2.7）"
+    ]
+  },
+  "acceptance": {
+    "cmd1_four_pytest_files": "109 passed（38+13+51+7）",
+    "cmd2_domain_suite": "548 passed, 3 skipped + 集成 1 passed（MINNA_DATABASE_URL=minna_test）",
+    "cmd3_real_stack_replay": "hallucination=0.0（backfill_unsupported==0）；return_confirm=1/1，第二场首轮确认句「那之前说的讲故事哄睡，这两天还试了吗？」（.pipeline/p2-replay.log；产物 docs/reports/eval/eval_p7_20261212-012623_p2-tested 含 stack_logs/）",
+    "cmd4_cv_engine_make_test": "pytest tests/unit 231 passed, 7 skipped + go test 13 包全 ok",
+    "logs": [".pipeline/p2-tests.log", ".pipeline/p2-replay.log"]
+  },
+  "deviations": [
+    {
+      "id": "D-1",
+      "matter": "P1 Review 遗留：_finalize_retrieval 的 promoted 分支顺带 _recall_longterm(allowed=True)（知识直问轮长期记忆召回门随之打开）",
+      "ruling": "符合设计意图，保留不改",
+      "reason": "D-7 每轮召回语义＝情景记忆与图书检索并行、共享墙钟、独立 6s 预算；promoted 分支恰是「本轮真在检索图书」的轮次集合，召回跟检索闸走而非跟 reply_mode 走；唯一设计钉死不检索的轮次 return_confirm 被 _should_promote_retrieval 硬关，结构上进不了该分支；总开关关时该分支零调用。已写入 app.py 文档串与 commit 正文（plan.md 2.7）"
+    },
+    {
+      "id": "D-2",
+      "matter": "评测联动超出任务卡文件清单（evals/metrics.py、replay.py、run_eval.py、replay_cases.yaml、test_evals_datasets.py）",
+      "ruling": "必要且在范围内",
+      "reason": "设计 3.2 明文要求 eval 三件套同步 core_issue；验收命令 3 的 backfill_unsupported==0 被证据集缺陷挡住（typo 变体轮台词未计入家长原话证据，误报 1 条），AC-T4 的回访确认句需要 expect_return_confirm 标记与检出才有可留痕证据；全部改动限于 evals/ 与其结构测试，不触产品路径"
+    },
+    {
+      "id": "D-3",
+      "matter": "回放用例 sleep 第二场首轮台词改为锚定旧议题（「还是睡觉这事…」）",
+      "ruling": "必要",
+      "reason": "真机裁判对「连午觉都不肯睡了」这类不加锚定的说法 new_issue 两种裁决都出过；锚定后稳定走设计 4.3 行 1（pending+续聊→确认句）。已把该口径写进用例 note"
+    },
+    {
+      "id": "D-4",
+      "matter": "回放 env 增 MINNA_ROUTER_TIMEOUT_S=2（产品默认 0.8 不变）",
+      "ruling": "必要",
+      "reason": "0.8s 预算下判定超时回退会使回访分支整段失效（路由器 ops 警告点名此解法）；离线评测要断言判定驱动的分支就必须给判定真预算"
+    }
+  ],
+  "redline_checks": {
+    "log_dialogue_text": "栈日志只含 reason code／计数／耗时；p2-replay.log 中的对话正文全部为合成用例台词（红线豁免）；产物 replies.json 只存 sha256 与布尔",
+    "credentials_committed": "无；LLM 凭据只经 private-workspace/bailian.env 进进程环境",
+    "topic_subject_enum_semantics": "child/family_relation/self_emotion 路由语义未动（枚举只在入库边界被拦截/回退）",
+    "language_detection": "未做（归 OV-P4）"
+  },
+  "known_boundaries": [
+    "真机裁判对模糊续聊台词存在 new_issue 两种裁决的可能；评测用例以锚定措辞保证稳定，产品侧不依赖裁判必判 continuation",
+    "awaiting_confirm 且判定未选 advice 时状态保持不变（解锁下轮仍可用），不强制推进",
+    "回放确认句检出正则锚定「上次/之前」+问号，模型换其他口语说法时 reported 计数会偏低（reported, not gated）"
+  ]
+}

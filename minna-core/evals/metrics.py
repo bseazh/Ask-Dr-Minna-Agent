@@ -51,6 +51,12 @@ SLOT_LABELS = {
     "caregiver_role": "主要带养人",
 }
 
+# OV-P2 (Design 3.2): the internal topic-subject 3-enum — routing state that
+# the pipeline must never write into the parent-facing profile document.
+INTERNAL_TOPIC_ENUMS: frozenset[str] = frozenset(
+    {"child", "family_relation", "self_emotion"}
+)
+
 # One regex per slot: what a RE-ASK of an already-answered slot sounds like in
 # a reply. Used by the repeat-question failure detector and the no-repeat
 # assertions of the replay cases (ACC-P7-01 / ACC-P7-03).
@@ -79,6 +85,20 @@ CLARIFY_RE = re.compile(
 )
 
 QUESTION_MARKS_RE = re.compile(r"[？?]")
+
+# OV-P2 (AC-T4): what the cross-session return-visit confirm question sounds
+# like — it names the previous chat (「上次…」/「之前说的…」) and asks how it has
+# been (RETURN_VISIT_CONFIRM_PROMPT's example uses 上次, but the prompt tells
+# the model to say it in its own words, so the anchor word varies between
+# 上次/之前). Reported evidence for the replay's expect_return_confirm turns;
+# the artifacts keep only the boolean (zero-raw-text discipline), never the
+# reply.
+RETURN_CONFIRM_RE = re.compile(r"(?:上次|之前)[^？?]{0,40}[？?]")
+
+
+def return_confirm_seen(reply: str) -> bool:
+    """True when a reply carries the return-visit confirm question."""
+    return bool(RETURN_CONFIRM_RE.search(str(reply or "")))
 
 
 # ---------------------------------------------------------------------------
@@ -177,8 +197,17 @@ def working_memory_coverage(facts: dict[str, Any], expected: dict[str, str]) -> 
     ``facts`` is the durable session-memory payload (``facts.slots``); values
     are compared loosely (substring either way) because the slot value is a
     ≤30-char distillation of what the parent said.
+
+    OV-P2 (Design 3.2): the topic-subject slot legitimately carries the
+    internal 3-enum (child / family_relation / self_emotion) — routing state,
+    not the parent's words. When it does, the durable ``facts.core_issue``
+    fragment (the parent's own literal words, persisted alongside since OV-P2)
+    is compared instead, so the reference metric judges the human-readable
+    value the pipeline now writes.
     """
-    slots = dict(((facts or {}).get("facts") or {}).get("slots") or {})
+    payload = (facts or {}).get("facts") or {}
+    slots = dict(payload.get("slots") or {})
+    core_issue = str(payload.get("core_issue") or "").strip()
     per_slot: list[dict[str, Any]] = []
     matched = 0
     for key in SLOT_KEYS:
@@ -186,6 +215,9 @@ def working_memory_coverage(facts: dict[str, Any], expected: dict[str, str]) -> 
         got = str(slots.get(key) or "").strip()
         if not want:
             continue
+        if (key == SLOT_KEYS[0] and got.lower() in INTERNAL_TOPIC_ENUMS
+                and core_issue):
+            got = core_issue
         found = bool(got) and (got in want or want in got)
         matched += int(found)
         per_slot.append({"slot": key, "label": SLOT_LABELS[key],
@@ -309,9 +341,15 @@ def four_failure_counts(turns: list[dict[str, Any]]) -> dict[str, Any]:
                 # stage: a typo line that drags the stage forward is the same
                 # 「被跑偏带错阶段」 failure, not a free pass.
                 note("stage_misled", turn, f"stage_moved:{before}->{after}")
-        if turn.get("expect_clarify") and not CLARIFY_RE.search(reply) and questions:
+        if (turn.get("expect_clarify") and not CLARIFY_RE.search(reply) and questions
+                and not (turn.get("expect_return_confirm") and turn.get("return_confirm_seen"))):
             # A noise turn answered with a content question means the turn was
-            # treated as a real consultation line.
+            # treated as a real consultation line. Exception (OV-P2, design 4.3
+            # row 1): while the return visit is pending, a noise/acknowledging
+            # turn is exactly where the confirm question legitimately lands
+            # (「轻接一句…再问上次那件事」) — that is the designed reply, not a
+            # mislead, so an expect_return_confirm turn whose reply really
+            # carried the confirm question is exempt.
             note("stage_misled", turn, "noise_treated_as_content")
         # Advice cues in a reply that the durable stage says is still pre-advice.
         stage = str(turn.get("stage_after") or "")

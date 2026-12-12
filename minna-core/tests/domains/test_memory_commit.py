@@ -359,6 +359,62 @@ def test_suggestion_only_tried_methods_is_not_backfilled(client, monkeypatch, fa
     assert not fake_ov_seen["written"]
 
 
+def test_enum_topic_subject_backfills_the_parent_words_instead(client, monkeypatch, fake_ov_gateway, fake_ov_seen):
+    """OV-P2 (Design 3.2): the internal topic-subject enum never reaches the
+    profile — the 「核心困扰」 line falls back to the durable core-issue
+    fragment, which the parent literally said (backfill_unsupported == 0)."""
+    _enable(monkeypatch)
+    user_id, session_id, _ = _seed_conversation(client, turns=1)
+    center.put_memory(
+        session_id=session_id, stage="stage_4_advice",
+        facts={"slots": {"topic_subject": "child"}, "core_issue": "不肯睡觉"},
+        summary="",
+    )
+    backfilled, _ = mcs.reconcile_six_slots(session_id, user_id)
+    assert backfilled == 1
+    write_calls = [e for e in fake_ov_seen["all"] if e["path"] == "/api/v1/content/write"]
+    assert write_calls
+    content = json.loads(write_calls[0]["body"].decode("utf-8"))["content"]
+    assert "【补充】核心困扰：不肯睡觉" in content
+    assert "核心困扰：child" not in content
+    assert "child" not in content, "the routing enum never reaches the document"
+
+
+def test_unverifiable_topic_subject_is_skipped_with_reason(client, monkeypatch, fake_ov_gateway, fake_ov_seen, caplog):
+    """No core-issue fragment either -> the slot is skipped outright with
+    reason=topic_subject_unverified; nothing unverifiable is ever written."""
+    _enable(monkeypatch)
+    user_id, session_id, _ = _seed_conversation(client, turns=1)
+    center.put_memory(
+        session_id=session_id, stage="stage_4_advice",
+        facts={"slots": {"topic_subject": "family_relation"}},
+        summary="",
+    )
+    with caplog.at_level("INFO", logger="minna.memory_commit"):
+        backfilled, _ = mcs.reconcile_six_slots(session_id, user_id)
+    assert backfilled == 0
+    assert not [e for e in fake_ov_seen["all"] if e["path"] == "/api/v1/content/write"]
+    reasons = [r.getMessage() for r in caplog.records if "topic_subject_unverified" in r.getMessage()]
+    assert reasons, "the skip carries its reason code"
+
+
+def test_human_topic_subject_with_parent_evidence_still_backfills(client, monkeypatch, fake_ov_gateway, fake_ov_seen):
+    """A slot value the parent literally said keeps the old behaviour (the
+    seeded conversation's 「不肯睡觉」 appears in the parent lines)."""
+    _enable(monkeypatch)
+    user_id, session_id, _ = _seed_conversation(client, turns=1)
+    center.put_memory(
+        session_id=session_id, stage="stage_4_advice",
+        facts={"slots": {"topic_subject": "不肯睡觉"}, "core_issue": "不肯睡觉"},
+        summary="",
+    )
+    backfilled, _ = mcs.reconcile_six_slots(session_id, user_id)
+    assert backfilled == 1
+    write_calls = [e for e in fake_ov_seen["all"] if e["path"] == "/api/v1/content/write"]
+    content = json.loads(write_calls[0]["body"].decode("utf-8"))["content"]
+    assert "【补充】核心困扰：不肯睡觉" in content
+
+
 def test_child_real_name_is_scrubbed_from_backfill(client, monkeypatch, fake_ov_gateway, fake_ov_seen):
     _enable(monkeypatch)
     user_id, session_id, _ = _seed_conversation(client, turns=1)

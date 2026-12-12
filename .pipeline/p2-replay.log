@@ -1,0 +1,11 @@
+return_confirm evidence (synthetic case replies):
+  [sleep_two_sessions s2.1] seen=True reply=哎呀，听你这么说，真挺让人心疼的…… 
+那之前说的讲故事哄睡，这两天还试了吗？孩子是不是特别抗拒啊？
+reclaim api: terminated rc=-15; port re-checked free
+reclaim brain: terminated rc=-15; port re-checked free
+artifacts: /Users/haizhao/project/minna/worktrees/ov-p2/docs/reports/eval/eval_p7_20261212-012623_p2-tested
+cases=2 layers=memory,replies label=p2-tested
+hallucination=0.0 six_slot_coverage=0.5
+faithfulness=0.95 redline_hits=0 four_failures=0/0/5/1 new_issue_primary=0.9
+return_confirm=1/1 (expect_return_confirm turns whose reply carried the cross-session confirm question; reported, not gated)
+gate: UNDETERMINED (retrieval: 本轮未取到数据；memory: 阈值未填（FC-10）→ 未判定；replies: 阈值未填（FC-10）→ 未判定)
