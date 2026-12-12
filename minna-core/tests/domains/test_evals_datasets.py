@@ -671,3 +671,129 @@ def test_sweep_runs_offline_against_a_stub_tree(tmp_path, monkeypatch):
         assert payload["configs"][name]["knobs"]["pin"] == (1 if name == "M1_pin1" else 0)
     # the knob arguments really reached the tree's deep entry point (per config)
     assert (1, True, True) in seen_knobs and (0, False, False) in seen_knobs
+
+
+def test_reselect_at_k_produces_real_tables_for_ablation_configs():
+    """Review 阻断回归钉（p3-independent-review）：capture wrapper 曾以 ``(*args,
+    **kwargs)`` 遮蔽 ``_select_slots`` 的真实签名，``_reselect_at_k`` 的
+    ``inspect.signature`` 探测恒失败——除 pin=2/prioritize=True（M0/M4）外的全部
+    消融配置重选返回空表，sweep 静默回退实跑 top-3 冒充 @5/@8。修复后
+    pin=1/0、prioritize=False 必须产出非空且符合生产选席规则的表。"""
+    import types
+
+    import evals.retrieval_probe as rp
+
+    calls: list[tuple[int, int, bool]] = []
+
+    def _select_slots(dr_hits, rest_hits, max_slots=3, dr_pin_slots=2, prioritize=True):
+        # knowledge._select_slots 生产规则的忠实最小镜像（去重 / 钉扎 / 优先），
+        # 返回 hit dict 列表——与生产一致，wrapper 捕获按 h.get("uri") 取值
+        calls.append((max_slots, dr_pin_slots, prioritize))
+        selected: list[dict] = []
+        taken: set[str] = set()
+
+        def take(hits, cap):
+            for h in hits:
+                if len(selected) >= cap or len(selected) >= max_slots:
+                    break
+                uri = str(h.get("uri") or "")
+                if not uri or uri in taken:
+                    continue
+                taken.add(uri)
+                selected.append(h)
+
+        if not prioritize:
+            take(rest_hits, max_slots)
+            return selected
+        if dr_pin_slots > 0:
+            take(dr_hits, dr_pin_slots)
+            take(rest_hits, max_slots)
+        else:
+            take(dr_hits + rest_hits, max_slots)
+        return selected
+
+    stub = types.ModuleType("stub_knowledge_reselect")
+    stub._select_slots = _select_slots
+    assert rp._install_select_capture(stub) is True
+    # the wrapper must not shadow the real signature any more
+    assert "dr_pin_slots" in __import__("inspect").signature(stub._select_slots).parameters
+
+    dr_hits = [{"uri": f"viking://resources/dr#{i}"} for i in range(4)]
+    rest_hits = [{"uri": f"viking://resources/rest#{i}"} for i in range(6)]
+
+    def _capture(pin: int, prioritize: bool) -> None:
+        rp._SELECT_CAPTURE.clear()
+        rp._SELECT_CAPTURE.update({
+            "args": (dr_hits, rest_hits),
+            "kwargs": {"max_slots": 3, "dr_pin_slots": pin, "prioritize": prioritize},
+            "selected": [],
+        })
+
+    # M1（pin=1）：@5/@8 非空，第一席来自钉扎，其余按序补齐
+    _capture(1, True)
+    out5 = rp._reselect_at_k(stub, 5, {"pin": 1, "prioritize": True, "boost": 1})
+    assert out5 == ["viking://resources/dr#0"] + [f"viking://resources/rest#{i}" for i in range(4)]
+    out8 = rp._reselect_at_k(stub, 8, {"pin": 1, "prioritize": True, "boost": 1})
+    # 生产规则：钉 1 席后只从 rest 补满到 K——1 + 6(rest 全部) = 7，dr 余量不补位
+    assert len(out8) == 7 and out8[0] == "viking://resources/dr#0"
+    assert "dr#1" not in out8 and "dr#2" not in out8
+
+    # M2（pin=0）：无保留席，但 dr 自然命中仍领先
+    _capture(0, True)
+    out5_no_pin = rp._reselect_at_k(stub, 5, {"pin": 0, "prioritize": True, "boost": 1})
+    assert out5_no_pin[:2] == ["viking://resources/dr#0", "viking://resources/dr#1"]
+    assert len(out5_no_pin) == 5
+
+    # M3/M5（prioritize=False）：纯搜索序，dr 不再占位
+    _capture(0, False)
+    out5_no_prior = rp._reselect_at_k(stub, 5, {"pin": 0, "prioritize": False, "boost": 1})
+    assert out5_no_prior == [f"viking://resources/rest#{i}" for i in range(5)]
+
+    # 每次重选都把 K 传成 max_slots、把配置旋钮真实传进选席函数
+    assert (5, 1, True) in calls and (8, 1, True) in calls
+    assert (5, 0, True) in calls and (5, 0, False) in calls
+
+
+def test_sweep_md_marks_fallback_truncation_cells_and_budget_caveat(tmp_path):
+    """重选退化的配置在 Step 3 表里必须带 \\* 标记与更正注记（勿作复议依据），
+    Step 2 预算表必须带「@3 宽度复制」口径警示，拍板 K>3 必须带复议警示；
+    重选真实的 M0 不得被误标。"""
+    import evals.retrieval_probe as rp
+
+    rows_m0 = [{"id": f"q{i}", "top_uris_by_k": {str(k): [f"u{i}-{k}"] for k in (3, 5, 8)}}
+               for i in range(2)]
+    rows_m1 = [{"id": f"q{i}", "top_uris_by_k": {str(k): [] for k in (3, 5, 8)}}
+               for i in range(2)]
+    cfg = {"recall_at3": 0.5, "judge": {"citation_relevance": 0.6, "judged": 2,
+                                        "answers": 1, "related": 1, "irrelevant": 0},
+           "dr_related_hits": 0,
+           "curve": {str(k): {"recall_at_k": 0.5, "hits": 1, "total": 2} for k in (3, 5, 8)},
+           "budget": {str(k): {"context_chars": {"p50": 2198, "p95": 2362, "max": 2378},
+                               "latency_ms": {"p50": 205, "p95": 467, "max": 556}}
+                      for k in (3, 5, 8)}}
+    payload = {
+        "phase": "unit-test", "generated_at": "2026-12-12T00:00:00",
+        "tree_minna_core": "/tmp/tree", "gateway_base": "http://127.0.0.1:1",
+        "account": "dr-minna-eval", "questions": 2, "ks": [3, 5, 8],
+        "ablation_effective": True, "knobs_supported": True, "judge_available": False,
+        "configs": {"M0_baseline": {**cfg, "knobs": {"pin": 2, "prioritize": True, "boost": 1}},
+                    "M1_pin1": {**cfg, "knobs": {"pin": 1, "prioritize": True, "boost": 1}}},
+        "_rows_by_config": {"M0_baseline": rows_m0, "M1_pin1": rows_m1},
+        "decision": {"reference_config": "M0_baseline",
+                     "k": {"k": 4, "rule": "unit", "eligible": [3, 4, 5],
+                           "rejected": [], "pullbacks": []},
+                     "bias": {"rule": "R0_keep_baseline", "change": "n/a", "keep": {}},
+                     "recall_at3_bar": 0.85},
+    }
+    md = rp.write_sweep_md(payload, tmp_path / "sweep.md").read_text(encoding="utf-8")
+    # M1 判5/判8 被标星，M0 与所有判3 不标
+    assert "| 1\\* |" in md and "判 5" in md
+    assert md.count("\\*") >= 2
+    assert "top-3 截断数冒充" in md and "不得用作 K=4" in md
+    assert "M1_pin1 判5（重选覆盖 0/2" in md and "M1_pin1 判8（重选覆盖 0/2" in md
+    assert "M0_baseline 判" not in md
+    # Step 2 预算口径警示：@3 宽度复制 + K=4 折算超红线
+    assert "@3 宽度复制" in md or "宽度在全部" in md
+    assert "K=4 投放 ≈2931 字" in md  # 2198/3*4
+    # 拍板处的 K=4 复议警示
+    assert "K=4 复议警示" in md and "真实 K=4 投放宽度未实测" in md

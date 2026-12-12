@@ -49,6 +49,7 @@ top URIs, latency and mode per question.
 from __future__ import annotations
 
 import argparse
+import functools
 import hashlib
 import inspect
 import json
@@ -140,6 +141,11 @@ def _install_select_capture(knowledge) -> bool:
     if original is None:
         return False
 
+    @functools.wraps(original)  # keep the real signature visible: _reselect_at_k
+    # introspects ``inspect.signature(knowledge._select_slots)`` to decide
+    # whether the tree takes ``dr_pin_slots``/``prioritize`` — a bare
+    # ``(*args, **kwargs)`` wrapper used to shadow it and silently emptied the
+    # re-selection for every non-M0 ablation config.
     def wrapper(*args, **kwargs):
         out = original(*args, **kwargs)
         _SELECT_CAPTURE.clear()
@@ -465,11 +471,21 @@ def build_decision(payload: dict[str, Any]) -> dict[str, Any]:
             "recall_at3_bar": metrics.RECALL_AT3_MIN}
 
 
+def _reselect_covered_rows(payload: dict[str, Any], name: str, k: int) -> tuple[int, int]:
+    """(covered, total) rows of one config whose ``top_uris_by_k`` at ``k`` came
+    from a real re-selection (non-empty). Empty means the sweep fell back to the
+    delivered top-3 for that cell — a truncation, not a K-width measurement."""
+    rows = (payload.get("_rows_by_config") or {}).get(name) or []
+    covered = sum(1 for r in rows if ((r.get("top_uris_by_k") or {}).get(str(k))))
+    return covered, len(rows)
+
+
 def write_sweep_md(payload: dict[str, Any], path: str | Path) -> Path:
     """Render ``retrieval_sweep.md`` (S3): K curve + budget + ablation + judge + decision."""
     ks = payload.get("ks") or []
     configs = payload.get("configs") or {}
     decision = payload.get("decision") or {}
+    rows_by_config = payload.get("_rows_by_config") or {}
     lines: list[str] = []
     lines.append(f"# Retrieval sweep — {payload.get('phase')} ({payload.get('generated_at')})")
     lines.append("")
@@ -514,6 +530,14 @@ def write_sweep_md(payload: dict[str, Any], path: str | Path) -> Path:
         lines.append(f"| {k} | {cc.get('p50')} | {cc.get('p95')} | {cc.get('max')} "
                      f"| {lm.get('p50')} | {lm.get('p95')} | {lm.get('max')} |")
     lines.append("")
+    context_p50_3 = (((ref.get("budget") or {}).get("3") or {}).get("context_chars") or {}).get("p50")
+    if ks and max(ks) > 3 and context_p50_3:
+        lines.append(f"> ⚠ 预算口径警示：本表 context 列是实跑交付宽度（探针单轮只交付 K=3 的上下文）在全部 "
+                     f"K 行上的复制，**不是各 K 的真实投放宽度**；latency 列同理。按 {reference} p50 "
+                     f"{context_p50_3} 字（3 席）折算每席 ≈{round(context_p50_3 / 3)} 字，"
+                     f"K=4 投放 ≈{round(context_p50_3 / 3 * 4)} 字——将突破 2600 字红线。"
+                     f"K>3 的预算未经实测，K=4 复议前必须按真实 K 宽度重测。")
+        lines.append("")
 
     if len(configs) > 1:
         lines.append("## Step 3 · 三层偏置消融矩阵（6 组对照）")
@@ -521,6 +545,16 @@ def write_sweep_md(payload: dict[str, Any], path: str | Path) -> Path:
         lines.append("| 配置 | pin | prioritize | boost | Recall@3 | 判 3 | 判 5 | 判 8 "
                      "| 裁判均分 | 答对/沾边/无关 | 先连心相关问命中 |")
         lines.append("|---|---:|---|---|---:|---:|---:|---:|---:|---|---:|")
+        truncated: list[str] = []
+
+        def _hit_cell(cfg_name: str, k: int, cell: dict) -> str:
+            covered, total = _reselect_covered_rows(payload, cfg_name, k)
+            # k=3: the fallback IS the delivered top-3, i.e. the true @3 — never a truncation.
+            if k > 3 and total and covered < total:
+                truncated.append(f"{cfg_name} 判{k}（重选覆盖 {covered}/{total}，其余回退实跑 top-3）")
+                return f"{cell.get('hits')}\\*"
+            return f"{cell.get('hits')}"
+
         for name, cfg in configs.items():
             knobs = cfg.get("knobs") or {}
             j = cfg.get("judge") or {}
@@ -531,10 +565,17 @@ def write_sweep_md(payload: dict[str, Any], path: str | Path) -> Path:
                     if j.get("judged") else "n/a")
             lines.append(f"| {name} | {knobs.get('pin')} | {knobs.get('prioritize')} "
                          f"| {knobs.get('boost')} | {cfg.get('recall_at3')} "
-                         f"| {c3.get('hits')} | {c5.get('hits')} | {c8.get('hits')} "
+                         f"| {_hit_cell(name, 3, c3)} | {_hit_cell(name, 5, c5)} "
+                         f"| {_hit_cell(name, 8, c8)} "
                          f"| {j.get('citation_relevance')} | {dist} "
                          f"| {cfg.get('dr_related_hits')} |")
         lines.append("")
+        if truncated:
+            lines.append("\\* 带 \\* 的格是 **top-3 截断数冒充的 @K**：该配置的重选在对应 K 上未覆盖全部问题，"
+                         "缺失问题回退为实跑交付的 top-3（宽度恒 3，不是真实 @K）。"
+                         "这些格**不得用作 K=4 / 偏置改法的复议依据**；判 3 与 Recall@3 是实跑真值，不受影响。"
+                         "受损格：" + "；".join(truncated) + "。")
+            lines.append("")
 
         lines.append("## Step 4 · AI 裁判引用质量（三档 0 / 0.5 / 1，temperature=0）")
         lines.append("")
@@ -554,6 +595,15 @@ def write_sweep_md(payload: dict[str, Any], path: str | Path) -> Path:
                  f"合格候选 {k_verdict.get('eligible')}，硬过滤淘汰 "
                  f"{json.dumps(k_verdict.get('rejected') or [], ensure_ascii=False)}，"
                  f"回退 {json.dumps(k_verdict.get('pullbacks') or [], ensure_ascii=False)}")
+    try:
+        k_chosen = int(k_verdict.get("k") or 0)
+    except (TypeError, ValueError):
+        k_chosen = 0
+    if k_chosen > 3:
+        lines.append(f"- ⚠ **K={k_chosen} 复议警示**：6.2 引擎做硬过滤用的预算是 @3 宽度复制"
+                     f"（见 Step 2 警示），真实 K={k_chosen} 投放宽度未实测——按 "
+                     f"{reference} 3 席 p50 折算会突破 2600 字红线。K={k_chosen} 复议前必须先按"
+                     f"真实 K 宽度重测预算，再议召回收益。")
     if k_verdict.get("escalate"):
         lines.append(f"- ⚠ 升级复议：{k_verdict['escalate']}")
     lines.append(f"- **偏置改法：`{bias.get('rule')}`** — {bias.get('change')}；保留项 "
