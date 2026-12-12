@@ -17,8 +17,9 @@ logger = logging.getLogger("minna.reports.summary")
 
 BRAIN_TIMEOUT_SECONDS = 60.0
 
-# brain 不可用时的固定服务提示 (与 L1 /api/v1/chat/text 的 BRAIN_UNAVAILABLE 文案一致)。
-BRAIN_UNAVAILABLE_NOTICE = "语音服务这会儿有点忙，请稍后再试一次。"
+# brain 不可用时的固定服务提示 (与 L1 /api/v1/chat/text 的 BRAIN_UNAVAILABLE 文案一致；
+# T-10 Phase 1：小结是文字回读，措辞跟随文字通道提及周博士)。
+BRAIN_UNAVAILABLE_NOTICE = "周博士这会儿有点忙，请稍后再试一次。"
 
 
 class VoiceServiceError(Exception):

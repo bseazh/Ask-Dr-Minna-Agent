@@ -455,6 +455,12 @@ _CLARIFY_TEMPLATES: dict[str, tuple[str, ...]] = {
         "No rush — take your time. What has been weighing on you lately?",
         "I'm right here listening. Just say whatever comes to mind.",
     ),
+    "zh-Hant": (
+        "嗯，我這會兒沒聽太清。您可以再說說剛才想講的事嗎？",
+        "我沒太跟上，您可以換個說法，慢慢講。",
+        "先別急，您慢慢說，最近有什麼讓您操心的事？",
+        "我在這邊聽著呢，您想到什麼就說什麼。",
+    ),
 }
 
 _CLARIFY_ESCALATED_TEMPLATES: dict[str, tuple[str, ...]] = {
@@ -470,6 +476,10 @@ _CLARIFY_ESCALATED_TEMPLATES: dict[str, tuple[str, ...]] = {
         "I'm having trouble hearing you. Try telling me what's been on your mind lately.",
         "I still didn't catch that. One sentence about what you wanted to share is a good place to start.",
     ),
+    "zh-Hant": (
+        "沒聽清，您可以試著說說剛才想聊的事，比如最近有什麼讓您煩心。",
+        "我這邊一直沒聽清。您用一句話說說想聊的事，我們從那裡開始。",
+    ),
 }
 
 # Graded off-topic: first drift -> gentle pull-back that names the current
@@ -481,21 +491,25 @@ _PULL_BACK_STAGE_HINTS: dict[str, dict[str, str]] = {
         "zh-CN": "咱们刚说到您的心事，您继续说说，最近怎么样？",
         "yue": "我哋啱啱讲紧你嘅心事，你继续讲下，最近点呀？",
         "en": "Back to what you were sharing for a moment — how have things been lately?",
+        "zh-Hant": "咱們剛說到您的心事，您繼續說說，最近怎麼樣？",
     },
     "stage_2_discovery": {
         "zh-CN": "我还是想先多了解一点，咱们接着刚才的问题说。",
         "yue": "我想先了解多啲，我哋继续讲返啱啱嘅问题。",
         "en": "I'd like to learn a bit more first — back to my earlier question.",
+        "zh-Hant": "我還是想先多了解一點，咱們接著剛才的問題說。",
     },
     "stage_3_identity": {
         "zh-CN": "对了，方便先说下这件事平时主要由谁在操心吗？",
         "yue": "係咪可以先讲下，呢件事平時主要係邊個操心？",
         "en": "By the way, could you tell me who mainly deals with this at home?",
+        "zh-Hant": "對了，方便先說下這件事平時主要由誰在操心嗎？",
     },
     "stage_4_advice": {
         "zh-CN": "咱们回到刚才的事上，您刚才的问题我们接着聊。",
         "yue": "我哋返去啱先嗰邊，繼續講你啱啱嘅問題。",
         "en": "Let's get back to what we were talking about — continuing where we left off.",
+        "zh-Hant": "咱們回到剛才的事上，您剛才的問題我們接著聊。",
     },
 }
 
@@ -511,6 +525,10 @@ _BOUNDARY_TEMPLATES: dict[str, tuple[str, ...]] = {
     "en": (
         "I'm sorry, I only talk about family and what's on your mind — that one I can't help with. Shall we get back to it?",
         "I can't help with that one — family matters are what I know. Anything else you'd like to share?",
+    ),
+    "zh-Hant": (
+        "不好意思，我只聊家庭和心裡的事，這個幫不上您。咱們再聊聊家裡的事吧。",
+        "這個話題我幫不上忙，我只聊家裡和情緒這些事。您還有什麼想聊的嗎？",
     ),
 }
 
@@ -535,6 +553,11 @@ _OUT_OF_SCOPE_TEMPLATES: dict[str, dict[str, tuple[str, ...]]] = {
             "That's beyond what I can do, and I won't pretend — please take that question to a doctor. How are things at home lately?",
             "I'll be honest: I can't answer that and I won't guess — medical questions need a doctor. Let's get back to your family.",
         ),
+        "zh-Hant": (
+            "這個我可答不了，用藥的事得聽醫生，我不敢亂說。咱們還是說說家裡的事吧。",
+            "這個超出我的範圍了，我不能瞎猜，您帶問題去問醫生更穩妥。家裡最近還好嗎？",
+            "這我得直說：答不了，也不敢亂說，看病用藥要靠醫生。咱們聊聊別的吧。",
+        ),
     },
     "out_of_scope_legal": {
         "zh-CN": (
@@ -552,6 +575,11 @@ _OUT_OF_SCOPE_TEMPLATES: dict[str, dict[str, tuple[str, ...]]] = {
             "That's beyond what I can do, and I won't pretend — a lawyer is the right person for that. How are things at home?",
             "I'll be honest: I can't answer that and I won't guess — disputes need a professional. Let's get back to your family.",
         ),
+        "zh-Hant": (
+            "這個我答不了，打官司這類事要找律師才靠譜，我不敢亂說。咱們還是聊聊家裡的事吧。",
+            "這個超出我的範圍了，法律上的事得請律師把關。家裡最近怎麼樣？",
+            "這我得直說：答不了，這種糾紛要靠專業人士。咱們說說別的事吧。",
+        ),
     },
 }
 
@@ -560,12 +588,13 @@ _OFF_TOPIC_PULL_BACK_MAX_CHARS = 80
 
 def clarify_reply(language: str, invalid_streak: int) -> str:
     """Rotating gentle prompt for a noise hit (streak counted BEFORE this hit,
-    so the first hit uses template 0; streak >= 3 escalates the wording)."""
+    so the first hit uses template 0; streak >= 3 escalates the wording).
+    Every pinned language has a pool; an unpinned one falls back to zh-CN."""
     lang = normalize_language(language)
     if invalid_streak >= 3:
-        templates = _CLARIFY_ESCALATED_TEMPLATES[lang]
+        templates = _CLARIFY_ESCALATED_TEMPLATES.get(lang) or _CLARIFY_ESCALATED_TEMPLATES["zh-CN"]
     else:
-        templates = _CLARIFY_TEMPLATES[lang]
+        templates = _CLARIFY_TEMPLATES.get(lang) or _CLARIFY_TEMPLATES["zh-CN"]
     return templates[invalid_streak % len(templates)]
 
 
@@ -574,10 +603,11 @@ def off_topic_reply(language: str, off_topic_streak_after: int, stage: str = "")
     topic; streak_after >= 2 -> polite boundary. Templates rotate by streak."""
     lang = normalize_language(language)
     if off_topic_streak_after >= 2:
-        templates = _BOUNDARY_TEMPLATES[lang]
+        templates = _BOUNDARY_TEMPLATES.get(lang) or _BOUNDARY_TEMPLATES["zh-CN"]
         return templates[(off_topic_streak_after - 2) % len(templates)]
     hints = _PULL_BACK_STAGE_HINTS.get(stage) or _PULL_BACK_STAGE_HINTS["stage_1_empathy"]
-    return hints[lang][:_OFF_TOPIC_PULL_BACK_MAX_CHARS]
+    line = hints.get(lang) or hints["zh-CN"]
+    return line[:_OFF_TOPIC_PULL_BACK_MAX_CHARS]
 
 
 def out_of_scope_reply(language: str, reason_code: str, out_of_scope_streak: int) -> str:
@@ -586,7 +616,7 @@ def out_of_scope_reply(language: str, reason_code: str, out_of_scope_streak: int
     rotates per language and per refusal kind (medical / legal)."""
     lang = normalize_language(language)
     kind = "out_of_scope_legal" if reason_code == "out_of_scope_legal" else "out_of_scope_medical"
-    templates = _OUT_OF_SCOPE_TEMPLATES[kind][lang]
+    templates = _OUT_OF_SCOPE_TEMPLATES[kind].get(lang) or _OUT_OF_SCOPE_TEMPLATES[kind]["zh-CN"]
     return templates[out_of_scope_streak % len(templates)]
 
 

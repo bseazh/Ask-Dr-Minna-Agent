@@ -1,0 +1,94 @@
+T-15 counter-evidence drill (Phase 1 hard acceptance item)
+Setup: guideline_router.py temporarily reverts the relaxed retrieval clamp to the
+retired T-15 rule `if retrieve_wanted and next_stage != guidelines.retrieval_stage:`
+(rejecting every non-advice retrieve_wanted), then the two channel contract tests run:
+  tests/domains/test_brain_guideline_router.py::
+    test_knowledge_direct_turn_reaches_the_books_on_the_text_channel_json
+    test_knowledge_direct_turn_reaches_the_books_on_the_text_channel_sse
+Expected: 2/2 FAIL (the old contract kills the new behaviour). Result: 2 failed, 0 passed.
+The clamp was restored right after this run; the working tree carries the relaxed clamp only.
+==============================================================================
+
+============================= test session starts ==============================
+platform darwin -- Python 3.14.6, pytest-9.1.1, pluggy-1.6.0 -- /Users/haizhao/project/minna/repo/cv-engine/.venv/bin/python3
+cachedir: .pytest_cache
+rootdir: /Users/haizhao/project/minna/worktrees/ov-p1/minna-core
+configfile: pytest.ini
+plugins: anyio-4.14.0, asyncio-1.4.0
+asyncio: mode=Mode.STRICT, debug=False, asyncio_default_fixture_loop_scope=function, asyncio_default_test_loop_scope=function
+collecting ... collected 2 items
+
+tests/domains/test_brain_guideline_router.py::test_knowledge_direct_turn_reaches_the_books_on_the_text_channel_json FAILED [ 50%]
+tests/domains/test_brain_guideline_router.py::test_knowledge_direct_turn_reaches_the_books_on_the_text_channel_sse FAILED [100%]
+
+=================================== FAILURES ===================================
+____ test_knowledge_direct_turn_reaches_the_books_on_the_text_channel_json _____
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x10c66efd0>
+tmp_path = PosixPath('/private/var/folders/w4/hrxt2ny93vg_n38hy1znfcp00000gp/T/pytest-of-haizhao/pytest-213/test_knowledge_direct_turn_rea0')
+
+    def test_knowledge_direct_turn_reaches_the_books_on_the_text_channel_json(
+            monkeypatch, tmp_path):
+        """T-1/T-15 contract, non-stream JSON: a judged direct-knowledge question
+        on the TEXT channel searches the books BEFORE advice, the citation payload
+        is non-empty, the answer is generated under KNOWLEDGE_DIRECT_PROMPT with
+        the fetched fragment, and the machine + its budgets stay untouched."""
+        _FakeOVHandler.hits = [OV_HIT]
+        _FakeOVHandler.read_bodies = {OV_HIT['uri']: OV_L2_BODY}
+        _JudgeLLMHandler.judge_delta = dict(_DIRECT_KNOWLEDGE_JUDGE)
+        with _fake_stack() as (llm_base, gateway_base):
+            _wire(monkeypatch, tmp_path, llm_base, gateway_base)
+            _park_discovery('kd-json')
+            client = TestClient(brain_mod.app)
+            res = client.post(
+                '/v1/chat/completions',
+                headers={'Authorization': 'Bearer test-token',
+                         'X-Minna-Session-ID': 'kd-json', 'X-Minna-Channel': 'text'},
+                json={'stream': False,
+                      'messages': [{'role': 'user', 'content': '孩子不爱吃饭，有什么具体办法？'}]})
+        assert res.status_code == 200
+        payload = res.json()
+        # ① the ONE promoted OV search used the judgment's query verbatim.
+>       assert len(_FakeOVHandler.search_calls) == 1
+E       assert 0 == 1
+E        +  where 0 = len([])
+E        +    where [] = _FakeOVHandler.search_calls
+
+tests/domains/test_brain_guideline_router.py:1080: AssertionError
+------------------------------ Captured log call -------------------------------
+WARNING  minna.brain.router:guideline_router.py:399 guideline router budget tight reason=router_budget_tight budget_s=0.80 model=qwen-turbo (timeout fallback voids the switch: raise MINNA_ROUTER_TIMEOUT_S to ~1.5 or pick a faster judge model)
+_____ test_knowledge_direct_turn_reaches_the_books_on_the_text_channel_sse _____
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x10c66d6e0>
+tmp_path = PosixPath('/private/var/folders/w4/hrxt2ny93vg_n38hy1znfcp00000gp/T/pytest-of-haizhao/pytest-213/test_knowledge_direct_turn_rea1')
+
+    def test_knowledge_direct_turn_reaches_the_books_on_the_text_channel_sse(
+            monkeypatch, tmp_path):
+        """T-15 contract, streamed: the searching frame goes out exactly once and
+        stays 1:1 with the promoted OV call on a NON-advice stage."""
+        _FakeOVHandler.hits = [OV_HIT]
+        _FakeOVHandler.read_bodies = {OV_HIT['uri']: OV_L2_BODY}
+        _JudgeLLMHandler.judge_delta = dict(_DIRECT_KNOWLEDGE_JUDGE)
+        with _fake_stack() as (llm_base, gateway_base):
+            _wire(monkeypatch, tmp_path, llm_base, gateway_base)
+            client = TestClient(brain_mod.app)
+            res = _post_turn(client, 'kd-sse', '孩子不爱吃饭，有什么具体办法？',
+                             stage_park=sm.STAGE_2, channel='text')
+        assert res.status_code == 200
+        metas, spoken = _sse_frames(res)
+>       assert len(_FakeOVHandler.search_calls) == 1
+E       assert 0 == 1
+E        +  where 0 = len([])
+E        +    where [] = _FakeOVHandler.search_calls
+
+tests/domains/test_brain_guideline_router.py:1115: AssertionError
+=============================== warnings summary ===============================
+../../../repo/cv-engine/.venv/lib/python3.14/site-packages/fastapi/testclient.py:1
+  /Users/haizhao/project/minna/repo/cv-engine/.venv/lib/python3.14/site-packages/fastapi/testclient.py:1: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
+    from starlette.testclient import TestClient as TestClient  # noqa
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ============================
+FAILED tests/domains/test_brain_guideline_router.py::test_knowledge_direct_turn_reaches_the_books_on_the_text_channel_json
+FAILED tests/domains/test_brain_guideline_router.py::test_knowledge_direct_turn_reaches_the_books_on_the_text_channel_sse
+========================= 2 failed, 1 warning in 1.44s =========================
