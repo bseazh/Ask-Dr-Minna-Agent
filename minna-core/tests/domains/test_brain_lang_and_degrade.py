@@ -188,3 +188,37 @@ def test_spoken_length_cap_covers_traditional_chinese():
     assert verdict['passed'] is False
     assert 'length_over_limit' in verdict['reasons']
     assert prompts.style_check(empathy + '陪' * 40 + tail, 'zh-Hant')['passed'] is True
+
+
+# ---------------------------------------------------------------------------
+# 4. the E2E dead-end detector keeps covering every degrade line
+# ---------------------------------------------------------------------------
+
+
+def _load_e2e_dead_end_re():
+    """Import ``DEAD_END_RE`` straight from the Wave 16 E2E probe script (the
+    consumer of the degrade wording) so this contract cannot drift apart from
+    the regex the probe actually uses."""
+    import importlib.util
+
+    script = REPO_ROOT / 'cv-engine' / 'scripts' / 'e2e_wave16_dialogue_quality_verify.py'
+    spec = importlib.util.spec_from_file_location('e2e_wave16_verify', script)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.DEAD_END_RE
+
+
+def test_e2e_dead_end_re_hits_every_text_channel_degrade_line():
+    """Review 收口: the Wave 16 probe's dead-end regex must flag the
+    channel-scoped degrade line in ALL FOUR pinned languages (a chain that
+    lands on any one of them is a dead end, not a person's answer). The
+    legacy voice wording already listed there must keep matching too."""
+    dead_end_re = _load_e2e_dead_end_re()
+    for lang in LANGS:
+        line = brain_mod.DEGRADES_BY_CHANNEL['text'][lang]
+        assert dead_end_re.search(line), f'text/{lang} degrade line missed by DEAD_END_RE: {line}'
+    for lang in ('zh-CN', 'yue'):
+        line = brain_mod.DEGRADES_BY_CHANNEL['voice'][lang]
+        assert dead_end_re.search(line), f'voice/{lang} degrade line missed by DEAD_END_RE: {line}'
+    # A real answer never trips the detector.
+    assert not dead_end_re.search('今晚先试试睡前十分钟陪他聊聊白天的事，你觉得行吗？')
