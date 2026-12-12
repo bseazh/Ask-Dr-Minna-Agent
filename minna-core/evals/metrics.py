@@ -159,6 +159,247 @@ def _slug_of(uri: str) -> str:
 
 
 # ---------------------------------------------------------------------------
+# OV-P3 probe-side metrics (M11 / S3 / T-12). Additions ONLY — the existing
+# ``recall_at3`` / memory / reply口径 above is untouched.
+# ---------------------------------------------------------------------------
+
+def recall_at_k(golden: list[dict], probe_rows: list[dict], k: int) -> dict[str, Any]:
+    """Recall@K over the golden set — the ``recall_at3`` rule widened to K.
+
+    ``probe_rows`` carry ``id`` and ``top_uris`` (the top-K slot URIs the
+    probed tree would deliver). A question counts when ANY expected book slug
+    appears among the first K URIs. Same ``any_of`` matching, never a
+    redefinition of the @3 number the gate reads.
+    """
+    by_id = {str(row.get("id")): row for row in probe_rows}
+    hits = 0
+    per_question: list[dict[str, Any]] = []
+    for item in golden:
+        expected = [str(s) for s in ((item.get("expected") or {}).get("books") or [])]
+        row = by_id.get(str(item.get("id"))) or {}
+        uris = [str(u) for u in (row.get("top_uris") or [])][:k]
+        top_slugs = [_slug_of(uri) for uri in uris]
+        matched = [slug for slug in expected if slug in top_slugs]
+        hit = bool(matched)
+        hits += int(hit)
+        per_question.append({
+            "id": item.get("id"),
+            "expected_books": expected,
+            "matched_books": matched,
+            "hit": hit,
+            "error": row.get("error", ""),
+        })
+    total = len(golden)
+    return {"k": k, "recall_at_k": round(hits / total, 4) if total else 0.0,
+            "hits": hits, "total": total, "per_question": per_question}
+
+
+def context_budget_stats(probe_rows: list[dict]) -> dict[str, Any]:
+    """Top-K context budget + latency shape over one probe pass (设计 6.1 step 2).
+
+    Percentiles are the plain nearest-rank kind on the sorted per-question
+    values; failed questions (``latency_ms < 0``) are excluded from latency
+    but their empty context still counts towards the char distribution.
+    """
+    chars = sorted(int(row.get("context_chars") or 0) for row in probe_rows)
+    latencies = sorted(int(row["latency_ms"]) for row in probe_rows
+                       if isinstance(row.get("latency_ms"), int) and row["latency_ms"] >= 0)
+
+    def _pct(values: list[int], q: float) -> int:
+        if not values:
+            return 0
+        idx = min(len(values) - 1, max(0, round(q * (len(values) - 1))))
+        return values[idx]
+
+    p50 = _pct(chars, 0.50)
+    return {
+        "questions": len(probe_rows),
+        "context_chars": {"p50": p50, "p95": _pct(chars, 0.95), "max": chars[-1] if chars else 0},
+        "latency_ms": {"p50": _pct(latencies, 0.50), "p95": _pct(latencies, 0.95),
+                       "max": latencies[-1] if latencies else 0},
+    }
+
+
+def zero_recall_book_first_entry(golden: list[dict], top_uris_by_k: dict[int, list[dict]]) -> dict[str, str]:
+    """First K at which each expected book first enters the top-K (设计 6.1 step 1).
+
+    ``top_uris_by_k`` maps K → probe rows (``id`` → ``top_uris``). Returns
+    ``book_slug → "K=<k>"`` (or ``"never"``); a book recalled at K=1 is
+    ``K=1``. This is how the 5 historically zero-recall books prove recovery.
+    """
+    firsts: dict[str, int] = {}
+    for k in sorted(top_uris_by_k):
+        by_id = {str(row.get("id")): row for row in top_uris_by_k[k]}
+        for item in golden:
+            for slug in [str(s) for s in ((item.get("expected") or {}).get("books") or [])]:
+                if slug in firsts:
+                    continue
+                row = by_id.get(str(item.get("id"))) or {}
+                slugs = [_slug_of(str(u)) for u in (row.get("top_uris") or [])][:k]
+                if slug in slugs:
+                    firsts[slug] = k
+    return {slug: (f"K={firsts[slug]}" if slug in firsts else "never")
+            for slug in sorted({s for item in golden
+                                for s in ((item.get("expected") or {}).get("books") or [])})}
+
+
+def citation_judge_scores(verdicts: list[dict[str, Any]]) -> dict[str, Any]:
+    """Aggregate ``judge_citation_relevance`` verdicts (设计 6.1 step 4).
+
+    Mean score (0-1) plus the raw 0 / 0.5 / 1 distribution — the distribution
+    is what exposes a noise-slice recall: many 0.5s with a high recall number.
+    """
+    scores = [float(v.get("score", 0.0)) for v in verdicts if v.get("score") is not None]
+    if not scores:
+        return {"citation_relevance": None, "judged": 0,
+                "answers": 0, "related": 0, "irrelevant": 0}
+    return {
+        "citation_relevance": round(sum(scores) / len(scores), 4),
+        "judged": len(scores),
+        "answers": sum(1 for s in scores if s >= 1.0),
+        "related": sum(1 for s in scores if s == 0.5),
+        "irrelevant": sum(1 for s in scores if s <= 0.0),
+    }
+
+
+# -- deterministic decision rules (设计 6.2 / 6.3) ----------------------------
+
+K_CANDIDATES = (3, 4, 5)
+CONTEXT_CHARS_MEDIAN_MAX = 2600
+LATENCY_P95_MAX_MS = 1020          # ≥15% headroom under TEXT_RETRIEVAL_BUDGET_S=1.2s
+RECALL_AT3_MIN = 0.85              # AC-T2 hard bar for the Phase 3 merge gate
+
+
+def decide_k_final(curve: dict[int, dict[str, Any]],
+                   budget_by_k: dict[int, dict[str, Any]],
+                   judge_by_k: dict[int, float | None] | None = None) -> dict[str, Any]:
+    """设计 6.2 — the K verdict, fully deterministic from measured data.
+
+    Hard filter: K ∈ {3,4,5}, median ``context_chars`` ≤ 2600, latency P95
+    ≤ 1020ms. Among survivors pick the smallest K reaching the maximum
+    Recall@K; then the two pull-backs: a step whose recall gain over K-1 is
+    < 0.02 (less than half a question), or whose judge citation score drops
+    ≥ 0.03 below K-1, falls back to K-1. The K=6 escalation of rule 3 is only
+    *reported* — breaking the [3,5] envelope is an owner decision, never an
+    automatic one.
+    """
+    judge_by_k = judge_by_k or {}
+
+    def _recall(k: int) -> float:
+        return curve.get(k, {}).get("recall_at_k") or 0.0
+
+    eligible: list[int] = []
+    rejected: list[dict[str, Any]] = []
+    for k in K_CANDIDATES:
+        budget = budget_by_k.get(k) or {}
+        reasons = []
+        if k not in curve:
+            reasons.append("no_data")
+        if (budget.get("context_chars") or {}).get("p50", 0) > CONTEXT_CHARS_MEDIAN_MAX:
+            reasons.append(f"context_p50_gt_{CONTEXT_CHARS_MEDIAN_MAX}")
+        if (budget.get("latency_ms") or {}).get("p95", 0) > LATENCY_P95_MAX_MS:
+            reasons.append(f"latency_p95_gt_{LATENCY_P95_MAX_MS}ms")
+        if reasons:
+            rejected.append({"k": k, "reasons": reasons})
+        else:
+            eligible.append(k)
+    if not eligible:
+        return {"k": None, "rule": "hard_filter_excluded_all", "rejected": rejected,
+                "note": "no candidate K passed the hard filter — keep K=3 and escalate"}
+    max_recall = max(_recall(k) for k in eligible)
+    chosen = min(k for k in eligible if _recall(k) == max_recall)
+    pullbacks: list[dict[str, Any]] = []
+    while chosen > min(eligible):
+        gain = round(_recall(chosen) - _recall(chosen - 1), 4)
+        j_here, j_prev = judge_by_k.get(chosen), judge_by_k.get(chosen - 1)
+        judge_drop = (round(j_prev - j_here, 4)
+                      if j_here is not None and j_prev is not None else None)
+        if 0 <= gain < 0.02 or (judge_drop is not None and judge_drop >= 0.03):
+            pullbacks.append({"from": chosen, "to": chosen - 1,
+                              "recall_gain": gain, "judge_drop": judge_drop})
+            chosen -= 1
+            continue
+        break
+    verdict: dict[str, Any] = {"k": chosen, "rule": "max_recall_smallest_k_with_pullbacks",
+                               "eligible": eligible, "rejected": rejected,
+                               "recall_at_k": _recall(chosen), "pullbacks": pullbacks}
+    # rule 3 escalation is a flag for the owner, never an applied change
+    if chosen >= 5 and _recall(5) < RECALL_AT3_MIN:
+        gain6 = round((curve.get(6, {}).get("recall_at_k") or 0.0) - _recall(5), 4)
+        if gain6 >= 0.09:
+            verdict["escalate"] = ("K=5 below bar but K=6 adds ≥2 questions — "
+                                   "owner review required to break the [3,5] envelope")
+    return verdict
+
+
+def decide_bias_change(matrix: dict[str, dict[str, Any]],
+                       dr_related_hits: dict[str, int] | None = None) -> dict[str, Any]:
+    """设计 6.3 — the bias verdict from the decision table.
+
+    The table's five rows span two INDEPENDENT axes — rows 1-2 decide the
+    pin, rows 3-4 decide the boost — so both axes are evaluated and combined;
+    row 5 (all-off) is an override checked first because it discards every
+    layer at once. ``matrix`` maps config name (``M0_baseline`` …
+    ``M5_all_off``) to ``{"recall_at3": float, "judge": float|None}``;
+    ``dr_related_hits`` maps config → how many 《先连心》-related golden
+    questions had a Dr-Minna hit (M4 boost rows only). Returns the matched
+    rules and the concrete code change for ``brain/knowledge.py``.
+    """
+    j = lambda cfg: matrix.get(cfg, {}).get("judge")  # noqa: E731 - table shorthand
+    recall_3 = lambda cfg: matrix.get(cfg, {}).get("recall_at3")  # noqa: E731
+    m4 = matrix.get("M4_no_boost") or {}
+
+    def _recall_available(*cfgs: str) -> bool:
+        return all(recall_3(c) is not None for c in cfgs)
+
+    # row 5 override: only the fully-off configuration clears the bar
+    if _recall_available("M5_all_off") and (recall_3("M5_all_off") or 0) >= RECALL_AT3_MIN \
+            and (recall_3("M2_no_pin") is None
+                 or (recall_3("M5_all_off") or 0) >= (recall_3("M2_no_pin") or 0) + 0.045):
+        return {"rule": "R5_all_off",
+                "change": "all three bias layers off (pure similarity order) — report to owner",
+                "pin": {"rule": "off", "change": "DEFAULT_DR_MINNA_PIN_SLOTS = 0"},
+                "prioritize": {"rule": "off", "change": "DEFAULT_PRIORITIZE_DR_MINNA = False"},
+                "boost": {"rule": "off", "change": "DEFAULT_ENABLE_DR_MINNA_BOOST = False"}}
+
+    # pin axis (rows 1-2; no matched row → keep pin=2)
+    pin = {"rule": "keep_pin2", "change": "DEFAULT_DR_MINNA_PIN_SLOTS stays 2"}
+    if _recall_available("M1_pin1") and (recall_3("M1_pin1") or 0) >= RECALL_AT3_MIN \
+            and (j("M1_pin1") is None or j("M0_baseline") is None
+                 or (j("M1_pin1") or 0) >= (j("M0_baseline") or 0) - 0.03) \
+            and (recall_3("M2_no_pin") is None
+                 or (recall_3("M1_pin1") or 0) > (recall_3("M2_no_pin") or 0) - 0.045):
+        pin = {"rule": "R1_pin1",
+               "change": "DEFAULT_DR_MINNA_PIN_SLOTS = 1 (knowledge.py take(dr_hits, 1))"}
+    elif _recall_available("M1_pin1") and (
+            (recall_3("M1_pin1") or 0) < RECALL_AT3_MIN
+            or (recall_3("M2_no_pin") is not None
+                and (recall_3("M2_no_pin") or 0) >= (recall_3("M1_pin1") or 0) + 0.09)):
+        pin = {"rule": "R2_no_pin", "change": "DEFAULT_DR_MINNA_PIN_SLOTS = 0 (prioritize kept)"}
+
+    # boost axis (rows 3-4; no matched row → keep the boost re-query)
+    boost = {"rule": "keep_boost_on", "change": "DEFAULT_ENABLE_DR_MINNA_BOOST stays True"}
+    if _recall_available("M0_baseline", "M4_no_boost") \
+            and (recall_3("M0_baseline") or 0) - (recall_3("M4_no_boost") or 0) <= 0.02 \
+            and (m4.get("latency_p50_delta_ms") or 0) >= 80:
+        boost = {"rule": "R3_boost_off", "change": "DEFAULT_ENABLE_DR_MINNA_BOOST = False"}
+    elif dr_related_hits and "M4_no_boost" in (dr_related_hits or {}) \
+            and (dr_related_hits.get("M0_baseline") or 0) \
+            - (dr_related_hits.get("M4_no_boost") or 0) >= 2:
+        boost = {"rule": "R4_boost_gated",
+                 "change": "boost kept, tightened to trigger only when the first pass "
+                           "top score < 0.70"}
+
+    rules = [pin["rule"], boost["rule"]]
+    if rules == ["keep_pin2", "keep_boost_on"]:
+        return {"rule": "R0_keep_baseline",
+                "change": "no change — DEFAULT_* stay as-is (pin=2, prioritize=ON, boost=ON)",
+                "pin": pin, "boost": boost}
+    return {"rule": "+".join(rules), "change": pin["change"] + "; " + boost["change"],
+            "pin": pin, "boost": boost}
+
+
+# ---------------------------------------------------------------------------
 # Memory layer
 # ---------------------------------------------------------------------------
 

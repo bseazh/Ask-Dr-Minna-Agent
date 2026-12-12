@@ -1,0 +1,74 @@
+{
+  "phase": "OV-P3 书库 6 本试点重处理 + Recall@K 曲线与偏置消融拍板",
+  "plan": "docs/plans/openviking-integration-tuning/plan.md (Phase 3, items 3.3-3.7)",
+  "date": "2026-12-12",
+  "branch": "ov-tuning/p3-book-reimport",
+  "environment": {
+    "ov_instance": "127.0.0.1:1934 (isolated conf /tmp/ov_p3_eval/ov.conf 0600, workspace=worktree minna-core/.openviking/, ~/.openviking/ov.conf untouched)",
+    "ov_account": "dr-minna-eval",
+    "production_redline": "127.0.0.1:1933 与 dr-minna 账户零触碰（本机 1933 全程未监听）",
+    "business_api": "127.0.0.1:18110 (uvicorn minna.api.app:app, OPENVIKING_SELFHOST_API_BASE=http://127.0.0.1:1934, MINNA_OV_ACCOUNT=dr-minna-eval, MINNA_CORE_INTERNAL_TOKEN 随机生成不入库)",
+    "test_db": "postgresql+psycopg://postgres@localhost:5432/minna_test",
+    "converter_python": "~/.local/share/uv/tools/openviking/bin/python (D-5, pdfplumber; minna-core 运行时依赖未加 pdfplumber)"
+  },
+  "deliverables": [
+    "minna-core/scripts/ov_convert_pilot_books.py (新增, 3.3)",
+    "minna-core/scripts/ov_reimport_books.py (--slugs/--markdown-dir/--replace/--verify-only 零双份, 3.4)",
+    ".pipeline/p3-conversion-notes.md (切片参数/OCR 修复/健康门/抽检, 3.3)",
+    "docs/plans/openviking-integration-tuning/plan.md 3.3-3.6 回填 + 3.6 拍板全文",
+    "docs/07_验收对照表.md ACC-OV-31/32 登记",
+    "~/reports/2026-12-12-eval-phase3-sweep/ (retrieval_sweep.md+json, probe_before_reimport.json, seed18.log, reimport6.log, conversion_stats.json)"
+  ],
+  "runbook_evidence": {
+    "seed": "18 本 PDF 全量灌库 → PASS books 18/18",
+    "baseline_frozen": "/tmp/probe_before_reimport.json → Recall@3=0.6818 (15/22), 22 问 0 错误",
+    "replace": "6 本逐书 DELETE→shelf 消失→markdown 导入→task completed, 6/6 ok",
+    "verify": "--verify-only → PASS books 18/18 visible under account dr-minna-eval; zero-double ok for 6 re-imported slug(s)",
+    "sweep": "post-reimport: 6 配置 × 22 问, K=1..8, 裁判 61-62 调用/配置全成功, 0 行错误"
+  },
+  "decision": {
+    "bar": "Recall@3 >= 0.85 (AC-T2)",
+    "M0_baseline_after": 0.7273,
+    "M0_baseline_before": 0.6818,
+    "best_config": "M1_pin1/M3_no_prioritize/M5_all_off = 0.8182",
+    "verdict": "未达标 → 不回写 knowledge.py 任何默认常量 (与现状逐字节等价), 未合并, 待提出人复议",
+    "k_engine_output": 4,
+    "bias_engine_output": "R2_no_pin+keep_boost_on",
+    "bias_overruled_because": "M2_no_pin 实测 0.5455 (12/22, 比 M0 少对 4 问, top-3 被《先连心》独占三席), 执行 R2 会把生产 Recall@3 打到 0.5455; R2 触发仅靠 'M1<0.85' 单支, 决策表前提被数据证伪",
+    "boost_evidence": "M4_no_boost=0.6364 (-0.0909), q01/q02 在 boost 关闭后零命中 → boost 必须保留",
+    "budget_redline": "context p50 2198 <= 2600, latency p95 467ms <= 1020ms — 全过",
+    "iteration": "1/3 后停止: leaf 已贴 OV DEFAULT_MIN_SECTION_CHARS=512 合并下限 (min 522-594), 更细切片会被 OV 重新合并; 余 4 问 (q09/q16/q17/q22) 期望书目以非试点书为主, 试点书备选原始排 8-9 位 (0.70-0.72) 与挤位 PDF 书 (0.72-0.73) 差 ~0.01; 定向查询 '教孩子解决问题的步骤' 下 iy-teaching 以 0.81-0.83 占前 7 → 切片质量已达标, 差距来自排序与非试点书内容, 不在 P3 范围",
+    "rollback": "不回滚: 回滚使 Recall@3 退回 0.6818; 重导收益为正 (the-whole-brain-child 首次进入 K=5→K=3; 两本历史全 K 零命中书恢复原始可检)"
+  },
+  "tests": {
+    "pytest": "tests/domains/test_brain_knowledge_deep.py + tests/domains/test_evals_datasets.py → 80 passed（3 次运行一致；合并前口径，合并后见 post_merge_tests）",
+    "domain_suite": "共享 minna_test：7 failed/522 passed/4 skipped/4 errors（种子行污染，media_catalog_items_pkey UniqueViolation）；全新库对照 minna_test_p3（alembic 迁移后）：domains 533 passed / 4 skipped / 0 failed + integration ladder 1 passed；对照库已回收（合并前口径——合并入 main@573fa03 后该污染已消除，见 post_merge_tests）",
+    "detail": ".pipeline/p3-tests.log"
+  },
+  "cleanup": {
+    "ov_1934": "pid 11535 killed → nc -z 127.0.0.1 1934 exit=1（refused，已释放）",
+    "business_api_18110": "pid 11647 killed → nc -z 127.0.0.1 18110 exit=1（refused，已释放）",
+    "production_1933": "全程未监听未触碰（nc exit=1）",
+    "tmp": "/tmp/ov_pilot_md/ 与 /tmp/ov_p3_eval/（含独立 conf/token/probe env 密钥）已删除并复查不存在；诊断脚本 /tmp/ov_head_scan.py 已删",
+    "kept": "worktree minna-core/.openviking/（261MB，含 18 本书库，untracked）保留给 Phase 4 总验收复用"
+  },
+  "commit": "9d6670b",
+  "closure": {
+    "note": "收口（2026-12-12）：6 个未提交文件（knowledge.py 参数化 + 探针三件套 + 测试，+1257 行）补提交 21d4561；merge main@573fa03（P1 检索接线 + P2 记忆回访）→ merge commit 219e215，基线自 main@3a377e3 对齐到 573fa03",
+    "supplementary_commit": "21d4561",
+    "merge_base_before": "3a377e3",
+    "merged_main": "573fa03",
+    "merge_commit": "219e215",
+    "conflicts": "唯一内容冲突 docs/07_验收对照表.md（统计表 + 变更记录 v12 撞号）——union 三行调优统计、P3 条目改号 v14 置顶；metrics.py/test_evals_datasets.py/plan.md 由 git 自动合并，人工核验两侧全保留"
+  },
+  "post_merge_tests": {
+    "pytest": "81 passed（P3 的 80 + P2 新增 test_return_confirm_turns_are_evidence_not_failures）",
+    "domain_suite": "共享 minna_test：574 passed / 4 skipped + integration ladder 1 passed（合并后全绿，收口前的种子行污染已被 P2 侧修复消除，无需对照库）",
+    "cv_engine": "make proto（Python+Go）零 diff；make test 退出 0（pytest 231 passed/7 skipped + go test 全 PASS）"
+  },
+  "leftovers": [
+    "生产 dr-minna 账户的重灌按同一 Runbook 另行变更窗口执行 (plan 5.3 step 7)",
+    "R2 规则缺陷 (缺 'M2_no_pin 显著更差则不得触发' 守卫) 与 K=4 参考值待提出人复议",
+    "minna-core/.openviking/ 为 OV 1934 评测实例工作区 (untracked), 实例已回收, 目录保留给 Phase 4 总验收复用"
+  ]
+}
