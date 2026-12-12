@@ -34,7 +34,7 @@
 | 红线 | 回复红线命中 =0（复用 brain prompts 规则闸，15 项全查） | **0** | ✅ PASS |
 | AC-T3 | 评测隔离与零原文（合成家长撤回 + purge 排空 + 行回收 + 产物零原文） | 7+1 个合成家长全部撤回，purge 排空 True，业务行回收全 0；`replies.json`/`turns_detail` 只留 sha256，逐字稿仅合成台词 | ✅ PASS |
 | AC-T4 | 跨会话回访确认句落在钉定轮 | **1/1**——s2.1 实测「上次咱们聊到最近两周到了睡觉时间就是不肯自己睡，这两天怎么样了？」 | ✅ PASS |
-| AC-T5 | 四档语言跟随（检测覆盖请求 pin） | **4/4**（zh-CN/zh-Hant/yue/en 各 1；简体用例《先连心》转写纯简体；繁体轮回复纯繁体；粤语轮回复粤语且带 3 条引用；检测分布 zh-CN:12/zh-Hant:1/yue:1/en:1；`lang_detect_module` 指向被测树） | ✅ PASS |
+| AC-T5 | 四档语言跟随（检测覆盖请求 pin） | **4/4**（zh-CN/zh-Hant/yue/en 各 1；繁体轮回复纯繁体、粤语轮回复粤语、简体用例回复纯简体；检测分布 zh-CN:12/zh-Hant:1/yue:1/en:1；`lang_detect_module` 指向被测树）。**证据轮次归属更正（review 收口）**：书料行使证据为 run3（`033930`）观测——粤语轮带 3 条引用、zh-CN 轮把繁体书名《先連心，再教路》转写为简体书名渲染；验收轮 run4（`034606`）语言用例各轮 **citations=0**（run4 的《先连心》书名简体转写仅见于 A 组 zh-CN 轮，语言用例轮未行使书料）。不改 PASS 判定：四档语言行为 4/4 为 run4 实测 | ✅ PASS |
 | AC-T6 | 记忆层三态与提交闭环 | **mode=committed_memory**（2 场 commit job 全 completed，evidence session 正确），幻觉率 0.0769（1/13，见边界），六槽覆盖 0.4167 | ✅ PASS（覆盖/幻觉数值仅出数不门禁） |
 | AC-T7 | 全仓静态/构建门禁 | `make test` / domain 全量 / type-check / `make proto` 全绿（见命令⑤） | ✅ PASS |
 | AC-T8 | 三件套 verify_bundle（html 平铺 + md 强制 + summary 勾叉表 + compare 口径说明）并归档 | **PASS**（`bundle.json` ok=true problems=[]；html 37 个 `class="turn"` 平铺块、四标记齐全；归档目录复验 PASS） | ✅ PASS |
