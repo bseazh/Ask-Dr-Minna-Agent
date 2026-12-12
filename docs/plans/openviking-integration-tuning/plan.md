@@ -1,7 +1,7 @@
 # Plan: 周博士对话质量调优——检索接线、召回评判、跨会话回访、语言跟随、书库重处理
 
-Status: draft（修订 2，待 D-1 ~ D-5 拍板与技术复审后方可转为 `accepted`） · Date: 2026-12-11
-Reviewed by: 待提出人审核 · Accepted by: （仅 accepted 时填写）
+Status: accepted（修订 2 · 提出人 2026-12-11 对 D-1~D-5 全部按推荐方案裁决签核） · Date: 2026-12-11
+Reviewed by: 提出人 haizhao（2026-12-11 审阅修订 2 并逐项裁决） · Accepted by: 提出人 haizhao（2026-12-11）
 
 方案依据：
 - Spec：`intent/openviking-integration-tuning/spec.md@3a36cba`（提出人 2026-12-11 签核 accepted；场景 T-1~T-15、需求 M1-M13、S1-S3、验收 AC-T1~AC-T9 均以该文件为准）
@@ -10,17 +10,17 @@ Reviewed by: 待提出人审核 · Accepted by: （仅 accepted 时填写）
 
 ---
 
-## 先读这里：修订 2 深挖出的 5 项前置裁决与 6 处排雷
+## 先读这里：修订 2 深挖出的 5 项裁决（已锁定）与 6 处排雷
 
-### A. 接受前必须拍板的 5 项（D-1 ~ D-5，详情见文末裁决清单）
+### A. 已拍板锁定的 5 项（D-1 ~ D-5，提出人 2026-12-11 全部按推荐方案裁决；详见文末裁决记录）
 
-| 编号 | 冲突/待决点 | 实码证据（已逐行打开核实） | 推荐方案 |
+| 编号 | 冲突/待决点 | 实码证据（已逐行打开核实） | 裁决结果（2026-12-11 锁定） |
 |---|---|---|---|
-| **D-1** | **M2「citations 对家长可见」vs Spec 17「零引用面」+ 前端零引用卡** | `brain/app.py:129-136` `KNOWLEDGE_INSTRUCTION` 与 `prompts.py:583-586` `_CITATION_SURFACE_RE` 硬禁正文提书名；`cv-engine/frontend/src/pages/parent/TextChatPage.vue:142-151` 不消费 `onMeta`、`e2e/wave14-citations.spec.ts:165-167` 反向断言页面零引用卡；同时 Spec 明确「本期无前端页面改动」（`spec.md:105`） | **推荐 A**：锁定 AC-T1「citations 可见」= SSE/JSON `minna_meta.citations` 结构化字段非空（供客户端与评测消费），回复正文继续守 Spec 17 零书名红线、前端不动；若需家长端展示引用卡另起前端 Intent |
-| **D-2** | **评测栈未开判断器，且默认 0.8s 预算 < 实测 ~0.9s** | `brain/guideline_router.py:348-350` `MINNA_ROUTER_ENABLED` 默认 OFF；`evals/run_eval.py:746-763` 未注入该开关（历史评测判断器未运行）；`OVERNIGHT_REPORT.md:14,47` 实测 qwen-flash 判定 ~0.9s > 默认 `MINNA_ROUTER_TIMEOUT_S=0.8s`，开启会每轮超时回退（可跑入库探针 `scripts/router_judge_latency_probe.py` 复测） | **推荐**：① `evals/run_eval.py` 默认注入 `MINNA_ROUTER_ENABLED=1` + `MINNA_ROUTER_TIMEOUT_S=2.0`（支持 `--router-off`/`--router-timeout`）；② 生产仍保持默认关，文字通道灰发时由运维配置 `MINNA_ROUTER_TIMEOUT_S=1.5` |
-| **D-3** | **M1 非 advice 知识直问提前检索的通道范围（保护语音首响与 AC-T9）** | 语音与文字共用 `brain/app.py`；语音通道检索预算仅 `VOICE_RETRIEVAL_BUDGET_S=0.8s`，若非 advice 轮也在语音触发 `judge → _retrieve_promoted` 串行检索会拉长首响，且 AC-T9 要求「语音通道行为与改造前一致」 | **推荐 A**：非 advice 阶段知识直问提前检索仅对 `channel == "text"` 放行（`voice` 保持仅 advice 阶段检索，零延迟回退，严格满足 AC-T9）；若需语音同步放开选 B 并补测语音首响 |
+| **D-1** | **M2「citations 对家长可见」vs Spec 17「零引用面」+ 前端零引用卡** | `brain/app.py:129-136` `KNOWLEDGE_INSTRUCTION` 与 `prompts.py:583-586` `_CITATION_SURFACE_RE` 硬禁正文提书名；`cv-engine/frontend/src/pages/parent/TextChatPage.vue:142-151` 不消费 `onMeta`、`e2e/wave14-citations.spec.ts:165-167` 反向断言页面零引用卡；同时 Spec 明确「本期无前端页面改动」（`spec.md:105`） | **裁决 A**：锁定 AC-T1「citations 可见」= SSE/JSON `minna_meta.citations` 结构化字段非空（供客户端与评测消费），回复正文继续守 Spec 17 零书名红线、前端不动；若需家长端展示引用卡另起前端 Intent |
+| **D-2** | **评测栈未开判断器，且默认 0.8s 预算 < 实测 ~0.9s** | `brain/guideline_router.py:348-350` `MINNA_ROUTER_ENABLED` 默认 OFF；`evals/run_eval.py:746-763` 未注入该开关（历史评测判断器未运行）；`OVERNIGHT_REPORT.md:14,47` 实测 qwen-flash 判定 ~0.9s > 默认 `MINNA_ROUTER_TIMEOUT_S=0.8s`，开启会每轮超时回退（可跑入库探针 `scripts/router_judge_latency_probe.py` 复测） | **裁决**：① `evals/run_eval.py` 默认注入 `MINNA_ROUTER_ENABLED=1` + `MINNA_ROUTER_TIMEOUT_S=2.0`（支持 `--router-off`/`--router-timeout`）；② 生产仍保持默认关，文字通道灰发时由运维配置 `MINNA_ROUTER_TIMEOUT_S=1.5` |
+| **D-3** | **M1 非 advice 知识直问提前检索的通道范围（保护语音首响与 AC-T9）** | 语音与文字共用 `brain/app.py`；语音通道检索预算仅 `VOICE_RETRIEVAL_BUDGET_S=0.8s`，若非 advice 轮也在语音触发 `judge → _retrieve_promoted` 串行检索会拉长首响，且 AC-T9 要求「语音通道行为与改造前一致」 | **裁决 A**：非 advice 阶段知识直问提前检索仅对 `channel == "text"` 放行（`voice` 保持仅 advice 阶段检索，零延迟回退，严格满足 AC-T9）；语音通道放开须另起 Intent 并补测首响 |
 | **D-4** | **3 处 Spec/v1 描述与实码不符的工程勘误（不改产品目标）** | ① T-9：`brain/memory.py:128` 仅守卫常量，真实写入点是 `state_machine.py:86,414` → `memory.py:293` → `domains/memory_commit/service.py:939-963` 回填 `【补充】核心困扰：child`，且 `state.topic_subject` 枚举被动态槽位路由强依赖，不可改成中文；② T-13：`worker/ov_ingest.py:396-418` 只是管理端 20k 字预览，18 本书实际是原始 PDF 字节经 `scripts/ov_reimport_books.py:77-121` 导入，6 本试点 PDF 均有完整文本层，4 本 IY 零召回主因是无书签（`outlines=-1`）+ 双栏 OCR 噪字 + 英文正文；③ T-7：`TextChatPage.vue:200-217` 已有三语选择器，并非「永远 zh-CN」 | 确认按实码链路落盘：① 保留 `topic_subject` 路由枚举、独立持久化 `core_issue` 家长原话短片段写入文档；② 新增离线转书脚本 + 扩展 `ov_reimport_books.py` 走网关删旧重导 `.md`；③ 文字通道按 M7「输入检测覆盖请求 pin，检测不出才回落 pin」 |
-| **D-5** | **离线转书脚本依赖 `pdfplumber` 的运行环境** | `cv-engine/.venv` 无 PDF 解析库；本机 OV uv 工具环境（`/Users/haizhao/.local/share/uv/tools/openviking/bin/python`）已自带 `pdfplumber` | **推荐 A**：转书脚本默认用 OV uv python 或独立开发工具环境运行，不把 PDF 解析库加进线上 `minna-core` 运行依赖 |
+| **D-5** | **离线转书脚本依赖 `pdfplumber` 的运行环境** | `cv-engine/.venv` 无 PDF 解析库；本机 OV uv 工具环境（`/Users/haizhao/.local/share/uv/tools/openviking/bin/python`）已自带 `pdfplumber` | **裁决 A**：转书脚本默认用 OV uv python 或独立开发工具环境运行，不把 PDF 解析库加进线上 `minna-core` 运行依赖 |
 
 ### B. 修订 2 相对修订 1 额外排掉的 6 处运行时阻塞暗雷
 
@@ -45,7 +45,7 @@ Reviewed by: 待提出人审核 · Accepted by: （仅 accepted 时填写）
 | OpenViking 本机服务 | `~/.local/bin/openviking-server`（v0.5.6，数据目录 `minna-core/.openviking/`） | 评测独立端口 `1934`（避开默认 `1933`）、评测账户 `dr-minna-eval` | Phase 3/4 离线评测前置；用完必须 kill 并复查端口释放 |
 | 工作区既有无关文件 | `M AGENTS.md`、`CLAUDE.md`、`docs/plans/openviking-integration/`、`intent/openviking-integration/`、`docs/reports/eval/eval_p7_*`、`minna-core/.openviking/` | `git status --short`（并行会话遗留） | **严禁误改、误暂存或误删** |
 
-> 本 Plan **无 `upstream-expected` 项**；待 D-1 ~ D-5 确认回填并更新 Status 为 `accepted` 后即可锁定执行。
+> 本 Plan **无 `upstream-expected` 项**；D-1 ~ D-5 已于 2026-12-11 全部裁决回填（均按推荐方案），Status 已转 `accepted`，可锁定执行。
 
 ---
 
@@ -475,8 +475,8 @@ if not state_known:
 
 | 准备层 | 当前状态 | 绑定基线与缺口说明 | 负责人 / 再检查时机 |
 |---|---|---|---|
-| **`scenario_defined`** | **已就绪** | Spec `intent/openviking-integration-tuning/spec.md` 已签核 + 本 Plan 明确 T-1~T-15 输入、状态迁移、异常/兜底与可观察断言 | 规划者（已完成）；待 D-1~D-5 拍板确认零漂移 |
-| **`execution_ready`** | **部分就绪（3 项前置待开工准备）** | 已有：`cv-engine/.venv`、`minna_test` 测试库、`private-workspace/bailian.env`、6 本试点 PDF、本机 OV v0.5.6 + `pdfplumber`。<br>待准备：① 确认 D-1~D-5 拍板；② Phase 3/4 启动本机 OV `1934`；③ 核验 `dr-minna-eval` 账户 18 本基线书完整 | 实施工程师；每进入对应 Phase 前检查落日志 |
+| **`scenario_defined`** | **已就绪** | Spec `intent/openviking-integration-tuning/spec.md` 已签核 + 本 Plan 明确 T-1~T-15 输入、状态迁移、异常/兜底与可观察断言 | 规划者（已完成）；提出人 2026-12-11 裁决确认零漂移 |
+| **`execution_ready`** | **部分就绪（2 项环境前置待开工准备）** | 已有：`cv-engine/.venv`、`minna_test` 测试库、`private-workspace/bailian.env`、6 本试点 PDF、本机 OV v0.5.6 + `pdfplumber`。<br>已完成 ① D-1~D-5 裁决（2026-12-11）；待准备：② Phase 3/4 启动本机 OV `1934`；③ 核验 `dr-minna-eval` 账户 18 本基线书完整 | 实施工程师；每进入对应 Phase 前检查落日志 |
 | **`function_accepted`** | **未执行（预期）** | 须待 Phase 1–4 编码完成并在锁定 commit 上实跑全套单测、反证演练、集中总验收、归档三件套及完成资源回收复查后，方可标注通过 | 实施者 + PR 复核者 |
 
 > 规模估算（按 `plan-first` 规则不设行数硬上限，仅作参考）：brain + memory_commit 约 350–450 行、离线书库脚本约 250 行、evals 扩展与三件套约 350 行、测试约 600 行；实际偏差不阻断实施或 Review。
@@ -532,17 +532,14 @@ if not state_known:
 
 ---
 
-## 待提出人裁决清单（接受前阻塞项）
+## 裁决记录（2026-12-11 提出人逐项拍板，全部按推荐方案锁定）
 
-请提出人逐项确认以下 5 点；确认后回填裁决并将 Status 改为 `accepted`，再切分支启动 Phase 1 编码：
+| 编号 | 裁决项 | 锁定结论 |
+|---|---|---|
+| D-1 | 引用可见性口径（M2 vs Spec 17/前端零引用卡） | **选项 A**：AC-T1 = 接口 `minna_meta.citations` 结构化字段非空；回复正文继续守 Spec 17 零书名红线；前端本期零改动（如需家长端展示引用卡，另起前端 Intent） |
+| D-2 | 判断器开关与超时预算 | `evals/run_eval.py` 默认注入 `MINNA_ROUTER_ENABLED=1` + `MINNA_ROUTER_TIMEOUT_S=2.0`（支持 `--router-off`/`--router-timeout`）；生产代码保持默认关，文字通道灰发由部署 env 设 `MINNA_ROUTER_TIMEOUT_S=1.5` |
+| D-3 | 非 advice 知识直问提前检索的通道范围 | **选项 A**：仅 `channel == "text"` 放行；`voice` 维持仅 advice 阶段检索（严守 0.8s 预算与 AC-T9）；语音通道放开须另起 Intent 并补测首响 |
+| D-4 | 三处实码事实对齐 | 按实码链路实施：T-9 保留内部路由枚举、独立持久化 `core_issue` 写文档；T-13 走 `ov_convert_pilot_books.py` + `ov_reimport_books.py --replace` 删旧重导；T-7 文字通道自动检测覆盖现有前端三语选择器 pin，检测不出才回落 pin |
+| D-5 | 离线转书工具依赖 | `pdfplumber` 复用本机 OV uv 工具环境（或独立开发依赖），不加入线上 `minna-core` 运行依赖 |
 
-1. **【D-1 阻塞】M2「citations 对家长可见」的验收口径**：
-   - 选项 A（推荐）：锁定 AC-T1 = 接口 `minna_meta.citations` 结构化字段非空，回复正文继续守 Spec 17 零书名红线，前端本期零改动；
-   - 选项 B：恢复 `TextChatPage.vue` 引用卡 UI 并修改 `e2e/wave14-citations.spec.ts`（需回 Spec 增改前端范围）。
-2. **【D-2 确认】判断器评测默认开启与超时预算**：
-   - 确认 `evals/run_eval.py` 默认设 `MINNA_ROUTER_ENABLED=1`、`MINNA_ROUTER_TIMEOUT_S=2.0`；生产代码保持默认关，文字通道灰发由部署 env 设 `MINNA_ROUTER_TIMEOUT_S=1.5`。
-3. **【D-3 阻塞】非 advice 阶段知识直问提前检索的通道范围**：
-   - 选项 A（推荐）：仅对 `channel == "text"` 放行（语音通道维持仅 advice 检索，严守 0.8s 预算与 AC-T9）；
-   - 选项 B：文字与语音通道同步放开（须在 Phase 1 补测语音首响延迟）。
-4. **【D-4 确认】三处实码事实对齐**：T-9 保留内部路由枚举改用 `core_issue` 写文档；T-13 走 `ov_convert_pilot_books.py` + `ov_reimport_books.py --replace`；T-7 文字通道自动检测覆盖现有前端三语选择器 pin，检测不出才回落 pin。
-5. **【D-5 确认】离线转书工具依赖 `pdfplumber`**：复用本机 OV uv 工具环境（或独立开发依赖），不加入线上 `minna-core` 运行依赖。
+签核说明：提出人 2026-12-11 明确指示「需要拍板的内容全部按推荐方案」，本 Plan 随之由 `draft` 转为 `accepted`。执行自 Phase 1 开始；开工仍须遵守每批次合并前回归口径、`Verifying your work` 清单与各 Phase 资源收尾要求。
