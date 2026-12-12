@@ -1,0 +1,44 @@
+# OV-P3 验证记录（3.7）
+
+日期：2026-12-12 · 分支 `ov-tuning/p3-book-reimport` · worktree `/Users/haizhao/project/minna/worktrees/ov-p3`
+本阶段改动面：`minna-core/scripts/ov_convert_pilot_books.py`（新增）、`minna-core/scripts/ov_reimport_books.py`（扩展）、`.pipeline/p3-conversion-notes.md`（新增）、plan.md 3.3-3.6 回填、`docs/07_验收对照表.md` ACC-OV-31/32——**零生产模块改动**（`brain/knowledge.py` 的 diff 属 OV-P1 参数化改造，本阶段未触碰；运行期只经 `MINNA_EVAL_*` env 覆写）。
+
+## 1) 指定 pytest（plan 3.7 第一条）
+
+```
+cd minna-core && ../cv-engine/.venv/bin/pytest -v tests/domains/test_brain_knowledge_deep.py tests/domains/test_evals_datasets.py
+→ 80 passed, 1 warning in 15.95s   （3 次运行均 80/80）
+```
+备注：当日首次运行出现过一次 `TestDrillCascade::test_all_shallow_levels_miss_uses_abstract` 收尾期 error（79 passed + 1 error），单独复跑与两次全量复跑均通过，判定为一次性 teardown 抖动，非代码问题。
+
+## 2) 全量域测试（plan 3.7 第二条）
+
+第一次：共享 `minna_test`（既有库）
+```
+MINNA_DATABASE_URL=postgresql+psycopg://postgres@localhost:5432/minna_test ./scripts/run_domain_tests.sh all
+→ 7 failed, 522 passed, 4 skipped, 4 errors（domains 222s；integration 段未跑完即判定污染）
+```
+失败面：test_memory_commit ×2、test_plans_reports ×1、test_safety_admin ×1、test_seed_rich_media ×2、test_sessions_ledger ×1 + 4 个 setup ERROR（`psycopg.errors.UniqueViolation: duplicate key ... "media_catalog_items_pkey"`）。
+定性：共享 `minna_test` 库被本机其它 Phase 的先前运行留下的种子行污染（显式主键冲突 + 幂等种子断言 `second["video"]==0` 实得 16）；与本阶段改动无关（本阶段无生产代码 diff，失败测试均不 import 本阶段脚本）。同一 `test_ov_gateway.py::test_task_id_out_of_scope_rejected` 在共享库 ERROR、在新库 PASSED，是污染定性的直接对照。
+
+第二次：全新库对照（排除共享库污染）
+```
+createdb minna_test_p3 → alembic upgrade head（5 个迁移全部应用）
+MINNA_DATABASE_URL=postgresql+psycopg://postgres@localhost:5432/minna_test_p3 ./scripts/run_domain_tests.sh all
+→ domains: 533 passed, 4 skipped, 0 failed（220.31s）
+→ integration ladder: 1 passed
+```
+结论：全量域测试 + 集成阶梯在干净库上全绿（533+1）；共享 `minna_test` 的 7 failed/4 errors 为库状态污染，建议跑库维护（TRUNCATE 种子表或重建）后复跑，不属于本阶段回归。
+
+## 3) 检索实测（plan 3.5/3.6，证据见 ~/reports/2026-12-12-eval-phase3-sweep/）
+
+- 18 本 PDF 灌库 → `PASS books 18/18`
+- 基线冻结：Recall@3 = 0.6818（15/22，22 问 0 错误）
+- 6 本 `--markdown-dir --replace` → 6/6 ok；`--verify-only` → `PASS books 18/18 visible under account dr-minna-eval; zero-double ok for 6 re-imported slug(s)`
+- 消融 + 裁判 sweep：6 配置 × 22 问，K=1..8，每配置 61-62 条裁判调用全成功；M0 0.7273 / M1 0.8182 / M2 0.5455 / M3 0.8182 / M4 0.6364 / M5 0.8182
+- 预算红线：context p50 2198 ≤ 2600，latency p95 467ms ≤ 1020ms — 全过
+- 达标线 Recall@3 ≥ 0.85：**未达标** → 按「未达标禁止合并」零默认常量回写，拍板与复议项见 plan.md 3.6
+
+## 4) 资源收尾（3.7 第三条）
+
+见本文件同目录 `p3-review.json` 的 cleanup 字段与最终汇报：OV 1934 kill + `nc -z` 复查、18110 复查、`/tmp/ov_pilot_md/` 与 `/tmp/ov_p3_eval/`（含密钥文件）删除、对照库 `minna_test_p3` 回收。

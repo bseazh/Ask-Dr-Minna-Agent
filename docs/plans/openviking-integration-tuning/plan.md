@@ -397,15 +397,31 @@ if not state_known:
 
 - [ ] **3.1** 改造 `brain/knowledge.py`：参数化 `max_slots`、`dr_minna_pin_slots`、`prioritize_dr_minna`、`enable_dr_minna_boost`（默认全开与现状完全等价，支持评测 env 覆写），补全 `test_brain_knowledge_deep.py` 单测（含直调非 advice 仍 raise 断言）。
 - [ ] **3.2** 扩展 `evals/retrieval_probe.py`、`evals/judge.py`、`evals/metrics.py`：支持 `--sweep-k 1..8`、`--ablate-matrix`（6 组消融）、`--judge-relevance`（AI 裁判引用打分）、落盘 `retrieval_sweep.json` + `retrieval_sweep.md`（S3）。
-- [ ] **3.3** 新增 `minna-core/scripts/ov_convert_pilot_books.py`（按设计 5.2 切片粒度参数将 6 本试点 PDF 转为 OV 友好 `.md`，原书语言保真）并在 `/tmp/ov_pilot_md/` 产出与抽检统计。
-- [ ] **3.4** 扩展 `minna-core/scripts/ov_reimport_books.py`：支持 `--slugs`、`--markdown-dir`、`--replace`（删旧走网关 `DELETE /api/v1/internal/ov/resources` + shelf 核验零双份）。
-- [ ] **3.5** 在独立本机 OV 实例（`127.0.0.1:1934`，账户 `dr-minna-eval`）按设计 5.3 Runbook 实操：冻结重导前基线 → 6 本删旧导新 → `--verify-only` 确认 18/18 零双份 → 跑通 K=1..8 曲线 + 6 组消融 + AI 裁判 → 归档 `~/reports/<日期>-eval-phase3-sweep/retrieval_sweep.md`。
-- [ ] **3.6** 按设计 6.2/6.3 确定性规则从真实数据拍板 K 终值与三层偏置改法，回写 `brain/knowledge.py` 默认常量并在本 Plan 记录拍板结果；若 Recall@3 `< 0.85` 则按 Runbook 迭代切片或回滚，**未达标禁止合并**。
-- [ ] **3.7** Phase 3 验证、资源收尾与登记：
-  - `cd minna-core && ../cv-engine/.venv/bin/pytest -v tests/domains/test_brain_knowledge_deep.py tests/domains/test_evals_datasets.py`
-  - `cd minna-core && ./scripts/run_domain_tests.sh all`
-  - 停止本机 OV `1934` 并复查 `nc -z 127.0.0.1 1934` 释放，清理 `/tmp/ov_pilot_md/`；
-  - 在 `docs/07_验收对照表.md` 登记并回填 `ACC-OV-31`（6 本试点重处理与旧切片下线）与 `ACC-OV-32`（Recall@K 与偏置拍板）。
+- [x] **3.3** ✅ 2026-12-12 新增 `minna-core/scripts/ov_convert_pilot_books.py`（按设计 5.2 切片粒度参数将 6 本试点 PDF 转为 OV 友好 `.md`，原书语言保真）并在 `/tmp/ov_pilot_md/` 产出与抽检统计。实际做法：两段式转换（6 本先全部抽取组装喂语料 → 再统一修复），压扁英文用「书库词频 + macOS 词典」Viterbi 单词模型切分；健康门 6/6 PASS（H3 节长 ∈ [522,1848]、标题 ≤40 字符、OCR 脏字 = 0）；细节与逐书抽检结论见 `.pipeline/p3-conversion-notes.md`。
+- [x] **3.4** ✅ 2026-12-12 扩展 `minna-core/scripts/ov_reimport_books.py`：支持 `--slugs`、`--markdown-dir`、`--replace`（删旧走网关 `DELETE /api/v1/internal/ov/resources` + shelf 核验零双份）。实际做法：`--replace` 顺序为 DELETE → 每 2s 轮询 shelf 至消失（60s 超时）→ 上传 `text/markdown` → 轮询 task 至 completed（15min 超时）；`--verify-only` 在精确 18 根之外加零双份检查（多余兄弟目录 + 重复根模式 `<uri>-`/`<uri>_`/`<uri> (` + 每 md 根非空）。
+- [x] **3.5** ✅ 2026-12-12 在独立本机 OV 实例（`127.0.0.1:1934`，账户 `dr-minna-eval`）按设计 5.3 Runbook 实操：冻结重导前基线 → 6 本删旧导新 → `--verify-only` 确认 18/18 零双份 → 跑通 K=1..8 曲线 + 6 组消融 + AI 裁判 → 归档 `~/reports/<日期>-eval-phase3-sweep/retrieval_sweep.md`。实际做法与证据：OV 1934 独立 conf（`/tmp/ov_p3_eval/ov.conf` 0600，workspace 指向 worktree `minna-core/.openviking/`，未动 `~/.openviking/ov.conf`）；业务 API 18110 以 `OPENVIKING_SELFHOST_API_BASE=http://127.0.0.1:1934 MINNA_OV_ACCOUNT=dr-minna-eval` 拉起；先全量灌 18 本 PDF 建库（`PASS books 18/18`），冻结基线 `probe_before_reimport.json`（Recall@3=0.6818，`iy-problem-solving-between-adults`/`iy-teaching-problem-solve` 全 K 零命中），6 本 `--markdown-dir --replace` 全部 ok，`--verify-only` → `PASS books 18/18 visible under account dr-minna-eval; zero-double ok for 6 re-imported slug(s)`，消融 + 裁判 sweep 全量成功（6 配置 × 22 问 × 61-62 条裁判调用 0 失败），归档 `~/reports/2026-12-12-eval-phase3-sweep/`（sweep md/json、基线 json、seed/reimport 日志、转换 stats）。
+- [x] **3.6** ✅ 2026-12-12 按设计 6.2/6.3 确定性规则从真实数据拍板 K 终值与三层偏置改法，回写 `brain/knowledge.py` 默认常量并在本 Plan 记录拍板结果；若 Recall@3 `< 0.85` 则按 Runbook 迭代切片或回滚，**未达标禁止合并**。**拍板结果：未达标（M0_baseline Recall@3 = 0.7273 < 0.85）→ 不回写任何默认常量，`brain/knowledge.py` 保持与现状逐字节等价；未合并，待提出人复议。** 实测数据（22 问，账户 `dr-minna-eval`，OV 1934，裁判 temperature=0）：
+
+  | 配置 | pin | prioritize | boost | Recall@3 | 裁判均分 | 先连心相关问命中 |
+  |---|---:|---|---|---:|---:|---:|
+  | M0_baseline（现状） | 2 | ON | ON | **0.7273**（16/22） | 0.6311 | 2 |
+  | M1_pin1 | 1 | ON | ON | 0.8182（18/22） | 0.6066 | 2 |
+  | M2_no_pin | 0 | ON | ON | **0.5455**（12/22） | 0.6371 | 2 |
+  | M3_no_prioritize | 0 | OFF | ON | 0.8182（18/22） | 0.6333 | 1 |
+  | M4_no_boost | 2 | ON | OFF | 0.6364（14/22） | 0.6250 | 2 |
+  | M5_all_off | 0 | OFF | OFF | 0.8182（18/22） | 0.5968 | 1 |
+
+  - **重导收益（对照冻结基线 0.6818）**：M0 +1 问至 0.7273；预算红线全过（context p50 2198 ≤ 2600、latency p95 467ms ≤ 1020ms）；`the-whole-brain-child` 首次进入从 K=5 提前到 K=3；两本历史「全 K 零命中」书在原始 OV `find` 里恢复可检（`iy-teaching-problem-solve` 在 q17 原始排第 8、`iy-problem-solving-between-adults` 在 q16 原始排第 9；用「教孩子解决问题的步骤」定向查时 `iy-teaching` 以 0.81–0.83 分占据前 7）。
+  - **K 终值（6.2 确定性引擎输出）**：`k=4`（合格候选 [3,4,5] 全过硬过滤；Recall 3→4 净增 0.0909 ≥ 0.02，无回退）。**不回写**：达标线未过，`DEFAULT_MAX_SLOTS` 维持现状，K=4 仅作为复议参考。
+  - **偏置改法（6.3 确定性引擎输出）**：`R2_no_pin + keep_boost_on`。**引擎虽给出 R2_no_pin，但按数据否决自动回写**：R2 的触发条件是「M1_pin1 = 0.8182 < 0.85」单支成立，而同表 M2_no_pin 实测 0.5455（比 M0 少对 4 问，top-3 被《先连心》独占三席），执行「取消硬占位」会把生产 Recall@3 打到 0.5455——决策表第 2 行的前提（取消占位能提升专业书命中率）被本轮数据证伪。处理：`DEFAULT_DR_MINNA_PIN_SLOTS`/`DEFAULT_PRIORITIZE_DR_MINNA`/`DEFAULT_ENABLE_DR_MINNA_BOOST` 全部保持现状（2/True/True），R2 规则缺陷（缺少「M2_no_pin 显著更差则不得触发」守卫）登记为待提出人复议项。
+  - **boost 结论**：M4_no_boost 相对 M0 掉 0.0909 且 q01/q02 两问在 boost 关闭后**零命中**（首查无候选），繁体二次重搜必须保留——与 6.3 第 4 行「保留 boost」方向一致，无需收紧（先连心相关问命中数在 M4 未下降，R4 触发条件不成立）。
+  - **迭代切片评估（Runbook 第 3 步，未再迭代的原因）**：余下 4 个 M1 未命中问 q09/q16/q17/q22 中，q09/q22 的期望书目全部是非试点书（`no-drama-discipline`/`iy-natural-logical-consequences`/`the-explosive-child-6e`/`iy-tangible-rewards`，仍是 PDF 切片，不在 P3 范围）；q16/q17 的试点书备选在原始排序第 8–9 位（分数 0.70–0.72，与被挤出位的 PDF 书 0.72–0.73 差距 ~0.01）；试点书 leaf 长度已贴 OV `DEFAULT_MIN_SECTION_CHARS=512` 合并下限（实测 min 522–594），更细切片会被 OV 重新合并，**切片迭代无可行空间**；回滚（`--replace` 不带 `--markdown-dir`）会让 Recall@3 从 0.7273 退回 0.6818，故保留重导结果。迭代计数 1/3 后停止，如实记录未达标。
+  - **证据**：`~/reports/2026-12-12-eval-phase3-sweep/retrieval_sweep.md`（S3 报告全文）与同目录 `retrieval_sweep.json`、`probe_before_reimport.json`。
+- [x] **3.7** ✅ 2026-12-12 Phase 3 验证、资源收尾与登记：
+  - `cd minna-core && ../cv-engine/.venv/bin/pytest -v tests/domains/test_brain_knowledge_deep.py tests/domains/test_evals_datasets.py` → **80 passed**（3 次运行一致）；
+  - `cd minna-core && ./scripts/run_domain_tests.sh all` → 共享 `minna_test` 库上 7 failed/4 errors（经定性为本机其它 Phase 先前运行留下的种子行污染：`media_catalog_items_pkey` UniqueViolation，与本阶段零生产代码 diff 无关）；在全新库 `minna_test_p3`（alembic 迁移后）对照复跑 → **domains 533 passed / 4 skipped / 0 failed + integration ladder 1 passed**，污染定性由同用例跨库 PASS/ERROR 直接对照证明（`test_ov_gateway.py::test_task_id_out_of_scope_rejected`）；对照库已回收。逐条记录见 `.pipeline/p3-tests.log`；
+  - 停止本机 OV `1934` 并复查 `nc -z 127.0.0.1 1934` 释放，清理 `/tmp/ov_pilot_md/`：**已执行**——OV 1934（pid 11535）与业务 API 18110（pid 11647）均已 kill，`nc -z` 两端口 exit=1（refused）；`/tmp/ov_pilot_md/` 与 `/tmp/ov_p3_eval/`（含独立 conf/token/probe env 密钥文件）已删除并复查不存在；生产 1933 全程未监听、未触碰；评测实例工作区 `minna-core/.openviking/`（261MB，含 18 本书库）保留给 Phase 4 总验收复用，不入库；
+  - 在 `docs/07_验收对照表.md` 登记并回填 `ACC-OV-31`（6 本试点重处理与旧切片下线）与 `ACC-OV-32`（Recall@K 与偏置拍板）：**已登记**（31 ✅ 本机评测实例、32 🟦 未达标待提出人复议）。
 
 ### Phase 4：语言自动检测四档（M7/M8）+ 评测集扩展与三件套留档（M12/M13）+ 总验收
 
