@@ -41,13 +41,18 @@
     "rollback": "不回滚: 回滚使 Recall@3 退回 0.6818; 重导收益为正 (the-whole-brain-child 首次进入 K=5→K=3; 两本历史全 K 零命中书恢复原始可检)"
   },
   "tests": {
-    "pytest": "tests/domains/test_brain_knowledge_deep.py + tests/domains/test_evals_datasets.py → 80 passed",
-    "domain_suite": "MINNA_DATABASE_URL=minna_test ./scripts/run_domain_tests.sh all → 见 .pipeline/p3-tests.log"
+    "pytest": "tests/domains/test_brain_knowledge_deep.py + tests/domains/test_evals_datasets.py → 80 passed（3 次运行一致）",
+    "domain_suite": "共享 minna_test：7 failed/522 passed/4 skipped/4 errors（种子行污染，media_catalog_items_pkey UniqueViolation）；全新库对照 minna_test_p3（alembic 迁移后）：domains 533 passed / 4 skipped / 0 failed + integration ladder 1 passed；对照库已回收",
+    "detail": ".pipeline/p3-tests.log"
   },
   "cleanup": {
-    "ov_1934": "kill + nc -z 复查 (见最终汇报证据)",
-    "tmp": "/tmp/ov_pilot_md/ 与 /tmp/ov_p3_eval/ (含 conf/token/env) 清理"
+    "ov_1934": "pid 11535 killed → nc -z 127.0.0.1 1934 exit=1（refused，已释放）",
+    "business_api_18110": "pid 11647 killed → nc -z 127.0.0.1 18110 exit=1（refused，已释放）",
+    "production_1933": "全程未监听未触碰（nc exit=1）",
+    "tmp": "/tmp/ov_pilot_md/ 与 /tmp/ov_p3_eval/（含独立 conf/token/probe env 密钥）已删除并复查不存在；诊断脚本 /tmp/ov_head_scan.py 已删",
+    "kept": "worktree minna-core/.openviking/（261MB，含 18 本书库，untracked）保留给 Phase 4 总验收复用"
   },
+  "commit": "9d6670b",
   "leftovers": [
     "生产 dr-minna 账户的重灌按同一 Runbook 另行变更窗口执行 (plan 5.3 step 7)",
     "R2 规则缺陷 (缺 'M2_no_pin 显著更差则不得触发' 守卫) 与 K=4 参考值待提出人复议",
