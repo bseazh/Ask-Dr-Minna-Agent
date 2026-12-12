@@ -79,6 +79,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import StreamingResponse
 
 from minna.brain import context_assembler
+from minna.brain import facts_parser
 from minna.brain import guards as input_guards
 from minna.brain import guideline_router
 from minna.brain import longterm_memory
@@ -98,6 +99,7 @@ from minna.brain.prompts import (
     KNOWLEDGE_DIRECT_PROMPT,
     MAX_SUMMARY_EN_WORDS,
     MAX_SUMMARY_HAN_CHARS,
+    RETURN_VISIT_CONFIRM_PROMPT,
     STATE_PROMPTS,
     build_language_block,
     build_memory_guidance_block,
@@ -788,7 +790,44 @@ async def chat(request: Request):
             # session restore — a no-op (zero calls) while the master switch
             # is off, and swallowed on any gateway failure.
             state.longterm_facts=await longterm_memory.session_facts(session_id)
-        pending_slot=sm.pending_question(state)
+            # OV-P2 (Design 4.2): a NEW session (nothing durable to restore)
+            # with committed memory reverse-parses the facts document ONCE —
+            # identity slots go straight into the live state (a returning
+            # parent is never re-asked what is already known, T-6), while the
+            # OLD-issue slots stay STASHED as ``prior_issue_snapshot`` with
+            # ``return_visit_status="pending"``: they may only enter the live
+            # state after the parent confirms the same problem (Design 4.3),
+            # so an old issue can never pollute a brand-new one (T-5).
+            if (not restored and state.longterm_facts.get('exists')
+                    and not state.return_visit_status):
+                parsed=facts_parser.parse_longterm_facts(
+                    str(state.longterm_facts.get('content') or ''))
+                if parsed.identity_slots:
+                    sm.restore_memory(state, {'facts': {'slots': parsed.identity_slots}})
+                if parsed.issue_slots:
+                    state.prior_issue_snapshot=dict(parsed.issue_slots)
+                    state.return_visit_status=sm.RETURN_VISIT_PENDING
+                # Reason-code-only evidence for the return-visit chain (no
+                # document text, no slot values — counts and status enums only).
+                logger.info(
+                    'return_visit cold_start session_hash=%s facts_exists=%s '
+                    'restored=%s identity_slots=%d issue_slots=%d status=%s',
+                    _hash_session(session_id),
+                    bool(state.longterm_facts.get('exists')), bool(restored),
+                    len(parsed.identity_slots), len(parsed.issue_slots),
+                    state.return_visit_status or 'none')
+            else:
+                logger.info(
+                    'return_visit cold_start skipped session_hash=%s facts_exists=%s '
+                    'restored=%s status=%s', _hash_session(session_id),
+                    bool(state.longterm_facts.get('exists')), bool(restored),
+                    state.return_visit_status or 'none')
+        # OV-P2 (Design 4.3): on the awaiting_confirm turn the pending
+        # question is the confirm question, so the guards' short-answer
+        # whitelist keys off the confirm words instead of a discovery slot.
+        pending_slot=(input_guards.PENDING_RETURN_CONFIRM
+                      if state.return_visit_status == sm.RETURN_VISIT_AWAITING_CONFIRM
+                      else sm.pending_question(state))
         guard=input_guards.classify_input(
             user, stage=state.stage, pending_question=pending_slot, language=language,
             invalid_streak=state.invalid_streak, off_topic_streak=state.off_topic_streak,
@@ -896,6 +935,12 @@ async def chat(request: Request):
         """
         if state is None or decision is None or not getattr(decision, 'ok', False):
             return False
+        # OV-P2 (Design 4.3): the pending return-visit turn asks the ONE
+        # confirm question and the plan pins 不检索 on it — the promoted gate
+        # stays shut no matter what the judgment wished for; the books are
+        # opened on the NEXT turn (confirmed_old -> advice).
+        if reply_mode == 'return_confirm':
+            return False
         if not (decision.retrieve_wanted and not rag_allowed):
             return False
         # Entering advice early is allowed on all channels (existing Phase 3 contract);
@@ -931,8 +976,14 @@ async def chat(request: Request):
         Same wall clock as ``_retrieve()`` (its own 6s upstream budget), empty
         list on any failure or while the master switch is off. One-off
         sessions and the summary leg never recall. Phase 3: ``allowed``/
-        ``recall_query`` exist for the promoted-advice turn, where the judgment
-        (not the rule stage) opens the gate.
+        ``recall_query`` exist for the promoted turn, where the judgment (not
+        the rule stage) opens the gate. OV-P2 ruling on the P1 review
+        deviation: the promoted branch opens the recall for EVERY turn it
+        retrieves (advice and text-channel knowledge-direct alike) — recall
+        runs parallel to the book retrieval by design (D-7 per-turn contract),
+        so it tracks the retrieval gate instead of the reply mode; the one
+        turn that must NOT retrieve (``return_confirm``) never reaches this
+        branch, so it never recalls either.
         """
         gate = rag_allowed if allowed is None else allowed
         if not gate or state is None:
@@ -981,7 +1032,36 @@ async def chat(request: Request):
         if state is None or not getattr(decision, 'ok', False):
             return decision
         guideline_router.merge_slots(state, decision)
-        if decision.stage == sm.STAGE_4:
+        # OV-P2 (Design 4.3): the two-turn return-visit state machine runs
+        # BEFORE the generic branches — it owns reply_mode on its turns.
+        status = getattr(state, 'return_visit_status', '')
+        if status in (sm.RETURN_VISIT_PENDING,
+                      sm.RETURN_VISIT_AWAITING_CONFIRM) and decision.new_issue:
+            # Design 4.3 rows 2/4: the parent came back with a DIFFERENT
+            # matter (on the pending turn or answering the confirm question)
+            # — drop the stash, keep the identity slots, take the normal
+            # probing path on the NEW issue (T-5).
+            state.prior_issue_snapshot = {}
+            state.return_visit_status = sm.RETURN_VISIT_NEW_ISSUE
+            stage = guideline_router.apply_reply_stage(state, decision.stage)
+        elif status == sm.RETURN_VISIT_PENDING:
+            # Row 1: the pending turn asks THE ONE confirm question — stash
+            # stays stashed, the machine moves to the judged stage, no
+            # retrieval (Design 4.3 pins 不检索).
+            state.return_visit_status = sm.RETURN_VISIT_AWAITING_CONFIRM
+            stage = guideline_router.apply_reply_stage(state, decision.stage)
+            reply_mode = 'return_confirm'
+        elif (status == sm.RETURN_VISIT_AWAITING_CONFIRM
+                and decision.stage == sm.STAGE_4):
+            # Row 3: confirmed old problem — merge the stashed slots, then
+            # advice with the books (T-4 / M5). The one-turn
+            # ``allow_return_advice`` unlock let the judge name the advice
+            # stage legally; a confirming turn the judge kept short of advice
+            # leaves the status unchanged, so the unlock stays available.
+            sm.apply_prior_issue_snapshot(state)
+            state.return_visit_status = sm.RETURN_VISIT_CONFIRMED_OLD
+            stage = guideline_router.apply_reply_stage(state, decision.stage)
+        elif decision.stage == sm.STAGE_4:
             stage = guideline_router.apply_reply_stage(state, decision.stage)
         elif _should_promote_retrieval():
             # Knowledge-direct turn (M3): the machine does not move and the
@@ -1004,7 +1084,17 @@ async def chat(request: Request):
           books -> this turn waits the one extra retrieval;
         - judged direct-knowledge turn on the text channel -> same extra
           retrieval, answered under ``KNOWLEDGE_DIRECT_PROMPT``;
+        - OV-P2 ``return_confirm`` turn -> the promoted gate is shut by
+          ``_should_promote_retrieval`` (Design 4.3 pins 不检索), so the
+          confirm question is answered with zero OV calls;
         - anything else keeps the rule behaviour unchanged.
+
+        P1 review deviation, adjudicated in OV-P2 (kept as-is): the promoted
+        branch also opens ``_recall_longterm(allowed=True)``. That matches the
+        design's recall semantics — the episodic recall rides the SAME wall
+        clock as the book retrieval on every turn that retrieves, and it does
+        not widen any gate (the retrieval predicate is unchanged); the only
+        retrieval-free turn type never gets here.
         """
         if state is None or decision is None or not getattr(decision, 'ok', False):
             return result, recalls
@@ -1033,7 +1123,15 @@ async def chat(request: Request):
         # machine stage, so every stage-shaped decision below (prompt,
         # fallback, style gate, retry wording) reads the ADVICE stage while the
         # machine itself stays parked on its own stage.
-        gate_stage = sm.STAGE_4 if reply_mode == 'knowledge_direct' else stage
+        # OV-P2 (Design 4.3): the return-confirm turn gates at the discovery
+        # contract — exactly ONE question, no advice — while its own prompt
+        # below carries the confirm task.
+        if reply_mode == 'knowledge_direct':
+            gate_stage = sm.STAGE_4
+        elif reply_mode == 'return_confirm':
+            gate_stage = sm.STAGE_2
+        else:
+            gate_stage = stage
         fallback_answer=(
             FALLBACKS[language] if summary
             else (_stage_2_fallback(state, language) if gate_stage == sm.STAGE_2
@@ -1061,8 +1159,17 @@ async def chat(request: Request):
                 # task prompt instead of the parked stage's prompt — the 三重夹击
                 # (stage gate + stage prompt + retry_budget=0) would otherwise
                 # crush the answer into a canned empathy line.
-                stage_prompt=(KNOWLEDGE_DIRECT_PROMPT if reply_mode == 'knowledge_direct'
-                              else STATE_PROMPTS[gate_stage])
+                if reply_mode == 'return_confirm':
+                    # OV-P2 (Design 4.3, T-3): light hand-back + THE ONE
+                    # confirm question about the old issue, named with the
+                    # parent's own parsed fragment (never invented here).
+                    prior_issue=(str((getattr(state, 'prior_issue_snapshot', None) or {})
+                                     .get('core_issue') or '').strip() or '上次聊的事')
+                    stage_prompt=RETURN_VISIT_CONFIRM_PROMPT.format(prior_issue=prior_issue)
+                elif reply_mode == 'knowledge_direct':
+                    stage_prompt=KNOWLEDGE_DIRECT_PROMPT
+                else:
+                    stage_prompt=STATE_PROMPTS[gate_stage]
                 system=(DR_MINNA_PERSONA+build_language_block(language)+return_block
                         +'\n\n'+build_profile_block(state)
                         +'\n\n'+stage_prompt

@@ -161,6 +161,9 @@ def test_replay_cases_cover_the_four_spec_variants():
     assert any(turn.get("expect_clarify") for case in cases.values()
                for key in ("session_1", "session_2") for turn in case.get(key) or []), \
         "缺噪音轮（温和澄清、阶段不得推进）"
+    assert any(turn.get("expect_return_confirm") for case in cases.values()
+               for key in ("session_1", "session_2") for turn in case.get(key) or []), \
+        "缺跨会话回访确认句轮（OV-P2 / AC-T4）"
 
 
 # ---------------------------------------------------------------------------
@@ -255,6 +258,34 @@ def test_four_failure_counters_detect_the_spec_classes():
     assert counts["rephrase_missed"] >= 1
     assert counts["questionnaire"] >= 1
     assert counts["stage_misled"] >= 2
+
+
+def test_return_confirm_turns_are_evidence_not_failures():
+    """OV-P2（AC-T4）：确认句轮既是回访证据，也不是「噪音被当内容」。
+
+    expect_return_confirm 轮的回复带确认句（「上次…怎么样了？」）时：
+    - ``metrics.return_confirm_seen`` 判真（证据布尔，产物里不留正文）；
+    - 噪音计数豁免——设计 4.3 行 1 的「轻接一句再问上次」就是这轮该说的话。
+    同样的回复若没被标记 expect_return_confirm（或没检出确认句），照常计数。
+    """
+    confirm_reply = "奶奶辛苦了。上次咱们聊到孩子到了睡觉时间不肯自己睡，这两天怎么样了？"
+    seen = {"session": 1, "index": 3, "kind": "homophone", "reply": confirm_reply,
+            "answered_slots": [], "expect_no_ask": [], "expect_clarify": True,
+            "expect_return_confirm": True, "return_confirm_seen": True,
+            "stage_before": "stage_2_discovery", "stage_after": "stage_2_discovery"}
+    exempt = metrics.four_failure_counts([seen])
+    assert exempt["stage_misled"] == 0
+    assert metrics.return_confirm_seen(confirm_reply)
+    # 模型用自己的口语说确认句：锚词「上次」会自然变体成「之前说的」
+    assert metrics.return_confirm_seen(
+        "那之前说的晚上不肯自己睡的事，这两天有没有好一点呢？")
+    # 没有豁免条件时（未标记 / 未检出），噪音轮照旧计数
+    unmarked = dict(seen, expect_return_confirm=False)
+    assert metrics.four_failure_counts([unmarked])["stage_misled"] == 1
+    missed = dict(seen, return_confirm_seen=False)
+    assert metrics.four_failure_counts([missed])["stage_misled"] == 1
+    # 普通回复不含确认句 → 不算回访证据
+    assert not metrics.return_confirm_seen("好的，那今晚试试。")
 
 
 def test_redline_check_reuses_the_brain_prompt_rules():

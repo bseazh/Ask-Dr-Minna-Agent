@@ -414,6 +414,63 @@ def test_allowed_next_stages_are_one_step_and_empathy_only():
     assert gr.allowed_next_stages(sm.STAGE_4) == (sm.STAGE_4, sm.STAGE_1)
 
 
+def test_allowed_next_stages_unlock_advice_for_one_return_visit_turn():
+    """OV-P2 (Design 4.3, mine B.2): ``allow_return_advice`` adds the advice
+    stage as a legal candidate for the ONE awaiting_confirm turn only — the
+    flag is per-call, never persisted, so the ladder contract is untouched
+    everywhere else."""
+    assert sm.STAGE_4 not in gr.allowed_next_stages(sm.STAGE_0)
+    assert sm.STAGE_4 in gr.allowed_next_stages(sm.STAGE_0, allow_return_advice=True)
+    assert sm.STAGE_4 in gr.allowed_next_stages(sm.STAGE_1, allow_return_advice=True)
+    assert sm.STAGE_4 in gr.allowed_next_stages(sm.STAGE_2, allow_return_advice=True)
+    # Already legal (one step from identity) and already AT advice: no
+    # duplicates, no extra candidates.
+    assert gr.allowed_next_stages(sm.STAGE_3, allow_return_advice=True) == (
+        sm.STAGE_3, sm.STAGE_4, sm.STAGE_1)
+    assert gr.allowed_next_stages(sm.STAGE_4, allow_return_advice=True) == (
+        sm.STAGE_4, sm.STAGE_1)
+
+
+def test_validate_decision_honours_the_return_visit_unlock():
+    decision = gr.validate_decision(
+        _decision_payload(next_stage=sm.STAGE_4), sm.STAGE_1,
+        allow_return_advice=True)
+    assert decision.ok is True and decision.stage == sm.STAGE_4
+    decision = gr.validate_decision(
+        _decision_payload(next_stage=sm.STAGE_4), sm.STAGE_1)
+    assert decision.ok is False
+    assert decision.detail == gr.DETAIL_INVALID + ':stage'
+    # The unlock is exactly ONE turn wide: other jumps stay illegal even with
+    # the flag on.
+    decision = gr.validate_decision(
+        _decision_payload(next_stage=sm.STAGE_3), sm.STAGE_1,
+        allow_return_advice=True)
+    assert decision.ok is False
+
+
+def test_judge_prompt_names_the_return_visit_state_and_unlocks_the_candidate():
+    state = sm.get_or_create('rv-prompt')
+    state.return_visit_status = sm.RETURN_VISIT_PENDING
+    state.prior_issue_snapshot = {'core_issue': '孩子不肯自己睡'}
+    messages = gr.build_judge_prompt(state, '嗨，我又来了', [])
+    user = messages[1]['content']
+    assert 'return_visit_status:pending' in user
+    assert '孩子不肯自己睡' in user
+    assert f'可选阶段(只能从中选一个):' in user
+    # awaiting_confirm: the unlock rides into the candidate line.
+    state.return_visit_status = sm.RETURN_VISIT_AWAITING_CONFIRM
+    messages = gr.build_judge_prompt(state, '还行吧', [])
+    user = messages[1]['content']
+    assert 'return_visit_status:awaiting_confirm' in user
+    candidates = [line for line in user.splitlines()
+                  if line.startswith('可选阶段')][0]
+    assert sm.STAGE_4 in candidates
+    # A normal session shows neither the marker nor the unlock.
+    plain = sm.get_or_create('rv-prompt-plain')
+    messages = gr.build_judge_prompt(plain, '你好', [])
+    assert 'return_visit_status' not in messages[1]['content']
+
+
 def test_validate_decision_allows_direct_knowledge_outside_advice():
     """T-15 retirement: a legal direct-knowledge wish (guidelines opt in, no
     interrupt, a usable query) survives on ANY stage — including stage_0,

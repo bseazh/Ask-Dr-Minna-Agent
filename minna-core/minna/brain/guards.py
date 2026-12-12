@@ -61,6 +61,12 @@ PENDING_CAREGIVER_ROLE = "caregiver_role"
 # from the detected topic_subject; see state_machine.slots_for).
 PENDING_RELATION_CONTEXT = "relation_context"
 PENDING_TOPIC_CONFIRM = "topic_confirm"
+# OV-P2 (Design 4.3): the awaiting_confirm return-visit turn pends the ONE
+# confirm question (「上次那件事这两天怎么样了？」). The parent's answer is
+# typically a bare acknowledgement (「嗯」「好的」「还行吧」「係呀」「OK」)
+# that the noise gate would kill as a low-info phrase (mine B.3) — this
+# marker threads the whitelist branch below so the turn reaches the judgment.
+PENDING_RETURN_CONFIRM = "return_confirm"
 
 
 @dataclass
@@ -329,6 +335,24 @@ _TOPIC_CONFIRM_ANSWER_RE = re.compile(
     r"自己|我|工作|压力|壓力|情绪|情緒|关于|關於|係|是"
 )
 
+# OV-P2 (Design 4.3, T-4): a confirmation of the OLD problem — a bare
+# acknowledgement or a status phrase (「还是那样」「没什么变化」「更严重了」).
+# Matched with fullmatch (plus a length cap) on purpose: a substring hit
+# would whitelist a medical question that merely carries 「好」 (「发烧好不好
+# 用药」 must still reach the out-of-scope refusal).
+_RETURN_CONFIRM_ANSWER_RE = re.compile(
+    r"(?:"
+    r"(?:嗯|唔|哦|噢|喔|好|係|系|是|对|對|冇|诶|欸|行){1,4}"
+    r"|还是那样|還是那樣|还是老样子|還是老樣子|老样子|老樣子|"
+    r"没(?:什么|啥)?(?:变化|變化)|沒(?:什么|啥)?(?:變化)|"
+    r"没(?:什么|啥)?(?:好转|好轉|改善)|沒(?:什么|啥)?(?:好轉|改善)|"
+    r"更严重|更嚴重|严重|嚴重|加重|时好时坏|時好時壞|"
+    r"反反复复|反反覆覆|反复|反覆|"
+    r"还行|還行|还可以|還可以|差不多|凑合|湊合|"
+    r"OK|ok|Ok|oK|okay"
+    r")[呀啊啦嘅咯哦喔呢的吧嘛哈哟了点]{0,2}"
+)
+
 
 def is_meaningful_short_answer(text: str, stage: str = "", pending_question: str = "") -> bool:
     """True when a short turn is a real answer to the question the brain just
@@ -357,6 +381,12 @@ def _is_short_slot_answer(cleaned: str, stage: str, pending_question: str) -> bo
     reaches the out-of-scope check."""
     if not cleaned:
         return False
+    # OV-P2 (Design 4.3): the return-visit confirm answer. Canonicalized
+    # first so ASR homophone slips of pure interjections (「恩恩」) still
+    # match; fullmatch keeps a question that merely carries 「好」 out.
+    if (pending_question == PENDING_RETURN_CONFIRM and len(cleaned) <= 12
+            and _RETURN_CONFIRM_ANSWER_RE.fullmatch(_canonicalize_fillers(cleaned))):
+        return True
     if pending_question == PENDING_CHILD_AGE and _AGE_ANSWER_RE.search(cleaned):
         return True
     if pending_question == PENDING_TRIED_METHODS and _METHOD_ANSWER_RE.search(cleaned):

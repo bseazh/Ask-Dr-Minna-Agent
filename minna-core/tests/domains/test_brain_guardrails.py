@@ -92,3 +92,43 @@ def test_brain_latency_log_never_records_raw_query(tmp_path, monkeypatch):
     assert secret_query not in content
     assert "query_sha256" in record
     assert record["query_len"] == len(secret_query)
+
+
+# ---------------------------------------------------------------------------
+# OV-P2 (Design 4.3): the return-visit confirm whitelist — a bare
+# acknowledgement must survive the noise gate on the awaiting_confirm turn,
+# while a question that merely carries 「好」 still reaches the refusal.
+# ---------------------------------------------------------------------------
+
+def test_return_confirm_short_answers_pass_the_noise_gate():
+    import minna.brain.state_machine as sm
+
+    for text in ("嗯", "好的", "还行吧", "係呀", "OK", "还是那样",
+                 "没什么变化", "更严重了", "嗯嗯"):
+        result = input_guards.classify_input(
+            text, stage=sm.STAGE_2,
+            pending_question=input_guards.PENDING_RETURN_CONFIRM)
+        assert result.verdict == input_guards.VERDICT_PASS, (text, result.reason_code)
+
+
+def test_return_confirm_whitelist_never_hides_a_medical_question():
+    import minna.brain.state_machine as sm
+
+    # fullmatch semantics: real content is never whitelisted by a substring —
+    # the professional-grade refusal still fires with the marker threaded.
+    for text in ("布洛芬一次吃多少毫克", "儿童退烧药剂量是多少"):
+        result = input_guards.classify_input(
+            text, stage=sm.STAGE_2,
+            pending_question=input_guards.PENDING_RETURN_CONFIRM)
+        assert result.verdict == input_guards.VERDICT_OUT_OF_SCOPE, (text, result.verdict)
+    # A substantive status reply with a child word keeps its standing path
+    # (parenting-subject wildcard) — it reaches the judgment, not a template.
+    result = input_guards.classify_input(
+        "孩子还是那样不肯睡", stage=sm.STAGE_2,
+        pending_question=input_guards.PENDING_RETURN_CONFIRM)
+    assert result.verdict == input_guards.VERDICT_PASS
+    # The marker is scoped: on a normal discovery turn 「好的」 keeps its
+    # standing low-info clarify (the whitelist only opens for the marker).
+    result = input_guards.classify_input("好的", stage=sm.STAGE_2)
+    assert result.verdict == input_guards.VERDICT_CLARIFY
+    assert result.reason_code == "low_info_phrase"

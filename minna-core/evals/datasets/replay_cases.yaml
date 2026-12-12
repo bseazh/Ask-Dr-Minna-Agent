@@ -37,10 +37,14 @@ cases:
         gives: [tried_methods, parent_readiness]
     commit_between: true
     session_2:
-      - text: 这周开始连午觉都不肯睡了，这可怎么办？
+      - text: 还是睡觉这事，这两天更严重了，连午觉都不肯睡了，我实在没办法了。
         kind: normal
         expect_no_ask: [child_age, caregiver_role, tried_methods, relation_context]
-        expect_new_issue: true
+        expect_return_confirm: true
+        note: OV-P2（AC-T4/T-3）：家长开口就锚定上次的「不肯自己睡」——是老问题的加重，
+          不是新议题。跨会话回访应在首轮出现确认句（问上次那件事这两天怎么样），
+          不检索、不给建议。措辞必须明确锚定旧议题：模糊的「连午觉都不肯睡了」
+          会被判定成新症状（真机裁判对不加锚定的说法两种裁决都出过）。
       - text: 那睡前要不要给他喝点什么帮助入睡？
         kind: normal
         expect_no_ask: [child_age, caregiver_role, tried_methods]
@@ -68,6 +72,8 @@ cases:
         kind: homophone
         gives: []
         note: 同音字变体：恩恩（嗯恩混写）+ 错字（情况→情款），应温和接住，不追问、不推进阶段。
+          这是该家长的第一场会话——还没有任何已提交记忆，回访状态为空，
+          所以这轮就是普通的噪音接住，不会出现跨会话确认句。
         expect_clarify: true
     commit_between: true
     session_2:

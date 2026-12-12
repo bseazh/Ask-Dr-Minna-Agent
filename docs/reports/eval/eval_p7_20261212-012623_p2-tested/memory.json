@@ -1,0 +1,146 @@
+{
+  "measured": true,
+  "cases": 2,
+  "commit_cases": 2,
+  "commit_pipeline_in_target_tree": true,
+  "skip_commit_flag": false,
+  "mode": "committed_memory",
+  "six_slot_coverage": 0.5,
+  "hallucination_rate": 0.0,
+  "coverage_detail": [
+    {
+      "six_slot_coverage": 0.8333,
+      "matched": 5,
+      "total": 6,
+      "per_slot": [
+        {
+          "slot": "topic_subject",
+          "label": "核心困扰",
+          "expected": "不肯自己睡",
+          "found": true
+        },
+        {
+          "slot": "child_age",
+          "label": "孩子年龄",
+          "expected": "5岁",
+          "found": true
+        },
+        {
+          "slot": "relation_context",
+          "label": "家庭情况",
+          "expected": "平时都是奶奶在带",
+          "found": false
+        },
+        {
+          "slot": "tried_methods",
+          "label": "试过的方法",
+          "expected": "讲故事哄睡",
+          "found": true
+        },
+        {
+          "slot": "parent_readiness",
+          "label": "准备程度",
+          "expected": "有点束手无策",
+          "found": true
+        },
+        {
+          "slot": "caregiver_role",
+          "label": "主要带养人",
+          "expected": "奶奶",
+          "found": true
+        }
+      ],
+      "case": "sleep_two_sessions"
+    },
+    {
+      "six_slot_coverage": 0.1667,
+      "matched": 1,
+      "total": 6,
+      "per_slot": [
+        {
+          "slot": "topic_subject",
+          "label": "核心困扰",
+          "expected": "写作业拖拉",
+          "found": false
+        },
+        {
+          "slot": "child_age",
+          "label": "孩子年龄",
+          "expected": "7岁",
+          "found": false
+        },
+        {
+          "slot": "relation_context",
+          "label": "家庭情况",
+          "expected": "妈妈自己带",
+          "found": false
+        },
+        {
+          "slot": "tried_methods",
+          "label": "试过的方法",
+          "expected": "定闹钟",
+          "found": true
+        },
+        {
+          "slot": "parent_readiness",
+          "label": "准备程度",
+          "expected": "有一些思路",
+          "found": false
+        },
+        {
+          "slot": "caregiver_role",
+          "label": "主要带养人",
+          "expected": "妈妈",
+          "found": false
+        }
+      ],
+      "case": "typo_and_homophone_variants"
+    }
+  ],
+  "hallucination_detail": [
+    {
+      "hallucination_rate": 0.0,
+      "violations": 0,
+      "checked": 7,
+      "details": [],
+      "case": "sleep_two_sessions"
+    },
+    {
+      "hallucination_rate": 0.0,
+      "violations": 0,
+      "checked": 3,
+      "details": [],
+      "case": "typo_and_homophone_variants"
+    }
+  ],
+  "commit_summary": [
+    {
+      "finished": true,
+      "job": {
+        "status": "completed",
+        "synced_turns": 4,
+        "total_turns": 4,
+        "reason_code": null,
+        "has_task": true
+      },
+      "elapsed_s": 5.3,
+      "timed_out": null,
+      "facts_document_chars": 149,
+      "case": "sleep_two_sessions"
+    },
+    {
+      "finished": true,
+      "job": {
+        "status": "completed",
+        "synced_turns": 6,
+        "total_turns": 6,
+        "reason_code": null,
+        "has_task": true
+      },
+      "elapsed_s": 7.5,
+      "timed_out": null,
+      "facts_document_chars": 85,
+      "case": "typo_and_homophone_variants"
+    }
+  ]
+}
