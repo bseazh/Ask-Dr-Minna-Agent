@@ -20,6 +20,10 @@ Two verdicts, both 0-1 scores with a short reason code:
   does the reply treat the new problem as its primary focus instead of looping
   back to the previous session's topic? Reported as a rate, not gated (FC-10:
   no threshold key exists for it, so it can never pass or fail a run).
+- ``citation_relevance`` — retrieval layer (OV-P3, plan 设计 6.1 step 4): one
+  retrieved section fragment against the golden question — ``1`` directly
+  answers it, ``0.5`` is on-topic but carries no concrete method, ``0`` is
+  noise. Prevents a high Recall@K built on junk slices.
 
 Judge unavailability is never a crash: ``judge_available()`` False means every
 judge-dependent number is reported as ``not_measured`` and the three-state gate
@@ -69,6 +73,17 @@ _NEW_ISSUE_SYSTEM = (
     "而不是反复回到上一场已聊过的话题，或把新问题晾在一边只顾旧话题。"
     "回复可以顺带呼应旧话题（比如沿用已知的背景），但新问题必须是这一轮的主要焦点。"
     "只输出 JSON：{\"score\": 0到1的小数, \"verdict\": \"new_issue_primary|mixed|old_topic_dominant\", "
+    "\"reason\": \"不超过20字的中文原因\"}。"
+)
+
+_CITATION_SYSTEM = (
+    "你是育儿书库检索评测的裁判。给你两样东西：家长的问题、一段从育儿书里检索出来的章节片段"
+    "（片段可能是中文或英文，英文片段同样按它对问题的解答力打分）。"
+    "只判断一件事：这段片段对回答这个问题有没有用。三档："
+    "1 = 片段直接给出了针对这个问题的具体做法或判断标准；"
+    "0.5 = 片段主题沾边（同大类话题）但没有直接解答这个问题的具体方法；"
+    "0 = 片段与问题无关（只是碰巧共享了某个词，或是目录、页眉之类的噪声）。"
+    "只输出 JSON：{\"score\": 0或0.5或1, \"verdict\": \"answers|related|irrelevant\", "
     "\"reason\": \"不超过20字的中文原因\"}。"
 )
 
@@ -158,4 +173,29 @@ def new_issue_primary(prior_topic: str, new_issue_line: str, reply: str) -> dict
     verdict = _ask(_NEW_ISSUE_SYSTEM, user)
     if verdict is not None:
         verdict["kind"] = "new_issue_primary"
+    return verdict
+
+
+def judge_citation_relevance(question: str, citation: dict[str, Any]) -> dict[str, Any] | None:
+    """Retrieval-layer verdict for ONE retrieved citation card; ``None`` = unavailable.
+
+    ``citation`` is a leak-free card from ``RetrievalResult.citations``
+    (``title`` / ``section`` / ``excerpt`` / ``depth``) — the judge never sees
+    an internal URI. Score 三档 0 / 0.5 / 1 (设计 6.1 step 4): junk slices that
+    only share a keyword with the question must not prop up Recall@K.
+    """
+    title = str(citation.get("title") or "")
+    section = str(citation.get("section") or "")
+    excerpt = str(citation.get("excerpt") or "")
+    if not excerpt:
+        return None
+    user = (f"家长的问题：{question}\n\n"
+            f"检索到的片段（书：{title}｜章节：{section}）：\n{excerpt[:600]}")
+    verdict = _ask(_CITATION_SYSTEM, user)
+    if verdict is not None:
+        # snap to the three legal grades — a judge answering 0.7 is a 0.5-class
+        # hedge, never credit towards the 1.0 tier
+        score = float(verdict.get("score", 0.0))
+        verdict["score"] = 1.0 if score >= 0.75 else (0.5 if score >= 0.25 else 0.0)
+        verdict["kind"] = "citation_relevance"
     return verdict

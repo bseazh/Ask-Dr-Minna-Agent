@@ -267,6 +267,168 @@ class TestDrillCascade:
 
 
 # ---------------------------------------------------------------------------
+# (a-bis) OV-P3 bias knobs (M11 / T-12): parameterized pin/prioritize/boost
+# ---------------------------------------------------------------------------
+
+DR_HIT_2 = {
+    'uri': 'viking://resources/parenting-books/dr-minna-library-xian-lian-xin-zai-jiao-lu/'
+           'Traditional-Chine_c8ac2282/ch7-listen-first_2.md',
+    'abstract': '先連心第二章摘要，長度必須足以通過實質門檻才能進入正文測試。',
+}
+
+
+class TestRetrievalBiasKnobs:
+    """The three-layer bias (pin / prioritize / boost) is parameterized.
+
+    Defaults stay byte-for-byte the production behaviour; only an explicit
+    argument or a ``MINNA_EVAL_*`` env var may move them (plan 3.1 / 设计 6.1).
+    """
+
+    def test_non_advice_stage_direct_call_raises(self):
+        with pytest.raises(ValueError, match='stage_4_advice'):
+            asyncio.run(kb.retrieve_context_deep(
+                '孩子发脾气怎么办', stage='stage_1_empathy'))
+
+    def test_default_knobs_equal_production_values(self):
+        knobs = kb.resolve_retrieval_knobs()
+        assert knobs == kb.RetrievalKnobs(max_slots=3, dr_minna_pin_slots=2,
+                                          prioritize_dr_minna=True,
+                                          enable_dr_minna_boost=True)
+
+    def test_knob_arguments_override_defaults(self):
+        knobs = kb.resolve_retrieval_knobs(max_slots=5, dr_minna_pin_slots=1,
+                                           prioritize_dr_minna=False,
+                                           enable_dr_minna_boost=False)
+        assert knobs.max_slots == 5 and knobs.dr_minna_pin_slots == 1
+        assert knobs.prioritize_dr_minna is False and knobs.enable_dr_minna_boost is False
+
+    def test_knob_env_override(self, monkeypatch):
+        monkeypatch.setenv(kb.EVAL_MAX_SLOTS_ENV, '4')
+        monkeypatch.setenv(kb.EVAL_DR_MINNA_PIN_SLOTS_ENV, '1')
+        monkeypatch.setenv(kb.EVAL_PRIORITIZE_DR_MINNA_ENV, '0')
+        monkeypatch.setenv(kb.EVAL_ENABLE_DR_MINNA_BOOST_ENV, 'off')
+        knobs = kb.resolve_retrieval_knobs()
+        assert knobs == kb.RetrievalKnobs(max_slots=4, dr_minna_pin_slots=1,
+                                          prioritize_dr_minna=False,
+                                          enable_dr_minna_boost=False)
+
+    def test_knobs_are_clamped_into_the_sweep_envelope(self):
+        assert kb.resolve_retrieval_knobs(max_slots=99).max_slots == 8
+        assert kb.resolve_retrieval_knobs(max_slots=0).max_slots == 1
+        assert kb.resolve_retrieval_knobs(dr_minna_pin_slots=9).dr_minna_pin_slots == 3
+        assert kb.resolve_retrieval_knobs(dr_minna_pin_slots=-2).dr_minna_pin_slots == 0
+
+    def test_invalid_env_values_fall_back_to_defaults(self, monkeypatch):
+        monkeypatch.setenv(kb.EVAL_MAX_SLOTS_ENV, 'many')
+        monkeypatch.setenv(kb.EVAL_PRIORITIZE_DR_MINNA_ENV, 'maybe')
+        knobs = kb.resolve_retrieval_knobs()
+        assert knobs.max_slots == 3 and knobs.prioritize_dr_minna is True
+
+    # -- pure slot-fill rules ------------------------------------------------
+
+    def _hits(self):
+        dr = [dict(DR_HIT), dict(DR_HIT_2)]
+        others = [{'uri': f'viking://resources/parenting-books/iy-ignore/s{i}.md',
+                   'abstract': f'other book section {i} with plenty of substance text.'
+                   } for i in range(3)]
+        return dr, others
+
+    def test_select_slots_default_pins_two_dr_seats(self):
+        dr, others = self._hits()
+        # even when every other book outranks the library, the pin seats dr first
+        selected = kb._select_slots(dr, others, max_slots=3)
+        assert [kb.DR_MINNA_SLUG in h['uri'] for h in selected] == [True, True, False]
+
+    def test_select_slots_pin_caps_dr_seats(self):
+        dr, others = self._hits()
+        dr3 = dict(DR_HIT)
+        dr3['uri'] = DR_HIT['uri'].replace('ch3-emotion-first', 'ch9-boundaries')
+        dr.append(dr3)
+        # pin=2 (default): a third library hit never squeezes out other books
+        selected = kb._select_slots(dr, others, max_slots=3)
+        assert [kb.DR_MINNA_SLUG in h['uri'] for h in selected] == [True, True, False]
+
+    def test_select_slots_pin1_leaves_two_seats_for_other_books(self):
+        dr, others = self._hits()
+        selected = kb._select_slots(dr, others, max_slots=3, dr_pin_slots=1)
+        assert [kb.DR_MINNA_SLUG in h['uri'] for h in selected] == [True, False, False]
+
+    def test_select_slots_pin0_keeps_no_reserved_seat(self):
+        dr, others = self._hits()
+        # no reserved seats and no seat cap: natural library hits lead, but the
+        # slot count alone limits them (the ablation measures the hogging risk)
+        selected = kb._select_slots(dr, others, max_slots=3, dr_pin_slots=0)
+        assert [kb.DR_MINNA_SLUG in h['uri'] for h in selected] == [True, True, False]
+        assert kb._select_slots(dr[:1], others, max_slots=3, dr_pin_slots=0) \
+            == kb._select_slots(dr[:1], others, max_slots=3, dr_pin_slots=2)[:1] + others[:2]
+
+    def test_select_slots_prioritize_off_is_pure_natural_order(self):
+        dr, others = self._hits()
+        selected = kb._select_slots([], others[:1] + dr + others[1:],
+                                    max_slots=4, prioritize=False)
+        uris = [h['uri'] for h in selected]
+        assert uris == [others[0]['uri'], DR_HIT['uri'], DR_HIT_2['uri'], others[1]['uri']]
+
+    def test_select_slots_dedupes_boost_merged_hits(self):
+        dr, _ = self._hits()
+        selected = kb._select_slots(dr + dr, [], max_slots=3, dr_pin_slots=2)
+        assert len(selected) == 2  # the duplicated boost hits count once
+
+    # -- env / argument reach the deep entry point ---------------------------
+
+    def _two_book_hits(self):
+        return [OTHER_HIT, DR_HIT]
+
+    def test_boost_env_off_skips_the_requery(self, tmp_path, monkeypatch):
+        monkeypatch.setenv(kb.EVAL_ENABLE_DR_MINNA_BOOST_ENV, '0')
+        _reset_deep(_FakeOVDeepHandler, hits=self._two_book_hits())
+        _FakeOVDeepHandler.read_bodies = {DR_HIT['uri']: L2_BODY, OTHER_HIT['uri']: L2_BODY}
+        with _fake_ov(_FakeOVDeepHandler) as base:
+            _deep(base, tmp_path)
+        assert len(_FakeOVDeepHandler.search_queries) == 1
+
+    def test_pin_env_one_seats_only_one_dr_hit(self, tmp_path, monkeypatch):
+        monkeypatch.setenv(kb.EVAL_DR_MINNA_PIN_SLOTS_ENV, '1')
+        self._assert_single_dr_seat(tmp_path)
+
+    def test_pin_argument_one_seats_only_one_dr_hit(self, tmp_path):
+        self._assert_single_dr_seat(tmp_path, dr_minna_pin_slots=1)
+
+    def _assert_single_dr_seat(self, tmp_path, **kwargs):
+        hits = [DR_HIT, DR_HIT_2, OTHER_HIT]
+        _reset_deep(_FakeOVDeepHandler, hits=hits)
+        bodies = {h['uri']: L2_BODY.replace('第三章 情緒像水：先疏導，再引流',
+                                            f'章節 {i}') for i, h in enumerate(hits)}
+        _FakeOVDeepHandler.read_bodies = bodies
+        with _fake_ov(_FakeOVDeepHandler) as base:
+            result = asyncio.run(kb.retrieve_context_deep(
+                '孩子发脾气怎么办', channel='text', ov_gateway_base=base, ov_base='',
+                ov_key='', kb_fallback_mode='cloud', core_base='http://127.0.0.1:1',
+                whitelist_uris=set(), latency_log=str(tmp_path / 'ov.log'), **kwargs))
+        dr_flags = [c['is_dr_minna'] for c in result.citations]
+        assert dr_flags == [True, False]  # 1 pinned dr seat + the other book
+        assert result.dr_minna_hit is True
+
+    def test_max_slots_env_one_shrinks_the_context(self, tmp_path, monkeypatch):
+        monkeypatch.setenv(kb.EVAL_MAX_SLOTS_ENV, '1')
+        _reset_deep(_FakeOVDeepHandler, hits=[OTHER_HIT, DR_HIT])
+        _FakeOVDeepHandler.read_bodies = {DR_HIT['uri']: L2_BODY, OTHER_HIT['uri']: L2_BODY}
+        with _fake_ov(_FakeOVDeepHandler) as base:
+            result = _deep(base, tmp_path)
+        assert len(result.citations) == 1
+
+    def test_prioritize_off_env_keeps_natural_order(self, tmp_path, monkeypatch):
+        monkeypatch.setenv(kb.EVAL_PRIORITIZE_DR_MINNA_ENV, '0')
+        _reset_deep(_FakeOVDeepHandler, hits=[OTHER_HIT, DR_HIT])
+        _FakeOVDeepHandler.read_bodies = {DR_HIT['uri']: L2_BODY, OTHER_HIT['uri']: L2_BODY}
+        with _fake_ov(_FakeOVDeepHandler) as base:
+            result = _deep(base, tmp_path)
+        # search rank preserved: the other book (returned first) keeps slot 1
+        assert result.citations[0]['is_dr_minna'] is False
+        assert result.citations[1]['is_dr_minna'] is True
+
+
+# ---------------------------------------------------------------------------
 # (b) multi-turn query rewrite
 # ---------------------------------------------------------------------------
 

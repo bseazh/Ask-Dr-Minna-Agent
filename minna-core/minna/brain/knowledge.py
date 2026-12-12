@@ -57,6 +57,89 @@ EXCERPT_CHARS = 120              # citation excerpt budget
 # would wrongly drop every fallback hit.
 MIN_RELEVANCE_SCORE = 0.45
 
+# ---------------------------------------------------------------------------
+# OV-P3 (M11 / T-12): the three-layer Dr-Minna retrieval bias, parameterized.
+#
+# The four defaults below reproduce the production behaviour byte-for-byte
+# (2 pinned Dr-Minna slots, prioritized ordering, one boost re-query, 3 slots
+# total). They are module constants so the Phase 3 decision (plan 3.6) can be
+# written back as data. Overriding them is the *evaluation process'* privilege
+# only: an explicit function argument wins, then a ``MINNA_EVAL_*`` env var,
+# then the default — a normal production call passes nothing and reads nothing
+# from the environment beyond these documented names (spec.md:99).
+# ---------------------------------------------------------------------------
+
+DEFAULT_MAX_SLOTS = 3               # total context slots delivered to the LLM
+DEFAULT_DR_MINNA_PIN_SLOTS = 2      # reserved leading Dr-Minna seats
+DEFAULT_PRIORITIZE_DR_MINNA = True  # Dr-Minna hits ordered ahead of other books
+DEFAULT_ENABLE_DR_MINNA_BOOST = True  # dedicated Dr-Minna boost re-query
+
+EVAL_MAX_SLOTS_ENV = 'MINNA_EVAL_MAX_SLOTS'
+EVAL_DR_MINNA_PIN_SLOTS_ENV = 'MINNA_EVAL_DR_MINNA_PIN_SLOTS'
+EVAL_PRIORITIZE_DR_MINNA_ENV = 'MINNA_EVAL_PRIORITIZE_DR_MINNA'
+EVAL_ENABLE_DR_MINNA_BOOST_ENV = 'MINNA_EVAL_ENABLE_DR_MINNA_BOOST'
+
+_TRUTHY_ENV = {'1', 'true', 'yes', 'on'}
+_FALSY_ENV = {'0', 'false', 'no', 'off'}
+
+
+@dataclass(frozen=True)
+class RetrievalKnobs:
+    """Effective bias configuration of one ``retrieve_context_deep`` call."""
+    max_slots: int = DEFAULT_MAX_SLOTS
+    dr_minna_pin_slots: int = DEFAULT_DR_MINNA_PIN_SLOTS
+    prioritize_dr_minna: bool = DEFAULT_PRIORITIZE_DR_MINNA
+    enable_dr_minna_boost: bool = DEFAULT_ENABLE_DR_MINNA_BOOST
+
+
+def _env_int(name: str, default: int) -> int:
+    raw = (os.environ.get(name) or '').strip()
+    if not raw:
+        return default
+    try:
+        return int(raw)
+    except ValueError:
+        return default
+
+
+def _env_bool(name: str, default: bool) -> bool:
+    raw = (os.environ.get(name) or '').strip().lower()
+    if raw in _TRUTHY_ENV:
+        return True
+    if raw in _FALSY_ENV:
+        return False
+    return default
+
+
+def resolve_retrieval_knobs(
+    max_slots: int | None = None,
+    dr_minna_pin_slots: int | None = None,
+    prioritize_dr_minna: bool | None = None,
+    enable_dr_minna_boost: bool | None = None,
+) -> RetrievalKnobs:
+    """Argument > ``MINNA_EVAL_*`` env > production default, per knob.
+
+    ``max_slots`` is clamped into ``[1, 8]`` and the pin into ``[0, max_slots]``
+    so an eval-side typo can never widen the context beyond the sweep envelope
+    or ask for more reserved seats than exist.
+    """
+    slots = max_slots if max_slots is not None else _env_int(EVAL_MAX_SLOTS_ENV, DEFAULT_MAX_SLOTS)
+    slots = max(1, min(int(slots), 8))
+    pin = (dr_minna_pin_slots if dr_minna_pin_slots is not None
+           else _env_int(EVAL_DR_MINNA_PIN_SLOTS_ENV, DEFAULT_DR_MINNA_PIN_SLOTS))
+    pin = max(0, min(int(pin), slots))
+    return RetrievalKnobs(
+        max_slots=slots,
+        dr_minna_pin_slots=pin,
+        prioritize_dr_minna=(prioritize_dr_minna if prioritize_dr_minna is not None
+                              else _env_bool(EVAL_PRIORITIZE_DR_MINNA_ENV,
+                                             DEFAULT_PRIORITIZE_DR_MINNA)),
+        enable_dr_minna_boost=(enable_dr_minna_boost if enable_dr_minna_boost is not None
+                                else _env_bool(EVAL_ENABLE_DR_MINNA_BOOST_ENV,
+                                               DEFAULT_ENABLE_DR_MINNA_BOOST)),
+    )
+
+
 DR_MINNA_SLUG = 'dr-minna-library-xian-lian-xin-zai-jiao-lu'
 DR_MINNA_BOOST_QUERY_SUFFIX = '先連心 再教路 周敏'
 SELFHOST_SEARCH_LIMIT = 10
@@ -453,8 +536,20 @@ def _hit_selectable(hit: dict) -> bool:
     return True
 
 
-def _select_slots(dr_hits: list[dict], rest_hits: list[dict], max_slots: int = 3) -> list[dict]:
-    """Dr-Zhou library pins the first 2 slots, other books fill up to 3 total.
+def _select_slots(dr_hits: list[dict], rest_hits: list[dict], max_slots: int = 3,
+                  dr_pin_slots: int = DEFAULT_DR_MINNA_PIN_SLOTS,
+                  prioritize: bool = DEFAULT_PRIORITIZE_DR_MINNA) -> list[dict]:
+    """Slot fill under the OV-P3 bias knobs (M11 / T-12).
+
+    - ``prioritize=True, dr_pin_slots=2`` — production default: the Dr-Zhou
+      library pins the first 2 slots, other books fill up to ``max_slots``
+      total (byte-for-byte the pre-OV-P3 behaviour).
+    - ``dr_pin_slots=1/0`` — fewer/no reserved Dr-Minna seats. With ``0`` the
+      library keeps no reserved seat at all: its *naturally returned* hits
+      still lead the fill order (prioritization keeps them ahead), but they
+      can no longer displace higher-scoring sections from other books.
+    - ``prioritize=False`` — pure search-score order: every hit competes in
+      the rank the search returned, no Dr-Minna preference at all.
 
     Dedupe by uri: the boost re-query merges its hits in front of the first
     pass, so one resource can appear twice and must not occupy two slots.
@@ -472,8 +567,15 @@ def _select_slots(dr_hits: list[dict], rest_hits: list[dict], max_slots: int = 3
             seen_uris.add(uri)
             selected.append(h)
 
-    take(dr_hits, 2)
-    take(rest_hits, max_slots)
+    if not prioritize:
+        take(rest_hits, max_slots)
+        return selected
+    if dr_pin_slots > 0:
+        take(dr_hits, dr_pin_slots)
+        take(rest_hits, max_slots)
+    else:
+        # No reserved seats: Dr-Minna's natural hits lead, other books fill.
+        take(dr_hits + rest_hits, max_slots)
     return selected
 
 
@@ -594,6 +696,10 @@ async def retrieve_context_deep(
     core_base: str = '',
     whitelist_uris: set[str] | None = None,
     latency_log: str = '',
+    max_slots: int | None = None,
+    dr_minna_pin_slots: int | None = None,
+    prioritize_dr_minna: bool | None = None,
+    enable_dr_minna_boost: bool | None = None,
 ) -> RetrievalResult:
     """Concurrent L0→L1→L2 deep retrieval with a hard channel budget.
 
@@ -606,9 +712,17 @@ async def retrieve_context_deep(
     (``stage_4_advice``). A caller passing any other stage is a wiring bug and
     is refused loudly (the app-level gate above this entry point keeps the
     answer path alive with an empty RetrievalResult).
+
+    The four OV-P3 bias knobs (``max_slots`` / ``dr_minna_pin_slots`` /
+    ``prioritize_dr_minna`` / ``enable_dr_minna_boost``) default to ``None`` =
+    resolve via :func:`resolve_retrieval_knobs` (``MINNA_EVAL_*`` env override,
+    then the production defaults). Production callers pass nothing and behave
+    exactly as before OV-P3.
     """
     if stage and stage != 'stage_4_advice':
         raise ValueError(f'retrieval is gated to stage_4_advice, got {stage!r}')
+    knobs = resolve_retrieval_knobs(max_slots, dr_minna_pin_slots,
+                                    prioritize_dr_minna, enable_dr_minna_boost)
     loop = asyncio.get_running_loop()
     t0 = loop.time()
     is_voice = channel == 'voice'
@@ -624,6 +738,15 @@ async def retrieve_context_deep(
 
     def remaining() -> float:
         return deadline - loop.time()
+
+    def pick(hits: list[dict]) -> list[dict]:
+        """One slot fill under the resolved OV-P3 bias knobs."""
+        if knobs.prioritize_dr_minna:
+            dr, rest = _prioritize_dr_minna(hits)
+            return _select_slots(dr, rest, max_slots=knobs.max_slots,
+                                 dr_pin_slots=knobs.dr_minna_pin_slots, prioritize=True)
+        return _select_slots([], hits, max_slots=knobs.max_slots,
+                             dr_pin_slots=knobs.dr_minna_pin_slots, prioritize=False)
 
     def absorb(body: str, depth: str, uri: str, section_title: str = '') -> None:
         nonlocal dr_minna_hit
@@ -660,11 +783,13 @@ async def retrieve_context_deep(
                 status = f'selfhost_error:{type(Exception).__name__}'
                 hits = []
             dr_hits, rest_hits = _prioritize_dr_minna(hits)
-            if hits and not dr_hits and remaining() > SEARCH_RESERVE_S:
+            if (knobs.enable_dr_minna_boost and hits and not dr_hits
+                    and remaining() > SEARCH_RESERVE_S):
                 # Spec 19 BE-4: boost only when the first query surfaced
                 # SOME relevant hit but missed the Dr-Zhou library — a
                 # fully irrelevant first query never earns a boost re-query
-                # (no blind boost watering).
+                # (no blind boost watering). OV-P3: the whole boost leg is
+                # switchable for the ablation matrix (M4/M5).
                 try:
                     boost = await asyncio.wait_for(
                         _selfhost_search(query + ' ' + DR_MINNA_BOOST_QUERY_SUFFIX,
@@ -674,7 +799,7 @@ async def retrieve_context_deep(
                 except Exception:
                     pass
                 dr_hits, rest_hits = _prioritize_dr_minna(hits)
-            selected = _select_slots(dr_hits, rest_hits)
+            selected = pick(hits)
             if selected:
                 drill_tasks = [
                     _drill_hit(h, deadline, loop, context_limit)
@@ -708,7 +833,7 @@ async def retrieve_context_deep(
                 if not _passes_relevance_gate(h):
                     continue
                 filtered.append(h)
-            for h in _select_slots(*_prioritize_dr_minna(filtered)):
+            for h in pick(filtered):
                 absorb(str(h.get('abstract', '') or '').strip()[:ABSTRACT_LIMIT], 'L0',
                        str(h.get('uri', '') or ''))
             if body_parts:
@@ -722,7 +847,7 @@ async def retrieve_context_deep(
         try:
             async with httpx.AsyncClient(timeout=6, trust_env=False) as client:
                 local_hits = await _local_kb_search(client, core_base, query)
-            for h in _select_slots(*_prioritize_dr_minna(local_hits)):
+            for h in pick(local_hits):
                 text = str(h.get('snippet', '') or h.get('abstract', '') or '').strip()
                 absorb(text[:ABSTRACT_LIMIT], 'L0', str(h.get('ov_resource_uri', '') or h.get('uri', '') or ''))
             if body_parts:
