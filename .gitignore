@@ -48,3 +48,11 @@ test-results/
 
 # Analysis records (Plan 0.4): local agent analysis, never committed
 .codebase-interview/
+.notma/user.json
+.notma/queue.json
+.notma/runs/
+.notma/migrations/
+.notma/runtime.lock
+.notma/server.pid
+.notma/server.log
+.notma/*.lock
