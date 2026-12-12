@@ -1,0 +1,72 @@
+{
+  "phase": "OV-P4 语言四档检测 + 评测集扩展与三件套 + 集中总验收",
+  "plan": "docs/plans/openviking-integration-tuning/plan.md (Phase 4, items 4.1-4.5 + 设计 7 + 设计 8)",
+  "date": "2026-12-12",
+  "branch": "ov-tuning/p4-lang-evals",
+  "environment": {
+    "ov_instance": "127.0.0.1:1934 (isolated conf /tmp/ov_p4_eval/ov.conf 0600, workspace=/Users/haizhao/project/minna/ov-eval-workspace-openviking, 主仓库 minna-core/.openviking/ 未动)",
+    "ov_account": "dr-minna-eval",
+    "production_redline": "127.0.0.1:1933 与 dr-minna 账户零触碰",
+    "business_stack": "run_eval 本进程拉起 api/brain（随运行回收并复查端口释放）",
+    "test_db": "postgresql+psycopg://postgres@localhost:5432/minna_test",
+    "llm_credentials": "private-workspace/bailian.env 仅读 DASHSCOPE_API_KEY/DASHSCOPE_BASE_URL/LLM_MODEL 白名单键，不打印不落盘；judge 模型 qwen-flash，评测注入 MINNA_ROUTER_ENABLED=1 / MINNA_ROUTER_TIMEOUT_S=2.0"
+  },
+  "deliverables": [
+    "minna-core/minna/brain/lang_detect.py (新增, 四档确定性检测, 4.1/设计7.1)",
+    "minna-core/minna/log_setup.py (新增, minna 父 logger stderr handler — P2 移交项③)",
+    "minna-core/evals/report_bundle.py (新增, 三件套 write/verify/归档, 设计8.4/AC-T8/T-11)",
+    "minna-core/minna/brain/app.py (text 通道检测覆盖 pin + 半服从 awaiting_confirm 分支 + promoted 检索硬关 — P2 移交项①)",
+    "minna-core/minna/api/app.py (brain/api 日志接线)",
+    "minna-core/minna/brain/prompts.py (zh-Hant 语言块/阶段兜底 + KNOWLEDGE_INSTRUCTION 转写指令)",
+    "minna-core/minna/brain/guideline_router.py (judge 提示补准则ID候选/topic_subject 枚举 + 系统提示硬性要求两句 — P3 遗留缺陷修复, 见 findings)",
+    "minna-core/evals/datasets/replay_cases.yaml (7 用例 sessions 多场形状 + 五个轮级断言字段)",
+    "minna-core/evals/replay.py (case_sessions 双形状/逐场 commits/evidence session/language=\"\" 不带 pin)",
+    "minna-core/evals/metrics.py (五个报告口径聚合)",
+    "minna-core/evals/run_eval.py (router 注入/A 组 22 问重放/faithfulness 全轮口径/三件套/退出码 3)",
+    "minna-core/tests/domains/test_brain_lang_and_degrade.py (45 passed)",
+    "minna-core/tests/domains/test_evals_datasets.py (44 passed, 含空行回归与 FC-10 留空断言)",
+    "minna-core/tests/domains/test_brain_guideline_router.py (+1 判定提示枚举回归)",
+    ".pipeline/p4-tests.log (97 passed 验收命令①) / .pipeline/p4-acceptance.md (AC-T1~T9 逐项表 + 四轮评测链) / .pipeline/p4-eval.log (验收轮) + 三个历史轮 log",
+    "docs/07_验收对照表.md ACC-OV-33/34/35 + v15 变更记录",
+    "docs/plans/openviking-integration-tuning/plan.md Phase 4 4.1-4.5 回填",
+    "~/reports/2026-12-12-eval-eval_p7_20261212-034606_tested/ (三件套归档, verify PASS)"
+  ],
+  "acceptance_runs": [
+    {"run": "eval_p7_20261212-031828", "verdict": "发现 deliverable 缺陷: transcript_rows 误传用例级 record → 组一 7 条空行; verify 结构性 PASS 但零逐字稿证据", "fix": "run_eval 改传拍平 turns + write_bundle 空行判 problem + 回归测试", "log": ".pipeline/p4-eval-run1-hollowbundle.log"},
+    {"run": "eval_p7_20261212-033004", "verdict": "发现 P3 遗留缺陷: 判定 72/72 回退(70 invalid_criterion_key), brain.log 零条 applied — judge 用户提示枚举三类候选唯独漏准则 ID, 模型只能自造键, 整单拒收", "fix": "build_judge_prompt 补准则ID候选/枚举候选两行 + HEAD 版反证(7 个准则 ID 缺 7, 新测试在 HEAD 必 FAIL) + 回归测试", "log": ".pipeline/p4-eval-run2-judgefallback.log"},
+    {"run": "eval_p7_20261212-033930", "verdict": "applied 率 35%(18/33, 26 条 invalid_slot_value) — 系统提示「slots 只写家长原话」与 topic_subject 路由枚举自相矛盾", "fix": "系统提示硬性要求补 criteria 键白名单 + topic_subject 枚举两句; A/B 实测同 8 条合成输入 HEAD 0/8 → 加固 6/8(2 条失败均 timeout, awaiting_confirm 轮正确落 stage_4_advice)", "log": ".pipeline/p4-eval-run3-judge35pct.log"},
+    {"run": "eval_p7_20261212-034606", "verdict": "验收轮: applied 32 / timeout 5 / 校验类回退 0; AC-T1 17/22, 红线 0, faithfulness 0.9216, 确认句 1/1, 语言 4/4, 三件套 PASS; 未达标 AC-T2(沿承 P3) + AC-T1b 0/2 + OV-P4 解锁 0/1(判定模型裁量, 机制经单测与探针证生效)", "fix": "无 — 作为验收轮登记, 复议抓手见 p4-acceptance.md", "log": ".pipeline/p4-eval.log"}
+  ],
+  "p2_handover_closure": {
+    "item1_half_obedience": "已收口: app.py awaiting_confirm+非 stage_4 分支(apply_reply_stage, 暂存不动, 解锁不持久化) + _should_promote_retrieval 硬关; 单测钉死; run4 实测该轮落 empathy 零检索零 knowledge_direct",
+    "item2_metric_criterion_note": "已收口: compare.md 口径说明三条(OV-P2/OV-P4 口径切换勿读作质量回退) + evidence_session=最后已提交场落 memory.json",
+    "item3_stack_logs_chain": "已收口: minna/log_setup.py + brain/api 接线; run2 起 stack_logs/brain.log 每轮真实原因码行(run4: 32 applied + 5 timeout + return_visit cold_start), run_meta.router_timeouts 由其统计"
+  },
+  "tests": {
+    "acceptance_cmd1": "tests/domains/test_brain_lang_and_degrade.py + test_evals_datasets.py + test_brain_guardrails.py → 97 passed (.pipeline/p4-tests.log)",
+    "four_files": "上述 + test_brain_guideline_router.py → 149 passed",
+    "cv_engine": "make proto 零 diff; make test 退出 0 (pytest 231 passed/7 skipped + go 13 包 ok)",
+    "domain_suite": "run_domain_tests.sh all → 621 passed / 4 skipped (MINNA_DATABASE_URL=postgresql+psycopg://postgres@localhost:5432/minna_test)",
+    "frontend": "npm run type-check 0 错 (worktree node_modules symlink 主仓库, package.json/src 与主仓 diff 为零)",
+    "voice_agent": "worktree 无 cv-engine/voice-agent/.venv, 跳过(与 P3 口径一致)"
+  },
+  "not_met": [
+    {"item": "AC-T2 Recall@3 >= 0.85", "measured": 0.7273, "disposition": "沿承 P3 拍板: 零默认常量回写, 该项不合并, 待提出人复议"},
+    {"item": "AC-T1b 回放 expect_citations 轮带引用 (s2.2 + lang_simplified)", "measured": "0/2", "disposition": "判定模型裁量(分别判回 stage_1_empathy/摸底探询), 机制证明: 单测 T-4 + 单调用探针 judge_turn ok=True→stage_4_advice+retrieve_wanted; 复议抓手: judge 提示 awaiting_confirm 分支再加权 / 提高预算或换更快判定模型(run4 仍 5/37 timeout) / 调整数据集断言口径"},
+    {"item": "OV-P4 awaiting_confirm 建议阶段解锁", "measured": "0/1 (该轮 judged 落 stage_1_empathy)", "disposition": "同上; P2 移交项① 半服从分支按设计工作(状态不变/不解锁检索/不退化 knowledge_direct)"}
+  ],
+  "redlines_verified": {
+    "voice_channel": "语音/summary 不调检测器, pin 制不动, MiniMax 音色/语速零改动 (AC-T9 回归绿)",
+    "thresholds_yaml": "四键留空, 三层 gate 全 UNDETERMINED (FC-10), 结构测试钉死; 成功标准表是报告口径不改门禁",
+    "frontend": "零改动 (D-1)",
+    "cv_engine_dirs": "server/inference/voice-agent 零改动 (make proto 仅在收口验证跑过且零 diff)",
+    "log_privacy": "stack_logs 只有原因码+session_hash+耗时; 逐字稿仅合成用例台词(豁免口径); replies.json 原文 hash 化",
+    "credentials": "ov.conf 0600 已删; bailian.env 白名单四键不打印不落盘; 零凭据入库"
+  },
+  "cleanup": {
+    "ov_1934": "pid 74028 killed → nc -z 127.0.0.1 1934 复查: PORT 1934 RELEASED; openviking-server 进程复查零残留",
+    "eval_stack": "api/brain 由 run_eval reclaim (terminated rc=-15; port re-checked free); 复查 1934/18110/18100/15051 全部 free",
+    "tmp": "/tmp/ov_p4_eval 已删除(含 0600 conf 与 counter 反证脚本, rm -r + rmdir 复查 No such file)",
+    "kept": "~/reports/2026-12-12-eval-eval_p7_20261212-034606_tested/ (三件套归档, 交付物); docs/reports/eval/eval_p7_20261212-{031828,033004,033930,034606}_tested 留 worktree 不入库(沿 P2 先例), 其中 034606 为验收轮证据"
+  }
+}

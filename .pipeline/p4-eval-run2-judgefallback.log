@@ -1,0 +1,17 @@
+return_confirm evidence (synthetic case replies):
+  [sleep_three_sessions s2.1] seen=True reply=哎呀，听你这么说，我刚还想着那事儿呢。 
+最近那两天，孩子还是像之前那样，一到睡觉时间就闹吗？
+compare: /Users/haizhao/project/minna/worktrees/ov-p4/docs/reports/eval/eval_p7_20261212-033004_tested/compare.md
+reclaim api: terminated rc=-15; port re-checked free
+reclaim brain: terminated rc=-15; port re-checked free
+bundle: archive=/Users/haizhao/reports/2026-12-12-eval-eval_p7_20261212-033004_tested verify=PASS
+artifacts: /Users/haizhao/project/minna/worktrees/ov-p4/docs/reports/eval/eval_p7_20261212-033004_tested
+cases=7 layers=retrieval,memory,replies label=tested
+Recall@3=0.7273 (hits=16/22)
+hallucination=0.0 six_slot_coverage=0.5
+faithfulness=0.9432 redline_hits=0 four_failures=0/0/11/1 new_issue_primary=0.5
+return_confirm=1/1 (expect_return_confirm turns whose reply carried the cross-session confirm question; reported, not gated)
+lang_follow=4/4 detected={'zh-CN': 12, 'zh-Hant': 1, 'yue': 1, 'en': 1} citations_turns=0/2 advice_unlock=0/1 degrade_violations=0 (reported, not gated — FC-10)
+a_group citations_non_empty=17/22 bare_fallback_words=0 faithfulness_all_turns=0.9545 (AC-T1 bar ≥15/22, reported — gate thresholds stay empty)
+gate: UNDETERMINED (retrieval: 阈值未填（FC-10）→ 未判定；memory: 阈值未填（FC-10）→ 未判定；replies: 阈值未填（FC-10）→ 未判定)
+EVAL_EXIT=0
