@@ -240,6 +240,22 @@ def test_normalize_channel_pins_unknown_to_voice():
     assert brain_mod._normalize_channel("anything-else") == "voice"
 
 
+def test_summary_channel_degraded_line_never_says_voice_service(monkeypatch):
+    """T-10 (Phase 1): a dead LLM on the summary leg lands on the TEXT-channel
+    degrade line — Dr Minna is busy, never the voice service."""
+    monkeypatch.setenv("BRAIN_INTERNAL_TOKEN", "test-token")
+    monkeypatch.setenv("DASHSCOPE_BASE_URL", "http://127.0.0.1:1")  # dead port
+    monkeypatch.setenv("DASHSCOPE_API_KEY", "test-key")
+    monkeypatch.setenv("MINNA_OV_GATEWAY_BASE", "")
+    monkeypatch.setattr(brain_mod, "OV_BASE", "")
+    monkeypatch.setattr(brain_mod, "OV_KEY", "")
+    res = _post_chat(monkeypatch, "http://127.0.0.1:1", {"X-Minna-Channel": "summary"})
+    assert res.status_code == 200
+    text = _sse_text(res)
+    assert text == brain_mod.DEGRADES_BY_CHANNEL["text"]["zh-CN"]
+    assert "语音" not in text and "周博士这会儿有点忙" in text
+
+
 # ---------------------------------------------------------------------------
 # (d) the summary leg marks its brain call; live conversation does not
 # ---------------------------------------------------------------------------

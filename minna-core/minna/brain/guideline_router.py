@@ -149,6 +149,7 @@ class Guidelines:
     slot_values: dict[str, tuple[str, ...]]
     reask_limit_default: int
     retrieval_stage: str
+    allow_direct_knowledge: bool
     criteria_ids: tuple[str, ...]
 
     def stage(self, name: str) -> StageGuideline:
@@ -197,6 +198,13 @@ def _validate_guidelines(doc: object) -> tuple[Guidelines, list[str]]:
     retrieval_stage = str(retrieval.get("allowed_stage", sm.STAGE_4))
     if retrieval_stage != sm.STAGE_4:
         problems.append("retrieval.allowed_stage must be " + sm.STAGE_4)
+    # T-15 retirement: the flag unlocks non-advice direct-knowledge retrieval
+    # (the app gates the actual call by channel). Absent = False, i.e. the old
+    # advice-only clamp stays for a file that does not opt in.
+    allow_direct = retrieval.get("allow_direct_knowledge", False)
+    if not isinstance(allow_direct, bool):
+        problems.append("retrieval.allow_direct_knowledge must be a bool")
+        allow_direct = False
 
     raw_stages = doc.get("stages") if isinstance(doc.get("stages"), dict) else {}
     if set(raw_stages) != set(sm.STAGES):
@@ -273,6 +281,7 @@ def _validate_guidelines(doc: object) -> tuple[Guidelines, list[str]]:
         slot_values={"topic_subject": topic_values},
         reask_limit_default=reask_default if isinstance(reask_default, int) else 2,
         retrieval_stage=retrieval_stage,
+        allow_direct_knowledge=allow_direct,
         criteria_ids=tuple(seen_criteria),
     )
     return guidelines, problems
@@ -288,6 +297,7 @@ def _empty_guidelines() -> Guidelines:
         slot_values={},
         reask_limit_default=2,
         retrieval_stage=sm.STAGE_4,
+        allow_direct_knowledge=False,
         criteria_ids=(),
     )
 
@@ -394,11 +404,20 @@ def warn_budget_once() -> None:
     )
 
 
-def allowed_next_stages(current_stage: str) -> tuple[str, ...]:
+def allowed_next_stages(current_stage: str, *, allow_return_advice: bool = False) -> tuple[str, ...]:
     """Stage candidates for one turn: stay, ONE step forward, or back to
     empathy. This is the structural 「不跳阶段」 guarantee — the judge only
     ever sees legal candidates, and the payload is re-validated against the
-    same set."""
+    same set.
+
+    OV-P2 (Design 4.3, mine B.2): ``allow_return_advice=True`` adds the
+    advice stage as a legal candidate for exactly ONE turn — the
+    ``awaiting_confirm`` return-visit turn, where the parent just confirmed
+    the OLD problem and the plan mandates going straight to advice instead
+    of re-walking the probing ladder. The unlock is granted per turn by the
+    caller from ``state.return_visit_status``; it is never persisted, so the
+    ladder contract is untouched everywhere else.
+    """
     if current_stage not in sm.STAGES:
         return (sm.STAGE_0,)
     index = sm.STAGES.index(current_stage)
@@ -407,6 +426,8 @@ def allowed_next_stages(current_stage: str) -> tuple[str, ...]:
         candidates.append(sm.STAGES[index + 1])
     if index > 1:
         candidates.append(sm.STAGE_1)
+    if allow_return_advice and current_stage != sm.STAGE_4 and sm.STAGE_4 not in candidates:
+        candidates.append(sm.STAGE_4)
     return tuple(candidates)
 
 
@@ -431,7 +452,22 @@ def build_judge_prompt(
         stage_line += f",提问预算 {rule.ask_budget},重问上限 {rule.reask_limit}"
     stage_line += ")"
 
-    lines = [stage_line, "可选阶段(只能从中选一个):" + ",".join(allowed_next_stages(current))]
+    # OV-P2 (Design 4.3): the return-visit state rides into the judgment —
+    # the judge must know an old issue exists (pending) or that the parent is
+    # answering the confirm question (awaiting_confirm), and on the latter it
+    # may send the machine straight to advice for this one turn.
+    return_status = str(getattr(state, "return_visit_status", "") or "")
+    prior_issue = str((getattr(state, "prior_issue_snapshot", None) or {}).get("core_issue") or "").strip()
+    allow_return_advice = return_status == sm.RETURN_VISIT_AWAITING_CONFIRM
+    lines = [stage_line,
+             "可选阶段(只能从中选一个):"
+             + ",".join(allowed_next_stages(current, allow_return_advice=allow_return_advice))]
+    if return_status == sm.RETURN_VISIT_PENDING and prior_issue:
+        lines.append(f"return_visit_status:{return_status}"
+                     f"(新会话;家长上次聊过「{prior_issue}」还没解决,本轮像是回来继续聊)")
+    elif allow_return_advice and prior_issue:
+        lines.append(f"return_visit_status:{return_status}"
+                     f"(上一轮已问过「上次聊的{prior_issue}这两天怎么样」,本轮家长在回应这句话)")
     lines.append("提问目标候选:" + ",".join(guidelines.ask_targets))
     lines.append("打断类型候选:" + ",".join(guidelines.interrupt_types))
     lines.append("槽位候选:" + ",".join(guidelines.slots))
@@ -475,7 +511,16 @@ _JUDGE_SYSTEM_PROMPT = (
     "硬性要求：next_stage 只能在可选阶段里选，一次最多前进一个阶段，退回只能是情绪承接；"
     "家长这轮没提问价值时 ask 给 null；"
     "slots 只写家长这轮实际说出口的内容，evidence 必须是家长原话，没说就不写这个槽位；"
-    "只有建议阶段才允许 retrieve.wanted=true；"
+    "当家长明确询问具体育儿方法/怎么做/怎么教/育儿概念时，无论当前处于哪个阶段，"
+    "都应置 retrieve.wanted=true 并给出精准检索词 query（复用家长原话加主题关键词，不超过200字），"
+    "同时 next_stage 保持当前阶段不跳级；"
+    "纯情绪倾诉、寒暄或回答摸底提问时仍置 retrieve.wanted=false；"
+    "回访判定：上下文给出 return_visit_status=pending 时，家长接着上次的老问题说话或寒暄接续"
+    "（没有提出全新问题）就置 new_issue=false，明确提出全新问题时置 new_issue=true 并以新问题为主；"
+    "上下文给出 return_visit_status=awaiting_confirm 时，家长确认或含糊回应"
+    "（如「还是那样」「嗯」「还行吧」）就置 new_issue=false、next_stage 选 stage_4_advice、"
+    "retrieve.wanted=true 且 query 写上次的核心困扰加本轮细节，"
+    "家长否认老问题或改说新事情时置 new_issue=true；"
     "只输出 JSON，不要输出任何其他文字，绝不编造家长没说过的话。"
 )
 
@@ -519,16 +564,20 @@ def _fallback(
 
 def validate_decision(
     payload: object, current_stage: str, guidelines: Guidelines | None = None,
-    *, session_id: str = "",
+    *, session_id: str = "", allow_return_advice: bool = False,
 ) -> RouterDecision:
     """Validate one judgment payload against the YAML value space.
 
     Strict on every configured enum (an out-of-list value invalidates the
     whole payload -> rule fallback); lenient on absent optional fields
     (absent criteria/slots/ask/retrieve/new_issue are just empty, and an
-    absent/blank ``interrupt`` counts as ``none``). The retrieval wish is
-    clamped to the advice stage — the app only ever retrieves there, so a
-    stray ``wanted`` can never widen the gate.
+    absent/blank ``interrupt`` counts as ``none``). T-15 retirement: the old
+    「only the advice stage may want retrieval」clamp is gone — a legal
+    direct-knowledge wish survives OUTSIDE the advice stage when the
+    guidelines opt in (``retrieval.allow_direct_knowledge``), the turn carries
+    no interrupt and the query has substance. The app still gates the actual
+    retrieval call by channel (D-3), so a stray ``wanted`` can never widen the
+    gate on its own.
 
     Fallback details name the failure CATEGORY only (``invalid_slot_key`` …),
     never the offending key or value: the model echoes them from the parent's
@@ -580,9 +629,10 @@ def validate_decision(
             }
 
     # next_stage: in the candidate set for THIS stage (max one forward,
-    # backward only to empathy).
+    # backward only to empathy; OV-P2 adds the one-turn advice unlock on the
+    # awaiting_confirm return-visit turn).
     next_stage = payload.get("next_stage")
-    if next_stage not in allowed_next_stages(stage):
+    if next_stage not in allowed_next_stages(stage, allow_return_advice=allow_return_advice):
         return _fallback(DETAIL_INVALID + ":stage", stage)
 
     # ask: null/absent/empty -> no question; otherwise a single object.
@@ -600,7 +650,23 @@ def validate_decision(
                 "focus": str(ask_raw.get("focus", "") or "").strip()[:ASK_FOCUS_MAX_CHARS],
             }
 
-    # retrieve: {wanted, query}; only the advice stage may want retrieval.
+    # interrupt: one of the configured types (this is what allows the empathy
+    # fallback on an emotion surge). Absent or blank counts as "none" — the
+    # docstring contract treats absent optional fields as empty, so a payload
+    # that merely omits the field must not void the whole judgment; only a
+    # value OUTSIDE the configured list does. Resolved BEFORE the retrieval
+    # clamp: an interrupted turn never carries a retrieval wish.
+    interrupt = payload.get("interrupt")
+    if interrupt is None or (isinstance(interrupt, str) and not interrupt.strip()):
+        interrupt = "none"
+    elif interrupt not in guidelines.interrupt_types:
+        return _fallback(DETAIL_INVALID + ":interrupt", stage)
+
+    # retrieve: {wanted, query}. T-15 retirement: outside the advice stage a
+    # direct-knowledge wish survives when the guidelines opt in, the turn was
+    # NOT interrupted and the query carries usable substance; every other
+    # non-advice wish is still clamped (the advice stage itself is never
+    # clamped — the original contract).
     retrieve_raw = payload.get("retrieve")
     retrieve_wanted = False
     retrieve_query = ""
@@ -612,24 +678,17 @@ def validate_decision(
             return _fallback(DETAIL_INVALID + ":retrieve_wanted", stage)
         retrieve_query = str(retrieve_raw.get("query", "") or "").strip()[:RETRIEVAL_QUERY_MAX_CHARS]
         retrieve_wanted = wanted
-    if retrieve_wanted and next_stage != guidelines.retrieval_stage:
+    if retrieve_wanted and next_stage != guidelines.retrieval_stage and not (
+        guidelines.allow_direct_knowledge
+        and interrupt == "none"
+        and retrieve_query
+    ):
         logger.info(
             "guideline router retrieve clamped session_hash=%s stage=%s",
             _hash(session_id) if session_id else "", next_stage,
         )
         retrieve_wanted = False
         retrieve_query = ""
-
-    # interrupt: one of the configured types (this is what allows the empathy
-    # fallback on an emotion surge). Absent or blank counts as "none" — the
-    # docstring contract treats absent optional fields as empty, so a payload
-    # that merely omits the field must not void the whole judgment; only a
-    # value OUTSIDE the configured list does.
-    interrupt = payload.get("interrupt")
-    if interrupt is None or (isinstance(interrupt, str) and not interrupt.strip()):
-        interrupt = "none"
-    elif interrupt not in guidelines.interrupt_types:
-        return _fallback(DETAIL_INVALID + ":interrupt", stage)
 
     new_issue = payload.get("new_issue")
     if new_issue not in (True, False, None):
@@ -757,8 +816,12 @@ async def judge_turn(
         return RouterDecision(ok=False, stage=current, reason=REASON_FALLBACK,
                               detail=DETAIL_LLM_ERROR,
                               elapsed_ms=int((time.monotonic() - started) * 1000))
-    decision = validate_decision(payload, current, guidelines,
-                                 session_id=str(getattr(state, "session_id", "")))
+    decision = validate_decision(
+        payload, current, guidelines,
+        session_id=str(getattr(state, "session_id", "")),
+        allow_return_advice=(getattr(state, "return_visit_status", "")
+                             == sm.RETURN_VISIT_AWAITING_CONFIRM),
+    )
     decision.elapsed_ms = int((time.monotonic() - started) * 1000)
     if decision.ok:
         logger.info(
@@ -837,7 +900,7 @@ def merge_slots(state: Any, decision: RouterDecision) -> bool:
     return merged
 
 
-def apply_reply_stage(state: Any, stage: str) -> str:
+def apply_reply_stage(state: Any, stage: str, *, advance_counters: bool = True) -> str:
     """Apply the judgment's stage as THIS turn's transition (Spec 19 keeps its
     meaning: the reply was generated under ``stage``, the machine now sits
     there for the next turn). Bookkeeping mirrors ``state_machine.advance``:
@@ -848,10 +911,17 @@ def apply_reply_stage(state: Any, stage: str) -> str:
     very next rule ``advance()`` climb straight back (a ``discovery_step``
     left at its cap lands the machine on advice again with zero fresh
     questions, and an over-booked empathy count is a dishonest progress line).
+
+    ``advance_counters=False`` (T-15 retirement) answers a knowledge-direct
+    turn WITHOUT moving the machine or consuming the stage budgets: only this
+    turn's reply shape changed, so the consultation track stays exactly where
+    it was (M3 — probing keeps collecting in the background either way).
     """
     if stage not in sm.STAGES:
         return str(getattr(state, "stage", sm.STAGE_0))
     previous = str(getattr(state, "stage", sm.STAGE_0))
+    if not advance_counters:
+        return previous
     state.stage = stage
     if previous in sm.STAGES and sm.STAGES.index(stage) < sm.STAGES.index(previous):
         state.empathy_turns = 0

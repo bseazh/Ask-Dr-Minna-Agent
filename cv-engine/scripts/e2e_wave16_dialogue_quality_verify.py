@@ -117,10 +117,15 @@ CITATION_SURFACE = (
 )
 # Dead-end fallback lines the reply path may never land on (brain FALLBACKS /
 # DEGRADES / generic stage-2 filler): a Wave 16 turn must answer like a person.
+# Phase 1 (T-10): the text channel now degrades to a channel-scoped "Dr Minna
+# is busy" line in all four pinned languages — every text-table variant is a
+# dead end here (locked by tests/domains/test_brain_lang_and_degrade.py).
 DEAD_END_RE = re.compile(
     r'现有资料还没有覆盖|現有資料還沒有覆蓋|呢個問題我仲要再了解先答到你|'
-    r'语音服务这会儿有点忙|語音服務而家忙緊|你啱啱講嘅嘢我記低咗|'
-    r'你刚才说的我先记下了|你啱啱講嘅嘢我先記低')
+    r'语音服务这会儿有点忙|語音服務而家忙緊|'
+    r'周博士这会儿有点忙|周博士這會兒有點忙|周博士而家忙緊|'
+    r'Dr\. Minna is a bit busy right now|'
+    r'你啱啱講嘅嘢我記低咗|你刚才说的我先记下了|你啱啱講嘅嘢我先記低')
 # Presumed child/temper wording a greeting or everyday-venting turn may never
 # contain (the zero-hallucination redline).
 PRESUMED_SUBJECT_RE = re.compile(

@@ -90,7 +90,22 @@ TOPIC_SELF_EMOTION = "self_emotion"
 READINESS_HAS_IDEAS = "有思路"
 READINESS_HELPLESS = "束手无策"
 
-_CORE_ISSUE_MAX_CHARS = 20
+# OV-P2 (Design 4.3) return-visit statuses. ``pending`` = a new session whose
+# cold start stashed the parent's OLD issue from the committed facts; the
+# pending turn asks the one confirm question (no retrieval). ``awaiting_
+# confirm`` = the confirm question was asked, this turn reads the parent's
+# answer. ``confirmed_old`` = same problem again, the stashed slots merged in
+# and advice may start. ``new_issue`` = the parent came back with something
+# else; the stash is dropped, the identity slots stay.
+RETURN_VISIT_PENDING = "pending"
+RETURN_VISIT_AWAITING_CONFIRM = "awaiting_confirm"
+RETURN_VISIT_CONFIRMED_OLD = "confirmed_old"
+RETURN_VISIT_NEW_ISSUE = "new_issue"
+
+# OV-P2 (Design 3.2): the core issue is a short LITERAL fragment of the
+# parent's own words (<= 24 chars, polite openings stripped) so the profile
+# and the memory commit stay in human words — never the internal enum.
+_CORE_ISSUE_MAX_CHARS = 24
 _SLOT_VALUE_MAX_CHARS = 30
 
 _ROLE_PATTERNS: tuple[tuple[str, str], ...] = (
@@ -175,7 +190,7 @@ class SessionDialogueState:
 
     session_id: str
     stage: str = STAGE_0          # Wave 16: sessions open in natural chat
-    core_issue: str = ""          # short topic fragment (<= 20 chars)
+    core_issue: str = ""          # short LITERAL parent fragment (<= 24 chars)
     # Wave 15.2: what the consultation is actually about, detected from the
     # caller's own words — child | family_relation | self_emotion | '' (not
     # clear yet). Drives the dynamic discovery slot order and the stage-3
@@ -195,6 +210,14 @@ class SessionDialogueState:
     # renders them as background only.
     longterm_facts: dict = field(default_factory=dict)
     longterm_recalls: list = field(default_factory=list)
+    # OV-P2 (Design 4): the return-visit closure. ``return_visit_status`` runs
+    # the two-turn confirm state machine (pending -> awaiting_confirm ->
+    # confirmed_old, or -> new_issue); ``prior_issue_snapshot`` holds the OLD
+    # issue slots parsed from the committed facts at cold start — stashed, so
+    # they can never pollute a brand-new problem, and only merged into the
+    # live state when the parent confirms the same thing again (T-5).
+    return_visit_status: str = ""
+    prior_issue_snapshot: dict = field(default_factory=dict)
     empathy_turns: int = 0
     discovery_step: int = 0       # questions asked inside stage 2
     identity_turns: int = 0       # confirmation turns inside stage 3
@@ -293,6 +316,10 @@ def snapshot_memory(state: SessionDialogueState) -> dict:
             "key_facts": snap["key_facts"],
             "running_summary": snap["running_summary"],
             "has_real_concern": snap["has_real_concern"],
+            # OV-P2 (Design 3.2): the parent's own literal fragment travels
+            # with the durable facts, so the memory commit can backfill a
+            # human 「核心困扰」 line instead of the internal enum.
+            "core_issue": state.core_issue[:_CORE_ISSUE_MAX_CHARS],
             "slots": snap["slots"],
         },
     }
@@ -332,6 +359,13 @@ def restore_memory(state: SessionDialogueState, payload: dict) -> bool:
             applied = True
         if facts.get("has_real_concern") is True and not memory.has_real_concern:
             memory.has_real_concern = True
+            applied = True
+        # OV-P2 (Design 3.2): the durable core-issue fragment comes back too
+        # (fill-empty-only — a live session never has its own line overwritten
+        # by the durable copy).
+        core_issue = str(facts.get("core_issue") or "").strip()
+        if core_issue and not state.core_issue:
+            state.core_issue = core_issue[:_CORE_ISSUE_MAX_CHARS]
             applied = True
         slots = facts.get("slots")
         if isinstance(slots, dict):
@@ -427,10 +461,13 @@ def record_user_turn(state: SessionDialogueState, text: str) -> None:
         observe_user_turn(state.memory, cleaned, child_context=child_context)
         # The core issue is the session's main line: only a turn that really
         # stated a concern may set it, so a light-chat opener (「你好？」) never
-        # becomes the 「核心困扰」 the empathy stage anchors on.
+        # becomes the 「核心困扰」 the empathy stage anchors on. OV-P2 (Design
+        # 3.2): the stored value is a clean LITERAL fragment of the parent's
+        # own words — never the internal enum, never a fabricated phrase — so
+        # the memory commit can evidence-check it against the parent lines.
         if (not state.core_issue and len(cleaned) >= MIN_CORE_ISSUE_CHARS
                 and state.memory.has_real_concern):
-            state.core_issue = cleaned[:_CORE_ISSUE_MAX_CHARS]
+            state.core_issue = _extract_core_issue_fragment(cleaned)
         # The relation_context slot only exists on the general-family paths;
         # extracting it there too would pollute a child-path profile with an
         # unrelated 「关系背景」 line.
@@ -474,6 +511,109 @@ def _match_role(text: str) -> str:
                 return role
             break
     return ""
+
+
+# Polite / opening fillers stripped from the head of the core-issue fragment
+# (Design 3.2: 去掉礼貌开头，保持家长原话连续字面子串). Each entry is only
+# stripped at the very START, repeatedly, so spoken content is never cut —
+# and nothing with real content (timeframes like 最近, subjects like 老师)
+# is on the list.
+_CORE_ISSUE_OPENERS: tuple[str, ...] = (
+    "我们家", "我家", "俺家", "我们", "就是说", "就是", "说起来", "说实话",
+    "你好", "您好", "唉", "哎", "哎呀", "诶", "欸", "嗯", "哦", "噢",
+)
+
+
+def _extract_core_issue_fragment(cleaned: str) -> str:
+    """A short LITERAL fragment of the parent's own words for ``core_issue``.
+
+    Spoken punctuation splits the turn into clauses; the LAST clause of real
+    substance wins — that is where a parent lands the actual worry
+    (「…到了睡觉时间就是不肯自己睡」). A short emotion tail (「快愁死了」)
+    is not the worry itself, so the fragment extends backwards over the
+    separator until it carries enough words — always as ONE contiguous
+    substring of the input, never fabricated, polite/opening fillers stripped
+    from the head only, capped at _CORE_ISSUE_MAX_CHARS.
+    """
+    clauses = [
+        part.strip()
+        for part in re.split(r"[，。！？；、,\.!\?;~～\n]", cleaned)
+        if part.strip()
+    ]
+    if not clauses:
+        return ""
+    # Extend backwards while the tail is a short emotion burst, never past
+    # the first clause.
+    count = 1
+    while len("".join(clauses[-count:])) < _CORE_ISSUE_MIN_FRAGMENT_CHARS and count < len(clauses):
+        count += 1
+    selected = clauses[-count:]
+    start = cleaned.find(selected[0])
+    end = cleaned.find(selected[-1], start) + len(selected[-1])
+    fragment = _strip_core_issue_openers(cleaned[start:end])
+    if len(fragment) < MIN_CORE_ISSUE_CHARS or _is_core_issue_filler(fragment):
+        return ""
+    return fragment[:_CORE_ISSUE_MAX_CHARS].strip()
+
+
+# A fragment whose han characters are ALL conversational fillers carries no
+# worry (「哈哈哈」「嗯嗯」) — refused rather than stored.
+_CORE_ISSUE_FILLER_CHARS = frozenset("嗯唔哦噢喔哎唉呀啦咯嘞喽哈嘿诶欸嗷呗嘛呃啊")
+
+# The tail clause alone must carry at least this many chars before it counts
+# as the worry instead of an emotion burst.
+_CORE_ISSUE_MIN_FRAGMENT_CHARS = 8
+
+
+def _is_core_issue_filler(fragment: str) -> bool:
+    han = [ch for ch in fragment if re.match(r"[一-鿿]", ch)]
+    return bool(han) and all(ch in _CORE_ISSUE_FILLER_CHARS for ch in han)
+
+
+def _strip_core_issue_openers(text: str) -> str:
+    """Repeatedly drop polite/opening fillers from the head only."""
+    stripped = (text or "").strip()
+    changed = True
+    while changed:
+        changed = False
+        for opener in _CORE_ISSUE_OPENERS:
+            if stripped.startswith(opener) and len(stripped) > len(opener) + MIN_CORE_ISSUE_CHARS:
+                stripped = stripped[len(opener):].strip()
+                changed = True
+                break
+    return stripped
+
+
+def apply_prior_issue_snapshot(state: SessionDialogueState) -> int:
+    """OV-P2 (Design 4.3, T-4): merge the stashed OLD-issue slots into the
+    live state on the turn the parent CONFIRMED the same problem again.
+
+    Fill-empty-only on the four issue slots (core_issue / topic_subject /
+    tried_methods / parent_readiness); the identity slots are already live
+    from the cold start and are never touched here. An internal enum that is
+    not one of the three known subjects is refused, so a leaked value can
+    never re-enter the state. Returns how many slots were applied.
+    """
+    snapshot = state.prior_issue_snapshot or {}
+    if not snapshot:
+        return 0
+    known_subjects = (TOPIC_CHILD, TOPIC_FAMILY_RELATION, TOPIC_SELF_EMOTION)
+    applied = 0
+    with _states_lock:
+        for key in ("core_issue", "topic_subject", "tried_methods", "parent_readiness"):
+            value = str(snapshot.get(key) or "").strip()
+            if not value:
+                continue
+            if key == "topic_subject" and value not in known_subjects:
+                continue
+            if str(getattr(state, key, "") or "").strip():
+                continue
+            setattr(state, key, value[:_SLOT_VALUE_MAX_CHARS])
+            applied += 1
+        if applied:
+            state.updated_at = time.time()
+            sync_slots(state.memory, state)
+    return applied
 
 
 def pending_question(state: SessionDialogueState) -> str:

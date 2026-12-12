@@ -1,0 +1,29 @@
+{
+  "label": "p2-tested",
+  "tree_minna_core": "/Users/haizhao/project/minna/worktrees/ov-p2/minna-core",
+  "tree_git_head": "8a25eaa",
+  "cases": "/Users/haizhao/project/minna/worktrees/ov-p2/minna-core/evals/datasets/replay_cases.yaml",
+  "golden": "/Users/haizhao/project/minna/worktrees/ov-p2/minna-core/evals/datasets/retrieval_golden.yaml",
+  "config": "/Users/haizhao/project/minna/worktrees/ov-p2/minna-core/evals/datasets/thresholds.yaml",
+  "layers": [
+    "memory",
+    "replies"
+  ],
+  "skip_commit": false,
+  "commit_pipeline_in_target_tree": true,
+  "judge_used": true,
+  "reimport_books": {
+    "requested": false
+  },
+  "stack": {
+    "api_base": "http://127.0.0.1:51649",
+    "brain_base": "http://127.0.0.1:51650",
+    "api_up": true,
+    "brain_up": true,
+    "spawned": true
+  },
+  "ov_base": "http://127.0.0.1:1933",
+  "ov_account": "dr-minna-eval",
+  "elapsed_s": 44.3,
+  "thresholds_state": "all_empty (UNDETERMINED by design, FC-10)"
+}
