@@ -252,7 +252,7 @@ def test_e2e_dead_end_re_hits_every_text_channel_degrade_line():
 # Test vectors straight from plan 设计 7.1 (including the plan's own worked
 # examples) plus the boundaries the reply path actually sees.
 FOUR_TIER_CASES = (
-    # (text, expected) — Cantonese first, on words or strong singles
+    # (text, expected) — Cantonese first, on words or exclusive strong singles
     ('點解會咁嘅？', 'yue'),
     ('唔使擔心，慢慢嚟。', 'yue'),
     ('我個仔唔肯做功課，點算呀？', 'yue'),
@@ -260,11 +260,18 @@ FOUR_TIER_CASES = (
     ('聽唔清', 'yue'),
     ('屋企', 'yue'),
     ('去邊個？', 'yue'),
+    # A pure function-word line (P4 review regression guard): the exclusive
+    # 唔 alone on a short line still decides yue without any ambiguous char.
+    ('唔該', 'yue'),
     # ...but a traditional MANDARIN line is never yue (the strong-char rules
-    # need 2+ hits on a long line, or a short line; Cantonese chars are rare
-    # in Mandarin prose, so a lone 係 inside 關係 cannot flip a long line)
+    # need an EXCLUSIVE Cantonese character: 2+ hits on a long line, or one on
+    # a short line; the ambiguous tier 係/傾 — which Mandarin prose also uses
+    # — never decides yue on its own, so 係 inside 關係 and 傾 inside 傾訴
+    # cannot flip the line at all)
     ('怎麼辦', 'zh-Hant'),
     ('這裏', 'zh-Hant'),
+    ('沒關係', 'zh-Hant'),
+    ('我想傾訴一下', 'zh-Hant'),
     ('我們的關係很緊張，我該怎麼辦', 'zh-Hant'),
     ('我們家小朋友寫作業拖拉，怎麼辦？', 'zh-Hant'),
     ('今晚先試試陪他聊聊白天的事，你覺得行嗎？', 'zh-Hant'),
@@ -295,9 +302,10 @@ def test_detect_language_decision_order_is_strict():
     """One Cantonese bigram beats everything; a traditional majority beats a
     lone English word; the fallback pin only fires with zero evidence."""
     assert lang_detect.detect_language('點解') == 'yue'
-    # 1 han char + short line + 1 Cantonese single -> yue; a LONG line with
-    # one Cantonese-ish char (係 inside 關係) does NOT flip to yue.
-    assert lang_detect.detect_language('係') == 'yue'
+    # 1 han char + short line + 1 EXCLUSIVE Cantonese single -> yue; the
+    # ambiguous tier (係/傾) does not get the short-line shortcut.
+    assert lang_detect.detect_language('嘅') == 'yue'
+    assert lang_detect.detect_language('係') == 'zh-CN'
     assert lang_detect.detect_language('我們的關係很緊張') == 'zh-Hant'
     # English must beat han only with real mass: 2 han chars vs 8 letters.
     assert lang_detect.detect_language('My boy ok') == 'en'
@@ -309,11 +317,33 @@ def test_detect_language_decision_order_is_strict():
     # Empty / undecodable input -> the pin too.
     assert lang_detect.detect_language('') == 'zh-CN'
     assert lang_detect.detect_language('   \n\t', fallback_pin='zh-Hant') == 'zh-Hant'
-    # Known boundary (documented, kept for spec fidelity): two strong
-    # Cantonese singles inside one traditional-Mandarin line would classify
-    # yue per the pinned ≥2 rule — acceptable, because Mandarin prose rarely
-    # carries two Cantonese-specific characters.
-    assert lang_detect.detect_language('我想傾訴，我們的關係出了問題') == 'yue'
+
+
+def test_ambiguous_cantonese_singles_need_an_exclusive_partner():
+    """P4 独立 Review 修订（取代旧 :316 文档化边界测试）：yue 强单字表里的
+    係/傾 普通话也用（係=书面的「是」、傾=倾的繁体，如「傾訴」），旧短句
+    规则（≤6 汉字 + 单字 ≥1）把「沒關係」「我想傾訴一下」这类繁体普通话
+    短句误判成 yue。修订口径（多特征合取）：歧义单字单独永不判 yue，必须
+    与 ≥1 个粤语独有功能字（唔/咗/嘅/喺/冇…）共现；纯功能词句不回归。
+    """
+    # Ambiguous-only lines: never yue, whatever the length — they fall through
+    # to the script tables (zh-Hant) or the pin (no decodable evidence).
+    assert lang_detect.detect_language('沒關係') == 'zh-Hant'
+    assert lang_detect.detect_language('我想傾訴一下') == 'zh-Hant'
+    assert lang_detect.detect_language('我想傾訴，我們的關係出了問題') == 'zh-Hant'
+    assert lang_detect.detect_language('係') == 'zh-CN'
+    # The conjunction fires: an ambiguous single + an exclusive function char —
+    # on a LONG line (7 han), where one exclusive alone would NOT be enough.
+    assert lang_detect.detect_language('我同老師嘅關係') == 'yue'
+    assert lang_detect.detect_language('佢係邊個') == 'yue'
+    # …and the pure function-word sentences never regressed.
+    assert lang_detect.detect_language('唔該') == 'yue'
+    assert lang_detect.detect_language('唔係呀') == 'yue'
+    assert lang_detect.detect_language('仲未瞓') == 'yue'
+    assert lang_detect.detect_language('冇問題') == 'yue'
+    # The strong bigram keeps its absolute priority (係咪 is a word, not a
+    # lone ambiguous char).
+    assert lang_detect.detect_language('係咪呀') == 'yue'
 
 
 def test_detect_language_is_deterministic_and_never_leaves_the_four_values():

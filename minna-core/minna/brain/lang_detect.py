@@ -15,7 +15,12 @@ Properties pinned by the plan:
   with no decodable signal left (e.g. pure emoji) returns
   ``normalize_language(fallback_pin)``;
 - Cantonese is decided on a STRONG word/character table so a traditional
-  Mandarin line like「怎麼辦」「這裏」can never be misread as yue;
+  Mandarin line like「怎麼辦」「這裏」can never be misread as yue; the
+  handful of strong-table characters that MANDARIN prose also uses (係/傾)
+  are a separate ambiguous tier — one of them alone never decides yue, it
+  needs a Cantonese-exclusive function character alongside it (P4 独立
+  Review: 「沒關係」「我想傾訴一下」 were misread yue under the old
+  single-character short-line rule);
 - zh-Hant is decided on an unambiguous simplified/traditional pair table
   (traditional count >= 1 AND strictly greater than the simplified count) —
   ambiguous one-simplified-many-traditional characters (发/干/面/台/后-empress
@@ -65,7 +70,13 @@ _EN_WORD_RE = re.compile(r"[A-Za-z]+")
 
 # 强粤语单字表 (设计 7.1 step 2) — characters that essentially never occur in
 # Mandarin prose (simplified OR traditional).
-_YUE_SINGLE = "嘅佢咗唔啲喺嗰嚟睇畀咩乜啱咁哋嘢係仲冇噏嬲傾唞"
+_YUE_SINGLE = "嘅佢咗唔啲喺嗰嚟睇畀咩乜啱咁哋嘢仲冇噏嬲唞"
+# 歧义单字表 (P4 独立 Review 修订) — strong-table characters that MANDARIN
+# prose also uses (係 = formal/traditional 是; 傾 = 倾 的繁体, as in 傾訴).
+# One of these alone NEVER decides yue (the old short-line rule misread
+# 「沒關係」「我想傾訴一下」): it only counts alongside a Cantonese-exclusive
+# function character from _YUE_SINGLE.
+_YUE_AMBIGUOUS_SINGLE = "係傾"
 # 强粤语双字词表 — any hit decides yue on its own.
 _YUE_WORDS: tuple[str, ...] = (
     "點解", "點樣", "點算", "邊個", "屋企", "返學", "唔使", "唔好", "唔係",
@@ -186,11 +197,19 @@ def detect_language(text: str, *, fallback_pin: str = "zh-CN") -> str:
     joined = "".join(han)
 
     # 1) Cantonese: any strong bigram, or enough strong singles (a short
-    # shared-form line with ONE Cantonese character is enough —「係咪呀？」).
+    # shared-form line with ONE EXCLUSIVE Cantonese character is enough —
+    # 「嘅」/「唔該」). P4 独立 Review 修订：the ambiguous tier (係/傾, which
+    # traditional-Mandarin prose also uses) is a multi-feature CONJUNCTION —
+    # 「沒關係」「我想傾訴一下」must stay out of yue, so an ambiguous single
+    # only counts when a Cantonese-exclusive function character co-occurs
+    # (「佢係邊個」: 佢 + 係 -> yue; 「沒關係」: 係 alone -> not yue).
     if any(word in joined for word in _YUE_WORDS):
         return YUE
     yue_singles = sum(1 for ch in han if ch in _YUE_SINGLE)
-    if yue_singles >= 2 or (0 < han_chars <= 6 and yue_singles >= 1):
+    yue_ambiguous = sum(1 for ch in han if ch in _YUE_AMBIGUOUS_SINGLE)
+    if (yue_singles >= 2
+            or (0 < han_chars <= 6 and yue_singles >= 1)
+            or (yue_singles >= 1 and yue_ambiguous >= 1)):
         return YUE
 
     # 2) Traditional Chinese: strictly more unambiguous traditional markers
