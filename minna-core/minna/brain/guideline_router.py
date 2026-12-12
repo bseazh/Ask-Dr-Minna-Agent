@@ -62,12 +62,22 @@ GUIDELINES_PATH = Path(__file__).with_name("dialogue_guidelines.yaml")
 ROUTER_ENABLED_ENV = "MINNA_ROUTER_ENABLED"
 ROUTER_TIMEOUT_ENV = "MINNA_ROUTER_TIMEOUT_S"
 
-# 3.0 baseline (2026-12-10, local loopback stack): brain first response median
-# 769ms + MiniMax TTS first-audio ~300ms against the 2000ms voice budget, so
-# the judgment must fit inside ~0.8s. Same number as the voice retrieval
-# budget; on advice-stage turns the judgment overlaps the retrieval and costs
-# no extra wall clock. Text turns have their own 1.2s retrieval budget.
-ROUTER_TIMEOUT_DEFAULT_S = 0.8
+# The 3.0 baseline (2026-12-10, local loopback stack) set the judgment budget
+# to 0.8s from the 2000ms voice first-response budget — but the documented
+# light-model medians (~0.8s qwen-turbo, ~0.9s qwen-flash) sit on/above it, so
+# with the switch on the judgment kept losing to its own timeout, and every
+# timeout silently voids the switch back to the rule machine. Verifiable
+# artifact: the P4 acceptance run4 (eval_p7_20261212-034606, qwen-flash)
+# logged 5/37 judgment-timeout fallbacks (~14%) even at the eval's 2.0s
+# budget; the 0.8s default is strictly worse, hence the 3.0s default. It
+# bounds the SLOW TAIL only — the judgment typically returns in ~1s, and on
+# advice-stage turns it overlaps the retrieval, so the cap costs no wall
+# clock unless the model actually hangs. It is a SEPARATE value from the
+# retrieval budgets (``knowledge.VOICE_RETRIEVAL_BUDGET_S`` 0.8s /
+# ``TEXT_RETRIEVAL_BUDGET_S`` 1.2s). Tighter budgets stay possible via
+# ``MINNA_ROUTER_TIMEOUT_S`` (the ``router_budget_tight`` warning flags the
+# voiding-the-switch combination).
+ROUTER_TIMEOUT_DEFAULT_S = 3.0
 
 ROUTER_TEMPERATURE = 0.1
 ROUTER_MAX_TOKENS = 320
@@ -83,10 +93,11 @@ DETAIL_INVALID = "invalid_payload"
 DETAIL_PROMPT_ERROR = "prompt_error"
 
 # F5 (review): below this the judgment mostly loses to its own timeout — the
-# measured light-model medians are ~0.8s (qwen-turbo) and ~0.9s (qwen-flash)
-# against the 0.8s default budget, and a timeout fallback silently voids the
-# switch. Raised as ONE process-level warning (config + reason code, never
-# dialogue text) so a misconfigured budget is visible in ops logs.
+# measured light-model medians are ~0.8s (qwen-turbo) and ~0.9s (qwen-flash),
+# historically above the pre-P4-fix 0.8s default, and a timeout fallback
+# silently voids the switch. Raised as ONE process-level warning (config +
+# reason code, never dialogue text) so a misconfigured budget is visible in
+# ops logs.
 ROUTER_BUDGET_TIGHT_S = 1.0
 
 MAX_LOG_CHARS = 120
@@ -399,8 +410,9 @@ def warn_budget_once() -> None:
     logger.warning(
         "guideline router budget tight reason=router_budget_tight "
         "budget_s=%.2f model=%s (timeout fallback voids the switch: raise %s "
-        "to ~1.5 or pick a faster judge model)",
+        "toward the %.1fs default or pick a faster judge model)",
         router_timeout_s(), router_model_name(), ROUTER_TIMEOUT_ENV,
+        ROUTER_TIMEOUT_DEFAULT_S,
     )
 
 
@@ -466,8 +478,16 @@ def build_judge_prompt(
         lines.append(f"return_visit_status:{return_status}"
                      f"(新会话;家长上次聊过「{prior_issue}」还没解决,本轮像是回来继续聊)")
     elif allow_return_advice and prior_issue:
+        # OV-P4 总验收复议抓手①（.pipeline/p4-acceptance.md 第三节）：run4 里
+        # 判定已生效但模型带着近期探询上下文时把「还行吧，还是磨蹭」判回
+        # stage_1_empathy（单独探针同输入则正确直达 advice）——所以除了系统
+        # 提示的加权规则，这里每轮在状态行旁再钉一次裁决口径。
         lines.append(f"return_visit_status:{return_status}"
-                     f"(上一轮已问过「上次聊的{prior_issue}这两天怎么样」,本轮家长在回应这句话)")
+                     f"(上一轮已问过「上次聊的{prior_issue}这两天怎么样」,本轮家长在回应这句话;"
+                     f"只要在延续「{prior_issue}」这个旧议题就算确认——含糊附和或指向没变化的回应"
+                     f"(还行吧/还是磨蹭/还是老样子/没试/没用)都算——置 new_issue=false、"
+                     f"next_stage=stage_4_advice、retrieve.wanted=true 且 query 复用旧议题加本轮细节,"
+                     f"这一轮不摸底不探询;只有明确提出全新问题才置 new_issue=true)")
     lines.append("提问目标候选:" + ",".join(guidelines.ask_targets))
     lines.append("打断类型候选:" + ",".join(guidelines.interrupt_types))
     lines.append("槽位候选:" + ",".join(guidelines.slots))
@@ -532,12 +552,17 @@ _JUDGE_SYSTEM_PROMPT = (
     "都应置 retrieve.wanted=true 并给出精准检索词 query（复用家长原话加主题关键词，不超过200字），"
     "同时 next_stage 保持当前阶段不跳级；"
     "纯情绪倾诉、寒暄或回答摸底提问时仍置 retrieve.wanted=false；"
-    "回访判定：上下文给出 return_visit_status=pending 时，家长接着上次的老问题说话或寒暄接续"
+    "回访判定（上下文给出 return_visit_status 时按这里裁决，这一条优先级最高，"
+    "压过最近对话里探询措辞带来的惯性）："
+    "return_visit_status=pending 时，家长接着上次的老问题说话或寒暄接续"
     "（没有提出全新问题）就置 new_issue=false，明确提出全新问题时置 new_issue=true 并以新问题为主；"
-    "上下文给出 return_visit_status=awaiting_confirm 时，家长确认或含糊回应"
-    "（如「还是那样」「嗯」「还行吧」）就置 new_issue=false、next_stage 选 stage_4_advice、"
-    "retrieve.wanted=true 且 query 写上次的核心困扰加本轮细节，"
-    "家长否认老问题或改说新事情时置 new_issue=true；"
+    "return_visit_status=awaiting_confirm 时，家长只要在延续上次的老问题就算确认——"
+    "含糊附和（嗯/好的/係呀/OK）或指向旧议题维持原样的回应"
+    "（还行吧/还是磨蹭/还是老样子/没试/没用/差不多，都算）——"
+    "一律置 new_issue=false、next_stage 选 stage_4_advice、"
+    "retrieve.wanted=true 且 query 写上次的核心困扰加本轮细节；"
+    "这一轮不摸底不探询：不要退回 stage_1_empathy，也不要把本轮当成摸底探询来处理；"
+    "只有家长明确否认老问题、或提出一件与旧议题无关的全新问题时，才置 new_issue=true；"
     "只输出 JSON，不要输出任何其他文字，绝不编造家长没说过的话。"
 )
 
