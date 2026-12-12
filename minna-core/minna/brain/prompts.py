@@ -413,8 +413,11 @@ def stage_fallback(stage: str | None, language: str) -> str:
 # Spec 17 trilingual spoken standard (BE-3)
 # ---------------------------------------------------------------------------
 
-# Trilingual pin normalisation: X-Minna-Language header / body language field /
-# LLMConfig.language all funnel through here. Unknown or empty -> zh-CN.
+# Four-way pin normalisation (设计 7.3 item 1): X-Minna-Language header / body
+# language field / LLMConfig.language all funnel through here. Unknown or
+# empty -> zh-CN. OV-P4 adds the zh-Hant entries and stops FOLDING zh-Hant to
+# zh-CN — until Phase 4 ``normalize_language("zh-Hant")`` returned zh-CN, which
+# made every P1 zh-Hant dictionary entry unreachable.
 _LANGUAGE_ALIASES: dict[str, str] = {
     "zh": "zh-CN",
     "zh-cn": "zh-CN",
@@ -428,6 +431,11 @@ _LANGUAGE_ALIASES: dict[str, str] = {
     "zh-hk": "yue",
     "cantonese": "yue",
     "粤语": "yue",
+    "zh-hant": "zh-Hant",
+    "zh-tw": "zh-Hant",
+    "traditional": "zh-Hant",
+    "繁体": "zh-Hant",
+    "繁體": "zh-Hant",
     "en": "en",
     "en-us": "en",
     "en-gb": "en",
@@ -437,20 +445,32 @@ _LANGUAGE_ALIASES: dict[str, str] = {
 
 
 def normalize_language(raw: str | None) -> str:
-    """Normalise a raw language pin to ``zh-CN`` | ``yue`` | ``en`` (unknown -> zh-CN)."""
+    """Normalise a raw language pin to ``zh-CN`` | ``yue`` | ``en`` |
+    ``zh-Hant`` (unknown -> zh-CN)."""
     value = (raw or "").strip().lower()
     return _LANGUAGE_ALIASES.get(value, "zh-CN")
 
 
 def build_language_block(language: str) -> str:
-    """Per-language spoken-standard system block (Spec 17 BE-3).
+    """Per-language spoken-standard system block (Spec 17 BE-3 + OV-P4).
 
-    zh-CN  -> warm natural spoken mandarin, everyday vocabulary.
-    yue    -> authentic colloquial Cantonese characters, mandarin prose banned.
-    en     -> warm natural spoken English, short sentences.
+    zh-CN   -> warm natural spoken mandarin, everyday vocabulary.
+    yue     -> authentic colloquial Cantonese characters, mandarin prose banned.
+    en      -> warm natural spoken English, short sentences.
+    zh-Hant -> warm natural traditional-character mandarin (国语口语): NO
+               Cantonese colloquial characters, NO simplified characters.
     Unknown pins fall through to the zh-CN block.
     """
     lang = normalize_language(language)
+    if lang == "zh-Hant":
+        return (
+            "【語言要求·繁體國語】用溫暖、自然的繁體國語（普通話）口語回答，像老朋友語音聊天；"
+            "字一律用繁體字（「們」「說」「時」「覺」「學」「讓」），絕不出現簡體字；"
+            "也不用粵語口語字（不用「嘅」「唔」「佢」「咗」「係」「嘢」，不說「點解」「屋企」）。"
+            "【語氣過渡與起伏】不要一開口就直白講道理，先按家長情緒動態帶一點自然的語氣詞和緩衝過渡"
+            "（例如「嗯……」「哎呀，聽你這麼說」「其實呀」「別急，慢慢來」），每輪自然用 1-2 處、不要機械重複；"
+            "善用逗號、省略號（……）和輕柔語氣助詞（呀、呢、嘛、啦）拉出自然的停頓和語調起伏。"
+        )
     if lang == "yue":
         return (
             "【语言要求·粤语】今次必須用地道粵語口語字嚟講，唔准用普通話書面語："

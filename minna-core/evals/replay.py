@@ -50,6 +50,7 @@ THIS_MINNA_CORE = Path(__file__).resolve().parents[1]
 DEFAULT_CASES_PATH = THIS_MINNA_CORE / "evals/datasets/replay_cases.yaml"
 DEV_OTP = "123456"
 DEFAULT_SCHOOL_ID = "sz_pilot"
+DEFAULT_LANGUAGE = "zh-CN"
 TURN_TIMEOUT_S = 90.0
 COMMIT_TIMEOUT_S = 300.0
 COMMIT_POLL_S = 2.0
@@ -201,17 +202,28 @@ class ReplayClient:
 
     # -- brain: one dialogue turn ------------------------------------------
 
-    def ask_brain(self, text: str, session_id: str, parent_user_id: str) -> dict[str, Any]:
-        """One turn, non-stream JSON; returns reply + citations + latency."""
-        body = {"messages": [{"role": "user", "content": text}], "stream": False}
+    def ask_brain(self, text: str, session_id: str, parent_user_id: str,
+                  *, language: str | None = None) -> dict[str, Any]:
+        """One turn, non-stream JSON; returns reply + citations + latency.
+
+        ``language`` overrides the client-wide pin for this turn: ``None`` keeps
+        the configured pin, ``""`` sends NO pin at all (the brain then relies on
+        its own four-tier detection on the text channel — the A-group replay
+        plays it this way so detection is what decides the reply language).
+        """
+        body: dict[str, Any] = {"messages": [{"role": "user", "content": text}],
+                                "stream": False}
+        lang = self.language if language is None else str(language)
         headers = {
             "Authorization": "Bearer " + self.brain_token,
             "Content-Type": "application/json",
             "X-Minna-Session-ID": session_id,
-            "X-Minna-Language": self.language,
+            "X-Minna-Language": lang,
             "X-Minna-Channel": self.channel,
             "x-parent-user-id": parent_user_id,
         }
+        if lang:
+            body["language"] = lang
         started = time.monotonic()
         try:
             res = self._client.post(f"{self.brain_base}/v1/chat/completions",
@@ -336,9 +348,37 @@ def _job_row(session_id: str) -> dict[str, Any] | None:
 # Case runner
 # ---------------------------------------------------------------------------
 
+def case_sessions(case: dict[str, Any]) -> list[dict[str, Any]]:
+    """Normalize a case into its ordered session specs (OV-P4 设计 8.3).
+
+    New shape: ``sessions: [{id, commit_after, turns: [...]}]`` — three-session
+    timelines (摸底 → 提交 → 回访+建议 → 提交 → 新问题) and the repeated
+    ``commit_after`` flag are only expressible this way. Legacy shape:
+    ``session_1`` / ``session_2`` plus ``commit_between`` (the commit lands
+    after session 1). The two shapes must not be mixed; the structure test
+    pins that. ``id`` defaults to ``session_<position>`` when absent.
+    """
+    declared = case.get("sessions") or []
+    if declared:
+        return [{"id": str(spec.get("id") or f"session_{position}"),
+                 "commit_after": bool(spec.get("commit_after")),
+                 "turns": list(spec.get("turns") or [])}
+                for position, spec in enumerate(declared, start=1)]
+    legacy: list[dict[str, Any]] = []
+    if case.get("session_1"):
+        legacy.append({"id": "session_1",
+                       "commit_after": bool(case.get("commit_between")),
+                       "turns": list(case["session_1"])})
+    if case.get("session_2"):
+        legacy.append({"id": "session_2", "commit_after": False,
+                       "turns": list(case["session_2"])})
+    return legacy
+
+
 def run_case(case: dict[str, Any], client: ReplayClient, parent: dict[str, Any],
              *, commit_driver: BeatRunner | None = None,
-             commit_skip_reason: str = "no_commit_pipeline_in_target_tree") -> dict[str, Any]:
+             commit_skip_reason: str = "no_commit_pipeline_in_target_tree",
+             reply_language_fn: Callable[[str], str] | None = None) -> dict[str, Any]:
     """Replay one case end to end; returns its per-layer evidence.
 
     The caller mints the synthetic parent's phone (``synthetic_phone``), so
@@ -347,12 +387,17 @@ def run_case(case: dict[str, Any], client: ReplayClient, parent: dict[str, Any],
     (``no_commit_pipeline_in_target_tree`` for the pre-change baseline,
     ``commit_skipped_by_flag`` for an explicit ``--skip-commit`` on a capable
     tree) so the artifacts can tell the two apart.
+    ``reply_language_fn`` is the TREE's reply-language detector (OV-P4): run_eval
+    passes ``minna.brain.lang_detect.detect_reply_language`` of the tree under
+    test, and the detected language rides on every turn record.
     """
     case_id = str(case.get("id"))
     facts = dict(case.get("facts") or {})
     forbidden = [str(item) for item in (case.get("forbidden_memory") or [])]
+    language = str(case.get("language") or DEFAULT_LANGUAGE)
     turns: list[dict[str, Any]] = []
     sessions: dict[str, str] = {}
+    session_turns: dict[str, int] = {}
     answered: list[str] = []
 
     # Memory-layer evidence: EVERY line the synthetic parent sent is a parent
@@ -362,24 +407,46 @@ def run_case(case: dict[str, Any], client: ReplayClient, parent: dict[str, Any],
     # supported backfills as hallucinations (OV-P2: the typo case's opening
     # line 「…每天都要磨到十点多」 is a `typo` turn). `kind` stays on the turn
     # records for the reply-layer failure detectors; it never gates evidence.
-    parent_rows = [str(turn.get("text") or "") for session_key in ("session_1", "session_2")
-                   for turn in (case.get(session_key) or [])]
+    # OV-P2 review note: since that change the evidence set is ALL parent lines
+    # of the case (across every session) — compare.md must not read a before/
+    # after drift in the memory layer as a quality change (口径切换).
+    parent_rows = [str(turn.get("text") or "") for spec in case_sessions(case)
+                   for turn in spec["turns"]]
 
-    def run_session(key: str, label: int) -> dict[str, Any] | None:
-        lines = list(case.get(key) or [])
-        if not lines:
-            return None
+    commits: list[dict[str, Any]] = []
+
+    def run_commit(spec: dict[str, Any], session_id: str) -> dict[str, Any]:
+        """One explicit finish + real worker beat for the session that ended."""
+        record: dict[str, Any] = {"attempted": True, "session": spec["id"]}
+        if commit_driver is None:
+            # Skipped on purpose — either the tree under test has no Phase-2
+            # commit pipeline (the pre-change baseline) or the run passed
+            # --skip-commit; the caller names which one (Spec D-10 / FC-10).
+            record["skipped_reason"] = commit_skip_reason
+            return record
+        record["finished"] = client.finish_session(parent["headers"], session_id)
+        record.update(wait_for_commit(commit_driver, session_id))
+        record["facts_document_chars"] = len(client.facts_document(session_id))
+        return record
+
+    for label, spec in enumerate(case_sessions(case), start=1):
+        if not spec["turns"]:
+            continue
         session_id = client.admit_session(parent["headers"])
-        sessions[key] = session_id
+        sessions[spec["id"]] = session_id
+        session_turns[spec["id"]] = len(spec["turns"])
         stage_before = _stage(client.durable_state(session_id))
-        for index, line in enumerate(lines, start=1):
+        for index, line in enumerate(spec["turns"], start=1):
             kind = str(line.get("kind") or "normal")
             text = str(line.get("text") or "")
-            outcome = client.ask_brain(text, session_id, parent["user_id"])
+            outcome = client.ask_brain(text, session_id, parent["user_id"],
+                                       language=language)
             state = client.durable_state(session_id)
             stage_after = _stage(state)
+            reply = outcome["reply"]
             turns.append({
-                "case": case_id, "session": label, "index": index, "kind": kind,
+                "case": case_id, "session": label, "session_id": spec["id"],
+                "index": index, "kind": kind,
                 # In-memory only: run_eval hashes it away before any artifact
                 # is written (zero-raw-text artifact discipline).
                 "question_text": text,
@@ -391,38 +458,40 @@ def run_case(case: dict[str, Any], client: ReplayClient, parent: dict[str, Any],
                 # Detection happens in run_eval while the raw reply is still in
                 # memory; artifacts keep only the booleans.
                 "expect_return_confirm": bool(line.get("expect_return_confirm")),
+                # OV-P4 (设计 8.3): the per-turn turn-level assertion fields.
+                "expect_direct_advice": bool(line.get("expect_direct_advice")),
+                "expect_citations": bool(line.get("expect_citations")),
+                "expect_language": str(line.get("expect_language") or ""),
+                "expect_no_substring": [str(item) for item in
+                                        (line.get("expect_no_substring") or [])],
                 "answered_slots": list(answered),
                 "stage_before": stage_before, "stage_after": stage_after,
-                "reply": outcome["reply"], "citations": outcome["citations"],
+                "reply": reply, "citations": outcome["citations"],
+                "detected_language": str(reply_language_fn(reply)) if reply_language_fn else "",
                 "latency_ms": outcome["latency_ms"], "error": outcome["error"],
             })
             answered.extend(str(s) for s in (line.get("gives") or [])
                             if str(s) not in answered)
             stage_before = stage_after
-        return {"session_id": session_id, "turns": len(lines)}
+        if spec["commit_after"]:
+            commits.append(run_commit(spec, session_id))
 
-    session_1 = run_session("session_1", 1)
+    # ``commit`` keeps the FIRST commit record for backward compatibility with
+    # the P2/P3 artifacts (and for callers that only look at one commit); the
+    # full list — one entry per ``commit_after`` session — rides in ``commits``.
+    commit: dict[str, Any] = dict(commits[0]) if commits else {"attempted": False}
 
-    commit: dict[str, Any] = {"attempted": False}
-    if session_1 is not None and case.get("commit_between"):
-        commit["attempted"] = True
-        if commit_driver is None:
-            # Skipped on purpose — either the tree under test has no Phase-2
-            # commit pipeline (the pre-change baseline) or the run passed
-            # --skip-commit; the caller names which one (Spec D-10 / FC-10).
-            commit["skipped_reason"] = commit_skip_reason
-        else:
-            commit["finished"] = client.finish_session(parent["headers"], session_1["session_id"])
-            outcome = wait_for_commit(commit_driver, session_1["session_id"])
-            commit.update(outcome)
-            commit["facts_document_chars"] = len(client.facts_document(session_1["session_id"]))
-
-    session_2 = run_session("session_2", 2)
-
-    # Memory-layer evidence: committed document (tested tree) + working memory
-    # (the 2-hour summary both trees keep) against the case's six expected facts.
-    committed_document = client.facts_document(sessions["session_1"]) if sessions.get("session_1") else ""
-    working_memory = client.durable_state(sessions["session_1"]) if sessions.get("session_1") else {}
+    # Memory-layer evidence session (P2 handover item 2): the LAST session that
+    # actually COMMITTED (its durable-facts document is what the next session
+    # would read); without any commit, the last played session is the working-
+    # memory reference instead.
+    evidence_spec = next((key for key in reversed(list(sessions))
+                          if _committed(commits, key)), "")
+    if not evidence_spec and sessions:
+        evidence_spec = list(sessions)[-1]
+    evidence_id = sessions.get(evidence_spec, "") if evidence_spec else ""
+    committed_document = client.facts_document(evidence_id) if evidence_id else ""
+    working_memory = client.durable_state(evidence_id) if evidence_id else {}
 
     return {
         "case": case_id,
@@ -430,10 +499,13 @@ def run_case(case: dict[str, Any], client: ReplayClient, parent: dict[str, Any],
         "parent_label": parent.get("label", ""),
         "user_sha256": _sha(parent.get("user_id", "")),
         "sessions": {k: _sha(v) for k, v in sessions.items()},
+        "session_turns": session_turns,
+        "evidence_session": evidence_spec,
         "facts_expected": facts,
         "forbidden_memory": forbidden,
         "parent_lines": parent_rows,
         "commit": commit,
+        "commits": commits,
         "committed_document": committed_document,
         "working_memory_slots": ((working_memory.get("facts") or {}).get("slots") or {}),
         # OV-P2 (Design 3.2): the durable core-issue fragment rides along so
@@ -442,9 +514,19 @@ def run_case(case: dict[str, Any], client: ReplayClient, parent: dict[str, Any],
         "working_memory_core_issue": str((working_memory.get("facts") or {}).get("core_issue") or ""),
         "working_memory_stage": _stage(working_memory),
         "turns": turns,
-        "session_1_turns": (session_1 or {}).get("turns", 0),
-        "session_2_turns": (session_2 or {}).get("turns", 0),
+        "session_1_turns": session_turns.get("session_1", 0),
+        "session_2_turns": session_turns.get("session_2", 0),
+        "language": language,
     }
+
+
+def _committed(commits: list[dict[str, Any]], session_id_sha: str) -> bool:
+    """True when this session's commit finished (matched by its sha)."""
+    return any(
+        str(entry.get("session")) == session_id_sha
+        and not entry.get("skipped_reason")
+        and str((entry.get("job") or {}).get("status")) == "completed"
+        for entry in commits)
 
 
 def _stage(state: dict[str, Any]) -> str:

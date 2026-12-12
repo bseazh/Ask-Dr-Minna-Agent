@@ -471,6 +471,20 @@ def build_judge_prompt(
     lines.append("提问目标候选:" + ",".join(guidelines.ask_targets))
     lines.append("打断类型候选:" + ",".join(guidelines.interrupt_types))
     lines.append("槽位候选:" + ",".join(guidelines.slots))
+    # OV-P4 总验收发现（eval_p7_20261212-033004，72/72 判定回退）：judge 系统提示
+    # 要求 criteria 用「<准则ID>」做键、validate_decision 只认 YAML 的
+    # criteria_ids（dialogue_guidelines.yaml，如 stage_0 的 concern_stated），
+    # 但用户提示枚举了提问目标/打断类型/槽位三类候选，唯独没枚举准则 ID——
+    # 模型只能自造键（实测把阶段名 stage_0_open 当准则 ID 回），payload 全部
+    # 被 invalid_criterion_key 整单拒收：判定器在线上从未生效过，每一轮都走
+    # 规则机回退（连带 awaiting_confirm 的 stage_4 一次性解锁也永远无法触发，
+    # 即使模型已正确选了 next_stage=stage_4_advice）。补上这行候选，与
+    # 提问目标候选同一模式；topic_subject 的枚举同理必须显式给出，否则
+    # 自由文本值会踩 invalid_slot_value。
+    lines.append("准则ID候选(criteria 字段只能用这些键):" + ",".join(guidelines.criteria_ids))
+    topic_values = guidelines.slot_values.get("topic_subject", ())
+    if topic_values:
+        lines.append("槽位 topic_subject 取值候选:" + ",".join(topic_values))
     profile = sm.render_profile_block(state)
     if profile:
         lines.append(profile.strip())
@@ -510,7 +524,10 @@ _JUDGE_SYSTEM_PROMPT = (
     '"new_issue":true或false}'
     "硬性要求：next_stage 只能在可选阶段里选，一次最多前进一个阶段，退回只能是情绪承接；"
     "家长这轮没提问价值时 ask 给 null；"
-    "slots 只写家长这轮实际说出口的内容，evidence 必须是家长原话，没说就不写这个槽位；"
+    "criteria 的键只能用「准则ID候选」里列出的 ID，一个不在这个清单里的键都不许写；"
+    "slots 只写家长这轮实际说出口的内容，evidence 必须是家长原话，没说就不写这个槽位，"
+    "唯独 topic_subject 必须从「槽位 topic_subject 取值候选」里选一个枚举值"
+    "（它只用于路由，不要把家长原话当它的值，原话放 evidence）；"
     "当家长明确询问具体育儿方法/怎么做/怎么教/育儿概念时，无论当前处于哪个阶段，"
     "都应置 retrieve.wanted=true 并给出精准检索词 query（复用家长原话加主题关键词，不超过200字），"
     "同时 next_stage 保持当前阶段不跳级；"

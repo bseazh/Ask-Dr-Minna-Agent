@@ -14,6 +14,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
 from minna.db.session import ping_database
+from minna.log_setup import configure_minna_logging
 from minna.domains.session_center import service as center
 from minna.domains.admin_users.router import router as admin_users_router
 from minna.domains.auth_consent.router import router as auth_consent_router
@@ -99,6 +100,11 @@ def _sse_line(payload: dict) -> bytes:
 
 
 logger = logging.getLogger("minna.api.app")
+# OV-P4 (P2 review handover): bare minna.* loggers lose every INFO record to
+# the missing root handler; attach the shared stderr handler so api.log in the
+# eval stack_logs carries the reason codes too (reason codes only, never
+# dialogue text — that discipline stays in the callers).
+configure_minna_logging()
 
 
 @asynccontextmanager

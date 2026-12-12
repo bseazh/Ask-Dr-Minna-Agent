@@ -471,6 +471,31 @@ def test_judge_prompt_names_the_return_visit_state_and_unlocks_the_candidate():
     assert 'return_visit_status' not in messages[1]['content']
 
 
+def test_judge_prompt_enumerates_the_criterion_ids_it_demands():
+    """OV-P4 总验收回归（eval_p7_20261212-033004：72/72 判定回退）。
+
+    The system prompt demands ``criteria`` keyed by 「<准则ID>」 and
+    ``validate_decision`` rejects any key outside the YAML's ``criteria_ids`` —
+    but the user prompt enumerated candidates for ask targets / interrupt
+    types / slots and NOT for criterion ids, so the model could only invent
+    keys (live: it echoed the stage name) and every judged payload died on
+    ``invalid_criterion_key``. The prompt must name every id the validator
+    accepts, plus the topic_subject enum (same trap: a free-text value dies on
+    ``invalid_slot_value``). Pull either line out and this test fails.
+    """
+    guidelines = gr.load_guidelines()
+    state = sm.get_or_create('criteria-prompt')
+    user = gr.build_judge_prompt(state, '孩子不肯自己睡', [])[1]['content']
+    criterion_line = [line for line in user.splitlines()
+                      if line.startswith('准则ID候选')][0]
+    for criterion in guidelines.criteria_ids:
+        assert criterion in criterion_line, criterion
+    topic_line = [line for line in user.splitlines()
+                  if line.startswith('槽位 topic_subject')][0]
+    for value in guidelines.slot_values['topic_subject']:
+        assert value in topic_line, value
+
+
 def test_validate_decision_allows_direct_knowledge_outside_advice():
     """T-15 retirement: a legal direct-knowledge wish (guidelines opt in, no
     interrupt, a usable query) survives on ANY stage — including stage_0,
