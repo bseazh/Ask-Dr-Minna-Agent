@@ -1118,8 +1118,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     # reproduces the production-default-off shape and records it in run_meta.
     parser.add_argument("--router-off", action="store_true",
                         help="不注入 MINNA_ROUTER_ENABLED=1（默认开，设计 8.1）")
-    parser.add_argument("--router-timeout", type=float, default=2.0,
-                        help="MINNA_ROUTER_TIMEOUT_S 注入值（默认 2.0 秒）")
+    parser.add_argument("--router-timeout", type=float, default=3.0,
+                        help="MINNA_ROUTER_TIMEOUT_S 注入值（默认 3.0 秒，与生产侧默认同步——"
+                             "P4 总验收 run2 在 2.0s 下 qwen-flash 仍 5/37 判定超时回退）")
     parser.add_argument("--compare-with", default="", help="基线产物目录 → 写 compare.md")
     parser.add_argument("--compare-only", action="store_true",
                         help="不跑任何层：只对 --art-dir（改造后）与 --compare-with（基线）"

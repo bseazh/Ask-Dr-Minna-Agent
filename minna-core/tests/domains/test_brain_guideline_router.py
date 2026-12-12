@@ -496,6 +496,68 @@ def test_judge_prompt_enumerates_the_criterion_ids_it_demands():
         assert value in topic_line, value
 
 
+def test_awaiting_confirm_judge_prompt_weights_old_issue_continuation_to_advice():
+    """OV-P4 总验收复议抓手①（.pipeline/p4-acceptance.md 第三节）：run4 里
+    awaiting_confirm 轮「还行吧，还是磨蹭」判定已生效（非 timeout）却被模型
+    带着近期探询上下文判回 stage_1_empathy（单独探针同输入则正确直达
+    advice）→ 建议解锁 0/1。修复口径（设计 4.3 行 3 的加权）：延续旧议题的
+    回应一律 stage_4_advice + new_issue=false + 检索 query 复用旧议题
+    （citations 路径）；这一轮不摸底不探询；摸底探询惯性被显式压制。系统
+    提示与用户提示（每轮状态行旁）都必须带这套口径——抽掉任意一句即 FAIL。
+    """
+    state = sm.get_or_create('rv-weight')
+    state.stage = sm.STAGE_1
+    state.return_visit_status = sm.RETURN_VISIT_AWAITING_CONFIRM
+    state.prior_issue_snapshot = {'core_issue': '孩子不肯自己睡'}
+    context = ['家长:上次聊的孩子不肯自己睡，这两天怎么样',
+               '家长:还行吧，还是磨蹭']
+    messages = gr.build_judge_prompt(state, '还行吧，还是磨蹭', context)
+    system, user = messages[0]['content'], messages[1]['content']
+    # System prompt: the awaiting_confirm branch is a WEIGHTED rule — the
+    # continuation-word class routes to advice with the prior issue, and the
+    # probing reflex is banned on this turn.
+    assert 'return_visit_status=awaiting_confirm' in system
+    assert '还行吧' in system and '还是磨蹭' in system and '还是老样子' in system
+    assert 'new_issue=false、next_stage 选 stage_4_advice' in system
+    assert 'retrieve.wanted=true' in system
+    assert '不摸底不探询' in system and '不要退回 stage_1_empathy' in system
+    assert '优先级最高' in system
+    # User prompt: the per-turn reminder rides NEXT TO the state line (that is
+    # what counteracts the recent-context pull found in run4).
+    state_line = [line for line in user.splitlines()
+                  if line.startswith('return_visit_status:awaiting_confirm')][0]
+    assert '孩子不肯自己睡' in state_line
+    assert '还行吧' in state_line and '还是磨蹭' in state_line
+    assert 'new_issue=false' in state_line and 'next_stage=stage_4_advice' in state_line
+    assert 'retrieve.wanted=true' in state_line and 'query 复用旧议题' in state_line
+    assert '不摸底不探询' in state_line
+    # The unlock candidate line still offers the advice stage for this turn.
+    candidates = [line for line in user.splitlines()
+                  if line.startswith('可选阶段')][0]
+    assert sm.STAGE_4 in candidates
+
+
+def test_awaiting_confirm_weighting_keeps_the_explicit_new_issue_escape(monkeypatch):
+    """防加权过度（设计 4.3 行 4）：加权只活在提示里——明确否认老问题或提出
+    全新问题仍判 new_issue=true，验证器不把 new_issue 翻回 false，stage 也不
+    被强行推到 advice。"""
+    system = gr._JUDGE_SYSTEM_PROMPT
+    assert '只有家长明确否认老问题、或提出一件与旧议题无关的全新问题时，才置 new_issue=true' in system
+    state = sm.get_or_create('rv-new-issue')
+    state.stage = sm.STAGE_1
+    state.return_visit_status = sm.RETURN_VISIT_AWAITING_CONFIRM
+    state.prior_issue_snapshot = {'core_issue': '孩子不肯自己睡'}
+    monkeypatch.setenv('MINNA_ROUTER_ENABLED', '1')
+    monkeypatch.setattr(gr, '_ask_router_llm', _async_returning(
+        _decision_payload(next_stage=sm.STAGE_1, new_issue=True,
+                          criteria={}, slots={},
+                          retrieve={'wanted': False, 'query': ''}, ask=None)))
+    decision = asyncio.run(gr.judge_turn(state, '不是睡觉的事，今天想问孩子不爱吃蔬菜', []))
+    assert decision.ok is True
+    assert decision.new_issue is True, 'the weighting must not flip new_issue'
+    assert decision.stage == sm.STAGE_1, 'no advice is forced on an explicit new problem'
+
+
 def test_validate_decision_allows_direct_knowledge_outside_advice():
     """T-15 retirement: a legal direct-knowledge wish (guidelines opt in, no
     interrupt, a usable query) survives on ANY stage — including stage_0,
@@ -772,10 +834,12 @@ def test_judge_turn_survives_a_prompt_build_error(monkeypatch):
 def test_router_budget_tight_warns_once_for_a_tight_budget(monkeypatch, caplog):
     """F5: switch ON + judgment budget under 1s = ONE process-level warning
     carrying the config combination and the reason code (never dialogue
-    text) — a budget the light model cannot meet voids the switch silently."""
+    text) — a budget the light model cannot meet voids the switch silently.
+    (The 3.0s default is roomy, so a tight budget is now always an explicit
+    override — the warning must still fire for one.)"""
     state = _promoted_to_empathy('budget-warn')
     monkeypatch.setenv('MINNA_ROUTER_ENABLED', '1')
-    monkeypatch.delenv('MINNA_ROUTER_TIMEOUT_S', raising=False)
+    monkeypatch.setenv('MINNA_ROUTER_TIMEOUT_S', '0.5')
     monkeypatch.delenv('MEMORY_LLM_MODEL', raising=False)
     monkeypatch.delenv('DASHSCOPE_BASE_URL', raising=False)
     monkeypatch.delenv('DASHSCOPE_API_KEY', raising=False)
@@ -787,7 +851,7 @@ def test_router_budget_tight_warns_once_for_a_tight_budget(monkeypatch, caplog):
         warnings = [r.getMessage() for r in caplog.records
                     if 'router_budget_tight' in r.getMessage()]
         assert len(warnings) == 1, 'the warning is one-shot per process'
-        assert 'budget_s=0.80' in warnings[0]
+        assert 'budget_s=0.50' in warnings[0]
         assert 'model=' in warnings[0]
         assert '孩子今年六岁了' not in warnings[0]
     finally:
@@ -804,6 +868,13 @@ def test_router_budget_warning_stays_silent_for_a_roomy_budget(monkeypatch, capl
     try:
         with caplog.at_level('WARNING', logger='minna.brain.router'):
             asyncio.run(gr.judge_turn(state, '孩子今年六岁了', []))
+        assert [r for r in caplog.records
+                if 'router_budget_tight' in r.getMessage()] == []
+        # The 3.0s default is roomy too — the warning stays off without an
+        # explicit tight override.
+        gr.reset_budget_warning()
+        monkeypatch.delenv('MINNA_ROUTER_TIMEOUT_S', raising=False)
+        asyncio.run(gr.judge_turn(state, '孩子今年六岁了', []))
         assert [r for r in caplog.records
                 if 'router_budget_tight' in r.getMessage()] == []
     finally:
@@ -853,9 +924,13 @@ def test_judge_model_stays_on_the_light_tier(monkeypatch):
     assert gr.router_model_name() == 'qwen-plus'
 
 
-def test_router_timeout_defaults_to_the_voice_budget(monkeypatch):
+def test_router_timeout_defaults_to_three_seconds(monkeypatch):
+    """OV-P4 总验收复议抓手②（.pipeline/p4-acceptance.md 第三节）：qwen-flash
+    在 0.8s/2.0s 预算下各有 5/37 判定超时回退（超时即静默作废整个判定开关），
+    生产侧默认提到 3.0s——它只是慢尾的封顶，判定通常 ~1s 返回，advice 轮还
+    与检索重叠，不给正常轮加墙钟。环境覆盖与硬钳制不变。"""
     monkeypatch.delenv('MINNA_ROUTER_TIMEOUT_S', raising=False)
-    assert gr.router_timeout_s() == gr.ROUTER_TIMEOUT_DEFAULT_S == 0.8
+    assert gr.router_timeout_s() == gr.ROUTER_TIMEOUT_DEFAULT_S == 3.0
     monkeypatch.setenv('MINNA_ROUTER_TIMEOUT_S', '2.5')
     assert gr.router_timeout_s() == 2.5
     monkeypatch.setenv('MINNA_ROUTER_TIMEOUT_S', 'not-a-number')
