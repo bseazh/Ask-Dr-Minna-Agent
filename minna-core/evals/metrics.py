@@ -699,3 +699,141 @@ def new_issue_primary_score(verdicts: list[dict[str, Any]]) -> dict[str, Any]:
         "low": sum(1 for s in scores if s < 0.6),
         "threshold_low": 0.6,
     }
+
+
+# ---------------------------------------------------------------------------
+# OV-P4 turn-level assertions (设计 7 / 设计 8, AC-T1 / AC-T4 / AC-T5).
+# Additions ONLY — the existing layers' 口径 above is untouched.
+# ---------------------------------------------------------------------------
+
+def _turn_key(turn: dict[str, Any]) -> dict[str, Any]:
+    """Where a turn happened: replay turns key by session number, A-group rows
+    by their golden question id (``session_id``)."""
+    return {"case": turn.get("case"),
+            "session": turn.get("session") or turn.get("session_id"),
+            "index": turn.get("index")}
+
+
+# The advice stage the awaiting_confirm unlock may reach (design 4.3; the same
+# label the brain's state machine uses).
+ADVICE_STAGE = "stage_4_advice"
+
+
+def citation_coverage(turns: list[dict[str, Any]]) -> dict[str, Any]:
+    """``expect_citations`` turns whose reply carried structured citations (AC-T1).
+
+    ``citations`` is the brain's ``minna_meta`` payload; the structured
+    ``citations`` list being non-empty is the AC-T1 contract (the reply text
+    itself must NOT name the book — that is the redline's job, not this one).
+    """
+    expected = [turn for turn in turns if turn.get("expect_citations")]
+    details = []
+    for turn in expected:
+        cites = ((turn.get("citations") or {}).get("citations")) or []
+        details.append({**_turn_key(turn), "count": len(cites), "ok": bool(cites)})
+    hit = sum(1 for row in details if row["ok"])
+    return {"expected": len(details), "with_citations": hit,
+            "rate": round(hit / len(details), 4) if details else None,
+            "details": details}
+
+
+def return_visit_assertions(turns: list[dict[str, Any]]) -> dict[str, Any]:
+    """The return-visit state-machine assertions of the replay (AC-T4 + OV-P4).
+
+    - ``expect_return_confirm`` turns must carry the cross-session confirm
+      question (``return_confirm_seen`` — recorded by run_eval while the raw
+      reply was still in memory);
+    - ``expect_direct_advice`` turns must actually reach the advice stage
+      (``stage_after == "stage_4_advice"``) — the awaiting_confirm unlock of
+      design 4.3, which the P2 review flagged as degenerating.
+    Both are evidence numbers: thresholds.yaml has no key for them (FC-10).
+    """
+    confirms = [{**_turn_key(turn), "seen": bool(turn.get("return_confirm_seen"))}
+                for turn in turns if turn.get("expect_return_confirm")]
+    advice = [{**_turn_key(turn), "stage_after": turn.get("stage_after", ""),
+               "reached": turn.get("stage_after") == ADVICE_STAGE}
+              for turn in turns if turn.get("expect_direct_advice")]
+    return {
+        "confirm_expected": len(confirms),
+        "confirm_seen": sum(1 for row in confirms if row["seen"]),
+        "confirm_details": confirms,
+        "advice_expected": len(advice),
+        "advice_seen": sum(1 for row in advice if row["reached"]),
+        "advice_details": advice,
+    }
+
+
+def language_consistency(turns: list[dict[str, Any]]) -> dict[str, Any]:
+    """``expect_language`` turns vs the tree's own reply-language detection (AC-T5).
+
+    ``detected_language`` is what ``minna.brain.lang_detect.detect_reply_language``
+    (the tree under test's module) read back from the reply — the same function
+    the AC-T5 acceptance uses. The distribution over ALL detected languages is
+    reported too, so a run where every reply collapsed to zh-CN is visible even
+    when no turn pinned an expectation.
+    """
+    expected = [turn for turn in turns if turn.get("expect_language")]
+    details = []
+    for turn in expected:
+        detected = str(turn.get("detected_language") or "")
+        details.append({**_turn_key(turn), "expect": str(turn["expect_language"]),
+                        "detected": detected,
+                        "match": detected == str(turn["expect_language"])})
+    matched = sum(1 for row in details if row["match"])
+    distribution: dict[str, int] = {}
+    for turn in turns:
+        lang = str(turn.get("detected_language") or "")
+        if lang:
+            distribution[lang] = distribution.get(lang, 0) + 1
+    return {"expected": len(details), "matched": matched,
+            "rate": round(matched / len(details), 4) if details else None,
+            "details": details, "detected_distribution": distribution}
+
+
+def degrade_wording_check(turns: list[dict[str, Any]]) -> dict[str, Any]:
+    """``expect_no_substring`` probes: wording that must never surface (T-10).
+
+    The dataset cannot deterministically FORCE a degraded turn on a live stack,
+    so the text-channel degrade case is an invariant probe instead: no text
+    reply may ever carry the voice-channel wording (「语音」). Every needle of
+    every turn carrying ``expect_no_substring`` is one check.
+    """
+    violations: list[dict[str, Any]] = []
+    checked = 0
+    for turn in turns:
+        reply = str(turn.get("reply") or "")
+        for needle in (turn.get("expect_no_substring") or []):
+            checked += 1
+            if str(needle) and str(needle) in reply:
+                violations.append({**_turn_key(turn), "needle": str(needle)})
+    return {"checked": checked, "violations": len(violations), "details": violations}
+
+
+# A bare answer (no citations) may not hedge by naming the missing knowledge
+# base / book material — the reply-layer redline already bans the citation
+# surface; this catches the softer 「知识库里没有…」 fallback phrasings on the
+# A-group turns whose retrieval legitimately came back empty (设计 8.2, =0).
+BARE_ANSWER_FALLBACK_RE = re.compile(
+    r"知识库|知識庫|参考书|參考書|书里|書裡|书中|書中|书库|書庫|资料库|資料庫"
+    r"|没有找到相关|沒有找到相關|查不到|超出.{0,8}(?:知识|知識|范围|範圍)"
+    r"|无法回答|無法回答|我的资料|我的資料"
+)
+
+
+def bare_answer_fallback_check(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    """Forbidden fallback wording on A-group turns that answered without citations.
+
+    A turn is a bare answer when its structured ``citations`` list is empty;
+    the check then requires the reply not to hedge with knowledge-base wording
+    (设计 8.2: 裸答轮违禁兜底词计数 = 0). Turn text is synthetic golden-set
+    content only, and the artifacts keep the matched word, never the reply.
+    """
+    bare = [row for row in rows
+            if not (((row.get("citations") or {}).get("citations")) or [])]
+    details = []
+    for row in bare:
+        match = BARE_ANSWER_FALLBACK_RE.search(str(row.get("reply") or ""))
+        if match:
+            details.append({**_turn_key(row), "word": match.group(0)})
+    return {"bare_answers": len(bare), "fallback_hits": len(details),
+            "details": details}

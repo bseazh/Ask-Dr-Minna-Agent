@@ -82,9 +82,11 @@ from minna.brain import context_assembler
 from minna.brain import facts_parser
 from minna.brain import guards as input_guards
 from minna.brain import guideline_router
+from minna.brain import lang_detect
 from minna.brain import longterm_memory
 from minna.brain import memory as session_memory
 from minna.brain import state_machine as sm
+from minna.log_setup import configure_minna_logging
 from minna.ov_gateway import config as ov_gateway_config
 from minna.brain.knowledge import (
     RetrievalResult,
@@ -141,6 +143,8 @@ KNOWLEDGE_INSTRUCTION = (
     '绝对禁止在回答里出现：书名、书单、作者、目录名、文件名、URI、路径、英文目录代号、'
     '「出处」「来源」「参考」「知识库」等任何提示内容来自资料的词。'
     '听起来必须像你自己的经验之谈，而不是转述某本书。'
+    '参考资料如为繁体或英文，必须完整转写为【语言要求】指定的语言与字形后再融入回答，'
+    '不得在简体回答中夹杂繁体字或英文原文；专有方法/章节概念可保留原意。'
 )
 
 # Spoken-safe fallback lines per pinned language (used when the LLM or the
@@ -195,6 +199,11 @@ def _degraded_line(channel: str, language: str) -> str:
 # Reason codes only (context source decisions, judgment fallbacks). Never
 # dialogue content, never ids beyond the session hash.
 logger = logging.getLogger('minna.brain.app')
+# OV-P4 (P2 review handover): without a handler every INFO reason code died at
+# the root logger — the eval stack_logs/{brain,api}.log evidence chains were
+# empty. One stderr handler on the ``minna`` namespace fixes all of them;
+# brain.log keeps carrying reason codes only (no dialogue text).
+configure_minna_logging()
 
 
 def _hash_session(session_id: str) -> str:
@@ -738,6 +747,16 @@ async def chat(request: Request):
     # Spec 18 BE-1: X-Minna-Channel picks the retrieval budget (voice 0.8s /
     # text 1.2s); empty pins to voice so the first-audio budget stays safe.
     channel = _normalize_channel(request.headers.get('x-minna-channel', ''))
+    # OV-P4 (M7/T-7, 设计 7.2): channel-scoped language auto-detection. Only
+    # the TEXT channel detects — from the parent's own words — and the
+    # detection OVERRIDES the request pin (D-4③: 检测覆盖请求 pin). The
+    # voice and summary channels never call the detector: the MiniMax voice
+    # contract (minna_cn_clone03, 语速 1.0) has no zh-Hant voice, so those
+    # channels keep the exact pin regime they had before (AC-T9). Detection
+    # runs BEFORE the emergency gate so an emergency line lands in the
+    # language the parent actually used.
+    if channel == 'text':
+        language = lang_detect.detect_language(user, fallback_pin=language)
     # M8 return-greeting context: the proxy forwards the consented parent's id.
     parent_user_id=request.headers.get('x-parent-user-id','')
     # Spec 19 contract: one stable session key across all channels.
@@ -941,6 +960,15 @@ async def chat(request: Request):
         # opened on the NEXT turn (confirmed_old -> advice).
         if reply_mode == 'return_confirm':
             return False
+        # OV-P4 (P2 review handover item 1): a confirming turn the judge kept
+        # short of the advice stage stays a normal consultation turn (Design
+        # 4.3: 状态不变, the unlock remains for the next turn) — it must NOT
+        # degenerate into a knowledge_direct turn. ``reply_mode`` is still
+        # 'normal' here, so this is exactly that turn.
+        if (reply_mode == 'normal'
+                and getattr(state, 'return_visit_status', '') == sm.RETURN_VISIT_AWAITING_CONFIRM
+                and decision.stage != sm.STAGE_4):
+            return False
         if not (decision.retrieve_wanted and not rag_allowed):
             return False
         # Entering advice early is allowed on all channels (existing Phase 3 contract);
@@ -1060,6 +1088,18 @@ async def chat(request: Request):
             # leaves the status unchanged, so the unlock stays available.
             sm.apply_prior_issue_snapshot(state)
             state.return_visit_status = sm.RETURN_VISIT_CONFIRMED_OLD
+            stage = guideline_router.apply_reply_stage(state, decision.stage)
+        elif status == sm.RETURN_VISIT_AWAITING_CONFIRM:
+            # OV-P4 (P2 review handover item 1): the half-obedience case —
+            # the parent confirmed the old problem but the judgment did NOT
+            # name the advice stage. Design 4.3 pins 状态不变 (the stash stays
+            # stashed and the one-turn unlock stays available for the next
+            # turn), so this turn continues as a NORMAL consultation turn
+            # under the judged stage. It must not degenerate into a
+            # knowledge_direct turn: ``_should_promote_retrieval`` above keeps
+            # the promoted gate shut for exactly this turn, because a vague
+            # confirm answer is not a direct knowledge question and the
+            # KNOWLEDGE_DIRECT_PROMPT would answer a different conversation.
             stage = guideline_router.apply_reply_stage(state, decision.stage)
         elif decision.stage == sm.STAGE_4:
             stage = guideline_router.apply_reply_stage(state, decision.stage)

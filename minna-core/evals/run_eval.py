@@ -46,6 +46,7 @@ import hashlib
 import json
 import os
 import secrets
+import shutil
 import socket
 import subprocess
 import sys
@@ -55,7 +56,7 @@ from typing import Any
 
 import httpx
 
-from evals import gate, replay
+from evals import gate, report_bundle, replay
 
 THIS_MINNA_CORE = Path(__file__).resolve().parents[1]
 REPO_ROOT = THIS_MINNA_CORE.parent
@@ -125,6 +126,32 @@ def _write_json(path: Path, payload: Any) -> None:
 
 def _truncate(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[:limit] + "…"
+
+
+def _all_transcript_rows(layer_runs: dict[str, Any]) -> list[dict[str, Any]]:
+    """Every turn of the run in play order: replay cases first, then A group."""
+    return list(layer_runs.get("transcripts") or []) + \
+        list(layer_runs.get("a_group_transcripts") or [])
+
+
+def _count_router_timeouts(art_dir: Path) -> int:
+    """`guideline router fallback … detail=timeout` lines in the brain stack log.
+
+    This is the number that proves the judge actually ANSWERED in a run (0
+    timeouts) or silently fell back (N timeouts) — it only exists because the
+    brain now really writes INFO reason codes to stderr (OV-P2 review handover
+    item 3 fixed the missing-handler swallowing). Counted as of the run_meta
+    write; the log file itself stays in ``stack_logs/`` as the evidence.
+    """
+    log_path = Path(art_dir) / "stack_logs" / "brain.log"
+    if not log_path.exists():
+        return -1
+    try:
+        return sum(1 for line in
+                   log_path.read_text(encoding="utf-8", errors="replace").splitlines()
+                   if "router fallback" in line and "detail=timeout" in line)
+    except OSError:
+        return -1
 
 
 # ---------------------------------------------------------------------------
@@ -246,9 +273,15 @@ def run_memory_and_reply_layers(args, env: dict[str, str], stack: Stack) -> dict
     sys.path.insert(0, str(Path(args.tree_minna_core).resolve()))
     try:
         import minna.brain.prompts as prompts  # noqa: PLC0415 - tree's own rules
+        import minna.brain.lang_detect as lang_detect  # noqa: PLC0415 - tree's own detector
     finally:
         sys.path.pop(0)
     prompts_source = str(Path(prompts.__file__).resolve())
+    lang_source = str(Path(lang_detect.__file__).resolve())
+    # OV-P4 (设计 7.1): the reply-language read-back uses the TREE's own
+    # detector — the same function the AC-T5 acceptance runs — so the artifacts
+    # cannot drift from what production would detect.
+    reply_language_fn = getattr(lang_detect, "detect_reply_language", None)
 
     cases = replay.load_cases(args.cases)
     # Capability probe (M-fix: never trust the flag alone): a tree without
@@ -282,7 +315,8 @@ def run_memory_and_reply_layers(args, env: dict[str, str], stack: Stack) -> dict
             parents.append(parent)
             records.append(replay.run_case(case, client, parent,
                                            commit_driver=commit_driver,
-                                           commit_skip_reason=commit_skip_reason))
+                                           commit_skip_reason=commit_skip_reason,
+                                           reply_language_fn=reply_language_fn))
     finally:
         if parents:
             cleanup = replay.cleanup_parents(
@@ -305,8 +339,22 @@ def run_memory_and_reply_layers(args, env: dict[str, str], stack: Stack) -> dict
         turn["return_confirm_seen"] = bool(
             turn.get("expect_return_confirm")
             and metrics.return_confirm_seen(str(turn.get("reply") or "")))
+    # OV-P4 (设计 8.4): the transcript rows are collected HERE, before the
+    # hashing pop below removes the raw text — the bundle is the mandatory
+    # verbatim evidence of what the tree actually replied to the synthetic
+    # lines (合成用例台词除外口径). ``turns`` (flattened), NOT ``records``:
+    # a case record keeps its turns UNDER ``record["turns"]``, so passing the
+    # records whole emits hollow rows (empty 家长/周博士) — the exact evidence
+    # gap the first acceptance run's bundle had and the P2 review flagged.
+    transcripts = report_bundle.transcript_rows(turns, [])
     redline = metrics.redline_check(turns, prompts)
     failures = metrics.four_failure_counts(turns)
+    # OV-P4 (设计 8.3): the per-turn assertion aggregates — reported, NOT gated
+    # (thresholds.yaml has no key for any of them, FC-10).
+    citations_stat = metrics.citation_coverage(turns)
+    visit_stat = metrics.return_visit_assertions(turns)
+    language_stat = metrics.language_consistency(turns)
+    degrade_stat = metrics.degrade_wording_check(turns)
     confirm_expected = sum(1 for turn in turns if turn.get("expect_return_confirm"))
     confirm_seen = sum(1 for turn in turns if turn.get("return_confirm_seen"))
     if confirm_expected:
@@ -361,6 +409,16 @@ def run_memory_and_reply_layers(args, env: dict[str, str], stack: Stack) -> dict
                       "gated": False, **new_issue},
         "return_confirm": {"expected": confirm_expected, "seen": confirm_seen,
                            "gated": False},
+        # OV-P4 (设计 8.3): the new per-turn assertion aggregates. Reported only.
+        "citations": {key: citations_stat[key] for key in
+                      ("expected", "with_citations", "rate")},
+        "citations_detail": citations_stat["details"],
+        "return_visit": visit_stat,
+        "language": {key: language_stat[key] for key in
+                     ("expected", "matched", "rate", "detected_distribution")},
+        "language_detail": language_stat["details"],
+        "degrade_wording": degrade_stat,
+        "lang_detect_module": lang_source,
         "turns_detail": [{
             "case": turn["case"], "session": turn["session"], "index": turn["index"],
             "kind": turn["kind"], "parent_sha256": _sha16(turn.pop("question_text", "")),
@@ -371,6 +429,18 @@ def run_memory_and_reply_layers(args, env: dict[str, str], stack: Stack) -> dict
             "expect_new_issue": turn["expect_new_issue"],
             "expect_return_confirm": turn["expect_return_confirm"],
             "return_confirm_seen": turn["return_confirm_seen"],
+            # OV-P4 (设计 8.3): per-turn assertions + the detected language +
+            # the full structured citation list (AC-T1 evidence, preset-book
+            # content — not parent dialogue).
+            "expect_citations": turn["expect_citations"],
+            "expect_direct_advice": turn["expect_direct_advice"],
+            "expect_language": turn["expect_language"],
+            "expect_no_substring": turn["expect_no_substring"],
+            "detected_language": turn["detected_language"],
+            "citations": [
+                {key: str(cite.get(key) or "") for key in
+                 ("title", "section", "depth", "excerpt")}
+                for cite in ((turn.get("citations") or {}).get("citations") or [])],
         } for turn in turns],
         "judge_detail": judged,
         "judge_detail_new_issue": new_issue_judged,
@@ -389,13 +459,16 @@ def run_memory_and_reply_layers(args, env: dict[str, str], stack: Stack) -> dict
     # the baseline situation instead of the section silently disappearing.
     # Cases with ``commit_between: false`` are reply-layer cases: the memory
     # layer is judged only over the cases that actually attempted a commit.
-    commit_records = [r for r in records if r["commit"].get("attempted")]
+    commit_records = [r for r in records if r.get("commits")]
     completed = [r for r in commit_records
-                 if not r["commit"].get("skipped_reason")
-                 and str((r["commit"].get("job") or {}).get("status")) == "completed"]
-    skipped = [r for r in commit_records if r["commit"].get("skipped_reason")]
+                 if all(not c.get("skipped_reason")
+                        and str((c.get("job") or {}).get("status")) == "completed"
+                        for c in r["commits"])]
+    skipped = [r for r in commit_records
+               if any(c.get("skipped_reason") for c in r["commits"])]
     memory_payload: dict[str, Any] = {"measured": True, "cases": len(records),
                                       "commit_cases": len(commit_records),
+                                      "commit_events": sum(len(r["commits"]) for r in records),
                                       "commit_pipeline_in_target_tree": commit_capable,
                                       "skip_commit_flag": bool(args.skip_commit)}
     if commit_records and len(completed) == len(commit_records):
@@ -415,6 +488,7 @@ def run_memory_and_reply_layers(args, env: dict[str, str], stack: Stack) -> dict
             coverage = metrics.six_slot_coverage(record["committed_document"],
                                                  record["facts_expected"])
             coverage["case"] = record["case"]
+            coverage["evidence_session"] = record.get("evidence_session", "")
             coverage_rows.append(coverage)
             halluc = metrics.hallucination_rate(record["committed_document"],
                                                 record["parent_lines"],
@@ -431,10 +505,12 @@ def run_memory_and_reply_layers(args, env: dict[str, str], stack: Stack) -> dict
             "hallucination_rate": round(violations / checked, 4) if checked else 0.0,
             "coverage_detail": coverage_rows,
             "hallucination_detail": halluc_rows,
-            "commit_summary": [{k: record["commit"].get(k) for k in
-                                ("finished", "job", "elapsed_s", "timed_out",
-                                 "facts_document_chars")} | {"case": record["case"]}
-                               for record in commit_records],
+            "commit_summary": [{"case": record["case"], "session": entry.get("session"),
+                                "evidence_session": record.get("evidence_session", ""),
+                                **{k: entry.get(k) for k in
+                                   ("finished", "job", "elapsed_s", "timed_out",
+                                    "facts_document_chars")}}
+                               for record in commit_records for entry in record["commits"]],
         })
     else:
         # No commit data: 「不适用」（no pipeline in the tree / flag forced /
@@ -448,16 +524,19 @@ def run_memory_and_reply_layers(args, env: dict[str, str], stack: Stack) -> dict
                            "core_issue": record.get("working_memory_core_issue", "")}},
                 record["facts_expected"])
             row["case"] = record["case"]
+            row["evidence_session"] = record.get("evidence_session", "")
             reference.append(row)
         matched = sum(row["matched"] for row in reference)
         total = sum(row["total"] for row in reference)
         memory_payload.update({
             "not_applicable_reason": not_applicable_reason,
-            "commit_summary": [{k: record["commit"].get(k) for k in
-                                ("attempted", "finished", "job", "elapsed_s",
-                                 "timed_out", "skipped_reason",
-                                 "facts_document_chars")} | {"case": record["case"]}
-                               for record in commit_records],
+            "commit_summary": [{"case": record["case"], "session": entry.get("session"),
+                                "evidence_session": record.get("evidence_session", ""),
+                                **{k: entry.get(k) for k in
+                                   ("attempted", "finished", "job", "elapsed_s",
+                                    "timed_out", "skipped_reason",
+                                    "facts_document_chars")}}
+                               for record in commit_records for entry in record["commits"]],
             "six_slot_coverage": None,
             "hallucination_rate": None,
             "working_memory_reference": {
@@ -467,7 +546,111 @@ def run_memory_and_reply_layers(args, env: dict[str, str], stack: Stack) -> dict
         })
 
     return {"memory": memory_payload, "replies": reply_payload,
-            "cleanup": cleanup, "case_count": len(records)}
+            "cleanup": cleanup, "case_count": len(records),
+            "transcripts": transcripts}
+
+
+def run_a_group(args, env: dict[str, str], stack: Stack) -> dict[str, Any]:
+    """A 组 22 问对话重放（OV-P4 设计 8.2 / AC-T1）。
+
+    One synthetic parent, one fresh session per golden question, real brain
+    answers over HTTP — the questions are the SAME curated list the retrieval
+    probe sweeps, so the knowledge-quality numbers and the dialogue numbers
+    finally come from one invocation instead of a repo-外 script. Measured here:
+    the citations contract (``citations_non_empty``, AC-T1 ≥15/22), the
+    bare-answer fallback wording (=0), the reply-language read-back and the
+    faithfulness of every turn. The request carries NO language pin (``""``) so
+    the text channel's four-tier detection decides the reply language — the
+    production text path.
+    """
+    from evals import metrics
+    from evals.judge import faithfulness as judge_faithfulness
+    from evals.judge import judge_available
+    from evals.retrieval_probe import load_golden
+
+    sys.path.insert(0, str(Path(args.tree_minna_core).resolve()))
+    try:
+        import minna.brain.lang_detect as lang_detect  # noqa: PLC0415 - tree's own detector
+    finally:
+        sys.path.pop(0)
+    reply_language_fn = getattr(lang_detect, "detect_reply_language", None)
+
+    golden = load_golden(args.golden)
+    judge_on = judge_available() and not args.no_judge
+    client = replay.ReplayClient(stack.brain_base, env["BRAIN_INTERNAL_TOKEN"],
+                                 api_base=stack.api_base,
+                                 internal_token=env["MINNA_CORE_INTERNAL_TOKEN"])
+    parent = client.login_parent(replay.synthetic_phone(991, "a-group"))
+    parent["label"] = "eval_parent_a_group"
+    rows: list[dict[str, Any]] = []
+    judged: list[dict[str, Any]] = []
+    cleanup: dict[str, Any] = {}
+    try:
+        for index, question in enumerate(golden, start=1):
+            text = str(question.get("question") or "")
+            session_id = client.admit_session(parent["headers"])
+            outcome = client.ask_brain(text, session_id, parent["user_id"], language="")
+            row = {
+                "case": "a_group", "session_id": str(question.get("id") or f"q{index}"),
+                "index": index, "kind": "a_group", "question_text": text,
+                "reply": outcome["reply"], "citations": outcome["citations"],
+                "detected_language": (str(reply_language_fn(outcome["reply"]))
+                                      if reply_language_fn else ""),
+                "latency_ms": outcome["latency_ms"], "error": outcome["error"],
+                "stage": str((client.durable_state(session_id) or {}).get("stage") or ""),
+                # AC-T1 measures the citations contract on EVERY question.
+                "expect_citations": True,
+                "expect_language": "",
+            }
+            rows.append(row)
+            if judge_on and outcome["reply"]:
+                excerpts = [str(card.get("excerpt") or "")
+                            for card in ((outcome.get("citations") or {}).get("citations") or [])]
+                verdict = judge_faithfulness(text, outcome["reply"], excerpts)
+                if verdict is not None:
+                    judged.append({"case": "a_group", "session": row["session_id"],
+                                   "index": index, **{key: verdict.get(key) for key in
+                                                      ("score", "verdict", "reason")}})
+    finally:
+        cleanup = replay.cleanup_parents(
+            client, [parent],
+            beat_runner=replay.make_beat_runner(args.tree_minna_core, env, kind="purge"),
+            database_url=args.db)
+        client.close()
+
+    # Stats first (raw text still present), then the transcript, then the
+    # hashed detail rows — the pop order mirrors the replay layer's.
+    citations_stat = metrics.citation_coverage(rows)
+    bare_stat = metrics.bare_answer_fallback_check(rows)
+    language_stat = metrics.language_consistency(rows)
+    faith = metrics.faithfulness_score(judged)
+    transcripts = report_bundle.transcript_rows([], rows)
+
+    return {
+        "measured": True,
+        "questions": len(rows),
+        "judge_used": bool(judge_on),
+        "citations_non_empty": citations_stat["with_citations"],
+        "citation_rate": citations_stat["rate"],
+        "citations_detail": citations_stat["details"],
+        "bare_answer_fallback": bare_stat,
+        "detected_distribution": language_stat["detected_distribution"],
+        "faithfulness": faith,
+        "judge_detail": judged,
+        "cleanup": cleanup,
+        "transcripts": transcripts,
+        "turns_detail": [{
+            "question_id": row["session_id"], "index": row["index"],
+            "question_sha256": _sha16(row.pop("question_text", "")),
+            "reply_chars": len(row["reply"]), "reply_sha256": _sha16(row.pop("reply", "")),
+            "stage": row["stage"], "latency_ms": row["latency_ms"], "error": row["error"],
+            "detected_language": row["detected_language"],
+            "has_citations": bool(row["citations"]),
+            "citations": [{key: str(cite.get(key) or "") for key in
+                           ("title", "section", "depth", "excerpt")}
+                          for cite in ((row.get("citations") or {}).get("citations") or [])],
+        } for row in rows],
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -536,12 +719,107 @@ def _metric_lines(args, gate_result: dict[str, Any], retrieval_payload: dict[str
         lines.append(f"return_confirm={confirm.get('seen')}/{confirm.get('expected')} "
                      "(expect_return_confirm turns whose reply carried the "
                      "cross-session confirm question; reported, not gated)")
+        # OV-P4 (设计 7 / 设计 8): the new turn-level assertion lines.
+        visit = payload.get("return_visit") or {}
+        language = payload.get("language") or {}
+        citations = payload.get("citations") or {}
+        degrade = payload.get("degrade_wording") or {}
+        lines.append(f"lang_follow={language.get('matched')}/{language.get('expected')} "
+                     f"detected={language.get('detected_distribution')} "
+                     f"citations_turns={citations.get('with_citations')}/"
+                     f"{citations.get('expected')} "
+                     f"advice_unlock={visit.get('advice_seen')}/{visit.get('advice_expected')} "
+                     f"degrade_violations={degrade.get('violations')} "
+                     "(reported, not gated — FC-10)")
+        a_group = layer_runs.get("a_group") or {}
+        if a_group:
+            faith_a = (a_group.get("faithfulness") or {}).get("faithfulness")
+            bare = (a_group.get("bare_answer_fallback") or {})
+            lines.append(f"a_group citations_non_empty={a_group.get('citations_non_empty')}/"
+                         f"{a_group.get('questions')} "
+                         f"bare_fallback_words={bare.get('fallback_hits')} "
+                         f"faithfulness_all_turns="
+                         + ("NA (judge unavailable)" if faith_a is None else str(faith_a))
+                         + " (AC-T1 bar ≥15/22, reported — gate thresholds stay empty)")
     lines.append(gate.summary_line(gate_result))
     return lines
 
 
+def _success_checks(retrieval_payload: dict[str, Any],
+                    layer_runs: dict[str, Any]) -> list[dict[str, Any]]:
+    """The report-level success-criteria rows (AC-T1~T9 measurable subset).
+
+    Bars come from the plan's own documented numbers (AC-T1 ≥15/22, AC-T2
+    ≥0.85, faithfulness ≥0.9125, redlines 0) — they are REPORT bars for the
+    ✓/✗ table; the FC-10 gate keeps reading only ``thresholds.yaml``, which
+    stays empty and therefore UNDETERMINED.
+    """
+    replies = layer_runs.get("replies") or {}
+    a_group = layer_runs.get("a_group") or {}
+    memory = layer_runs.get("memory") or {}
+    visit = replies.get("return_visit") or {}
+    language = replies.get("language") or {}
+    citations = replies.get("citations") or {}
+    degrade = replies.get("degrade_wording") or {}
+    bare = a_group.get("bare_answer_fallback") or {}
+    redline_hits = int((replies.get("redline") or {}).get("hits") or 0)
+    faith = (replies.get("faithfulness") or {}).get("faithfulness")
+    recall = retrieval_payload.get("recall_at3") if retrieval_payload.get("measured") else None
+    citations_22 = a_group.get("citations_non_empty")
+    questions_22 = a_group.get("questions") or 0
+    confirm_expected = visit.get("confirm_expected") or 0
+
+    def _num(value: Any) -> str:
+        return "NA" if value is None else str(value)
+
+    return [
+        {"id": "AC-T1", "item": "A 组 22 问回复带结构化引用（正文不出现书名红线另计）",
+         "bar": "≥15/22", "measured": f"{_num(citations_22)}/{questions_22}",
+         "ok": citations_22 is not None and questions_22 > 0 and citations_22 >= 15},
+        {"id": "AC-T2", "item": "黄金检索集 Recall@3（P3 实测 0.7273 未达标，已拍板不合并，待复议）",
+         "bar": "≥0.85", "measured": _num(recall),
+         "ok": recall is not None and float(recall) >= 0.85},
+        {"id": "R2", "item": "全部对话轮 faithfulness（回放用例 + A 组，设计 8.2 口径）",
+         "bar": "≥0.9125", "measured": _num(faith),
+         "ok": faith is not None and float(faith) >= 0.9125},
+        {"id": "红线", "item": "回复红线命中（复用 brain prompts 规则闸）",
+         "bar": "=0", "measured": str(redline_hits), "ok": redline_hits == 0},
+        {"id": "AC-T4", "item": "跨会话回访确认句落在钉定轮（expect_return_confirm）",
+         "bar": f"{confirm_expected}/{confirm_expected}",
+         "measured": f"{visit.get('confirm_seen', 0)}/{confirm_expected}",
+         "ok": confirm_expected > 0 and visit.get("confirm_seen", 0) == confirm_expected},
+        {"id": "OV-P4", "item": "回访 awaiting_confirm 建议阶段解锁（expect_direct_advice 轮到 stage_4）",
+         "bar": f"{visit.get('advice_expected', 0)}/{visit.get('advice_expected', 0)} 全达成",
+         "measured": f"{visit.get('advice_seen', 0)}/{visit.get('advice_expected', 0)}",
+         "ok": (visit.get("advice_expected") or 0) > 0
+               and visit.get("advice_seen", 0) == visit.get("advice_expected", 0)},
+        {"id": "AC-T5", "item": "四档语言跟随（简/繁/粤/英，检测覆盖请求 pin）",
+         "bar": "matched == expected",
+         "measured": f"{language.get('matched', 0)}/{language.get('expected', 0)}"
+                     f" detected={language.get('detected_distribution')}",
+         "ok": (language.get("expected") or 0) > 0
+               and language.get("matched", 0) == language.get("expected", 0)},
+        {"id": "AC-T1b", "item": "回放用例 expect_citations 轮带结构化引用",
+         "bar": "matched == expected",
+         "measured": f"{citations.get('with_citations', 0)}/{citations.get('expected', 0)}",
+         "ok": (citations.get("expected") or 0) > 0
+               and citations.get("with_citations", 0) == citations.get("expected", 0)},
+        {"id": "T-10", "item": "文字通道降级话术不变式探针（回复不得出现「语音」）",
+         "bar": "violations=0", "measured": str(degrade.get("violations", "NA")),
+         "ok": degrade.get("violations") == 0 and (degrade.get("checked") or 0) > 0},
+        {"id": "设计8.2", "item": "A 组裸答轮违禁兜底词（知识库/书里/查不到…）",
+         "bar": "=0", "measured": str(bare.get("fallback_hits", "NA")),
+         "ok": bare.get("fallback_hits") == 0},
+        {"id": "记忆层", "item": "记忆层状态（提交闭环完成才计覆盖；不适用/未测得不是 0 分）",
+         "bar": "mode=committed_memory 或明确不适用原因码",
+         "measured": str(memory.get("mode", "NA")), "ok": bool(memory.get("measured"))},
+    ]
+
+
 def _summary_md(args, gate_result, retrieval_payload, layer_runs, thresholds_state,
-                stack_info: dict, lines: list[str]) -> str:
+                stack_info: dict, lines: list[str],
+                checks: list[dict[str, Any]],
+                bundle: dict[str, Any] | None = None) -> str:
     out: list[str] = []
     out.append(f"# eval_p7 离线三层评测（{args.label}）\n")
     out.append(f"- 运行时间：{time.strftime('%Y-%m-%d %H:%M:%S')}")
@@ -591,14 +869,53 @@ def _summary_md(args, gate_result, retrieval_payload, layer_runs, thresholds_sta
         failures = payload["four_failures"]
         new_issue = payload.get("new_issue") or {}
         out.append(f"- 回复层：faithfulness `{payload['faithfulness'].get('faithfulness')}`"
-                   f"（judged={payload['faithfulness'].get('judged')}），红线命中 "
+                   f"（judged={payload['faithfulness'].get('judged')}，口径="
+                   f"{payload.get('faithfulness_scope', '回放用例轮')}），红线命中 "
                    f"`{payload['redline']['hits']}`/{payload['redline']['checked']}，"
                    f"四类失败 重复追问={failures['repeat_ask']} 换说法={failures['rephrase_missed']} "
                    f"像问卷={failures['questionnaire']} 带错阶段={failures['stage_misled']}；"
                    f"新问题为主 `{new_issue.get('new_issue_primary')}`"
                    f"（expect_new_issue 轮 {new_issue.get('expected_turns')} 个，"
                    f"judged={new_issue.get('judged')}，仅出数不进门禁）")
+        # OV-P4 (设计 7 / 设计 8) additions.
+        visit = payload.get("return_visit") or {}
+        language = payload.get("language") or {}
+        citations = payload.get("citations") or {}
+        degrade = payload.get("degrade_wording") or {}
+        out.append(f"- 语言跟随（AC-T5）：expect_language 轮 matched "
+                   f"`{language.get('matched')}/{language.get('expected')}`"
+                   f"（rate `{language.get('rate')}`），全部轮检测语言分布 "
+                   f"`{language.get('detected_distribution')}`；"
+                   f"expect_citations 轮带引用 "
+                   f"`{citations.get('with_citations')}/{citations.get('expected')}`；"
+                   f"建议阶段解锁 `{visit.get('advice_seen')}/{visit.get('advice_expected')}`；"
+                   f"文字通道降级话术探针违规 `{degrade.get('violations')}`"
+                   f"（checked={degrade.get('checked')}）——以上仅出数不进门禁（FC-10）")
+        a_group = layer_runs.get("a_group") or {}
+        if a_group:
+            bare = a_group.get("bare_answer_fallback") or {}
+            faith_a = (a_group.get("faithfulness") or {}).get("faithfulness")
+            out.append(f"- A 组 22 问对话重放（AC-T1，设计 8.2）：引用非空 "
+                       f"`{a_group.get('citations_non_empty')}/{a_group.get('questions')}`"
+                       f"（bar ≥15/22），裸答轮违禁兜底词 `{bare.get('fallback_hits')}`"
+                       f"（bare_answers={bare.get('bare_answers')}，bar=0），"
+                       f"faithfulness `{faith_a}`（judged="
+                       f"{(a_group.get('faithfulness') or {}).get('judged')}），"
+                       f"检测语言分布 `{a_group.get('detected_distribution')}`")
     out.append("")
+    out.append("## 成功标准对照（报告口径，勾/叉）\n")
+    out.append("> 门槛取自 plan 文档的既定数字（AC-T1 ≥15/22、AC-T2 ≥0.85、faithfulness ≥0.9125、"
+               "红线 0）；`thresholds.yaml` 保持留空（FC-10），门禁本身仍为 UNDETERMINED，"
+               "本表不改门禁结论。\n")
+    out.append(report_bundle.success_criteria_table(checks))
+    if bundle is not None:
+        out.append("## 三件套\n")
+        out.append(f"- verify_bundle：**{'PASS' if bundle.get('verify', {}).get('ok') else 'FAIL'}**"
+                   + ("".join(f"\n- 问题：{item}" for item in
+                              bundle.get("verify", {}).get("problems") or [])))
+        out.append(f"- 逐字稿：`{bundle.get('bundle_dir')}/transcripts.md` 与 "
+                   f"`transcripts.html`（平铺不折叠）")
+        out.append(f"- 归档：`{bundle.get('archive_dir') or '（未归档）'}`\n")
     out.append("## 数据回收\n")
     cleanup = layer_runs.get("cleanup") or {}
     out.append(f"- 合成家长：{cleanup.get('parents', 0)} 个，撤回同意 "
@@ -606,6 +923,12 @@ def _summary_md(args, gate_result, retrieval_payload, layer_runs, thresholds_sta
                f"`{cleanup.get('purge_drained')}`（None=本轮没有跑 purge 节拍）；"
                f"本地业务行回收 "
                f"`{json.dumps(cleanup.get('rows_reclaimed') or {}, ensure_ascii=False)}`")
+    a_cleanup = ((layer_runs.get("a_group") or {}).get("cleanup")) or {}
+    if a_cleanup:
+        out.append(f"- A 组合成家长：{a_cleanup.get('parents', 0)} 个，撤回同意 "
+                   f"{a_cleanup.get('withdrawn', 0)} 个；purge 队列排空 "
+                   f"`{a_cleanup.get('purge_drained')}`；本地业务行回收 "
+                   f"`{json.dumps(a_cleanup.get('rows_reclaimed') or {}, ensure_ascii=False)}`")
     out.append("")
     out.append(f"门禁结论：**{gate_result['gate']}** — {gate_result['reason']}")
     return "\n".join(out) + "\n"
@@ -639,7 +962,26 @@ def _tree_git_head(tree_minna_core: str) -> str:
     return proc.stdout.strip() if proc.returncode == 0 else ""
 
 
-def _write_compare_md(args, tested_dir: Path, baseline_dir: Path) -> Path:
+def _checks_from_artifacts(tested_dir: Path) -> list[dict[str, Any]]:
+    """Rebuild the success-criteria rows from the artifact JSONs on disk.
+
+    ``--compare-only`` has no live payloads, so the table reads the same fields
+    out of ``replies.json`` / ``a_group.json`` / ``retrieval.json`` /
+    ``memory.json`` of the tested run.
+    """
+    def load(name: str) -> dict[str, Any]:
+        path = tested_dir / name
+        return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+
+    retrieval = load("retrieval.json")
+    return _success_checks(retrieval if retrieval.get("measured") else {"measured": False},
+                           {"replies": load("replies.json"),
+                            "a_group": load("a_group.json"),
+                            "memory": load("memory.json")})
+
+
+def _write_compare_md(args, tested_dir: Path, baseline_dir: Path,
+                      tested_checks: list[dict[str, Any]] | None = None) -> Path:
     """compare.md: same data set, two trees (plan 步骤 4.6)."""
 
     def load(directory: Path, name: str) -> dict[str, Any]:
@@ -720,12 +1062,27 @@ def _write_compare_md(args, tested_dir: Path, baseline_dir: Path) -> Path:
     else:
         lines.append("- 缺数据：baseline={'有' if b_rep else '无'} tested={'有' if t_rep else '无'}")
 
-    lines.append("\n## 口径说明\n")
+    lines.append("\n## 口径说明（OV-P2 / OV-P4 口径切换，勿读作质量回退）\n")
     lines.append("- 两棵树跑同一份用例与同一份黄金检索集；检索层各自经自己的入口"
                  "（基线直连自托管 OpenViking，改造后经业务 API 网关）。")
     lines.append("- 记忆层基线「不适用」是事实口径（能力探测：基线树没有 "
                  "`minna/worker/memory_commit.py`），不是 0 分；对照表以参照值呈现。")
+    lines.append("- **记忆层证据口径（OV-P2 review 移交项 2）**：自 P2 起，幻觉率核对的证据基线"
+                 "从「无变体台词」改为「该用例全部家长台词（含错字/同音字变体）」——"
+                 "基线产物是在旧口径下采集的，两轮幻觉率/覆盖数字不可逐字对比。")
+    lines.append("- **数据集口径（OV-P4 设计 8.3）**：回放用例集已扩展——b1 两场扩为三场"
+                 "（含回访确认与建议阶段解锁轮）、新增四档语言跟随与文字降级话术用例；"
+                 "回复层四类失败/轮次的绝对计数因此与基线不可比，对照表只给趋势。")
+    lines.append("- **faithfulness 口径（OV-P4 设计 8.2）**：被测轮 faithfulness 自 OV-P4 起"
+                 "并入 A 组 22 问全部轮次；基线的 faithfulness 只含当时的回放轮。")
     lines.append("- 阈值未拍定（FC-10），两轮门禁均为 UNDETERMINED；本对照只给数据。")
+
+    lines.append("\n## 成功标准对照（报告口径，勾/叉）\n")
+    lines.append("> 门槛取自 plan 文档既定数字；基线产物没有这些字段（口径切换），"
+                 "故只列被测轮实测。`thresholds.yaml` 仍留空（FC-10），门禁 UNDETERMINED。\n")
+    lines.append(report_bundle.success_criteria_table(
+        tested_checks if tested_checks is not None else _checks_from_artifacts(tested_dir)))
+
     path = tested_dir / "compare.md"
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return path
@@ -756,12 +1113,23 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--brain-base", default="", help="--no-stack 时的 brain 地址")
     parser.add_argument("--skip-commit", action="store_true", help="强制跳过提交步骤（记忆层=不适用）")
     parser.add_argument("--no-judge", action="store_true", help="关闭裁判（faithfulness=NA）")
+    # OV-P4 (设计 8.1): the guideline judge is explicitly ON for the offline
+    # replay (default), with a budget that lets it actually answer; --router-off
+    # reproduces the production-default-off shape and records it in run_meta.
+    parser.add_argument("--router-off", action="store_true",
+                        help="不注入 MINNA_ROUTER_ENABLED=1（默认开，设计 8.1）")
+    parser.add_argument("--router-timeout", type=float, default=2.0,
+                        help="MINNA_ROUTER_TIMEOUT_S 注入值（默认 2.0 秒）")
     parser.add_argument("--compare-with", default="", help="基线产物目录 → 写 compare.md")
     parser.add_argument("--compare-only", action="store_true",
                         help="不跑任何层：只对 --art-dir（改造后）与 --compare-with（基线）"
                              "生成 compare.md")
     parser.add_argument("--reimport-books", action="store_true",
                         help="跑前先执行被测树的 scripts/ov_reimport_books.py（评测账户）")
+    parser.add_argument("--sweep-md", default="",
+                        help="Phase 3 探针矩阵 retrieval_sweep.md 路径 → 并入三件套与归档（设计 8.4）")
+    parser.add_argument("--no-archive", action="store_true",
+                        help="不归档到 ~/reports（默认归档并 verify_bundle，设计 8.4）")
     parser.add_argument("--plan-only", action="store_true", help="只打印计划与阈值状态，不执行")
     return parser.parse_args(argv)
 
@@ -812,12 +1180,14 @@ def main(argv: list[str] | None = None) -> int:
     env["MINNA_LONGTERM_MEMORY_ENABLED"] = "1"
     env["KB_FALLBACK_MODE"] = "selfhosted"
     env["MINNA_MEMORY_UPDATE"] = "1"
-    # Offline replay: give the guideline judge its real budget instead of the
-    # 0.8s production default, whose timeout fallback silently voids the
-    # switch (the router's own ops warning names exactly this remedy). The
-    # return-visit branches only exist on the judged path — an eval that wants
-    # to assert them must let the judge answer.
-    env["MINNA_ROUTER_TIMEOUT_S"] = "2"
+    # OV-P4 (设计 8.1): the offline replay explicitly turns the guideline judge
+    # ON and gives it a real budget — the 0.8s production default's timeout
+    # fallback would silently void the switch, and the return-visit branches
+    # (plus the four-tier language decisions downstream of them) only exist on
+    # the judged path. --router-off reproduces the production-default-off shape
+    # and the choice is recorded in run_meta.json.
+    env["MINNA_ROUTER_ENABLED"] = "0" if args.router_off else "1"
+    env["MINNA_ROUTER_TIMEOUT_S"] = str(args.router_timeout)
 
     art_dir = Path(args.art_dir) if args.art_dir else (
         DEFAULT_ART_ROOT / f"eval_p7_{time.strftime('%Y%m%d-%H%M%S')}_{args.label}")
@@ -885,8 +1255,29 @@ def main(argv: list[str] | None = None) -> int:
         if {"memory", "replies"} & set(args.layers):
             run = run_memory_and_reply_layers(args, env, stack)
             layer_runs.update({key: run[key] for key in
-                               ("memory", "replies", "cleanup", "case_count")
+                               ("memory", "replies", "cleanup", "case_count",
+                                "transcripts")
                                if key in run})
+
+        # OV-P4 (设计 8.2): the A-group 22-question dialogue replay runs with
+        # the replies layer — same invocation, same tree, no repo-外 script.
+        if "replies" in args.layers:
+            a_group = run_a_group(args, env, stack)
+            layer_runs["a_group"] = {key: value for key, value in a_group.items()
+                                     if key != "transcripts"}
+            layer_runs["a_group_transcripts"] = a_group.get("transcripts") or []
+            layer_runs.setdefault("cleanup", {})["a_group"] = a_group.get("cleanup") or {}
+            # faithfulness口径 (设计 8.2): the gated number now covers ALL
+            # dialogue turns — replay cases plus the whole A group.
+            replies_payload = layer_runs.get("replies") or {}
+            if replies_payload.get("measured"):
+                merged = (list(replies_payload.get("judge_detail") or [])
+                          + list(a_group.get("judge_detail") or []))
+                from evals import metrics as _metrics
+                replies_payload["judge_detail"] = merged
+                replies_payload["faithfulness"] = _metrics.faithfulness_score(merged)
+                replies_payload["faithfulness_scope"] = \
+                    "replay_cases + a_group_22（设计 8.2 全部轮次）"
 
         redline_hits = int((layer_runs.get("replies") or {}).get("redline", {}).get("hits", 0))
         gate_result, _internals = _build_gate(args, retrieval_payload, layer_runs, redline_hits)
@@ -895,6 +1286,7 @@ def main(argv: list[str] | None = None) -> int:
         _write_json(art_dir / "retrieval.json", retrieval_payload)
         _write_json(art_dir / "memory.json", layer_runs.get("memory") or {})
         _write_json(art_dir / "replies.json", layer_runs.get("replies") or {})
+        _write_json(art_dir / "a_group.json", layer_runs.get("a_group") or {})
         _write_json(art_dir / "run_meta.json", {
             "label": args.label, "tree_minna_core": args.tree_minna_core,
             "tree_git_head": _tree_git_head(args.tree_minna_core),
@@ -903,6 +1295,12 @@ def main(argv: list[str] | None = None) -> int:
             "commit_pipeline_in_target_tree": replay.commit_pipeline_available(
                 args.tree_minna_core),
             "judge_used": bool((layer_runs.get("replies") or {}).get("judge_used")),
+            # OV-P4 (设计 8.1): the judge switch is a recorded run property, and
+            # router_timeouts counts the brain-log fallback lines so a run whose
+            # judge silently timed out is visible in the artifacts.
+            "router_enabled": not args.router_off,
+            "router_timeout_s": args.router_timeout,
+            "router_timeouts": _count_router_timeouts(art_dir),
             "reimport_books": reimport, "stack": {
                 key: stack_info.get(key) for key in
                 ("api_base", "brain_base", "api_up", "brain_up", "spawned")},
@@ -912,7 +1310,8 @@ def main(argv: list[str] | None = None) -> int:
         })
 
         if args.compare_with:
-            compare = _write_compare_md(args, art_dir, Path(args.compare_with))
+            compare = _write_compare_md(args, art_dir, Path(args.compare_with),
+                                        _success_checks(retrieval_payload, layer_runs))
             print(f"compare: {compare}")
 
         outcome = {"gate_result": gate_result, "retrieval_payload": retrieval_payload,
@@ -930,16 +1329,61 @@ def main(argv: list[str] | None = None) -> int:
         # an early bail-out (stack not up / book verify failed) already returned
         return 2
     stack_info["tree_git_head"] = _tree_git_head(args.tree_minna_core)
-    summary = _summary_md(args, outcome["gate_result"], outcome["retrieval_payload"],
-                          outcome["layer_runs"], state, stack_info,
-                          _metric_lines(args, outcome["gate_result"],
-                                        outcome["retrieval_payload"], outcome["layer_runs"]))
-    (art_dir / "summary.md").write_text(summary, encoding="utf-8")
+    metric_lines = _metric_lines(args, outcome["gate_result"], outcome["retrieval_payload"],
+                                 outcome["layer_runs"])
+    checks = _success_checks(outcome["retrieval_payload"], outcome["layer_runs"])
+    summary_path = art_dir / "summary.md"
+    summary_path.write_text(_summary_md(args, outcome["gate_result"],
+                                        outcome["retrieval_payload"],
+                                        outcome["layer_runs"], state, stack_info,
+                                        metric_lines, checks), encoding="utf-8")
+
+    # OV-P4 (设计 8.4): the three-piece bundle, its archive under ~/reports and
+    # the verify verdict. The AC-T8 row of the success table needs that
+    # verdict, so the summary is written twice — the archive copy is refreshed
+    # with the final text and re-verified, which is the verdict that counts.
+    bundle = report_bundle.write_bundle(
+        art_dir, _all_transcript_rows(outcome["layer_runs"]),
+        title=f"eval_p7 逐字稿（{args.label}）", run_id=art_dir.name,
+        summary_path=summary_path,
+        compare_path=(art_dir / "compare.md") if (art_dir / "compare.md").exists() else None,
+        sweep_path=Path(args.sweep_md) if args.sweep_md else None,
+        archive_root=None if args.no_archive else report_bundle.DEFAULT_ARCHIVE_ROOT)
+    checks.append({"id": "AC-T8", "item": "三件套 verify_bundle（transcripts.html/md + summary "
+                                         "（+compare）归档校验）",
+                   "bar": "通过", "measured": "PASS" if bundle["verify"]["ok"] else "FAIL",
+                   "ok": bundle["verify"]["ok"]})
+    summary_path.write_text(_summary_md(args, outcome["gate_result"],
+                                        outcome["retrieval_payload"],
+                                        outcome["layer_runs"], state, stack_info,
+                                        metric_lines, checks, bundle), encoding="utf-8")
+    if bundle["archive_dir"]:
+        shutil.copy2(summary_path, Path(bundle["archive_dir"]) / "summary.md")
+        problems = report_bundle.verify_bundle(
+            Path(bundle["archive_dir"]),
+            require_compare=bool(args.compare_with),
+            require_sweep=bool(args.sweep_md),
+            expected_turns=len(_all_transcript_rows(outcome["layer_runs"])))
+        bundle["verify"] = {"ok": not problems, "problems": problems}
+        checks[-1]["measured"] = "PASS" if bundle["verify"]["ok"] else "FAIL"
+        checks[-1]["ok"] = bundle["verify"]["ok"]
+        summary_path.write_text(_summary_md(args, outcome["gate_result"],
+                                            outcome["retrieval_payload"],
+                                            outcome["layer_runs"], state, stack_info,
+                                            metric_lines, checks, bundle), encoding="utf-8")
+        shutil.copy2(summary_path, Path(bundle["archive_dir"]) / "summary.md")
+    _write_json(art_dir / "bundle.json", bundle)
+    print(f"bundle: archive={bundle['archive_dir'] or '（未归档）'} "
+          f"verify={'PASS' if bundle['verify']['ok'] else 'FAIL'}")
+    for problem in bundle["verify"]["problems"]:
+        print(f"bundle verify problem: {problem}")
+
     print(f"artifacts: {art_dir}")
-    for line in _metric_lines(args, outcome["gate_result"], outcome["retrieval_payload"],
-                              outcome["layer_runs"]):
+    for line in metric_lines:
         print(line)
-    return 0 if outcome["gate_result"]["gate"] != gate.STATE_FAIL else 1
+    if outcome["gate_result"]["gate"] == gate.STATE_FAIL:
+        return 1
+    return 0 if bundle["verify"]["ok"] else 3
 
 
 if __name__ == "__main__":

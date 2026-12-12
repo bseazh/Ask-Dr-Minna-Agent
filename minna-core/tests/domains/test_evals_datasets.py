@@ -112,6 +112,14 @@ def test_threshold_blanks_are_not_implicit_zero():
 # replay_cases.yaml — the SCN-21 shape the replay engine walks
 # ---------------------------------------------------------------------------
 
+def _all_turns(case: dict) -> list[dict]:
+    """Every declared turn of a case, in either session shape."""
+    if case.get("sessions"):
+        return [turn for spec in case["sessions"] for turn in (spec.get("turns") or [])]
+    return [turn for key in ("session_1", "session_2")
+            for turn in (case.get(key) or [])]
+
+
 def test_replay_cases_structure():
     data = _load("replay_cases.yaml")
     assert data["version"] == 1
@@ -130,40 +138,97 @@ def test_replay_cases_structure():
                    for value in facts.values())
         assert case.get("forbidden_memory"), "每条用例至少一条记忆层幻觉红线"
 
-        # sessions: non-empty first session, variant kinds legal
-        assert case.get("session_1"), f"{case['id']}: 缺第一场"
-        for key in ("session_1", "session_2"):
-            for turn in case.get(key) or []:
+        # sessions: OV-P4 多场写法（sessions 列表）与旧两场写法（session_1/2 +
+        # commit_between）二选一，不得混用；每场至少一轮。
+        assert bool(case.get("sessions")) != bool(case.get("session_1")), \
+            f"{case['id']}: sessions 与 session_1/session_2 两种写法只能取其一"
+        specs = replay.case_sessions(case)
+        assert specs and specs[0]["turns"], f"{case['id']}: 缺第一场"
+        assert all(spec["turns"] for spec in specs), f"{case['id']}: 每场至少一轮"
+        assert len({spec["id"] for spec in specs}) == len(specs), "场 id 不得重复"
+        for spec in specs:
+            for turn in spec["turns"]:
                 assert turn.get("text", "").strip(), "台词不能为空"
                 assert turn.get("kind", "normal") in TURN_KINDS
                 for slot in turn.get("gives") or []:
                     assert slot in SLOT_KEYS, f"未知槽位 {slot}"
                 for slot in turn.get("expect_no_ask") or []:
                     assert slot in SLOT_KEYS, f"未知槽位 {slot}"
-        # the second session exists when the case exercises the commit pipeline
-        if case.get("commit_between"):
-            assert case.get("session_2"), f"{case['id']}: 提交后应有第二场"
+        # a commit_after session must be followed by another session (otherwise
+        # there is nothing the committed memory could carry into)
+        for position, spec in enumerate(specs[:-1]):
+            if spec["commit_after"]:
+                assert specs[position + 1]["turns"], \
+                    f"{case['id']}: {spec['id']} 提交后应有下一场"
+        # the commit key only exists in the legacy shape
+        if case.get("sessions"):
+            assert "commit_between" not in case, \
+                f"{case['id']}: commit_between 属旧写法，多场用 commit_after"
+        else:
+            if case.get("commit_between"):
+                assert case.get("session_2"), f"{case['id']}: 提交后应有第二场"
+        # the per-case language pin must be a known档 (empty inherits the default)
+        assert case.get("language", "zh-CN") in {"zh-CN", "zh-Hant", "yue", "en", ""}, \
+            f"{case['id']}: 未知语言 pin"
 
     # the replay engine must read exactly what this file declares
     assert replay.load_cases(EVALS / "datasets" / "replay_cases.yaml") == cases
 
 
 def test_replay_cases_cover_the_four_spec_variants():
-    """SCN-21/22: the dataset must actually exercise the four failure classes."""
+    """SCN-21/22 + OV-P4 设计 8.3: the dataset must exercise the four failure
+    classes AND the new per-turn assertion fields."""
     cases = {case["id"]: case for case in _load("replay_cases.yaml")["cases"]}
-    kinds = {turn.get("kind", "normal")
-             for case in cases.values() for key in ("session_1", "session_2")
-             for turn in case.get(key) or []}
+    kinds = {turn.get("kind", "normal") for case in cases.values()
+             for turn in _all_turns(case)}
     assert {"typo", "homophone"} <= kinds, "缺错字/同音字变体轮"
-    assert any(case.get("commit_between") for case in cases.values())
+    assert any(replay.case_sessions(case)[0]["commit_after"]
+               for case in cases.values()), "缺场间提交用例"
     assert any(turn.get("expect_no_ask") for case in cases.values()
-               for turn in case.get("session_2") or []), "第二场缺「不得重问」断言"
+               for turn in _all_turns(case)), "缺「不得重问」断言"
     assert any(turn.get("expect_clarify") for case in cases.values()
-               for key in ("session_1", "session_2") for turn in case.get(key) or []), \
+               for turn in _all_turns(case)), \
         "缺噪音轮（温和澄清、阶段不得推进）"
     assert any(turn.get("expect_return_confirm") for case in cases.values()
-               for key in ("session_1", "session_2") for turn in case.get(key) or []), \
+               for turn in _all_turns(case)), \
         "缺跨会话回访确认句轮（OV-P2 / AC-T4）"
+    # OV-P4 (设计 8.3): the three-session b1 with the awaiting_confirm unlock
+    three = [case for case in cases.values() if len(case.get("sessions") or ()) >= 3]
+    assert three, "缺三场用例（b1：摸底→提交→回访+建议→提交→新问题）"
+    for case in three:
+        turns = _all_turns(case)
+        assert any(turn.get("expect_direct_advice") for turn in turns), \
+            f"{case['id']}: 缺 awaiting_confirm 建议阶段解锁轮"
+    assert any(turn.get("expect_citations") for case in cases.values()
+               for turn in _all_turns(case)), "缺 expect_citations 断言轮（AC-T1）"
+    assert any(turn.get("expect_no_substring") for case in cases.values()
+               for turn in _all_turns(case)), "缺文字降级话术探针轮（T-10）"
+
+
+def test_replay_cases_cover_the_four_tier_languages():
+    """OV-P4 (AC-T5 / T-7): the four language cases must all pin zh-CN and
+    expect the four different reply languages — that is what proves the text
+    channel's detection really overrides the request pin."""
+    cases = {case["id"]: case for case in _load("replay_cases.yaml")["cases"]}
+    language_cases = {case_id: case for case_id, case in cases.items()
+                      if case_id.startswith("lang_")}
+    expected = {"lang_simplified_book_transfer": "zh-CN",
+                "lang_traditional_overrides_pin": "zh-Hant",
+                "lang_cantonese_overrides_pin": "yue",
+                "lang_english_overrides_pin": "en"}
+    assert set(language_cases) == set(expected), "四档语言用例缺一"
+    for case_id, want in expected.items():
+        case = language_cases[case_id]
+        assert case.get("language", "zh-CN") == "zh-CN", \
+            f"{case_id}: 必须 pin zh-CN，用来验证检测覆盖请求 pin（T-7）"
+        pinned = [turn.get("expect_language") for turn in _all_turns(case)
+                  if turn.get("expect_language")]
+        assert pinned == [want], f"{case_id}: expect_language 应为 {want}"
+    # M8/T-8: the simplified case is the book-transfer probe and must demand
+    # citations too (the 《先连心》 material arrives in traditional Chinese).
+    simplified = language_cases["lang_simplified_book_transfer"]
+    assert any(turn.get("expect_citations") for turn in _all_turns(simplified)), \
+        "简体转写用例必须同时钉 expect_citations（繁体资料转写验纯简体）"
 
 
 # ---------------------------------------------------------------------------
@@ -410,16 +475,23 @@ def test_run_case_records_the_commit_skip_reason_it_is_given():
     """无提交驱动时，产物里的 skipped_reason 必须区分「树没有管线」和「flag 强制」。"""
 
     class _StubClient:
-        """The three calls run_session makes, without any HTTP."""
+        """The calls run_case makes, without any HTTP."""
+
+        def __init__(self):
+            self.finished: list[str] = []
 
         def admit_session(self, headers):
-            return "sess_1"
+            return f"sess_{len(self.finished) + 1}"
 
         def durable_state(self, session_id):
             return {}
 
-        def ask_brain(self, text, session_id, parent_user_id):
+        def ask_brain(self, text, session_id, parent_user_id, *, language=None):
             return {"reply": "好的，我在听。", "citations": {}, "latency_ms": 1, "error": ""}
+
+        def finish_session(self, headers, session_id):
+            self.finished.append(session_id)
+            return True
 
         def facts_document(self, session_id):
             return ""
@@ -435,6 +507,78 @@ def test_run_case_records_the_commit_skip_reason_it_is_given():
                                       parent={"user_id": "u1", "headers": {}},
                                       commit_driver=None)
     assert record_baseline["commit"]["skipped_reason"] == "no_commit_pipeline_in_target_tree"
+
+
+def test_case_sessions_reads_both_shapes_and_run_case_walks_them():
+    """OV-P4 (设计 8.3): the new ``sessions`` multi-session shape and the legacy
+    ``session_1/2 + commit_between`` shape normalize to the same spec list."""
+
+    class _StubClient:
+        """One fake session per admit; replies are canned, no HTTP."""
+
+        def __init__(self):
+            self.admitted = 0
+            self.finished: list[str] = []
+            self.languages: list[str] = []
+
+        def admit_session(self, headers):
+            self.admitted += 1
+            return f"sess_{self.admitted}"
+
+        def durable_state(self, session_id):
+            return {}
+
+        def ask_brain(self, text, session_id, parent_user_id, *, language=None):
+            self.languages.append(language)
+            return {"reply": "好的，我在听。", "citations": {}, "latency_ms": 1, "error": ""}
+
+        def finish_session(self, headers, session_id):
+            self.finished.append(session_id)
+            return True
+
+        def facts_document(self, session_id):
+            return ""
+
+    legacy = {"id": "legacy", "facts": {}, "forbidden_memory": ["x"],
+              "session_1": [{"text": "你好", "kind": "normal"}],
+              "commit_between": True,
+              "session_2": [{"text": "还在吗", "kind": "normal"}]}
+    multi = {"id": "multi", "facts": {}, "forbidden_memory": ["x"],
+             "sessions": [
+                 {"id": "session_1", "commit_after": True,
+                  "turns": [{"text": "你好", "kind": "normal"}]},
+                 {"id": "session_2", "commit_after": True,
+                  "turns": [{"text": "还行吧", "kind": "normal"}]},
+                 {"id": "session_3",
+                  "turns": [{"text": "新问题", "kind": "normal"}]}]}
+    assert [s["id"] for s in replay.case_sessions(legacy)] == ["session_1", "session_2"]
+    assert [s["commit_after"] for s in replay.case_sessions(legacy)] == [True, False]
+    assert [(s["id"], s["commit_after"]) for s in replay.case_sessions(multi)] == \
+        [("session_1", True), ("session_2", True), ("session_3", False)]
+
+    client = _StubClient()
+    record = replay.run_case(multi, client=client,  # type: ignore[arg-type]
+                             parent={"user_id": "u1", "headers": {}},
+                             commit_driver=None,
+                             commit_skip_reason="commit_skipped_by_flag")
+    # three sessions admitted, two commits attempted (each skipped with a reason)
+    assert client.admitted == 3 and len(client.finished) == 0
+    assert len(record["commits"]) == 2
+    assert record["commit"]["skipped_reason"] == "commit_skipped_by_flag"
+    assert record["session_turns"] == {"session_1": 1, "session_2": 1, "session_3": 1}
+    # evidence session = the LAST played session (nothing completed)
+    assert record["evidence_session"] == "session_3"
+    assert record["session_1_turns"] == 1 and record["session_2_turns"] == 1
+    # per-case language rides every ask_brain call
+    assert client.languages == ["zh-CN", "zh-CN", "zh-CN"]
+    assert record["language"] == "zh-CN"
+    # the detector hook (OV-P4) stamps the detected language on each turn
+    record_lang = replay.run_case(
+        dict(multi, language=""), client=_StubClient(),  # type: ignore[arg-type]
+        parent={"user_id": "u2", "headers": {}},
+        reply_language_fn=lambda reply: "zh-CN")
+    assert [turn["detected_language"] for turn in record_lang["turns"]] == \
+        ["zh-CN", "zh-CN", "zh-CN"]
 
 
 def test_typo_variant_stage_move_is_counted_as_stage_misled():
@@ -797,3 +941,223 @@ def test_sweep_md_marks_fallback_truncation_cells_and_budget_caveat(tmp_path):
     assert "K=4 投放 ≈2931 字" in md  # 2198/3*4
     # 拍板处的 K=4 复议警示
     assert "K=4 复议警示" in md and "真实 K=4 投放宽度未实测" in md
+
+
+# ---------------------------------------------------------------------------
+# OV-P4 turn-level assertions + the three-piece bundle (设计 7 / 设计 8, AC-T8)
+# ---------------------------------------------------------------------------
+
+def _meta(count: int) -> dict:
+    """A minna_meta payload with ``count`` structured citations."""
+    return {"citations": [{"title": "书", "section": "节", "depth": "L2",
+                           "excerpt": "摘"} for _ in range(count)]}
+
+
+def test_citation_coverage_counts_expect_citations_turns_only():
+    turns = [{"case": "c", "session": 1, "index": 1, "expect_citations": True,
+              "citations": _meta(2)},
+             {"case": "c", "session": 1, "index": 2, "expect_citations": True,
+              "citations": {}},
+             {"case": "c", "session": 1, "index": 3, "expect_citations": False,
+              "citations": {}}]
+    stat = metrics.citation_coverage(turns)
+    assert stat["expected"] == 2 and stat["with_citations"] == 1
+    assert stat["rate"] == 0.5
+    assert stat["details"][1]["ok"] is False and stat["details"][1]["count"] == 0
+    assert metrics.citation_coverage([])["rate"] is None
+
+
+def test_return_visit_assertions_cover_confirm_and_advice_unlock():
+    turns = [{"case": "c", "session": 2, "index": 1, "expect_return_confirm": True,
+              "return_confirm_seen": True},
+             {"case": "c", "session": 2, "index": 2, "expect_direct_advice": True,
+              "stage_after": "stage_4_advice"},
+             {"case": "c", "session": 2, "index": 3, "expect_direct_advice": True,
+              "stage_after": "stage_2_discovery"}]
+    stat = metrics.return_visit_assertions(turns)
+    assert stat["confirm_expected"] == 1 and stat["confirm_seen"] == 1
+    assert stat["advice_expected"] == 2 and stat["advice_seen"] == 1
+    missed = stat["advice_details"][1]
+    assert missed["reached"] is False and missed["stage_after"] == "stage_2_discovery"
+
+
+def test_language_consistency_matches_expect_language_and_counts_distribution():
+    turns = [{"case": "a", "session": 1, "index": 1, "expect_language": "zh-Hant",
+              "detected_language": "zh-Hant"},
+             {"case": "b", "session": 1, "index": 1, "expect_language": "en",
+              "detected_language": "zh-CN"},
+             {"case": "c", "session": 1, "index": 1, "detected_language": "yue"}]
+    stat = metrics.language_consistency(turns)
+    assert stat["expected"] == 2 and stat["matched"] == 1 and stat["rate"] == 0.5
+    assert stat["details"][1]["match"] is False
+    assert stat["detected_distribution"] == {"zh-Hant": 1, "zh-CN": 1, "yue": 1}
+
+
+def test_degrade_wording_check_counts_each_needle():
+    turns = [{"case": "d", "session": 1, "index": 1, "expect_no_substring": ["语音", "語音"],
+              "reply": "我们继续说吧。"},
+             {"case": "d", "session": 1, "index": 2, "expect_no_substring": ["语音"],
+              "reply": "语音服务这会儿有点忙。"}]
+    stat = metrics.degrade_wording_check(turns)
+    assert stat["checked"] == 3 and stat["violations"] == 1
+    assert stat["details"][0]["needle"] == "语音"
+
+
+def test_bare_answer_fallback_check_flags_hedging_wording_only_on_bare_turns():
+    bare_hedge = {"case": "a_group", "session_id": "q1", "index": 1, "citations": {},
+                  "reply": "这个话题我的资料里没有找到相关内容。"}
+    bare_clean = {"case": "a_group", "session_id": "q2", "index": 2, "citations": {},
+                  "reply": "先蹲下来和孩子平视，再描述你看到的行为。"}
+    cited = {"case": "a_group", "session_id": "q3", "index": 3, "citations": _meta(1),
+             "reply": "知识库里写了……"}
+    stat = metrics.bare_answer_fallback_check([bare_hedge, bare_clean, cited])
+    assert stat["bare_answers"] == 2 and stat["fallback_hits"] == 1
+    assert stat["details"][0]["word"] == "我的资料"
+    assert stat["details"][0]["session"] == "q1"
+
+
+def _bundle_rows(count: int = 3) -> list[dict]:
+    return [
+        {"group": "replay", "case": "c1", "session": "session_1", "index": i,
+         "kind": "normal", "question": f"合成问题 {i}",
+         "reply": f"合成回复 {i}", "stage": "stage_1_empathy → stage_2_discovery",
+         "citations": _meta(1)["citations"] if i == 1 else [],
+         "language": "zh-CN", "latency_ms": 100 + i, "error": "",
+         "expects": {"expect_citations": i == 1, "expect_language": "zh-CN" if i == 1 else ""}}
+        for i in range(1, count + 1)]
+
+
+def test_bundle_writes_three_pieces_and_verify_passes(tmp_path):
+    from evals import report_bundle
+
+    art = tmp_path / "eval_p7_unit"
+    art.mkdir()
+    summary = ("# 汇总\n\n## 成功标准对照\n\n| 项 | 结论 |\n|---|---|\n| AC-T1 | ✅ |\n")
+    (art / "summary.md").write_text(summary, encoding="utf-8")
+    rows = _bundle_rows()
+    result = report_bundle.write_bundle(
+        art, rows, title="unit", run_id="unit", summary_path=art / "summary.md",
+        compare_path=None, sweep_path=None, archive_root=tmp_path / "reports")
+    assert result["verify"]["ok"], result["verify"]["problems"]
+    assert (art / "transcripts.md").exists() and (art / "transcripts.html").exists()
+    # the archive carries the same three pieces
+    archive = Path(result["archive_dir"])
+    assert archive.exists()
+    for name in ("transcripts.md", "transcripts.html", "summary.md"):
+        assert (archive / name).exists(), name
+    # the md keeps every turn verbatim (合成用例台词除外口径)
+    md = (art / "transcripts.md").read_text(encoding="utf-8")
+    assert "合成问题 1" in md and "合成回复 1" in md and md.count("#### ") == len(rows)
+    # the html is flat: one block per turn with the four markers
+    html = (art / "transcripts.html").read_text(encoding="utf-8")
+    assert html.count('class="turn"') == len(rows)
+    for marker in report_bundle.TURN_MARKER_KEYS:
+        assert f"{marker}:" in html
+    # verify fails loudly when a piece is removed or the html collapses
+    slim = tmp_path / "slim"
+    slim.mkdir()
+    (slim / "transcripts.html").write_text(html.replace('class="turn"', 'class="x"'),
+                                           encoding="utf-8")
+    (slim / "summary.md").write_text(summary, encoding="utf-8")
+    problems = report_bundle.verify_bundle(slim, expected_turns=len(rows))
+    assert any("transcripts.md: missing" in item for item in problems)
+    assert any("turn blocks" in item for item in problems)
+    folded = tmp_path / "folded"
+    folded.mkdir()
+    (folded / "transcripts.html").write_text("<details><summary>x</summary></details>",
+                                             encoding="utf-8")
+    (folded / "transcripts.md").write_text("x", encoding="utf-8")
+    (folded / "summary.md").write_text(summary, encoding="utf-8")
+    problems = report_bundle.verify_bundle(folded)
+    assert any("not flat" in item for item in problems)
+
+
+def test_bundle_verify_requires_compare_and_sweep_when_asked(tmp_path):
+    from evals import report_bundle
+
+    art = tmp_path / "b"
+    art.mkdir()
+    (art / "transcripts.md").write_text("#### t\n", encoding="utf-8")
+    (art / "transcripts.html").write_text(
+        '<div class="turn"><div class="meta">stage: a · citations: 0 · language: zh-CN '
+        "· latency: 5ms</div></div>", encoding="utf-8")
+    (art / "summary.md").write_text("成功标准 ✅\n", encoding="utf-8")
+    problems = report_bundle.verify_bundle(art, require_compare=True, require_sweep=True)
+    assert any("compare.md: missing" in item for item in problems)
+    assert any("retrieval_sweep.md: missing" in item for item in problems)
+    (art / "compare.md").write_text("## 口径说明\n", encoding="utf-8")
+    (art / "retrieval_sweep.md").write_text("sweep\n", encoding="utf-8")
+    assert report_bundle.verify_bundle(art, require_compare=True, require_sweep=True) == []
+
+
+def test_success_criteria_table_renders_check_and_cross_marks():
+    from evals import report_bundle
+
+    table = report_bundle.success_criteria_table([
+        {"id": "AC-T1", "item": "引用非空", "bar": "≥15/22", "measured": "16/22", "ok": True},
+        {"id": "AC-T2", "item": "Recall@3", "bar": "≥0.85", "measured": "0.7273", "ok": False},
+    ])
+    assert "| AC-T1 | 引用非空 | ≥15/22 | 16/22 | ✅ |" in table
+    assert "| AC-T2 | Recall@3 | ≥0.85 | 0.7273 | ❌ |" in table
+
+
+def test_transcript_rows_reads_both_replay_and_a_group_turns():
+    from evals import report_bundle
+
+    replay_turns = [{"case": "c1", "session_id": "session_2", "index": 1,
+                     "kind": "normal", "question_text": "问", "reply": "答",
+                     "stage_before": "a", "stage_after": "b",
+                     "citations": _meta(1), "detected_language": "zh-CN",
+                     "latency_ms": 5, "error": "", "expect_citations": True}]
+    a_rows = [{"case": "a_group", "session_id": "q03", "index": 3, "question": "问3",
+               "reply": "答3", "citations": {}, "detected_language": "zh-CN",
+               "latency_ms": 6, "error": "", "stage": "stage_4_advice",
+               "expect_citations": True}]
+    rows = report_bundle.transcript_rows(replay_turns, a_rows)
+    assert [row["group"] for row in rows] == ["replay", "a_group"]
+    assert rows[0]["session"] == "session_2" and rows[1]["session"] == "q03"
+    md = report_bundle.build_transcripts_md(rows, title="t")
+    assert "组二：A 组 22 问对话重放" in md and "q03" in md
+    html = report_bundle.build_transcripts_html(rows, title="t")
+    assert html.count('class="turn"') == 2 and "<details" not in html
+
+
+def test_bundle_flags_hollow_rows_and_case_records_are_not_turns(tmp_path):
+    """The silent-bundle failure mode the first acceptance run hit.
+
+    ``transcript_rows`` wants FLATTENED turn dicts; feeding it whole case
+    records (whose turns live under ``record["turns"]``) yields rows with no
+    家长 line and no reply — the counts still match, the structural verify
+    still passes, and the bundle keeps zero verbatim evidence. ``write_bundle``
+    must flag that loudly (回归自 run p7_20261212-031828 的七条空行).
+    """
+    from evals import report_bundle
+
+    # a case RECORD (what run_replay returns), NOT a turn
+    case_record = {"case": "c1", "description": "d", "turns": [{
+        "case": "c1", "session": 1, "session_id": "session_1", "index": 1,
+        "question_text": "问", "reply": "答"}]}
+    hollow_rows = report_bundle.transcript_rows([case_record], [])
+    assert not hollow_rows[0]["question"] and not hollow_rows[0]["reply"]
+
+    art = tmp_path / "hollow"
+    art.mkdir()
+    (art / "summary.md").write_text("成功标准 ✅\n", encoding="utf-8")
+    result = report_bundle.write_bundle(
+        art, hollow_rows, title="unit", run_id="hollow",
+        summary_path=art / "summary.md", compare_path=None, sweep_path=None,
+        archive_root=tmp_path / "reports")
+    assert not result["verify"]["ok"]
+    assert any("hollow" in item for item in result["verify"]["problems"])
+
+    # the same turns, flattened first, produce a clean bundle
+    flat_rows = report_bundle.transcript_rows(case_record["turns"], [])
+    assert flat_rows[0]["question"] == "问" and flat_rows[0]["reply"] == "答"
+    good = tmp_path / "good"
+    good.mkdir()
+    (good / "summary.md").write_text("成功标准 ✅\n", encoding="utf-8")
+    result = report_bundle.write_bundle(
+        good, flat_rows, title="unit", run_id="good",
+        summary_path=good / "summary.md", compare_path=None, sweep_path=None,
+        archive_root=tmp_path / "reports")
+    assert result["verify"]["ok"], result["verify"]["problems"]
