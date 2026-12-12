@@ -62,17 +62,21 @@ GUIDELINES_PATH = Path(__file__).with_name("dialogue_guidelines.yaml")
 ROUTER_ENABLED_ENV = "MINNA_ROUTER_ENABLED"
 ROUTER_TIMEOUT_ENV = "MINNA_ROUTER_TIMEOUT_S"
 
-# 3.0 baseline (2026-12-10, local loopback stack) set the judgment budget to
-# 0.8s from the 2000ms voice first-response budget; the P4 总验收 (eval_p7_
-# 20261212-034606, qwen-flash) measured ~14% of judgments losing to that
-# budget (5/37; run2 at 2.0s still lost 5/37) and every timeout silently
-# voids the switch back to the rule machine. The default is now a 3.0s cap:
-# it bounds the SLOW TAIL only — the judgment typically returns in ~1s, and on
-# advice-stage turns it overlaps the retrieval, so the cap costs no wall clock
-# unless the model actually hangs. Same cap as the voice retrieval budget;
-# text turns have their own 1.2s retrieval budget. Tighter budgets stay
-# possible via ``MINNA_ROUTER_TIMEOUT_S`` (the ``router_budget_tight``
-# warning flags the voiding-the-switch combination).
+# The 3.0 baseline (2026-12-10, local loopback stack) set the judgment budget
+# to 0.8s from the 2000ms voice first-response budget — but the documented
+# light-model medians (~0.8s qwen-turbo, ~0.9s qwen-flash) sit on/above it, so
+# with the switch on the judgment kept losing to its own timeout, and every
+# timeout silently voids the switch back to the rule machine. Verifiable
+# artifact: the P4 acceptance run4 (eval_p7_20261212-034606, qwen-flash)
+# logged 5/37 judgment-timeout fallbacks (~14%) even at the eval's 2.0s
+# budget; the 0.8s default is strictly worse, hence the 3.0s default. It
+# bounds the SLOW TAIL only — the judgment typically returns in ~1s, and on
+# advice-stage turns it overlaps the retrieval, so the cap costs no wall
+# clock unless the model actually hangs. It is a SEPARATE value from the
+# retrieval budgets (``knowledge.VOICE_RETRIEVAL_BUDGET_S`` 0.8s /
+# ``TEXT_RETRIEVAL_BUDGET_S`` 1.2s). Tighter budgets stay possible via
+# ``MINNA_ROUTER_TIMEOUT_S`` (the ``router_budget_tight`` warning flags the
+# voiding-the-switch combination).
 ROUTER_TIMEOUT_DEFAULT_S = 3.0
 
 ROUTER_TEMPERATURE = 0.1
@@ -89,10 +93,11 @@ DETAIL_INVALID = "invalid_payload"
 DETAIL_PROMPT_ERROR = "prompt_error"
 
 # F5 (review): below this the judgment mostly loses to its own timeout — the
-# measured light-model medians are ~0.8s (qwen-turbo) and ~0.9s (qwen-flash)
-# against the 0.8s default budget, and a timeout fallback silently voids the
-# switch. Raised as ONE process-level warning (config + reason code, never
-# dialogue text) so a misconfigured budget is visible in ops logs.
+# measured light-model medians are ~0.8s (qwen-turbo) and ~0.9s (qwen-flash),
+# historically above the pre-P4-fix 0.8s default, and a timeout fallback
+# silently voids the switch. Raised as ONE process-level warning (config +
+# reason code, never dialogue text) so a misconfigured budget is visible in
+# ops logs.
 ROUTER_BUDGET_TIGHT_S = 1.0
 
 MAX_LOG_CHARS = 120

@@ -257,6 +257,11 @@ FOUR_TIER_CASES = (
     ('唔使擔心，慢慢嚟。', 'yue'),
     ('我個仔唔肯做功課，點算呀？', 'yue'),
     ('係咪呀', 'yue'),
+    # 係呀/係咯 are high-frequency short Cantonese acknowledgements (review
+    # nit-1 fix): the WORD path (checked before the conjunction rule) keeps
+    # them yue even though 係 alone is an ambiguous single.
+    ('係呀', 'yue'),
+    ('係咯', 'yue'),
     ('聽唔清', 'yue'),
     ('屋企', 'yue'),
     ('去邊個？', 'yue'),

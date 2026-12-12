@@ -77,10 +77,14 @@ _YUE_SINGLE = "嘅佢咗唔啲喺嗰嚟睇畀咩乜啱咁哋嘢仲冇噏嬲唞"
 # 「沒關係」「我想傾訴一下」): it only counts alongside a Cantonese-exclusive
 # function character from _YUE_SINGLE.
 _YUE_AMBIGUOUS_SINGLE = "係傾"
-# 强粤语双字词表 — any hit decides yue on its own.
+# 强粤语双字词表 — any hit decides yue on its own. 係呀/係咯 are high-frequency
+# short Cantonese acknowledgements: 係 is an AMBIGUOUS single (P4 review
+# nit-1), so without these bigrams 「係呀」「係咯」 would drop from yue to the
+# zh-CN pin under the conjunction rule — the word path (checked first)
+# restores them.
 _YUE_WORDS: tuple[str, ...] = (
     "點解", "點樣", "點算", "邊個", "屋企", "返學", "唔使", "唔好", "唔係",
-    "係咪", "聽唔清", "冇用", "試下",
+    "係咪", "係呀", "係咯", "聽唔清", "冇用", "試下",
 )
 
 # Unambiguous simplified/traditional everyday pairs (设计 7.1 step 3: ~350

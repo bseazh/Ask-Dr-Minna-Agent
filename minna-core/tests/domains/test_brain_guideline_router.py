@@ -925,10 +925,11 @@ def test_judge_model_stays_on_the_light_tier(monkeypatch):
 
 
 def test_router_timeout_defaults_to_three_seconds(monkeypatch):
-    """OV-P4 总验收复议抓手②（.pipeline/p4-acceptance.md 第三节）：qwen-flash
-    在 0.8s/2.0s 预算下各有 5/37 判定超时回退（超时即静默作废整个判定开关），
-    生产侧默认提到 3.0s——它只是慢尾的封顶，判定通常 ~1s 返回，advice 轮还
-    与检索重叠，不给正常轮加墙钟。环境覆盖与硬钳制不变。"""
+    """OV-P4 总验收复议抓手②（.pipeline/p4-acceptance.md 第三节）：验收轮
+    run4（eval_p7_20261212-034606）在 2.0s 评测预算下实测 5/37 判定超时回退
+    （超时即静默作废整个判定开关），旧 0.8s 默认低于 qwen-flash 实测中位
+    ~0.9s、只会更差，生产侧默认提到 3.0s——它只是慢尾的封顶，判定通常 ~1s
+    返回，advice 轮还与检索重叠，不给正常轮加墙钟。环境覆盖与硬钳制不变。"""
     monkeypatch.delenv('MINNA_ROUTER_TIMEOUT_S', raising=False)
     assert gr.router_timeout_s() == gr.ROUTER_TIMEOUT_DEFAULT_S == 3.0
     monkeypatch.setenv('MINNA_ROUTER_TIMEOUT_S', '2.5')
