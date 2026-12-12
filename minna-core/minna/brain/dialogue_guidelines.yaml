@@ -144,7 +144,11 @@ stages:
       - 绝不出现书名或资料来源
     skip_when: []
 
-# 检索约束（与知识检索白名单一致）：只有建议阶段允许检索，判定只能在该阶段置 wanted=true。
+# 检索约束（与知识检索白名单一致）。T-15 下线后「只有建议阶段才检索」的旧契约退役：
+# - allowed_stage 仍锁规则机默认门控（建议阶段的常规检索不变）；
+# - allow_direct_knowledge=true 表示判定可以在任意阶段对「家长明确问方法/概念」的知识直问
+#   置 wanted=true（不跳级），由大脑按通道放行（文字通道提前检索，语音通道维持仅建议阶段）。
 retrieval:
   allowed_stage: stage_4_advice
+  allow_direct_knowledge: true
   query_max_chars: 200

@@ -369,17 +369,17 @@ if not state_known:
 
 ### Phase 1：检索接线（P1/P2）+ 降级话术分通道（P8）+ T-15 契约下线
 
-- [ ] **1.1** 更新 `dialogue_guidelines.yaml:147-150`（新增 `retrieval.allow_direct_knowledge: true` 与新注释）及 `guideline_router.py:151,196-200` 校验；验证：`cd minna-core && ../cv-engine/.venv/bin/python -m minna.brain.guideline_router --check`。
-- [ ] **1.2** 改造 `guideline_router.py:464-480`（判定提示词允许知识直问任意阶段开检索且不跳级）、`:603-621`（放宽非 advice 钳制，清理 T-15 旧注释）、`:840-868`（`apply_reply_stage` 支持 `advance_counters=False`）。
-- [ ] **1.3** 改造 `prompts.py`（新增 `KNOWLEDGE_DIRECT_PROMPT`）与 `brain/app.py:836-1173`：抽取共享谓词 `_should_promote_retrieval()` 统一非流式 `:928` 与流式 `:1123`；知识直问轮使用 `KNOWLEDGE_DIRECT_PROMPT` + `style_check(..., stage=STAGE_4)` 并保持 `state.stage` 与计数器不变；无命中自然裸答无兜底话术（M2）。
-- [ ] **1.4** 全仓 3 处收口降级话术分通道（M9）：`brain/app.py:146-151,952` `DEGRADES_BY_CHANNEL`、`api/app.py:243`、`domains/plans_reports/summary_service.py:21`，同步更新 `cv-engine/scripts/e2e_wave16_dialogue_quality_verify.py:122` 正则。
-- [ ] **1.5** 更新旧钳制单测（`test_brain_guideline_router.py:401,457`），新增文字非流式 + 流式 SSE 两通道知识直问契约测试（AC-T7）、无命中裸答测试、不推进阶段测试、语音通道隔离测试、`test_brain_summary_channel.py` 扩展与 `test_brain_lang_and_degrade.py`（降级部分）。
-- [ ] **1.6** 执行 T-15 反证演练：临时把 `guideline_router.py:615` 改回旧钳制，确认文字+流式两通道契约测试 **2/2 FAIL**，记录失败输出到 PR 说明后还原。
-- [ ] **1.7** Phase 1 验证与验收登记：
-  - `cd minna-core && ../cv-engine/.venv/bin/pytest -v tests/domains/test_brain_guideline_router.py tests/domains/test_brain_state_machine.py tests/domains/test_brain_summary_channel.py tests/domains/test_brain_lang_and_degrade.py`
-  - `cd minna-core && ./scripts/run_domain_tests.sh all`
-  - `cd cv-engine && make test`
-  - 在 `docs/07_验收对照表.md` 登记并回填 `ACC-OV-27`（检索接线/T-15 下线）与 `ACC-OV-28`（降级话术分通道）。
+- [x] **1.1** 更新 `dialogue_guidelines.yaml`（新增 `retrieval.allow_direct_knowledge: true` 与新注释）及 `guideline_router.py` 校验（缺省=False、非 bool 报 `retrieval.allow_direct_knowledge must be a bool`）；实做：`Guidelines` 增加 `allow_direct_knowledge` 字段，`--check` 输出不变（`guidelines ok`）。
+- [x] **1.2** 改造 `guideline_router.py`：`_JUDGE_SYSTEM_PROMPT` 删除「只有建议阶段才允许 retrieve.wanted=true」并新增知识直问准则（任意阶段置 wanted、给 query、不跳级）；`validate_decision` 打断解析先于检索钳制，旧钳制放宽为「旗标开 + interrupt=none + query 有实质内容才放行」（建议阶段永不钳制）；`apply_reply_stage(state, stage, *, advance_counters=True)`，False 时不改 `state.stage`、不消耗计数。
+- [x] **1.3** 改造 `prompts.py`（`KNOWLEDGE_DIRECT_PROMPT`，锚点【本轮任务·知识直问】）与 `brain/app.py`：共享谓词 `_should_promote_retrieval()` 统一非流式 `_finalize_retrieval` 与流式 `searching` 帧；知识直问轮 `reply_mode="knowledge_direct"`（`_take_judgment` 判定分支），`_generate_answer` 以 `gate_stage=STAGE_4` 驱动提示词/兜底/温度/重写文案/style_check，机器原地不动；无命中不拼 `KNOWLEDGE_INSTRUCTION` 自然裸答；`knowledge.py` 的 stage 断言未动（`_retrieve_promoted` 仍显式传 `stage_4`）。
+- [x] **1.4** 全仓 3 处收口降级话术分通道（M9）：`brain/app.py` `DEGRADES_BY_CHANNEL`（voice 四语原话术 + 补 zh-Hant；text 四语「周博士这会儿有点忙…」，summary 归 text）+ `_degraded_line()`；`api/app.py` `/api/v1/chat/text` 超时文案、`summary_service.py` `BRAIN_UNAVAILABLE_NOTICE` 同步替换；`e2e_wave16_dialogue_quality_verify.py` `DEAD_END_RE` 兼容「周博士这会儿有点忙｜周博士這會兒有點忙」。
+- [x] **1.5** 更新旧钳制单测（替换为放行/钳制矩阵两条，钳制日志测试改经 interrupt 触发）；新增文字非流式 JSON + 流式 SSE 两通道知识直问契约测试（OV 1 次调用、citations 非空、书目片段 + KNOWLEDGE_DIRECT_PROMPT 进答案提示词、stage/计数不推进、正文未被兜底替换）、无命中裸答测试、`apply_reply_stage` 跳计数单测、语音通道隔离测试、判定准则退役断言；`test_brain_summary_channel.py` 新增 summary 死 LLM 落 text 文案测试；新建 `test_brain_lang_and_degrade.py`（通道分词表、三通道死 LLM、api+summary 静态断言、非语音文件零「语音服务」残留、9 处字典 zh-Hant 键、四语言 helper 零 KeyError、zh-Hant 长度上限）。四文件合计 119 条。
+- [x] **1.6** T-15 反证演练已执行：临时恢复旧钳制 `if retrieve_wanted and next_stage != guidelines.retrieval_stage:` 后两条通道契约测试 **2/2 FAIL**（0 passed），输出存本分支 `.pipeline/p1-counter-evidence.log`，随后还原代码并复跑 2/2 PASS。
+- [x] **1.7** Phase 1 验证与验收登记（2026-12-12 全绿）：
+  - 四个大脑测试文件：**119 passed**（输出 `.pipeline/p1-tests.log`）；
+  - `./scripts/run_domain_tests.sh all`（`MINNA_DATABASE_URL=postgresql+psycopg://postgres@localhost:5432/minna_test`）：**524 passed, 4 skipped** + 集成 1 passed；
+  - `cd cv-engine && make test`：pytest tests/unit **231 passed, 7 skipped** + go test **13 包全 ok**（本机 go 在 `$HOME/sdk/go/bin/go`，Makefile 未探测到，需显式 `make test GO=...`；工作树需先 `make proto` 生成 `inference/generated/`）。另修复 `cv-engine/tests/unit/test_openai_plugins.py` 两处**基线就存在**的死测试（TTS 插件已在 2026-11-20 清理中删除仍被 import；mock chunk 自动生成的 `minna_meta` 属性被 Spec 18 BE-3 插件当真帧 json 序列化）——只改该测试文件，未动产品代码；
+  - `docs/07_验收对照表.md` 已登记并回填 `ACC-OV-27`（检索接线/T-15 下线）与 `ACC-OV-28`（降级话术分通道）。
 
 ### Phase 2：记忆写入修复（P5）+ 跨会话反解析与回访闭环（P6/P7）
 

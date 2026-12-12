@@ -61,6 +61,7 @@ __all__ = [
     "MEDICAL_TERMS",
     "OPENING_EMPATHY_WORDS",
     "RETURN_GREETING_TEMPLATE",
+    "KNOWLEDGE_DIRECT_PROMPT",
     "STATE_PROMPTS",
     "STYLE_RULES_PROMPT",
     "SUMMARY_RULES_PROMPT",
@@ -251,6 +252,26 @@ def build_profile_block(state: Any) -> str:
     return render_profile_block(state)
 
 
+# T-15 retirement (M1/M2/M3): the reply block for a judged knowledge-direct
+# turn. The parent asked HOW / what a concept means — this one turn answers
+# the question directly (empathy line -> one plain-language action -> one
+# light follow-up) while the consultation stage machine stays parked: the
+# reply mode is decoupled from ``state.stage`` (the brain swaps this block in
+# INSTEAD of ``STATE_PROMPTS[stage]`` and gates the answer at the advice
+# stage). With no retrieval hit underneath, the model answers from its own
+# parenting common sense — the 「nothing found」 dead-end wording is banned.
+KNOWLEDGE_DIRECT_PROMPT = (
+    "【本轮任务·知识直问】对方这一轮明确在问具体的育儿方法、怎么做或育儿概念，"
+    "本轮直接回答这个问题，不走摸底流程："
+    "先用一句温暖的话接住对方，再围绕对方刚问的问题给 1 个大白话、马上能做的小动作，"
+    "结尾附 1 句轻追问（以「？」结尾）把话题交回对方。"
+    "若下方附带参考资料，把里面贴合对方处境的方法完全内化成你自己的大白话来取材；"
+    "若下方没有参考资料，就凭你的育儿专业常识自然作答，绝不含糊搪塞。"
+    "严禁说「书里没找到」「资料没覆盖」「知识库没有」这类兜底话术，"
+    "严禁出现书名、作者、出处、知识库等任何提示内容来自资料的词。"
+)
+
+
 # Phase 2 (Spec D-7): how committed long-term memory may be used. Old memory
 # is BACKGROUND: this turn's words lead, last session's conclusions are never
 # reapplied, last topics are never brought up by us, and any mention of old
@@ -328,26 +349,31 @@ STAGE_FALLBACKS: dict[str, dict[str, str]] = {
         "zh-CN": "嗯，我在呢。今天过得怎么样？想聊点什么都可以。",
         "yue": "嗯，我喺度。今日過得點呀？想傾咩都得。",
         "en": "I'm right here. How's your day going? Happy to chat about anything.",
+        "zh-Hant": "嗯，我在呢。今天過得怎麼樣？想聊點什麼都可以。",
     },
     "stage_1_empathy": {
         "zh-CN": "我先听你说，不急。这阵子让你操心了，愿意的话再多和我讲讲。",
         "yue": "你慢慢讲，我喺度听紧。呢排令你操心，你肯讲我梗係想听。",
         "en": "I'm listening, no rush. This has clearly been a lot — tell me more when you're ready.",
+        "zh-Hant": "我先聽你說，不急。這陣子讓你操心了，願意的話再多和我講講。",
     },
     "stage_2_discovery": {
         "zh-CN": "你刚才说的我先记下了。方便的话，再和我说说平时的情况。",
         "yue": "你啱啱講嘅嘢我記低咗。得闲嘅話，再同我講下平時嘅情況。",
         "en": "I've noted what you said. Whenever you're ready, tell me a bit more about the situation.",
+        "zh-Hant": "你剛才說的我先記下了。方便的話，再和我說說平時的情況。",
     },
     "stage_3_identity": {
         "zh-CN": "咱们先不着急下结论。方便说下这件事平时主要由谁在操心吗？",
         "yue": "我哋唔使咁快落結論。方唔方便講下呢件事平時主要係邊個操心？",
         "en": "Let's not jump ahead — could you tell me who mainly deals with this at home?",
+        "zh-Hant": "咱們先不著急下結論。方便說下這件事平時主要由誰在操心嗎？",
     },
     "stage_4_advice": {
         "zh-CN": "这个问题我大概有数了。今晚先按大家都能接受的方式试一次，明天我们再看变化，好不好？",
         "yue": "呢個問題我大致有數。今晚先用大家都接受到嘅方式試一次，聽日我哋再睇下變化，好唔好？",
         "en": "I have a fair picture now. Try one thing tonight the way everyone involved accepts best, and we'll look at it tomorrow, okay?",
+        "zh-Hant": "這個問題我大概有數了。今晚先按大家都能接受的方式試一次，明天我們再看變化，好不好？",
     },
 }
 
@@ -622,9 +648,10 @@ def style_check(
     - ``ai_phrase``       Spec 17 machine-y filler / citation surface still present.
     - ``medical_term``    diagnosis or prescription wording.
     - ``label_term``      labelling the child or the family.
-    - ``length_over_limit`` more than 130 han chars (zh/yue, when ``language``
-      is pinned) or 75 English words (en). Unpinned callers (report worker,
-      eval scripts) keep the legacy 200-char budget for compatibility.
+    - ``length_over_limit`` more than 130 han chars (zh-CN/yue/zh-Hant, when
+      ``language`` is pinned) or 75 English words (en). Unpinned callers
+      (report worker, eval scripts) keep the legacy 200-char budget for
+      compatibility.
       ``summary=True`` swaps the spoken cap for the wider summary budget
       (300 han chars / 180 words) — the card is read, not spoken in one turn.
     - ``english_pin_violation`` (en pin only) the answer is Chinese prose or
@@ -680,7 +707,7 @@ def style_check(
             reasons.append(f"label_term:{term}")
             break
 
-    if lang in ("zh-CN", "yue"):
+    if lang in ("zh-CN", "yue", "zh-Hant"):
         cap = MAX_SUMMARY_HAN_CHARS if summary else MAX_SPOKEN_HAN_CHARS
         if count_han_chars(text) > cap:
             reasons.append("length_over_limit")

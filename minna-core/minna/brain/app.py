@@ -17,8 +17,13 @@ Spec 19 (Wave 15) additions:
   ``X-Minna-Session-ID`` header (body ``session_id`` accepted, stable derived
   key otherwise): 3 strict empathy turns -> one-question-at-a-time discovery ->
   caregiver identity -> plain-language advice. Slots are extracted silently.
-- Retrieval is gated to the advice stage ONLY and enters through the
-  ``retrieve_context_deep`` stage assertion; every other turn answers with an
+- Retrieval gate (T-15 retirement): the RULE machine still only retrieves on
+  the advice stage, and every retrieval enters through the
+  ``retrieve_context_deep`` stage assertion; the merged judgment may
+  additionally open a PROMOTED retrieval on any stage when the parent asked a
+  direct knowledge question (``KNOWLEDGE_DIRECT_PROMPT`` answers it while the
+  consultation track stays parked) — text channel only per D-3, voice keeps
+  the advice-only contract. A turn without a retrieval hit answers with an
   empty knowledge context.
 - Context window tightened to the last 3 turns (6 messages, 300 chars each)
   plus the structured profile block, so 20+ turn sessions stay flat in tokens.
@@ -90,6 +95,7 @@ from minna.brain.knowledge import (
 from minna.brain.prompts import (
     AI_PHRASE_BLACKLIST,
     DR_MINNA_PERSONA,
+    KNOWLEDGE_DIRECT_PROMPT,
     MAX_SUMMARY_EN_WORDS,
     MAX_SUMMARY_HAN_CHARS,
     STATE_PROMPTS,
@@ -141,20 +147,48 @@ FALLBACKS = {
     'zh-CN': '现有资料还没有覆盖这个问题。我可以先听你说，但不能作诊断或治疗建议。',
     'yue': '呢個問題我仲要再了解先答到你。你慢慢講，我喺度聽住，但我唔會亂作診斷或者用藥建議。',
     'en': "I don't have enough on that one yet, so I won't guess. I'm here and listening, but I can't diagnose or advise on medication.",
+    'zh-Hant': '現有資料還沒有覆蓋這個問題。我可以先聽你說，但不能作診斷或治療建議。',
 }
 FALLBACK = FALLBACKS['zh-CN']
-DEGRADES = {
-    'zh-CN': '语音服务这会儿有点忙，请稍后再试一次。',
-    'yue': '語音服務而家忙緊，麻煩你陣間再試一次。',
-    'en': 'The voice service is a bit busy right now — please try again in a moment.',
+# M9 channel-scoped busy line (T-10): the LLM degrade wording follows the
+# channel. The voice channel keeps its original「语音服务」line; the text and
+# summary channels (a read-back card, not a call) never hear it.
+DEGRADES_BY_CHANNEL: dict[str, dict[str, str]] = {
+    'voice': {
+        'zh-CN': '语音服务这会儿有点忙，请稍后再试一次。',
+        'yue': '語音服務而家忙緊，麻煩你陣間再試一次。',
+        'en': 'The voice service is a bit busy right now — please try again in a moment.',
+        'zh-Hant': '語音服務這會兒有點忙，請稍後再試一次。',
+    },
+    'text': {
+        'zh-CN': '周博士这会儿有点忙，请稍后再试一次。',
+        'yue': '周博士而家忙緊，麻煩你陣間再試一次。',
+        'en': 'Dr. Minna is a bit busy right now — please try again in a moment.',
+        'zh-Hant': '周博士這會兒有點忙，請稍後再試一次。',
+    },
 }
+# Backward-compatible aliases: DEGRADES stays the voice-channel table (the
+# lowest-latency default channel) for existing imports.
+DEGRADES = DEGRADES_BY_CHANNEL['voice']
 DEGRADED = DEGRADES['zh-CN']
 EMERGENCIES = {
     'zh-CN': '我们先停下来。如果眼前有人可能受伤，请立即联系当地紧急服务或身边能帮忙的人，不要等待AI回应。',
     'yue': '我哋首先停一停。如果有人即刻有危險，請即刻聯絡當地緊急服務或者身邊幫到手嘅人，唔好等AI回應。',
     'en': "Let's pause here. If anyone might get hurt right now, please contact your local emergency services or someone nearby who can help — don't wait for this AI.",
+    'zh-Hant': '我們先停下來。如果眼前有人可能受傷，請立即聯絡當地緊急服務或身邊能幫忙的人，不要等待AI回應。',
 }
 EMERGENCY = EMERGENCIES['zh-CN']
+
+
+def _degraded_line(channel: str, language: str) -> str:
+    """Channel-scoped busy line (M9/T-10). ``summary`` reads back a finished
+    conversation, so it takes the text wording; unknown channels pin to voice
+    (the lowest-latency default). Safe read: any language key falls back to
+    the zh-CN line, never a KeyError."""
+    lines = DEGRADES_BY_CHANNEL.get('text' if channel == 'summary' else channel) \
+        or DEGRADES_BY_CHANNEL['voice']
+    lang = normalize_language(language)
+    return lines.get(lang) or lines['zh-CN']
 
 # Reason codes only (context source decisions, judgment fallbacks). Never
 # dialogue content, never ids beyond the session hash.
@@ -340,26 +374,31 @@ _STAGE_2_SLOT_FALLBACKS: dict[str, dict[str, str]] = {
         'zh-CN': '我明白您的感受。方便说说孩子今年多大了，是还没上学还是已经上学了？',
         'yue': '我明你嘅感受呀。方唔方便講下小朋友今年幾多歲，係未返學定已經讀緊書呀？',
         'en': 'I hear you. Could you tell me how old your child is, and whether they are in school yet?',
+        'zh-Hant': '我明白您的感受。方便說說孩子今年多大了，是還沒上學還是已經上學了？',
     },
     'tried_methods': {
         'zh-CN': '我听明白了。为了这件事，您之前试过怎么沟通或处理，管用吗？',
         'yue': '我聽明啦。為咗呢件事，你之前試過點樣溝通或者處理，有冇用呀？',
         'en': 'I hear you. What have you tried so far to handle this, and did any of it help?',
+        'zh-Hant': '我聽明白了。為了這件事，您之前試過怎麼溝通或處理，管用嗎？',
     },
     'parent_readiness': {
         'zh-CN': '辛苦您了。那现在您心里是有一些思路，还是觉得完全束手无策？',
         'yue': '辛苦晒你啦。而家你心入面係有啲諗法，定係覺得完全唔知點算好呀？',
         'en': 'That sounds exhausting. Do you have a few ideas in mind right now, or do you feel completely stuck?',
+        'zh-Hant': '辛苦您了。那現在您心裡是有一些思路，還是覺得完全束手無策？',
     },
     'relation_context': {
         'zh-CN': '我听到了。方便说说这件事主要是和哪位家人有关，大概持续多久了吗？',
         'yue': '我聽到啦。方唔方便講下呢件事主要係關邊位屋企人事，大概持續咗幾耐呀？',
         'en': 'I hear you. Who is this mainly about, and roughly how long has it been going on?',
+        'zh-Hant': '我聽到了。方便說說這件事主要是和哪位家人有關，大概持續多久了嗎？',
     },
     'topic_confirm': {
         'zh-CN': '我在这儿听着呢。方便说说这件事主要是关于谁，大概持续多久了吗？',
         'yue': '我喺度聽緊呀。方唔方便講下呢件事主要係關於邊個，大概持續咗幾耐呀？',
         'en': 'I am listening. Could you tell me who this is mainly about, and how long it has been going on?',
+        'zh-Hant': '我在這兒聽著呢。方便說說這件事主要是關於誰，大概持續多久了嗎？',
     },
 }
 
@@ -726,6 +765,10 @@ async def chat(request: Request):
     stage=None
     judge_task=None
     decision=None
+    # T-15 retirement: THIS turn's reply shape. ``knowledge_direct`` answers a
+    # judged direct-knowledge question under KNOWLEDGE_DIRECT_PROMPT while the
+    # state machine stays parked (reply mode and stage are decoupled).
+    reply_mode='normal'
     if not is_summary:
         # FR-021: a keyed session the process has never seen (brain restart,
         # another worker) hydrates its stage + facts from the durable
@@ -833,9 +876,33 @@ async def chat(request: Request):
         # F11: the judgment is already in flight — clean it up, then re-raise.
         await _drop_judge_task()
         raise
-    # Spec 19 BE-4 retrieval gate: ONLY the advice stage reaches OpenViking.
-    # stage stays None on the summary leg, so both gates close there too.
+    # Spec 19 BE-4 retrieval gate (T-15 retirement): ``rag_allowed`` is now
+    # only the RULE machine's default gate — the advice stage reaches
+    # OpenViking as before. A judged direct-knowledge question may ADDITIONALLY
+    # open a promoted retrieval on any stage (``_should_promote_retrieval``
+    # below, text channel only per D-3); the summary leg keeps both gates shut
+    # (stage stays None there).
     rag_allowed = stage == sm.STAGE_4
+
+    def _should_promote_retrieval() -> bool:
+        """T-15 retirement, ONE shared predicate for the non-stream
+        ``_finalize_retrieval`` and the streaming ``searching`` frame, so the
+        SSE meta frames and the real OV calls stay 1:1 on every channel.
+
+        True when a valid judgment wants the books: on its advice-stage turns
+        (the existing Phase 3 contract, every channel) or — new — on a
+        direct-knowledge turn in any other stage, text channel only (D-3:
+        the voice first-audio budget and AC-T9 keep the advice-only contract).
+        """
+        if state is None or decision is None or not getattr(decision, 'ok', False):
+            return False
+        if not (decision.retrieve_wanted and not rag_allowed):
+            return False
+        # Entering advice early is allowed on all channels (existing Phase 3 contract);
+        # non-advice direct-knowledge retrieval is gated by channel per D-3.
+        if decision.stage == sm.STAGE_4:
+            return True
+        return channel == 'text'
 
     async def _retrieve() -> RetrievalResult:
         if not rag_allowed:
@@ -902,30 +969,46 @@ async def chat(request: Request):
         and moves the machine to the judged stage BEFORE the answer, so the
         reply is generated under the judged stage prompt and the profile block
         agrees with it (Spec 19 BE-2 keeps its meaning: one stage per turn).
+        T-15 retirement: a judged direct-knowledge turn (advice NOT reached,
+        retrieval promoted on the text channel) keeps the machine parked and
+        switches THIS turn's reply to ``knowledge_direct`` instead.
         ``decision`` lands in the enclosing scope for the post-answer step.
         """
-        nonlocal decision, stage
+        nonlocal decision, stage, reply_mode
         if judge_task is None:
             return None
         decision = await judge_task
         if state is None or not getattr(decision, 'ok', False):
             return decision
         guideline_router.merge_slots(state, decision)
-        stage = guideline_router.apply_reply_stage(state, decision.stage)
+        if decision.stage == sm.STAGE_4:
+            stage = guideline_router.apply_reply_stage(state, decision.stage)
+        elif _should_promote_retrieval():
+            # Knowledge-direct turn (M3): the machine does not move and the
+            # current stage's budgets are not consumed; slot merging above
+            # still collects whatever this turn exposed.
+            guideline_router.apply_reply_stage(state, decision.stage,
+                                               advance_counters=False)
+            reply_mode = 'knowledge_direct'
+        else:
+            stage = guideline_router.apply_reply_stage(state, decision.stage)
         return decision
 
     async def _finalize_retrieval(result: RetrievalResult, recalls: list) -> tuple[RetrievalResult, list]:
-        """Phase 3 (D-3): the judgment gets the last word on retrieval.
+        """Phase 3 (D-3) + T-15 retirement: the judgment gets the last word on
+        retrieval.
 
         - rule machine already in advice (``rag_allowed``) and the judgment
           says no retrieval -> what came back is DISCARDED (context-only turn);
         - judgment enters advice earlier than the rule machine and wants the
           books -> this turn waits the one extra retrieval;
+        - judged direct-knowledge turn on the text channel -> same extra
+          retrieval, answered under ``KNOWLEDGE_DIRECT_PROMPT``;
         - anything else keeps the rule behaviour unchanged.
         """
         if state is None or decision is None or not getattr(decision, 'ok', False):
             return result, recalls
-        if decision.retrieve_wanted and not rag_allowed:
+        if _should_promote_retrieval():
             promoted_query = decision.retrieve_query or query
             return await asyncio.gather(
                 _retrieve_promoted(promoted_query),
@@ -934,7 +1017,8 @@ async def chat(request: Request):
             return RetrievalResult(rewritten_query=rewritten), recalls
         return result, recalls
 
-    async def _generate_answer(result: RetrievalResult, summary: bool = False, stage: str | None = None) -> str:
+    async def _generate_answer(result: RetrievalResult, summary: bool = False, stage: str | None = None,
+                              reply_mode: str = 'normal') -> str:
         # Spec 19 BE-4 layered fallbacks: dialogue turns land on the natural
         # line of the stage they were answered in; the summary card keeps the
         # Wave 14 fallback wording.
@@ -945,11 +1029,17 @@ async def chat(request: Request):
             # still runs and still lands on the stage fallback line.
             return bool(summary is False and decision is not None and getattr(decision, 'ok', False))
 
+        # T-15 retirement (M3): a knowledge-direct turn answers OUTSIDE the
+        # machine stage, so every stage-shaped decision below (prompt,
+        # fallback, style gate, retry wording) reads the ADVICE stage while the
+        # machine itself stays parked on its own stage.
+        gate_stage = sm.STAGE_4 if reply_mode == 'knowledge_direct' else stage
         fallback_answer=(
             FALLBACKS[language] if summary
-            else (_stage_2_fallback(state, language) if stage == sm.STAGE_2 else stage_fallback(stage, language))
+            else (_stage_2_fallback(state, language) if gate_stage == sm.STAGE_2
+                  else stage_fallback(gate_stage, language))
         )
-        degraded_answer=DEGRADES[language]
+        degraded_answer=_degraded_line(channel, language)
         llm_ok=False
         try:
             # M8 return-greeting continuity is conversational glue; it must not
@@ -967,9 +1057,15 @@ async def chat(request: Request):
                 # an empty string (prompt unchanged) while the master switch is
                 # off or the parent has nothing committed yet.
                 longterm_block=longterm_memory.longterm_prompt_block(state)
+                # T-15 retirement (M3): the knowledge-direct turn carries its own
+                # task prompt instead of the parked stage's prompt — the 三重夹击
+                # (stage gate + stage prompt + retry_budget=0) would otherwise
+                # crush the answer into a canned empathy line.
+                stage_prompt=(KNOWLEDGE_DIRECT_PROMPT if reply_mode == 'knowledge_direct'
+                              else STATE_PROMPTS[gate_stage])
                 system=(DR_MINNA_PERSONA+build_language_block(language)+return_block
                         +'\n\n'+build_profile_block(state)
-                        +'\n\n'+STATE_PROMPTS[stage]
+                        +'\n\n'+stage_prompt
                         +'\n\n'+build_memory_guidance_block(state)
                         +('\n\n'+longterm_block if longterm_block else ''))
             if result.context_text: system+='\n\n'+KNOWLEDGE_INSTRUCTION+'\n\n'+result.context_text
@@ -987,13 +1083,13 @@ async def chat(request: Request):
             # verbatim questionnaire template, so the near-greedy 0.15 would
             # only re-freeze the robotic shape — 0.45 keeps the question on the
             # pending slot while letting the model answer like a person.
-            turn_temperature=0.45 if stage in (sm.STAGE_2, sm.STAGE_3) else 0.3
+            turn_temperature=0.45 if gate_stage in (sm.STAGE_2, sm.STAGE_3) else 0.3
             answer=await _ask_llm(system, temperature=turn_temperature)
             llm_ok=True
             # Spec 17: scrub citations/Markdown/AI phrases BEFORE the style gate —
             # a good answer that merely carried a citation tail must survive the
             # scrub, not the FALLBACK. Then re-check the cleaned shape.
-            answer=_soften_excess_question_marks(_sanitize_spoken_reply(answer, language), stage, language)
+            answer=_soften_excess_question_marks(_sanitize_spoken_reply(answer, language), gate_stage, language)
             # Shaped retry before giving up to the stage fallback. Wave 14
             # summary keeps its two retries restating the three-line card;
             # dialogue turns get ONE stage-shaped rewrite (Spec 19: a gated
@@ -1004,14 +1100,14 @@ async def chat(request: Request):
                                          '陈述式收尾：不要反问、不要向家长提问、不要说需要更多信息；'\
                                          '不说机器腔（「作为AI」「根据知识库」等），不提书名和任何出处，不用 Markdown 符号；'\
                                          '回复正文语言跟随上面的语言要求。'
-            elif stage == 'stage_1_empathy':
+            elif gate_stage == 'stage_1_empathy':
                 if language == 'en':
                     retry_system=system+'\n[Rewrite (must follow strictly)] This is an empathy turn ONLY: restate one warm empathic line about what the parent said, '\
                                              'then gently invite them to say more. Give NO advice, NO method, NO "you could try" wording. Reply in English words only.'
                 else:
                     retry_system=system+'\n【重写（必须严格遵守）】这一轮只做情绪承接：重新用一句温暖的话接住家长的情绪，再温和地引导家长多说一点。'\
                                          '严禁出现任何建议、方法、「你可以试试」「应该怎么办」这类内容。回复正文语言跟随上面的语言要求。'
-            elif stage in ('stage_2_discovery', 'stage_3_identity'):
+            elif gate_stage in ('stage_2_discovery', 'stage_3_identity'):
                 if language == 'en':
                     retry_system=system+'\n[Rewrite (must follow strictly)] First respond warmly to what the parent just said, then ask exactly ONE gentle question (the direction named in the memory block) and stop. '\
                                              'No extra questions, no advice. Reply in English words only.'
@@ -1028,12 +1124,12 @@ async def chat(request: Request):
             retry_budget = 2 if summary else (0 if _judgment_ran() else 1)
             for _ in range(retry_budget):
                 gate_passed=style_check(answer, language, summary=summary,
-                                        stage=None if summary else stage)['passed']
+                                        stage=None if summary else gate_stage)['passed']
                 if gate_passed:
                     break
                 answer=_soften_excess_question_marks(
                     _sanitize_spoken_reply(await _ask_llm(retry_system, temperature=turn_temperature), language),
-                    stage, language)
+                    gate_stage, language)
         except Exception:
             # Keep the voice turn alive with a spoken line instead of failing the pipeline.
             answer=degraded_answer
@@ -1047,7 +1143,7 @@ async def chat(request: Request):
             # gone — the style_check advice/question底线 still holds, and a
             # naturally worded question that misses a keyword list reaches the
             # parent instead of being replaced by a canned line.
-            if not style_check(answer, language, summary=summary, stage=None if summary else stage)['passed']: answer=fallback_answer
+            if not style_check(answer, language, summary=summary, stage=None if summary else gate_stage)['passed']: answer=fallback_answer
             if _contains_ai_phrase(answer):
                 answer=fallback_answer
         if answer not in (fallback_answer, degraded_answer):
@@ -1079,7 +1175,8 @@ async def chat(request: Request):
             result, _recalls = await _finalize_retrieval(result, _recalls)
             if state is not None:
                 state.longterm_recalls=_recalls
-            answer = await _generate_answer(result, summary=is_summary, stage=stage)
+            answer = await _generate_answer(result, summary=is_summary, stage=stage,
+                                            reply_mode=reply_mode)
             if not is_summary:
                 context_assembler.append_turn(session_id, 'assistant', answer)
             if state is not None:
@@ -1120,17 +1217,22 @@ async def chat(request: Request):
             # Phase 3 (D-3): and the merged judgment on the same wall clock.
             result, _recalls = await asyncio.gather(_retrieve(), _recall_longterm())
             await _take_judgment()
-            promoted = bool(decision is not None and getattr(decision, 'ok', False)
-                            and decision.retrieve_wanted and not rag_allowed)
+            # T-15 retirement: the SAME predicate as ``_finalize_retrieval`` keeps
+            # the searching frame and the real OV calls 1:1 on every channel —
+            # including a text-channel knowledge-direct turn (the machine stays
+            # parked, the answer still carries the books).
+            promoted = _should_promote_retrieval()
             if promoted:
-                # The judgment entered advice earlier than the rule machine: the
-                # searching frame goes out now, before the one extra retrieval.
+                # The judgment promoted the retrieval (advice entered early, or a
+                # text-channel knowledge-direct turn): the searching frame goes
+                # out now, before the one extra retrieval.
                 yield _sse_meta({'stage': 'searching', 'label': SEARCHING_LABEL})
             result, _recalls = await _finalize_retrieval(result, _recalls)
             if state is not None:
                 state.longterm_recalls=_recalls
             yield _sse_meta(_citations_payload(result))
-            answer = await _generate_answer(result, summary=is_summary, stage=stage)
+            answer = await _generate_answer(result, summary=is_summary, stage=stage,
+                                            reply_mode=reply_mode)
             if not is_summary:
                 # Phase 3 (D-4): the minna line joins the brain-owned context, so
                 # the next turn (and the judgment prompt) sees it even if the

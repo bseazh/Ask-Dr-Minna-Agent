@@ -6,17 +6,23 @@ Coverage map:
    validates it;
 2. payload validation: every out-of-list value invalidates the payload, the
    stage can move at most ONE step forward (back only to empathy), and the
-   retrieval wish is clamped to the advice stage;
+   retrieval wish survives OUTSIDE the advice stage only for a legal
+   direct-knowledge turn (guidelines opt-in, no interrupt, real query) —
+   every other non-advice wish is still clamped (T-15 retirement);
 3. ``judge_turn`` fallbacks: timeout / LLM error / unconfigured env / disabled
    switch / illegal payload all degrade to the rule machine with the
    ``router_fallback`` reason code — never a raised error, never a lost turn;
 4. ``apply_reply_stage``: the judged stage IS the turn's transition, with the
-   same counter bookkeeping as ``state_machine.advance``;
+   same counter bookkeeping as ``state_machine.advance`` — and a
+   knowledge-direct turn can land without consuming the parked stage's
+   counters;
 5. live brain app wiring: the judgment runs IN PARALLEL with the retrieval
    (per-turn model budget <= 2), noise / emergency turns structurally trigger
    ZERO model calls and zero retrieval, the judged stage steers the reply
-   prompt, and the judgment can veto or promote the retrieval (still
-   advice-stage only).
+   prompt, the judgment can veto or promote the retrieval, and a judged
+   direct-knowledge question on the TEXT channel reaches the books on any
+   stage while the machine stays parked (voice keeps the advice-only
+   contract).
 
 Redlines pinned here: the per-turn model budget, the noise short-circuit, and
 ``MINNA_ROUTER_ENABLED=false`` keeping exactly one model call per turn.
@@ -69,6 +75,10 @@ _STAGE_BLOCK_MARKERS = (
     (sm.STAGE_4, '【阶段任务·专业解答】'),
 )
 
+# The knowledge-direct turn replaces the parked stage's prompt with this block;
+# the fake answers the advice line there (the reply shape the prompt demands).
+_DIRECT_KNOWLEDGE_MARKER = '【本轮任务·知识直问】'
+
 
 class _JudgeLLMHandler(BaseHTTPRequestHandler):
     """Fake DashScope: the temperature-0.1 call is the merged judgment, any
@@ -92,12 +102,15 @@ class _JudgeLLMHandler(BaseHTTPRequestHandler):
             content = self.judge_content or json.dumps(self.judge_delta, ensure_ascii=False)
         else:
             system = str(payload.get('messages', [{}])[0].get('content', ''))
-            answer = CANNED[sm.STAGE_0]
-            for stage, marker in _STAGE_BLOCK_MARKERS:
-                if marker in system:
-                    answer = CANNED[stage]
-                    break
-            content = answer
+            if _DIRECT_KNOWLEDGE_MARKER in system:
+                content = CANNED[sm.STAGE_4]
+            else:
+                answer = CANNED[sm.STAGE_0]
+                for stage, marker in _STAGE_BLOCK_MARKERS:
+                    if marker in system:
+                        answer = CANNED[stage]
+                        break
+                content = answer
         body = json.dumps({'choices': [{'message': {'content': content}}]}).encode()
         self.send_response(200)
         self.send_header('Content-Type', 'application/json')
@@ -280,6 +293,9 @@ def test_guidelines_stay_in_sync_with_the_rule_state_machine():
     assert guidelines.stage(sm.STAGE_2).ask_budget == sm.DISCOVERY_MAX_QUESTIONS
     assert guidelines.stage(sm.STAGE_3).ask_budget == sm.IDENTITY_TURNS_REQUIRED
     assert guidelines.retrieval_stage == sm.STAGE_4
+    # T-15 retirement: the judgment is ALLOWED to open a direct-knowledge
+    # retrieval outside the advice stage (the app still gates it by channel).
+    assert guidelines.allow_direct_knowledge is True
     # The judgment may only write the slots the working memory tracks.
     assert set(guidelines.slots) == set(mem.SLOT_KEYS)
     assert 'none' in guidelines.ask_targets and 'none' in guidelines.interrupt_types
@@ -398,13 +414,68 @@ def test_allowed_next_stages_are_one_step_and_empathy_only():
     assert gr.allowed_next_stages(sm.STAGE_4) == (sm.STAGE_4, sm.STAGE_1)
 
 
-def test_validate_decision_clamps_retrieval_to_the_advice_stage():
+def test_validate_decision_allows_direct_knowledge_outside_advice():
+    """T-15 retirement: a legal direct-knowledge wish (guidelines opt in, no
+    interrupt, a usable query) survives on ANY stage — including stage_0,
+    where no stage transition is even requested. The advice stage itself was
+    never clamped and still is not."""
     decision = gr.validate_decision(
-        _decision_payload(retrieve={'wanted': True, 'query': '孩子不爱吃饭'}),
+        _decision_payload(next_stage=sm.STAGE_2,
+                          retrieve={'wanted': True, 'query': '孩子不爱吃饭 有什么具体办法'}),
         sm.STAGE_2)
     assert decision.ok is True
-    assert decision.retrieve_wanted is False
-    assert decision.retrieve_query == ''
+    assert decision.retrieve_wanted is True
+    assert decision.retrieve_query == '孩子不爱吃饭 有什么具体办法'
+    assert decision.stage == sm.STAGE_2, 'the direct-knowledge wish never moves the stage'
+    decision = gr.validate_decision(
+        _decision_payload(next_stage=sm.STAGE_0,
+                          retrieve={'wanted': True, 'query': '到底什么是正向管教'}),
+        sm.STAGE_0)
+    assert decision.ok is True
+    assert decision.retrieve_wanted is True and decision.retrieve_query == '到底什么是正向管教'
+    decision = gr.validate_decision(
+        _decision_payload(next_stage=sm.STAGE_4,
+                          retrieve={'wanted': True, 'query': '先连心再教路'}),
+        sm.STAGE_3)
+    assert decision.ok is True
+    assert decision.retrieve_wanted is True, 'the advice stage is never clamped'
+
+
+def test_validate_decision_clamps_when_interrupted_or_disallowed():
+    """The clamp still bites on every non-advice wish that is not a legal
+    direct-knowledge turn: an interrupted turn, a flag-less guidelines file,
+    or a wish without any usable query."""
+    from dataclasses import replace
+
+    base = gr.load_guidelines()
+    # An interrupted turn never carries a retrieval wish.
+    decision = gr.validate_decision(
+        _decision_payload(retrieve={'wanted': True, 'query': '孩子不爱吃饭'},
+                          interrupt='emotion_surge'),
+        sm.STAGE_2, session_id='clamp-interrupt')
+    assert decision.ok is True
+    assert decision.interrupt == 'emotion_surge'
+    assert decision.retrieve_wanted is False and decision.retrieve_query == ''
+    # The opt-in flag OFF restores the old advice-only contract (a guidelines
+    # file that does not declare ``retrieval.allow_direct_knowledge``).
+    legacy = replace(base, allow_direct_knowledge=False)
+    decision = gr.validate_decision(
+        _decision_payload(retrieve={'wanted': True, 'query': '孩子不爱吃饭'}),
+        sm.STAGE_2, legacy)
+    assert decision.ok is True
+    assert decision.retrieve_wanted is False and decision.retrieve_query == ''
+    decision = gr.validate_decision(
+        _decision_payload(next_stage=sm.STAGE_4,
+                          retrieve={'wanted': True, 'query': '先连心再教路'}),
+        sm.STAGE_3, legacy)
+    assert decision.ok is True and decision.retrieve_wanted is True
+    # An empty query means nothing to search with — the wish is clamped even
+    # with the flag on and no interrupt.
+    decision = gr.validate_decision(
+        _decision_payload(retrieve={'wanted': True, 'query': '   '}),
+        sm.STAGE_1)
+    assert decision.ok is True
+    assert decision.retrieve_wanted is False and decision.retrieve_query == ''
 
 
 def test_validate_decision_tolerates_missing_optional_fields():
@@ -456,10 +527,12 @@ def test_illegal_model_keys_never_reach_the_fallback_detail():
 
 def test_retrieve_clamp_log_carries_the_session_hash(caplog):
     """F12: the clamp line joins the other router logs — hashed session id,
-    never the raw one."""
+    never the raw one. T-15 retirement: the clamp still fires for an
+    INTERRUPTED retrieval wish (a surge turn never searches the books)."""
     with caplog.at_level('INFO', logger='minna.brain.router'):
         decision = gr.validate_decision(
-            _decision_payload(retrieve={'wanted': True, 'query': '孩子不爱吃饭'}),
+            _decision_payload(retrieve={'wanted': True, 'query': '孩子不爱吃饭'},
+                              interrupt='emotion_surge'),
             sm.STAGE_2, session_id='hash-me-session')
     assert decision.ok is True and decision.retrieve_wanted is False
     messages = [r.getMessage() for r in caplog.records
@@ -677,6 +750,17 @@ def test_judge_prompt_stays_inside_the_configured_value_space():
     assert all(len(line) <= 2 + gr.JUDGE_LINE_MAX_CHARS for line in context_lines)
 
 
+def test_judge_system_prompt_retires_the_advice_only_retrieval_rule():
+    """T-15 retirement: the judge is TAUGHT to want the books on a direct
+    knowledge question in ANY stage (no stage hop), and the old forbid
+    sentence is gone from the prompt; the YAML flag carries the opt-in."""
+    prompt = gr._JUDGE_SYSTEM_PROMPT
+    assert '只有建议阶段才允许' not in prompt
+    assert '无论当前处于哪个阶段' in prompt
+    assert 'retrieve.wanted=true' in prompt and '不跳级' in prompt
+    assert gr.load_guidelines(force=True).allow_direct_knowledge is True
+
+
 def test_judge_model_stays_on_the_light_tier(monkeypatch):
     monkeypatch.setenv('MEMORY_LLM_MODEL', 'fake-light-model')
     monkeypatch.delenv('LLM_MODEL', raising=False)
@@ -716,6 +800,20 @@ def test_apply_reply_stage_books_the_answered_stage_counter():
     assert state.stage == sm.STAGE_4 and state.empathy_turns == 1
     # An unknown stage name is ignored: the machine stays put.
     assert gr.apply_reply_stage(state, 'stage_9_bogus') == sm.STAGE_4
+
+
+def test_apply_reply_stage_can_skip_the_counters():
+    """T-15 retirement (M3): a knowledge-direct turn lands on the judged stage
+    WITHOUT moving the machine and WITHOUT consuming the parked stage's
+    budget — ``advance_counters=False`` is a pure no-op on the state."""
+    state = _promoted_to_empathy('apply-skip')
+    assert state.stage == sm.STAGE_1 and state.empathy_turns == 0
+    assert gr.apply_reply_stage(state, sm.STAGE_2, advance_counters=False) == sm.STAGE_1
+    assert state.stage == sm.STAGE_1, 'the machine stays parked on a knowledge-direct turn'
+    assert state.empathy_turns == 0 and state.discovery_step == 0, 'no budget consumed'
+    # The normal call still books the counter afterwards (the flag is opt-in).
+    assert gr.apply_reply_stage(state, sm.STAGE_2) == sm.STAGE_2
+    assert state.discovery_step == 1
 
 
 def test_a_judged_backward_jump_restarts_the_abandoned_budgets():
@@ -895,12 +993,13 @@ def test_emergency_turn_triggers_zero_model_calls(monkeypatch, tmp_path):
 
 
 def test_judgment_promotes_the_retrieval_on_the_advice_turn(monkeypatch, tmp_path):
-    """The ONE turn where the judgment enters advice earlier than the rule
+    """The turn where the judgment enters advice earlier than the rule
     machine: parked at identity, the judgment says the core issue is clear and
     advice should start NOW — the extra retrieval fires on the judged stage
     and the fetched context really reaches the answer prompt (used, not
-    discarded). One hop only: a stage_2 judge can never ask for the books,
-    that payload is rejected upstream."""
+    discarded). The machine moves to advice because the judgment SAID so —
+    a direct-knowledge wish on a non-advice stage is the other path (see the
+    knowledge-direct tests below)."""
     _FakeOVHandler.hits = [OV_HIT]
     _FakeOVHandler.read_bodies = {OV_HIT['uri']: OV_L2_BODY}
     _JudgeLLMHandler.judge_delta = {
@@ -934,6 +1033,164 @@ def test_judgment_promotes_the_retrieval_on_the_advice_turn(monkeypatch, tmp_pat
         assert sm.get_or_create('judge-promote').stage == sm.STAGE_4
         # Still the 2-call budget on the promoted turn.
         assert len(_JudgeLLMHandler.requests) == 2
+
+
+# The judged direct-knowledge wish: the parent asks HOW on a discovery turn —
+# the judgment wants the books and keeps the machine parked (no stage hop).
+_DIRECT_KNOWLEDGE_JUDGE = {
+    'criteria': {'concern_stated': True},
+    'slots': {'tried_methods': {'value': '讲道理没用', 'evidence': '我们试过讲道理但没用'}},
+    'next_stage': sm.STAGE_2,
+    'ask': None,
+    'retrieve': {'wanted': True, 'query': '孩子不爱吃饭 有什么具体办法'},
+    'interrupt': 'none',
+    'new_issue': False,
+}
+
+
+def _park_discovery(session_id: str) -> None:
+    state = sm.get_or_create(session_id)
+    state.stage = sm.STAGE_2
+    state.topic_subject = sm.TOPIC_CHILD
+    mem.sync_slots(state.memory, state)
+
+
+def test_knowledge_direct_turn_reaches_the_books_on_the_text_channel_json(
+        monkeypatch, tmp_path):
+    """T-1/T-15 contract, non-stream JSON: a judged direct-knowledge question
+    on the TEXT channel searches the books BEFORE advice, the citation payload
+    is non-empty, the answer is generated under KNOWLEDGE_DIRECT_PROMPT with
+    the fetched fragment, and the machine + its budgets stay untouched."""
+    _FakeOVHandler.hits = [OV_HIT]
+    _FakeOVHandler.read_bodies = {OV_HIT['uri']: OV_L2_BODY}
+    _JudgeLLMHandler.judge_delta = dict(_DIRECT_KNOWLEDGE_JUDGE)
+    with _fake_stack() as (llm_base, gateway_base):
+        _wire(monkeypatch, tmp_path, llm_base, gateway_base)
+        _park_discovery('kd-json')
+        client = TestClient(brain_mod.app)
+        res = client.post(
+            '/v1/chat/completions',
+            headers={'Authorization': 'Bearer test-token',
+                     'X-Minna-Session-ID': 'kd-json', 'X-Minna-Channel': 'text'},
+            json={'stream': False,
+                  'messages': [{'role': 'user', 'content': '孩子不爱吃饭，有什么具体办法？'}]})
+    assert res.status_code == 200
+    payload = res.json()
+    # ① the ONE promoted OV search used the judgment's query verbatim.
+    assert len(_FakeOVHandler.search_calls) == 1
+    assert _FakeOVHandler.search_queries == ['孩子不爱吃饭 有什么具体办法']
+    # ② the citation payload is non-empty.
+    assert payload['minna_meta']['stage'] == 'citations'
+    assert payload['minna_meta']['citations'], 'the books reached the answer'
+    # ③ the answer prompt carries the knowledge-direct task AND the fragment.
+    system = _system_prompt_of(_JudgeLLMHandler.requests[-1])
+    assert _DIRECT_KNOWLEDGE_MARKER in system
+    assert '先幫他把感受說出來' in system
+    assert '【阶段任务·自然了解】' not in system
+    # ④ the machine stayed parked and the discovery budget was not consumed —
+    # while the judgment's slots STILL landed in the Layer-2 memory.
+    state = sm.get_or_create('kd-json')
+    assert state.stage == sm.STAGE_2 and state.discovery_step == 0
+    assert state.memory.slots['tried_methods'] == '讲道理没用'
+    # ⑤ the answer survived the style gate (not replaced by a fallback line).
+    assert payload['choices'][0]['message']['content'] == CANNED[sm.STAGE_4]
+    # The per-turn model budget holds on the knowledge-direct turn too.
+    assert len(_JudgeLLMHandler.requests) == 2
+
+
+def test_knowledge_direct_turn_reaches_the_books_on_the_text_channel_sse(
+        monkeypatch, tmp_path):
+    """T-15 contract, streamed: the searching frame goes out exactly once and
+    stays 1:1 with the promoted OV call on a NON-advice stage."""
+    _FakeOVHandler.hits = [OV_HIT]
+    _FakeOVHandler.read_bodies = {OV_HIT['uri']: OV_L2_BODY}
+    _JudgeLLMHandler.judge_delta = dict(_DIRECT_KNOWLEDGE_JUDGE)
+    with _fake_stack() as (llm_base, gateway_base):
+        _wire(monkeypatch, tmp_path, llm_base, gateway_base)
+        client = TestClient(brain_mod.app)
+        res = _post_turn(client, 'kd-sse', '孩子不爱吃饭，有什么具体办法？',
+                         stage_park=sm.STAGE_2, channel='text')
+    assert res.status_code == 200
+    metas, spoken = _sse_frames(res)
+    assert len(_FakeOVHandler.search_calls) == 1
+    assert _FakeOVHandler.search_queries == ['孩子不爱吃饭 有什么具体办法']
+    # ① meta frames match the real OV calls: one searching + one citations.
+    assert [m.get('stage') for m in metas] == ['searching', 'citations']
+    assert metas[-1]['citations']
+    # ③ the books + the knowledge-direct prompt reached the answer call.
+    system = _system_prompt_of(_JudgeLLMHandler.requests[-1])
+    assert _DIRECT_KNOWLEDGE_MARKER in system
+    assert '先幫他把感受說出來' in system
+    # ④⑤ parked machine, untouched budget, real answer (no fallback line).
+    state = sm.get_or_create('kd-sse')
+    assert state.stage == sm.STAGE_2 and state.discovery_step == 0
+    assert state.memory.slots['tried_methods'] == '讲道理没用'
+    assert spoken == CANNED[sm.STAGE_4]
+    assert len(_JudgeLLMHandler.requests) == 2
+
+
+def test_knowledge_direct_turn_bare_answers_when_the_books_miss(
+        monkeypatch, tmp_path):
+    """T-2 / M2 ruling B: zero hits (or all below the relevance floor) means
+    NO knowledge instruction block — the model answers from its own expertise
+    under KNOWLEDGE_DIRECT_PROMPT, citations stay empty, and no「书里没找到」
+    hedge is injected anywhere."""
+    _FakeOVHandler.hits = []
+    _JudgeLLMHandler.judge_delta = dict(_DIRECT_KNOWLEDGE_JUDGE)
+    with _fake_stack() as (llm_base, gateway_base):
+        _wire(monkeypatch, tmp_path, llm_base, gateway_base)
+        client = TestClient(brain_mod.app)
+        res = _post_turn(client, 'kd-miss', '孩子不爱吃饭，有什么具体办法？',
+                         stage_park=sm.STAGE_2, channel='text')
+    assert res.status_code == 200
+    metas, spoken = _sse_frames(res)
+    assert len(_FakeOVHandler.search_calls) == 1
+    assert [m.get('stage') for m in metas] == ['searching', 'citations']
+    assert metas[-1]['citations'] == []
+    system = _system_prompt_of(_JudgeLLMHandler.requests[-1])
+    assert _DIRECT_KNOWLEDGE_MARKER in system
+    assert '回答前你会看到一些育儿资料片段' not in system
+    assert '先幫他把感受說出來' not in system
+    assert spoken == CANNED[sm.STAGE_4]
+    assert '现有资料还没有覆盖' not in spoken
+    state = sm.get_or_create('kd-miss')
+    assert state.stage == sm.STAGE_2 and state.discovery_step == 0
+
+
+def test_voice_channel_keeps_the_advice_only_retrieval_contract(
+        monkeypatch, tmp_path):
+    """D-3 / AC-T9: the SAME judged direct-knowledge wish on the voice channel
+    does NOT search (the 0.8s first-audio budget) — no OV call, no searching
+    frame, and the reply is generated under the parked stage's empathy prompt
+    with its counter booked, exactly as before Phase 1."""
+    _FakeOVHandler.hits = [OV_HIT]
+    _FakeOVHandler.read_bodies = {OV_HIT['uri']: OV_L2_BODY}
+    _JudgeLLMHandler.judge_delta = {
+        'criteria': {'concern_stated': True},
+        'slots': {},
+        'next_stage': sm.STAGE_1,
+        'ask': {'target': 'followup', 'focus': '最近是什么情况'},
+        'retrieve': {'wanted': True, 'query': '孩子不爱吃饭 有什么具体办法'},
+        'interrupt': 'none',
+        'new_issue': False,
+    }
+    with _fake_stack() as (llm_base, gateway_base):
+        _wire(monkeypatch, tmp_path, llm_base, gateway_base)
+        client = TestClient(brain_mod.app)
+        # No X-Minna-Channel header -> the voice channel.
+        res = _post_turn(client, 'kd-voice', '孩子不爱吃饭，有什么具体办法？',
+                         stage_park=sm.STAGE_1)
+    assert res.status_code == 200
+    metas, spoken = _sse_frames(res)
+    assert _FakeOVHandler.search_calls == [], 'voice never searches outside advice'
+    assert [m.get('stage') for m in metas] == ['citations']
+    system = _system_prompt_of(_JudgeLLMHandler.requests[-1])
+    assert '【阶段任务·情绪承接】' in system
+    assert _DIRECT_KNOWLEDGE_MARKER not in system
+    assert spoken == CANNED[sm.STAGE_1]
+    state = sm.get_or_create('kd-voice')
+    assert state.stage == sm.STAGE_1 and state.empathy_turns == 1
+    assert len(_JudgeLLMHandler.requests) == 2
 
 
 def test_judgment_vetoes_the_retrieval_the_rule_machine_already_ran(monkeypatch, tmp_path):

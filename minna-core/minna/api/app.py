@@ -235,12 +235,14 @@ def create_app() -> FastAPI:
                 # explicit SSE error event (speakable retry hint) and close the
                 # stream cleanly — the mid-stream case keeps the partial audio
                 # already relayed, then still lands on this terminator.
+                # T-10 (Phase 1): this is the TEXT channel — the fallback line
+                # names Dr Minna, never the voice service.
                 yield _sse_line(
                     {
                         "error": {
                             "code": "BRAIN_UNAVAILABLE",
                             "retryable": True,
-                            "message": "语音服务这会儿有点忙，请稍后再试一次。",
+                            "message": "周博士这会儿有点忙，请稍后再试一次。",
                         }
                     }
                 )
