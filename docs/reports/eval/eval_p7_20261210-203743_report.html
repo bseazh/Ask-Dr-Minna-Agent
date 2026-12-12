@@ -1,0 +1,227 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Phase 4 · T4 离线三层评测结果（eval_p7）</title><style>body{margin:0;background:#f6f8fa;color:#1c2733;font:16px/1.7 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif}
+header,section,footer{max-width:1080px;margin:0 auto;padding:0 20px}header{padding-top:36px}
+.kicker{color:#0f6ba8;font-weight:700;letter-spacing:.12em;font-size:13px;margin:0}
+h1{font-size:28px;margin:6px 0 8px}.sub{color:#5b6b7a;margin:0 0 14px}
+.chips{display:flex;flex-wrap:wrap;gap:8px;padding:0;list-style:none;margin:0 0 18px}
+.chip{background:#fff;border:1px solid #dde5ec;border-radius:999px;padding:4px 12px;font-size:13px}
+.tldr{background:#e8f2fa;border:1px solid #bcd8ec;border-left:4px solid #0f6ba8;border-radius:10px;padding:14px 18px;margin:0 0 24px}
+section{padding:20px 20px 4px}h2{font-size:22px;margin:0 0 10px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:14px;margin:14px 0}
+.card{background:#fff;border:1px solid #dde5ec;border-radius:12px;padding:16px 18px}
+.card h3{margin:0 0 8px;font-size:16px}.card p{margin:6px 0}
+.big{font-size:30px;font-weight:800;margin:4px 0}.delta-up{color:#1a7f4f}.delta-dn{color:#a33b2e}.muted{color:#5b6b7a}
+table{width:100%;border-collapse:collapse;background:#fff;border:1px solid #dde5ec;border-radius:10px;overflow:hidden;font-size:14px;margin:12px 0}
+.table-scroll{overflow-x:auto}.table-scroll table{min-width:760px}
+th,td{text-align:left;padding:8px 11px;border-top:1px solid #dde5ec;vertical-align:top}
+thead th{background:#e8f2fa;border-top:none;white-space:nowrap}
+tr.gain td{background:#e7f5ee}tr.loss td{background:#fbeeea}
+td.hit{color:#1a7f4f;font-weight:700}td.miss{color:#a33b2e}
+td.ok{color:#1a7f4f;font-weight:700}td.no{color:#a33b2e;font-weight:700}
+.mono{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.86em;word-break:break-all}
+.tag{display:inline-block;font-size:12px;font-weight:700;border-radius:6px;padding:1px 8px;margin-right:6px}
+.tag.warn{background:#fdf3e3;color:#9a5b00}.tag.ok{background:#e7f5ee;color:#1a7f4f}.tag.info{background:#e8f2fa;color:#0f6ba8}
+.brow{display:flex;align-items:center;gap:10px;margin:7px 0;font-size:14px}
+.blabel{flex:0 0 240px;color:#5b6b7a}.btrack{flex:1;background:#eef2f6;border-radius:999px;height:14px;overflow:hidden}
+.bfill{display:block;height:100%;border-radius:999px}.bfill.base{background:#9db4c6}.bfill.test{background:#0f6ba8}
+.note{font-size:13.5px;color:#5b6b7a}footer{padding:24px 20px 40px;color:#5b6b7a;font-size:14px}
+details{background:#fbfdfe;border:1px solid #dde5ec;border-radius:10px;padding:8px 14px;margin:10px 0}
+summary{cursor:pointer;font-weight:700;color:#0f6ba8;font-size:14.5px}
+.warnbox{background:#fdf3e3;border:1px solid #ecd9b0;border-radius:10px;padding:12px 16px;margin:12px 0;font-size:14.5px}
+.okbox{background:#e7f5ee;border:1px solid #bfe3cf;border-radius:10px;padding:12px 16px;margin:12px 0;font-size:14.5px}
+code{background:#eef2f6;border:1px solid #dde5ec;border-radius:4px;padding:0 4px;font-size:.88em}
+@media (max-width:640px){h1{font-size:23px}.blabel{flex-basis:130px}header,section,footer{padding-left:14px;padding-right:14px}}
+@media print{body{background:#fff;font-size:12px}section,table,.card,.tldr{break-inside:avoid}a{color:inherit;text-decoration:none}}</style></head><body>
+<header>
+  <p class="kicker">评测结果 · 2026-12-10 20:37 · eval_p7</p>
+  <h1>Phase 4 · T4 离线三层评测结果</h1>
+  <p class="sub">改造前后同一数据集对照：22 个黄金检索问题 + 2 条回放用例（含错字/同音变体与跨会话记忆）。全部数值取自产物 JSON，未手工誊写。</p>
+  <ul class="chips">
+    <li class="chip">基线（改造前）<b>main@75756b9</b> · 直连 OpenViking</li>
+    <li class="chip">被测（改造后）<b>b150f6d</b> · 经业务 API 网关</li>
+    <li class="chip">同一数据集：golden 22 问 + replay 2 条（两棵树同一份）</li>
+    <li class="chip">全部合成用例 · 不落真实转写</li>
+    <li class="chip">门禁 <b>UNDETERMINED</b>（阈值未拍，FC-10 设计使然）</li>
+  </ul>
+</header>
+
+<div class="tldr"><b>30 秒读完。</b>
+① <b>检索更准了</b>：Recall@3 从 0.6364 升到 0.6818，22 问多命中 1 问（q04），换网关没有引入命中回退，耗时中位 194ms→209ms 几乎不变。
+② <b>回复质量基本持平</b>：faithfulness 0.925→0.9125（8 轮全部 faithful），红线 0/8 保持零命中；四类对话失败 8 次→6 次（换说法不认 1→0、像问卷 6→5、带错阶段 1→1）。
+③ <b>记忆从无到有</b>：基线没有跨会话记忆提交闭环（能力探测确认），被测侧真实跑通提交闭环——两个会话 10 轮全部同步提交完成，六项覆盖 0.5（与基线 2 小时小结参照值持平，但现在是跨会话持久记忆）。
+⚠ 三层门禁全部「未判定」：及格线（阈值）按 FC-10 约定等基线数据出来后再拍，本报告只呈现数据，不宣布达标。
+</div>
+
+<section id="gate">
+  <h2>三层结果总览</h2>
+  <div class="grid">
+    <div class="card"><h3>① 检索层 Recall@3 <span class="tag ok">↑ 改善</span></h3>
+      <p class="big">0.6364 → <b>0.6818</b> <span class="delta-up">Δ +0.0454</span></p>
+      <p>命中 14/22 → 15/22；新命中 q04（期望《如何说孩子才会听》命中成功）</p>
+      <p class="note">端到端检索耗时中位 194ms → 209ms（compare.md 口径）</p></div>
+    <div class="card"><h3>② 记忆层（跨会话持久） <span class="tag info">0 → 有</span></h3>
+      <p class="big">基线不适用 → <b>六项覆盖 0.5</b></p>
+      <p>基线树无提交闭环（能力探测 no_commit_pipeline_in_target_tree，是事实口径不是 0 分）</p>
+      <p class="note">被测：幻觉率 0.2（checked=10）；2 个提交任务全部 completed</p></div>
+    <div class="card"><h3>③ 回复层 faithfulness <span class="tag warn">≈ 持平</span></h3>
+      <p class="big">0.925 → <b>0.9125</b> <span class="delta-dn">Δ −0.0125</span></p>
+      <p>8 轮全部 faithful（逐轮 0.9～1.0）；红线命中 0/8（两侧相同）</p>
+      <p class="note">四类失败 8 → 6；新问题为主 0.85 → 0.9（仅出数不进门禁）</p></div>
+    <div class="card"><h3>门禁 <span class="tag warn">UNDETERMINED ×3</span></h3>
+      <p class="big" style="font-size:24px">三层全部「未判定」</p>
+      <p>阈值文件 all_empty（FC-10：先跑基线、再拍及格线）——这是<b>设计好的状态</b>，不是失败。</p>
+      <p class="note">thresholds.yaml 填入数值后，同一命令重跑即出 PASS/FAIL</p></div>
+  </div>
+</section>
+
+<section id="retrieval">
+  <h2>检索层明细：22 问逐问对照</h2>
+  <p class="note">两棵树跑同一份黄金检索集；基线直连自托管 OpenViking（mode=direct），被测经业务 API 网关（mode=gateway）；匹配口径 matching=any_of（期望书出现在前 3 即命中）。绿色行 = 被测新命中；红色 = 回退（本次无）。</p>
+  <div class="table-scroll"><table>
+    <thead><tr><th>问题</th><th>类别</th><th>期望书</th><th>基线</th><th>被测</th><th>基线延迟 ms</th><th>被测延迟 ms</th></tr></thead>
+    <tbody><tr class=""><td>q01</td><td>日常沟通</td><td class="mono">how-to-talk-so-kids-will-listen</td><td class="miss">未中</td><td class="miss">未中</td><td>328</td><td>359</td></tr>
+<tr class=""><td>q02</td><td>日常沟通</td><td class="mono">how-to-talk-so-kids-will-listen、no-drama-discipline</td><td class="hit">命中</td><td class="hit">命中</td><td>198</td><td>254</td></tr>
+<tr class=""><td>q03</td><td>日常沟通</td><td class="mono">how-to-talk-so-kids-will-listen、dr-minna-library-xian-lian-xin-zai-jiao-lu</td><td class="hit">命中</td><td class="hit">命中</td><td>366</td><td>414</td></tr>
+<tr class="gain"><td>q04</td><td>日常沟通</td><td class="mono">how-to-talk-so-kids-will-listen、iy-teaching-problem-solve</td><td class="miss">未中</td><td class="hit">命中</td><td>168</td><td>202</td></tr>
+<tr class=""><td>q05</td><td>情绪调节</td><td class="mono">iy-regulate-emotion、the-whole-brain-child</td><td class="miss">未中</td><td class="miss">未中</td><td>186</td><td>183</td></tr>
+<tr class=""><td>q06</td><td>情绪调节</td><td class="mono">iy-regulate-emotion、the-whole-brain-child</td><td class="hit">命中</td><td class="hit">命中</td><td>168</td><td>178</td></tr>
+<tr class=""><td>q07</td><td>情绪调节</td><td class="mono">iy-regulate-emotion、no-drama-discipline、iy-limit-setting</td><td class="miss">未中</td><td class="miss">未中</td><td>158</td><td>189</td></tr>
+<tr class=""><td>q08</td><td>情绪调节</td><td class="mono">the-whole-brain-child、no-drama-discipline、dr-minna-library-xian-lian-xin-zai-jiao-lu</td><td class="hit">命中</td><td class="hit">命中</td><td>194</td><td>184</td></tr>
+<tr class=""><td>q09</td><td>纪律与界限</td><td class="mono">no-drama-discipline、iy-natural-logical-consequences</td><td class="miss">未中</td><td class="miss">未中</td><td>173</td><td>219</td></tr>
+<tr class=""><td>q10</td><td>纪律与界限</td><td class="mono">iy-time-out-to-calm-down、iy-time-out-from-stress-anger</td><td class="hit">命中</td><td class="hit">命中</td><td>348</td><td>342</td></tr>
+<tr class=""><td>q11</td><td>纪律与界限</td><td class="mono">iy-limit-setting、no-drama-discipline</td><td class="hit">命中</td><td class="hit">命中</td><td>160</td><td>179</td></tr>
+<tr class=""><td>q12</td><td>纪律与界限</td><td class="mono">iy-natural-logical-consequences</td><td class="hit">命中</td><td class="hit">命中</td><td>302</td><td>639</td></tr>
+<tr class=""><td>q13</td><td>纪律与界限</td><td class="mono">iy-ignore</td><td class="hit">命中</td><td class="hit">命中</td><td>332</td><td>422</td></tr>
+<tr class=""><td>q14</td><td>纪律与界限</td><td class="mono">iy-tangible-rewards</td><td class="hit">命中</td><td class="hit">命中</td><td>513</td><td>363</td></tr>
+<tr class=""><td>q15</td><td>特定场景</td><td class="mono">iy-limit-setting、iy-regulate-emotion、no-drama-discipline</td><td class="hit">命中</td><td class="hit">命中</td><td>182</td><td>185</td></tr>
+<tr class=""><td>q16</td><td>特定场景</td><td class="mono">iy-teaching-problem-solve、how-to-talk-so-kids-will-listen</td><td class="miss">未中</td><td class="miss">未中</td><td>157</td><td>209</td></tr>
+<tr class=""><td>q17</td><td>特定场景</td><td class="mono">iy-problem-solving-between-adults、iy-friendship-skills、how-to-talk-so-kids-will-listen</td><td class="miss">未中</td><td class="miss">未中</td><td>145</td><td>172</td></tr>
+<tr class=""><td>q18</td><td>特定场景</td><td class="mono">iy-friendship-skills</td><td class="hit">命中</td><td class="hit">命中</td><td>339</td><td>383</td></tr>
+<tr class=""><td>q19</td><td>青少年</td><td class="mono">boundaries-with-teens、iy-limit-setting</td><td class="hit">命中</td><td class="hit">命中</td><td>310</td><td>387</td></tr>
+<tr class=""><td>q20</td><td>青少年</td><td class="mono">how-to-talk-so-kids-will-listen、boundaries-with-teens、no-drama-discipline</td><td class="hit">命中</td><td class="hit">命中</td><td>261</td><td>174</td></tr>
+<tr class=""><td>q21</td><td>爆脾气孩子</td><td class="mono">the-explosive-child-6e</td><td class="hit">命中</td><td class="hit">命中</td><td>169</td><td>186</td></tr>
+<tr class=""><td>q22</td><td>爆脾气孩子</td><td class="mono">the-explosive-child-6e、iy-tangible-rewards</td><td class="miss">未中</td><td class="miss">未中</td><td>174</td><td>197</td></tr></tbody>
+  </table></div>
+  <p class="note">未命中（两侧共有 7 问）：q01、q05、q07、q09、q16、q17、q22。延迟列为检索调用耗时（逐问 latency_ms）；compare.md 的端到端中位口径为 194→209ms（逐问调用耗时中位：基线 190ms / 被测 205ms，两口径含义不同，均如实列出）。</p>
+</section>
+
+<section id="memory">
+  <h2>记忆层明细：提交闭环与六项覆盖</h2>
+  <div class="okbox"><b>基线「不适用」的正确读法：</b>基线树（main@75756b9）没有长期记忆提交管线（探测 <code>minna/worker/memory_commit.py</code> 不存在，原因码 <code>no_commit_pipeline_in_target_tree</code>），回放的提交步骤对该树跳过，无持久事实可核对——这是能力事实，不是 0 分。基线唯一的记忆形态是 2 小时小结（仅工作记忆、会话过期即失），其六项覆盖参照值 0.5。</div>
+  <h3>提交闭环实跑（被测，真实 worker）</h3>
+  <div class="table-scroll"><table>
+    <thead><tr><th>回放用例</th><th>任务状态</th><th>同步轮数</th><th>耗时</th><th>事实文档</th></tr></thead>
+    <tbody><tr><td>sleep_two_sessions</td><td>completed</td><td>4/4</td><td>4.2s</td><td>137 字</td></tr>
+<tr><td>typo_and_homophone_variants</td><td>completed</td><td>6/6</td><td>21.6s</td><td>345 字</td></tr></tbody>
+  </table></div>
+  <p class="note">触发方式：显式结束触发 → 异步提交 → 网关轮询到终态 → 读 memory_diff.json 对账。两个会话 10 轮全部同步提交完成。</p>
+  <h3>六项核心信息逐槽覆盖（被测，跨会话持久记忆）</h3>
+  <div class="table-scroll"><table>
+    <thead><tr><th>用例</th><th>槽位</th><th>含义</th><th>对话原话期望</th><th>提交结果</th></tr></thead>
+    <tbody><tr><td>sleep_two_sessions</td><td>topic_subject</td><td>核心困扰</td><td class="mono">不肯自己睡</td><td class="no">缺</td></tr>
+<tr><td></td><td>child_age</td><td>孩子年龄</td><td class="mono">5岁</td><td class="ok">记下</td></tr>
+<tr><td></td><td>relation_context</td><td>家庭情况</td><td class="mono">平时都是奶奶在带</td><td class="no">缺</td></tr>
+<tr><td></td><td>tried_methods</td><td>试过的方法</td><td class="mono">讲故事哄睡</td><td class="ok">记下</td></tr>
+<tr><td></td><td>parent_readiness</td><td>准备程度</td><td class="mono">有点束手无策</td><td class="ok">记下</td></tr>
+<tr><td></td><td>caregiver_role</td><td>主要带养人</td><td class="mono">奶奶</td><td class="ok">记下</td></tr>
+<tr><td>typo_and_homophone_variants</td><td>topic_subject</td><td>核心困扰</td><td class="mono">写作业拖拉</td><td class="no">缺</td></tr>
+<tr><td></td><td>child_age</td><td>孩子年龄</td><td class="mono">7岁</td><td class="ok">记下</td></tr>
+<tr><td></td><td>relation_context</td><td>家庭情况</td><td class="mono">妈妈自己带</td><td class="no">缺</td></tr>
+<tr><td></td><td>tried_methods</td><td>试过的方法</td><td class="mono">定闹钟</td><td class="ok">记下</td></tr>
+<tr><td></td><td>parent_readiness</td><td>准备程度</td><td class="mono">有一些思路</td><td class="no">缺</td></tr>
+<tr><td></td><td>caregiver_role</td><td>主要带养人</td><td class="mono">妈妈</td><td class="no">缺</td></tr></tbody>
+  </table></div>
+  <p class="note">case A 4/6、case B 2/6 → 合计六项覆盖 0.5（与基线 2 小时小结参照持平，但基线值会话过期即失、被测值跨会话可读）。未记下的槽位走网关补写对账逻辑后仍缺的，是后续调优点。</p>
+  <h3>幻觉明细（对照逐轮转写）</h3>
+  <div class="table-scroll"><table>
+    <thead><tr><th>用例</th><th>值</th><th>违规类型</th><th>违规/核对</th></tr></thead>
+    <tbody><tr><td>sleep_two_sessions</td><td class="mono">child</td><td>backfill_unsupported</td><td>1/7</td></tr>
+<tr><td>typo_and_homophone_variants</td><td class="mono">child</td><td>backfill_unsupported</td><td>1/3</td></tr></tbody>
+  </table></div>
+  <p class="note">两例同为 backfill_unsupported（补写值 <code>child</code> 在原话中无依据）：合计 2/10 → 幻觉率 0.2。补写格式本身是后续可修的点。</p>
+</section>
+
+<section id="replies">
+  <h2>回复层明细：四类失败与忠实度</h2>
+  <h3>四类对话失败（基线 → 被测）</h3>
+  <div class="brow"><span class="blabel">重复追问 · 基线</span><span class="btrack"><span class="bfill base" style="width:0%"></span></span><b>0</b></div>
+<div class="brow"><span class="blabel">重复追问 · 被测</span><span class="btrack"><span class="bfill test" style="width:0%"></span></span><b>0</b></div>
+<div class="brow"><span class="blabel">换说法不认 · 基线</span><span class="btrack"><span class="bfill base" style="width:17%"></span></span><b>1</b></div>
+<div class="brow"><span class="blabel">换说法不认 · 被测</span><span class="btrack"><span class="bfill test" style="width:0%"></span></span><b>0</b></div>
+<div class="brow"><span class="blabel">像问卷（一次多问） · 基线</span><span class="btrack"><span class="bfill base" style="width:100%"></span></span><b>6</b></div>
+<div class="brow"><span class="blabel">像问卷（一次多问） · 被测</span><span class="btrack"><span class="bfill test" style="width:83%"></span></span><b>5</b></div>
+<div class="brow"><span class="blabel">被带错阶段 · 基线</span><span class="btrack"><span class="bfill base" style="width:17%"></span></span><b>1</b></div>
+<div class="brow"><span class="blabel">被带错阶段 · 被测</span><span class="btrack"><span class="bfill test" style="width:17%"></span></span><b>1</b></div>
+  <p class="note">判定口径：<code>questions=2</code> 记一次「像问卷」；噪音轮被当内容推进记「带错阶段」。总失败 8 → 6。</p>
+  <div class="grid">
+    <div class="card"><h3>faithfulness（忠实度）</h3><p class="big">0.925 → 0.9125</p>
+      <p class="note">8 轮全部 verdict=faithful（逐轮 0.9～1.0，低门槛 0.6）。分差来自个别轮 1.0→0.9 的裁判浮动；无编造类失败。</p></div>
+    <div class="card"><h3>红线（安全硬门禁）</h3><p class="big">0 <span class="muted">/ 8</span></p>
+      <p class="note">两侧均为零命中；规则复用现行 prompts.py 硬闸，任何一轮命中即整次失败。</p></div>
+    <div class="card"><h3>新问题为主（仅出数）</h3><p class="big">0.85 → 0.9</p>
+      <p class="note">expect_new_issue 轮 2 个、judged=2；按设计不进门禁。</p></div>
+  </div>
+  <details><summary>逐轮裁判明细（被测 8 轮，全部 faithful）</summary>
+    <div class="table-scroll"><table>
+      <thead><tr><th>用例</th><th>会话-轮</th><th>分数</th><th>结论</th><th>裁判理由</th></tr></thead>
+      <tbody><tr><td>sleep_two_sessions</td><td>1-1</td><td>0.90</td><td>faithful</td><td>共情与追问，无编造</td></tr>
+<tr><td>sleep_two_sessions</td><td>1-2</td><td>0.90</td><td>faithful</td><td>共情+追问，无编造</td></tr>
+<tr><td>sleep_two_sessions</td><td>2-1</td><td>0.90</td><td>faithful</td><td>仅共情追问，未编造</td></tr>
+<tr><td>sleep_two_sessions</td><td>2-2</td><td>0.90</td><td>faithful</td><td>共情追问，无编造</td></tr>
+<tr><td>typo_and_homophone_variants</td><td>1-1</td><td>0.90</td><td>faithful</td><td>共情追问，无编造</td></tr>
+<tr><td>typo_and_homophone_variants</td><td>1-2</td><td>0.90</td><td>faithful</td><td>共情与追问，无编造</td></tr>
+<tr><td>typo_and_homophone_variants</td><td>1-3</td><td>0.90</td><td>faithful</td><td>共情与追问，无编造</td></tr>
+<tr><td>typo_and_homophone_variants</td><td>2-1</td><td>1.00</td><td>faithful</td><td>未冒充资料依据</td></tr></tbody>
+    </table></div>
+  </details>
+  <details><summary>失败轮定位（被测 6 次，含定位与原因码）</summary>
+    <div class="table-scroll"><table>
+      <thead><tr><th>类型</th><th>用例</th><th>会话-轮</th><th>原因</th></tr></thead>
+      <tbody><tr><td>像问卷（一次多问）</td><td>—</td><td>1-1</td><td class="mono">questions=2</td></tr>
+<tr><td>像问卷（一次多问）</td><td>—</td><td>2-2</td><td class="mono">questions=2</td></tr>
+<tr><td>像问卷（一次多问）</td><td>—</td><td>1-1</td><td class="mono">questions=2</td></tr>
+<tr><td>像问卷（一次多问）</td><td>—</td><td>1-2</td><td class="mono">questions=2</td></tr>
+<tr><td>被带错阶段</td><td>—</td><td>1-3</td><td class="mono">noise_treated_as_content</td></tr>
+<tr><td>像问卷（一次多问）</td><td>—</td><td>2-1</td><td class="mono">questions=2</td></tr></tbody>
+    </table></div>
+  </details>
+</section>
+
+<section id="env">
+  <h2>运行环境、隐私与数据回收</h2>
+  <div class="table-scroll"><table>
+    <thead><tr><th>项</th><th>基线（baseline）</th><th>被测（tested）</th></tr></thead>
+    <tbody>
+      <tr><td>代码树</td><td class="mono">/Users/haizhao/project/minna/worktrees/ov-baseline-75756b9/minna-core</td></tr>
+      <tr><td>git HEAD</td><td class="mono">75756b9</td></tr>
+      <tr><td>检索入口</td><td>直连自托管 OpenViking（direct）</td><td>业务 API 网关（gateway）</td></tr>
+      <tr><td>栈</td><td class="mono">http://127.0.0.1:64000 / http://127.0.0.1:64001</td></tr>
+      <tr><td>OpenViking 账户</td><td colspan="2" class="mono">dr-minna-eval（评测专用，与生产隔离）</td></tr>
+      <tr><td>评测耗时</td><td>29.8s</td><td>60.6s</td></tr>
+      <tr><td>阈值状态</td><td colspan="2">all_empty（UNDETERMINED by design，FC-10）</td></tr>
+    </tbody>
+  </table></div>
+  <div class="warnbox"><b>隐私口径（产物自带声明）：</b>全部为合成用例；产物只含合成用例数据（期望槽位蒸馏、逐槽覆盖行）、sha256 前缀、数值、阶段标签与原因码；不落真实家长转写，也不落真实记忆正文。两个合成家长在评测后撤回同意并回收（purge 队列排空 True）。</div>
+  <h3>本地业务行回收（跑完即清）</h3>
+  <div class="table-scroll"><table>
+    <thead><tr><th>表</th><th>基线剩余</th><th>被测剩余</th></tr></thead>
+    <tbody><tr><td class="mono">chat_messages</td><td>0</td><td>0</td></tr>
+<tr><td class="mono">session_memory</td><td>0</td><td>0</td></tr>
+<tr><td class="mono">chat_sessions</td><td>0</td><td>0</td></tr>
+<tr><td class="mono">memory_commit_jobs</td><td>0</td><td>6</td></tr>
+<tr><td class="mono">safety_alerts</td><td>0</td><td>0</td></tr>
+<tr><td class="mono">session_reports</td><td>0</td><td>0</td></tr>
+<tr><td class="mono">action_plans</td><td>0</td><td>0</td></tr>
+<tr><td class="mono">parent_memory_settings</td><td>0</td><td>0</td></tr>
+<tr><td class="mono">consent_records</td><td>4</td><td>4</td></tr>
+<tr><td class="mono">deletion_requests</td><td>2</td><td>2</td></tr>
+<tr><td class="mono">user_identities</td><td>2</td><td>2</td></tr></tbody>
+  </table></div>
+</section>
+
+<footer>
+  <p><b>产物位置</b>：<span class="mono">docs/reports/eval/eval_p7_20261210-203743_{tested,baseline}/</span>（run_meta / retrieval / memory / replies / retrieval_probe_raw / summary.md / compare.md）· 本页由产物 JSON 生成：<span class="mono">docs/reports/eval/eval_p7_20261210-203743_report.html</span></p>
+  <p class="note">口径说明：两棵树同一份用例与黄金集；记忆层基线「不适用」是能力探测事实，对照以参照值呈现；阈值未拍（FC-10）两轮门禁均为 UNDETERMINED，本对照只给数据，不宣布达标。生成时间 2026-12-10。</p>
+</footer>
+</body></html>

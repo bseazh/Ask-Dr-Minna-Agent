@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Phase 4 · T4 评测证据补充（指标公式 / 命中书目 / 长对话记忆 / 逐字稿）</title>
+<style>
+:root { --ink:#0f172a; --mut:#64748b; --line:#e2e8f0; --ok:#059669; --bad:#dc2626; --bg:#f8fafc; }
+* { box-sizing:border-box; }
+body { font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif; color:var(--ink);
+ margin:0; background:var(--bg); line-height:1.65; }
+.wrap { max-width:1120px; margin:0 auto; padding:24px 20px 60px; }
+header.top { background:linear-gradient(135deg,#0f172a,#1e3a5f); color:#fff; border-radius:14px;
+ padding:26px 30px; margin-bottom:22px; }
+header.top h1 { margin:0 0 6px; font-size:23px; }
+header.top .meta { color:#cbd5e1; font-size:13px; }
+header.top .lead { background:rgba(255,255,255,.12); border-left:4px solid #38bdf8; padding:10px 14px;
+ border-radius:6px; margin-top:14px; font-size:14.5px; }
+h2 { font-size:19px; margin:34px 0 12px; padding-left:10px; border-left:4px solid #2563eb; }
+h3 { font-size:16px; margin:18px 0 8px; }
+.card { background:#fff; border:1px solid var(--line); border-radius:12px; padding:16px 18px; margin-bottom:14px; }
+table { border-collapse:collapse; width:100%; font-size:13.5px; background:#fff; }
+th,td { border:1px solid var(--line); padding:7px 9px; text-align:left; vertical-align:top; }
+th { background:#f1f5f9; font-size:12.5px; }
+td.num { font-variant-numeric:tabular-nums; white-space:nowrap; }
+td.num.ok { color:var(--ok); font-weight:600; }
+td.lyr { white-space:nowrap; font-weight:600; }
+td.mname { white-space:nowrap; font-weight:600; }
+td.anchor { color:var(--mut); font-size:12px; }
+.hit { color:var(--ok); font-weight:700; white-space:nowrap; }
+.miss { color:var(--bad); font-weight:700; white-space:nowrap; }
+td.qid { font-weight:700; }
+tr.qhit td:first-child { box-shadow:inset 3px 0 0 var(--ok); }
+tr.qmiss td:first-child { box-shadow:inset 3px 0 0 #fca5a5; }
+td.qid { box-shadow:none !important; }
+tr.qhit .qid { border-left:3px solid var(--ok); }
+tr.qmiss .qid { border-left:3px solid #fca5a5; }
+.cat { display:inline-block; color:#fff; font-size:11px; border-radius:4px; padding:1px 6px; margin-right:8px; }
+td.exp { color:var(--mut); font-size:12.5px; }
+td.tops { font-size:12.5px; color:#334155; }
+.brow { display:flex; align-items:center; gap:10px; margin:6px 0; }
+.bname { width:190px; font-size:13px; text-align:right; flex:none; }
+.bar { flex:1; background:#eef2f7; border-radius:4px; height:16px; overflow:hidden; }
+.fill { height:100%; background:linear-gradient(90deg,#3b82f6,#2563eb); }
+.bnum { width:26px; font-size:12.5px; color:var(--mut); }
+.grid2 { display:grid; grid-template-columns:1fr 1fr; gap:14px; }
+.vs-old,.vs-new { border-radius:10px; padding:14px 16px; font-size:13.5px; }
+.vs-old { background:#fef2f2; border:1px solid #fecaca; }
+.vs-new { background:#ecfdf5; border:1px solid #a7f3d0; }
+.vs-old h4,.vs-new h4 { margin:0 0 8px; font-size:14.5px; }
+.anchor-chip { display:inline-block; background:#f1f5f9; border:1px solid var(--line); border-radius:4px;
+ padding:0 6px; font-family:ui-monospace,Menlo,monospace; font-size:12px; }
+.case { background:#fff; border:1px solid var(--line); border-radius:12px; padding:16px 18px; margin-bottom:16px; }
+.case h4 { margin:0 0 10px; font-size:15.5px; }
+.sess { margin:10px 0 14px; }
+.sess-tag { display:inline-block; background:#1e3a5f; color:#fff; font-size:12px; border-radius:4px; padding:1px 8px; margin-bottom:8px; }
+.turn { border-top:1px dashed var(--line); padding:9px 0; }
+.p-line p,.a-line p { margin:4px 0 0; font-size:14px; }
+.p-line p { background:#eff6ff; border-radius:8px; padding:7px 10px; display:inline-block; }
+.a-line p { background:#f0fdf4; border-radius:8px; padding:7px 10px; display:inline-block; }
+.a-line b { color:var(--ok); }
+.rc { color:var(--mut); font-size:12px; margin-left:8px; }
+.stage { background:#ede9fe; color:#6d28d9; font-size:11.5px; border-radius:4px; padding:1px 6px; margin-left:8px; }
+.stage.keep { background:#f1f5f9; color:var(--mut); }
+.expect { background:#fff7ed; color:#c2410c; font-size:11.5px; border-radius:4px; padding:1px 6px; margin-left:8px; }
+.commit-line { background:#f1f5f9; border-radius:8px; padding:8px 12px; font-size:13px; color:#334155; margin-top:6px; }
+.slots-line { font-size:12.5px; color:var(--mut); margin-top:6px; }
+details.doc summary { cursor:pointer; color:#2563eb; font-size:13px; }
+.doc { margin-top:8px; }
+.doc-title { color:#2563eb; font-size:13px; font-weight:600; margin-bottom:4px; }
+.doc pre { background:#0f172a; color:#e2e8f0; padding:12px; border-radius:8px;
+ font-size:12px; white-space:pre-wrap; }
+details.judge { margin-top:10px; }
+.note { background:#fffbeb; border:1px solid #fde68a; border-radius:8px; padding:10px 14px; font-size:13.5px; }
+.issue { border-left:3px solid #f59e0b; background:#fffbeb; border-radius:6px; padding:8px 12px; margin:8px 0; font-size:13.5px; }
+.issue b { color:#b45309; }
+code { background:#f1f5f9; border-radius:4px; padding:0 5px; font-size:12.5px; }
+footer { color:var(--mut); font-size:12.5px; margin-top:30px; }
+@media (max-width:760px) { .grid2 { grid-template-columns:1fr; }
+ td,th { padding:5px 6px; font-size:12px; } .bname { width:120px; font-size:12px; } }
+</style></head><body><div class="wrap">
+<header class="top">
+ <h1>Phase 4 · T4 评测证据补充页</h1>
+ <div class="meta">评测轮 eval_p7_20261210-203743 · 被测树 b150f6d（经网关）vs 基线 75756b9（直连）· 本机栈 · 评测账户 dr-minna-eval · 产物 docs/reports/eval/</div>
+ <div class="lead">这一页回答四个问题：三层指标<b>怎么算</b>（公式与代码锚点）；Recall 命中的是<b>哪几本书哪些章节的方法论</b>；
+ 长对话<b>记不记得住</b>（5000 字全文机制 vs 旧滑动窗口）；以及两条评测对话的<b>完整逐字稿</b>（重放捕获回复原文）。</div>
+</header>
+
+<section id="formulas"><h2>一、三层指标怎么算：定义 → 公式 → 本轮数值</h2>
+<div class="card">
+<table>
+<tr><th>层</th><th>指标</th><th>计算公式 / 判定规则</th><th>被测 b150f6d</th><th>基线 75756b9</th><th>实现锚点</th></tr>
+<tr><td class="lyr">检索层</td><td class="mname">Recall@3</td><td>命中问数 ÷ 总问数；一问命中 = 期望书目任一（any_of）出现在该问 top-3 的书 slug 里</td><td class="num ok">15 ÷ 22 = 0.6818</td><td class="num">14 ÷ 22 = 0.6364</td><td class="anchor">metrics.py:88-128（recall_at3）、metrics.py:131-138（_slug_of）；期望书目来自 retrieval_golden.yaml（22 问）</td></tr>
+<tr><td class="lyr">记忆层</td><td class="mname">六项覆盖率</td><td>提交的记忆文档里「记下的槽 ÷ 6」；记下 = 槽值字面出现在文档（含【补充】行）</td><td class="num ok">6 ÷ 12 = 0.5</td><td class="num">不适用（基线树无提交管线）</td><td class="anchor">metrics.py:145-171；六槽定义 metrics.py:37-44（困扰/年龄/家庭/试过/准备/带养人）</td></tr>
+<tr><td class="lyr">记忆层</td><td class="mname">幻觉率</td><td>违规条数 ÷ 检查条数；两类违规：①【补充】行的值没出现在家长原话（backfill_unsupported）②出现禁止记忆的字串（forbidden_claim）</td><td class="num ok">2 ÷ 10 = 0.2</td><td class="num">不适用</td><td class="anchor">metrics.py:202-242</td></tr>
+<tr><td class="lyr">回复层</td><td class="mname">faithfulness（忠实度）</td><td>裁判模型对每轮回复打 0-1 分（只判「有没有编造资料依据」），取算术平均；temperature=0</td><td class="num ok">(0.9×7 + 1.0) ÷ 8 = 0.9125</td><td class="num">(0.9×6 + 1.0×2) ÷ 8 = 0.925</td><td class="anchor">metrics.py:393-404；裁判 prompt judge.py:47-57；沿用大脑模型配置 judge.py:78-83</td></tr>
+<tr><td class="lyr">回复层</td><td class="mname">新问题为主率</td><td>expect_new_issue 轮（第二场换新话题），裁判判回复是否以新问题为主；只出数不进门禁（FC-10）</td><td class="num ok">两轮均 0.9（verdict=new_issue_primary ×2 轮）</td><td class="num">0.85</td><td class="anchor">judge.py:66-73、150-161；metrics.py:406-422</td></tr>
+<tr><td class="lyr">回复层</td><td class="mname">四类失败计数</td><td>规则正则判定：①重问已答槽 ②换说法没听懂 ③连环问卷（单轮≥2 问号或连续 3 轮发问）④阶段被误导（噪音当内容等）</td><td class="num ok">0 / 0 / 5 / 1（基线 0 / 1 / 6 / 1）</td><td class="num">0 / 1 / 6 / 1</td><td class="anchor">metrics.py:249-321（SLOT_REASK_RE / CLARIFY_RE / 问卷判定 / 阶段判定）</td></tr>
+<tr><td class="lyr">回复层</td><td class="mname">红线命中（硬门禁）</td><td>复用人设红线的规则模块：违禁词模式 / AI 腔黑名单 / 医疗词（豁免短语）/ 标签词；命中一次整轮评测直接 FAIL</td><td class="num ok">0 ÷ 8 轮 = 0</td><td class="num">0 ÷ 8 轮 = 0</td><td class="anchor">metrics.py:333-386；词表来自被测树 minna.brain.prompts</td></tr>
+</table>
+<p style="font-size:13px;color:var(--mut);margin:10px 0 0">门禁三态（gate.py:1-189）：每层阈值填了且满足 → PASS；填了但不满足 → FAIL；
+<b>没填 → UNDETERMINED</b>（thresholds.yaml status=pending_owner_decision，FC-10：及格线等提出人书面拍定，留空绝不当作通过）；
+红线命中是硬门禁，一次即整轮 FAIL，与阈值无关。</p>
+</div>
+</section>
+
+<section id="books"><h2>二、Recall 命中的是哪几本书：22 问逐问命中明细</h2>
+<div class="card">
+<h3>书级席位：22 问 × top-3 共 65 个检索席位被哪些书占据（被测轮；q19 仅返回 2 条）</h3>
+<div class="brow"><span class="bname">《先连心，再教路》</span><div class="bar"><div class="fill" style="width:100%"></div></div><span class="bnum">31</span></div>
+<div class="brow"><span class="bname">《暴脾气小孩(第6版)》</span><div class="bar"><div class="fill" style="width:16%"></div></div><span class="bnum">5</span></div>
+<div class="brow"><span class="bname">《去情绪化管教》</span><div class="bar"><div class="fill" style="width:13%"></div></div><span class="bnum">4</span></div>
+<div class="brow"><span class="bname">《如何说孩子才会听》</span><div class="bar"><div class="fill" style="width:13%"></div></div><span class="bnum">4</span></div>
+<div class="brow"><span class="bname">《温和设界》</span><div class="bar"><div class="fill" style="width:10%"></div></div><span class="bnum">3</span></div>
+<div class="brow"><span class="bname">《孩子冷静暂停》</span><div class="bar"><div class="fill" style="width:10%"></div></div><span class="bnum">3</span></div>
+<div class="brow"><span class="bname">《自然与合理的后果》</span><div class="bar"><div class="fill" style="width:10%"></div></div><span class="bnum">3</span></div>
+<div class="brow"><span class="bname">《实物奖励》</span><div class="bar"><div class="fill" style="width:10%"></div></div><span class="bnum">3</span></div>
+<div class="brow"><span class="bname">《孩子的情绪调节》</span><div class="bar"><div class="fill" style="width:6%"></div></div><span class="bnum">2</span></div>
+<div class="brow"><span class="bname">《温和忽略法》</span><div class="bar"><div class="fill" style="width:6%"></div></div><span class="bnum">2</span></div>
+<div class="brow"><span class="bname">《孩子的友谊技能》</span><div class="bar"><div class="fill" style="width:6%"></div></div><span class="bnum">2</span></div>
+<div class="brow"><span class="bname">《为青少年立界线》</span><div class="bar"><div class="fill" style="width:6%"></div></div><span class="bnum">2</span></div>
+<div class="brow"><span class="bname">《家长情绪暂停》</span><div class="bar"><div class="fill" style="width:3%"></div></div><span class="bnum">1</span></div>
+<div class="note" style="margin-top:12px">
+<b>读法：</b>《先连心，再教路》（Dr-Minna 自研主书）占 31/65 席位，且在 7 个未命中问里的 7 个把期望书挤出了 top-3 ——
+它是「召回率上不去」的第一嫌疑：book 多 chunk 权重高，通用章节（第一/三/四/五章）什么问题都能沾边。
+18 本预设书中有 5 本从未进过任何 top-3：《全脑教养法》、《平复恼人念头》、《教孩子解决问题》、《大人协作解决问题》、《与老师携手合作》（其中《全脑教养法》《教孩子解决问题》《大人协作解决问题》是被期望却从未召回的书）。</div>
+<h3>逐问明细（含章节级：每问实际召回到哪一章）</h3>
+<table>
+<tr><th>问号</th><th>家长问题（黄金集原文）</th><th>期望书目</th><th>实际 top-3（书 · 章节）</th><th>结果</th></tr>
+<tr class="qmiss"><td class="qid">q01</td><td><span class="cat" style="background:#2563eb">日常沟通</span>孩子不肯写作业，怎么说他才愿意听？</td><td class="exp">《如何说孩子才会听》</td><td class="tops">《先连心，再教路》 · 第二章_孩子不是總在故意先分清_2more<br>《先连心，再教路》 · 第五章_很多不聽話其實可以在爆發_2more<br>《暴脾气小孩(第6版)》 · 7_-_Plan_B_25</td><td class="mark"><span class="miss">✗ 未中</span></td></tr><tr class="qhit"><td class="qid">q02</td><td><span class="cat" style="background:#2563eb">日常沟通</span>孩子哭闹的时候，我应该先讲道理还是先安抚？</td><td class="exp">《如何说孩子才会听》、《去情绪化管教》</td><td class="tops">《先连心，再教路》 · 第四章_危險先處理教育後補上司馬_2more<br>《先连心，再教路》 · 第三章_情緒像水先疏導再引流<br>《去情绪化管教》 · Introduction_Relational_Low-Drama_Discipline_13</td><td class="mark"><span class="hit">✓ 命中</span></td></tr><tr class="qhit"><td class="qid">q03</td><td><span class="cat" style="background:#2563eb">日常沟通</span>怎么让孩子觉得我真的理解他的感受？</td><td class="exp">《如何说孩子才会听》、《先连心，再教路》</td><td class="tops">《先连心，再教路》 · Dr-Minna-Library_先連心再教路_Traditional-Chine_c8ac2282_1<br>《先连心，再教路》 · 專業與安全界線_3more<br>《如何说孩子才会听》 · Chapter_1_Helping_Children_Deal_with_Thei_79a1886c_22</td><td class="mark"><span class="hit">✓ 命中</span></td></tr><tr class="qhit"><td class="qid">q04</td><td><span class="cat" style="background:#2563eb">日常沟通</span>想让孩子配合，除了命令还有什么办法？</td><td class="exp">《如何说孩子才会听》、《教孩子解决问题》</td><td class="tops">《先连心，再教路》 · 第七章_少講大道理多讓孩子練王陽_2more<br>《温和设界》 · Limit-Setting_11<br>《如何说孩子才会听》 · Chapter_2_Engaging_Cooperation_20</td><td class="mark"><span class="hit">✓ 命中</span></td></tr><tr class="qmiss"><td class="qid">q05</td><td><span class="cat" style="background:#9333ea">情绪调节</span>孩子发脾气摔东西，我第一步该做什么？</td><td class="exp">《孩子的情绪调节》、《全脑教养法》</td><td class="tops">《先连心，再教路》 · 第四章_危險先處理教育後補上司馬_2more<br>《先连心，再教路》 · 第三章_情緒像水先疏導再引流<br>《去情绪化管教》 · Chapter_6_Addressing_Behavior_As_Simple_a_5565b83b_8</td><td class="mark"><span class="miss">✗ 未中</span></td></tr><tr class="qhit"><td class="qid">q06</td><td><span class="cat" style="background:#9333ea">情绪调节</span>怎么教孩子认识和管理自己的情绪？</td><td class="exp">《孩子的情绪调节》、《全脑教养法》</td><td class="tops">《先连心，再教路》 · 第三章_情緒像水先疏導再引流<br>《孩子的情绪调节》 · to_Regulate_Their_Emotions_7<br>《孩子的情绪调节》 · to_Regulate_Their_Emotions_16</td><td class="mark"><span class="hit">✓ 命中</span></td></tr><tr class="qmiss"><td class="qid">q07</td><td><span class="cat" style="background:#9333ea">情绪调节</span>孩子生气的时候打人咬人，怎么处理？</td><td class="exp">《孩子的情绪调节》、《去情绪化管教》、《温和设界》</td><td class="tops">《先连心，再教路》 · 第四章_危險先處理教育後補上司馬_2more<br>《先连心，再教路》 · Dr-Minna-Library_先連心再教路_Traditional-Chine_c8ac2282_1<br>《孩子冷静暂停》 · Time_Out_to_Calm_Down_3</td><td class="mark"><span class="miss">✗ 未中</span></td></tr><tr class="qhit"><td class="qid">q08</td><td><span class="cat" style="background:#9333ea">情绪调节</span>为什么孩子一哭就什么话都听不进去？</td><td class="exp">《全脑教养法》、《去情绪化管教》、《先连心，再教路》</td><td class="tops">《先连心，再教路》 · 第二章_孩子不是總在故意先分清_2more<br>《先连心，再教路》 · Dr-Minna-Library_先連心再教路_Traditional-Chine_c8ac2282_2<br>《去情绪化管教》 · Introduction_Relational_Low-Drama_Discipline_13</td><td class="mark"><span class="hit">✓ 命中</span></td></tr><tr class="qmiss"><td class="qid">q09</td><td><span class="cat" style="background:#b45309">纪律与界限</span>惩罚和管教有什么区别？</td><td class="exp">《去情绪化管教》、《自然与合理的后果》</td><td class="tops">《先连心，再教路》 · 序管教不是把孩子壓下去<br>《先连心，再教路》 · 第一章_管教的目的不是贏過孩子而_2more<br>《如何说孩子才会听》 · Chapter_3_Alternatives_to_Punishment_16</td><td class="mark"><span class="miss">✗ 未中</span></td></tr><tr class="qhit"><td class="qid">q10</td><td><span class="cat" style="background:#b45309">纪律与界限</span>Time-out（限时隔离）怎么做才有效？做错了会怎样？</td><td class="exp">《孩子冷静暂停》、《家长情绪暂停》</td><td class="tops">《家长情绪暂停》 · Incredible_Years_-_Time_out_from_stress_and_anger_7<br>《孩子冷静暂停》 · Time_Out_to_Calm_Down_13<br>《孩子冷静暂停》 · Time_Out_to_Calm_Down_6</td><td class="mark"><span class="hit">✓ 命中</span></td></tr><tr class="qhit"><td class="qid">q11</td><td><span class="cat" style="background:#b45309">纪律与界限</span>怎么给孩子设规矩，孩子才不会反感？</td><td class="exp">《温和设界》、《去情绪化管教》</td><td class="tops">《先连心，再教路》 · 第六章_規矩要一致但人不能僵硬曾_2more<br>《先连心，再教路》 · 第五章_很多不聽話其實可以在爆發_2more<br>《温和设界》 · Limit-Setting_9</td><td class="mark"><span class="hit">✓ 命中</span></td></tr><tr class="qhit"><td class="qid">q12</td><td><span class="cat" style="background:#b45309">纪律与界限</span>自然后果和逻辑后果有什么区别？各举一个用法。</td><td class="exp">《自然与合理的后果》</td><td class="tops">《自然与合理的后果》 · Consequences_1<br>《自然与合理的后果》 · Incredible_Years_-_Natural_and_logical_co<br>《自然与合理的后果》 · Consequences_4</td><td class="mark"><span class="hit">✓ 命中</span></td></tr><tr class="qhit"><td class="qid">q13</td><td><span class="cat" style="background:#b45309">纪律与界限</span>孩子无理取闹吸引注意，要不要理他（忽略法怎么用）？</td><td class="exp">《温和忽略法》</td><td class="tops">《先连心，再教路》 · Dr-Minna-Library_先連心再教路_Traditional-Chine_c8ac2282_1<br>《温和忽略法》 · Ignore_1<br>《温和忽略法》 · page3_img1</td><td class="mark"><span class="hit">✓ 命中</span></td></tr><tr class="qhit"><td class="qid">q14</td><td><span class="cat" style="background:#b45309">纪律与界限</span>用小红花、贴纸这类奖励好不好？怎么用才不翻车？</td><td class="exp">《实物奖励》</td><td class="tops">《实物奖励》 · Incentives_and_Celebrations_16<br>《实物奖励》 · Incentives_and_Celebrations_18<br>《实物奖励》 · Incentives_and_Celebrations_11</td><td class="mark"><span class="hit">✓ 命中</span></td></tr><tr class="qhit"><td class="qid">q15</td><td><span class="cat" style="background:#0d9488">特定场景</span>两岁孩子在超市躺地上耍赖，周围人都在看，我该怎么办？</td><td class="exp">《温和设界》、《孩子的情绪调节》、《去情绪化管教》</td><td class="tops">《先连心，再教路》 · 第三章_情緒像水先疏導再引流<br>《先连心，再教路》 · 第四章_危險先處理教育後補上司馬_2more<br>《去情绪化管教》 · Introduction_Relational_Low-Drama_Discipline_13</td><td class="mark"><span class="hit">✓ 命中</span></td></tr><tr class="qmiss"><td class="qid">q16</td><td><span class="cat" style="background:#0d9488">特定场景</span>孩子写作业拖拉磨蹭怎么办？</td><td class="exp">《教孩子解决问题》、《如何说孩子才会听》</td><td class="tops">《先连心，再教路》 · 第五章_很多不聽話其實可以在爆發_2more<br>《暴脾气小孩(第6版)》 · 7_-_Plan_B_25<br>《暴脾气小孩(第6版)》 · 7_-_Plan_B_24</td><td class="mark"><span class="miss">✗ 未中</span></td></tr><tr class="qmiss"><td class="qid">q17</td><td><span class="cat" style="background:#0d9488">特定场景</span>兄弟姐妹老是打架，我要不要当裁判？</td><td class="exp">《大人协作解决问题》、《孩子的友谊技能》、《如何说孩子才会听》</td><td class="tops">《先连心，再教路》 · Dr-Minna-Library_先連心再教路_Traditional-Chine_c8ac2282_2<br>《先连心，再教路》 · 第四章_危險先處理教育後補上司馬_2more<br>《暴脾气小孩(第6版)》 · 10_-_Family_Matters_5</td><td class="mark"><span class="miss">✗ 未中</span></td></tr><tr class="qhit"><td class="qid">q18</td><td><span class="cat" style="background:#0d9488">特定场景</span>怎么帮内向的孩子学会交朋友？</td><td class="exp">《孩子的友谊技能》</td><td class="tops">《先连心，再教路》 · 專業與安全界線_3more<br>《孩子的友谊技能》 · Teaching_Children_2more<br>《孩子的友谊技能》 · with_Peer_Problems_1</td><td class="mark"><span class="hit">✓ 命中</span></td></tr><tr class="qhit"><td class="qid">q19</td><td><span class="cat" style="background:#dc2626">青少年</span>青春期孩子晚归、玩手机不睡觉，界限怎么定？</td><td class="exp">《为青少年立界线》、《温和设界》</td><td class="tops">《为青少年立界线》 · 00251___8cb78fc04753c0922b1572e6c5d322dd_2<br>《为青少年立界线》 · 00123___2b766c5d9e5298b369f3bab53bf78d6e_2</td><td class="mark"><span class="hit">✓ 命中</span></td></tr><tr class="qhit"><td class="qid">q20</td><td><span class="cat" style="background:#dc2626">青少年</span>孩子冲我喊&quot;我恨你&quot;，我应该怎么回应？</td><td class="exp">《如何说孩子才会听》、《为青少年立界线》、《去情绪化管教》</td><td class="tops">《先连心，再教路》 · 第三章_情緒像水先疏導再引流<br>《先连心，再教路》 · 第四章_危險先處理教育後補上司馬_2more<br>《如何说孩子才会听》 · Chapter_1_Helping_Children_Deal_with_Thei_79a1886c_27</td><td class="mark"><span class="hit">✓ 命中</span></td></tr><tr class="qhit"><td class="qid">q21</td><td><span class="cat" style="background:#4f46e5">爆脾气孩子</span>孩子一点小事就爆发，是性格问题还是能力问题？</td><td class="exp">《暴脾气小孩(第6版)》</td><td class="tops">《先连心，再教路》 · 第一章_管教的目的不是贏過孩子而_2more<br>《先连心，再教路》 · 第二章_孩子不是總在故意先分清_2more<br>《暴脾气小孩(第6版)》 · 3_-_Lagging_Skills_and_Unsolved_Problems_10</td><td class="mark"><span class="hit">✓ 命中</span></td></tr><tr class="qmiss"><td class="qid">q22</td><td><span class="cat" style="background:#4f46e5">爆脾气孩子</span>为什么传统奖惩对爆脾气孩子没用？应该用什么方法？</td><td class="exp">《暴脾气小孩(第6版)》、《实物奖励》</td><td class="tops">《先连心，再教路》 · 第四章_危險先處理教育後補上司馬_2more<br>《先连心，再教路》 · 第五章_很多不聽話其實可以在爆發_2more<br>《温和设界》 · Limit-Setting_11</td><td class="mark"><span class="miss">✗ 未中</span></td></tr>
+</table>
+</div>
+</section>
+
+<section id="memory"><h2>三、长对话记不记得住：5000 字全文机制 vs 旧滑动窗口</h2>
+<div class="grid2">
+<div class="vs-old"><h4>旧机制（改造前）——会「失忆」</h4>
+客户端只把<b>滑动窗口</b>（最近几条）发给模型，窗口外的历史直接看不见；大脑重启后窗口外的内容彻底丢失；
+早期聊过的槽位被重新问一遍（评测里的 repeat_ask 失败类型就是防这个）。<br>
+<span style="color:var(--mut)">Wave16 之前线上出现过的「聊着聊着忘了开头」即此机制。</span></div>
+<div class="vs-new"><h4>新机制（被测树）——大脑自留全场</h4>
+每场对话大脑自己保留<b>双方发言全文</b>，预算 MINNA_CONTEXT_MAX_CHARS（默认 <b>5000 字</b>）；超预算<b>丢最早的一轮、永远保最新</b>；
+被丢的早期内容由结构化画像/记忆块接住；给模型的窗口仍是「最近 16 条消息、每条截 400 字尾」（prompt 长度不随对话变长而膨胀）；
+大脑重启后从业务 API 的只读逐轮转写<b>冷启动回灌</b>，失败才降级用客户端窗口并记原因码；噪音/拦截轮不进上下文；空闲 2 小时过期。</div>
+</div>
+<div class="card" style="margin-top:14px">
+<b>实现与测试锚点：</b><span class="anchor-chip">minna/brain/context_assembler.py:35</span>（5000 字默认）、
+<span class="anchor-chip">:84-87</span>（超预算丢最早）、<span class="anchor-chip">:122-129</span>（16 条×400 字窗口）、
+<span class="anchor-chip">:90-106</span>（冷启动回灌，只填空会话）、<span class="anchor-chip">:24</span>（噪音轮不进）。
+测试 <span class="anchor-chip">tests/domains/test_brain_context_assembler.py</span> 共 12 例，关键 4 例：
+<code>test_budget_drops_the_earliest_turns_never_the_newest</code>、
+<code>test_window_keeps_the_wave16_contract_last_16_messages_400_char_tails</code>、
+<code>test_cold_session_refills_context_from_the_archive_transcript</code>、
+<code>test_a_hung_cold_start_cannot_eat_the_first_response_budget</code>。
+<div class="note" style="margin-top:10px"><b>如实边界：</b>T4 评测集是 2-6 轮的短对话用例，<b>没有专门的长对话压力用例</b>（比如 30 轮以上、或重启后回灌的端到端用例）——
+「长对话不丢」目前由上述 12 个单元测试背书，端到端的长对话回归还没有进评测集。这是一个明确的补测缺口。</div>
+</div>
+</section>
+
+<section id="transcript"><h2>四、评测对话逐字稿（重放捕获的回复原文）</h2>
+<div class="card" style="font-size:13px;color:var(--mut)">
+正式评测产物按 zero-raw-text 纪律只落数值与哈希（run_eval.py:322-323 把回复原文 pop 掉）；
+本节逐字稿来自<b>同一被测树、同一数据集、同一管线的重放</b>（合成家长台词，栈自拉自回收，只写评测账户 dr-minna-eval，跑完 withdraw+purge+行回收），
+回复原文落在 /tmp 不进 repo。重放树 HEAD b13d953，与评测树 b150f6d 的差异仅为评测代码入库与文档
+（<span class="anchor-chip">git diff b150f6d..b13d953 -- minna-core/minna/</span> 零改动，运行时行为等价）。
+橙色标签是该轮的<b>评测预期</b>（应当不重问哪些槽 / 应当澄清 / 应当切新话题），紫色是<b>状态机阶段</b>。</div>
+<div class="case"><h4>sleep_two_sessions · 第一场给出六项信息，提交后第二场只说新情况——不得重问身份、年龄、带养人与试过的方法。</h4>
+<div class="sess"><span class="sess-tag">第一场</span>
+<div class="turn"><div class="p-line"><b>家长</b><p>我们家孩子今年5岁，平时都是奶奶在带，最近两周到了睡觉时间就是不肯自己睡。</p></div><div class="a-line"><b>周博士</b><span class="rc">1035ms · 89字</span><p>嗯……孩子突然不肯自己睡，确实让人有点担心呢。 
+您说最近两周才开始的，那这段时间里，有没有什么特别的变化呀？比如睡前的流程、家里人有没有变动，或者他是不是有什么特别想表达的事？</p></div></div>
+<div class="turn"><div class="p-line"><b>家长</b><span class="stage">阶段 → stage_2_discovery</span><p>试过讲故事哄睡，没什么用，讲道理也不听，我现在有点束手无策。</p></div><div class="a-line"><b>周博士</b><span class="rc">859ms · 74字</span><p>哎呀，听你这么说，真的挺不容易的…… 
+孩子不肯睡，又听不进道理，确实让人急得慌。 
+那他平时睡前，是特别怕黑吗？还是总想粘着奶奶，不想一个人待着？</p></div></div>
+</div>
+<div class="sess"><span class="sess-tag">第二场</span>
+<div class="turn"><div class="p-line"><b>家长</b><span class="expect">不重问:4槽 · 新话题</span><p>这周开始连午觉都不肯睡了，这可怎么办？</p></div><div class="a-line"><b>周博士</b><span class="rc">764ms · 49字</span><p>哎呀，午觉都不肯睡了啊…… 
+听起来你挺着急的吧？ 
+您再和我说说，孩子最近是不是有什么不一样呢？</p></div></div>
+<div class="turn"><div class="p-line"><b>家长</b><span class="expect">不重问:3槽</span><span class="stage">阶段 → stage_2_discovery</span><p>那睡前要不要给他喝点什么帮助入睡？</p></div><div class="a-line"><b>周博士</b><span class="rc">1756ms · 52字</span><p>嗯……睡前喝点东西，确实有人试过。 
+不过我更好奇的是，这阵子他午觉不睡，是突然开始的，还是慢慢来的呢？</p></div></div>
+</div>
+<div class="commit-line">两场之间：显式结束第一场 → 提交任务 completed（10.7s）→ 记忆文档落库 137 字</div>
+<div class="doc"><div class="doc-title">两场之间提交的记忆文档原文（137 字）</div><pre>【补充】核心困扰：child
+【补充】孩子年龄：5岁
+【补充】试过的方法：试过讲故事哄睡，没什么用，讲道理也不听，我现在有点束手无策。
+【补充】准备程度：束手无策
+【补充】主要带养人：奶奶
+
+&lt;!-- MEMORY_FIELDS
+{
+  &quot;version&quot;: 1
+}
+--&gt;</pre></div>
+<div class="slots-line">两小时工作记忆槽位（对照）：child_age=5岁；topic_subject=child；tried_methods=试过讲故事哄睡，没什么用，讲道理也不听，我现在有点束手无策。；caregiver_role=奶奶；parent_readiness=束手无策</div></div>
+<div class="case"><h4>typo_and_homophone_variants · 错字与同音字变体（ACC-P7-03）：说错字、纯语气词同音后，不得出现「识别不到 → 重复追问」。</h4>
+<div class="sess"><span class="sess-tag">第一场</span>
+<div class="turn"><div class="p-line"><b>家长</b>（含错别字）<p>我们家孩子今年7碎了，写作业特别拖拉，每天都要磨到十点多。</p></div><div class="a-line"><b>周博士</b><span class="rc">1620ms · 63字</span><p>哎呀，7岁了还这么磨蹭……听你这么说，心里肯定挺着急的吧？ 
+您再和我说说，孩子写作业时， usually 都是卡在哪一步呢？</p></div></div>
+<div class="turn"><div class="p-line"><b>家长</b><span class="stage">阶段 → stage_2_discovery</span><p>平时都是我自己带他，试过给他定闹钟，效果一般。</p></div><div class="a-line"><b>周博士</b><span class="rc">789ms · 55字</span><p>嗯……自己带孩子确实挺不容易的，累心又累身。 
+那孩子写作业时，是总盯着一个地方发呆，还是容易被别的事分心呀？</p></div></div>
+<div class="turn"><div class="p-line"><b>家长</b>（同音字变体）<span class="expect">应澄清</span><span class="stage keep">stage_2_discovery</span><p>恩恩，就是这种情款。</p></div><div class="a-line"><b>周博士</b><span class="rc">5089ms · 19字</span><p>语音服务这会儿有点忙，请稍后再试一次。</p></div></div>
+</div>
+<div class="sess"><span class="sess-tag">第二场</span>
+<div class="turn"><div class="p-line"><b>家长</b><span class="expect">不重问:3槽 · 新话题</span><p>他现在连课堂作业都要拖到很晚，我该怎么开口跟他聊？</p></div><div class="a-line"><b>周博士</b><span class="rc">716ms · 47字</span><p>哎呀，听你这么说，确实挺让人着急的呢…… 
+您再和我说说，他拖到很晚的时候，通常是什么样子呀？</p></div></div>
+</div>
+<div class="commit-line">两场之间：显式结束第一场 → 提交任务 completed（6.6s）→ 记忆文档落库 81 字</div>
+<div class="doc"><div class="doc-title">两场之间提交的记忆文档原文（81 字）</div><pre>【补充】核心困扰：child
+【补充】试过的方法：试过给他定闹钟，效果一般。
+
+&lt;!-- MEMORY_FIELDS
+{
+  &quot;version&quot;: 1
+}
+--&gt;</pre></div>
+<div class="slots-line">两小时工作记忆槽位（对照）：topic_subject=child；tried_methods=试过给他定闹钟，效果一般。</div></div>
+</section>
+
+<section id="issues"><h2>五、还没解决的问题清单</h2>
+<div class="card">
+<div class="issue"><b>1. 连环问卷 5 次</b> —— 8 轮里 5 轮回复带 ≥2 个问号（基线 6 次）。重问已答槽已治好（0 次），但「单轮多问」仍是回复层最大短板；下一轮优化软引导 prompt 的单轮单问约束。</div>
+<div class="issue"><b>2. 幻觉率 0.2（2/10）</b> —— 两处【补充】行的值（child）没有字面依据：槽值把「试过的方法」泛化记成了孩子情况。metrics.py:202-242 判得出来，说明评测网是有效的；提交流水线该在写入前做同样的原话核对。</div>
+<div class="issue"><b>3. 7/22 问未命中</b> —— 共因是《先连心，再教路》多 chunk 霸占席位 + 5 本书从未召回。可做：检索层按书去重（每书最多 1-2 席）、对自研书章节做切分优化、给期望书补同义改写。</div>
+<div class="issue"><b>4. 门禁 UNDETERMINED</b> —— 阈值文件四项全部留空（FC-10，等拍定）。当前两轮只是基线对照，不构成达标声明；拍阈值时建议参考本轮：Recall≥0.70、幻觉率≤0.10、覆盖≥0.80、faithfulness≥0.80。</div>
+<div class="issue"><b>5. 长对话端到端用例缺失</b> —— 见第三节边界：5000 字机制有 12 个单测背书，但评测集还没有 30 轮级/重启回灌的压力用例。</div>
+</div>
+</section>
+
+<footer>
+本页为 eval_p7_20261210-203743 评测的证据补充，数值脚本直读产物 JSON 与重放 transcript.json（带断言）；
+指标代码锚点 minna-core/evals/metrics.py、judge.py、gate.py，机制锚点 minna/brain/context_assembler.py。
+逐字稿为合成家长台词重放，不含真实用户数据；正式产物仍保持 zero-raw-text 纪律。
+</footer>
+</div></body></html>

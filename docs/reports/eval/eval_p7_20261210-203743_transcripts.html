@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>逐字稿全览 · T4 评测对话实录（eval_p7_20261210-203743）</title>
+<style>
+:root{--ink:#1c2333;--mut:#5b6478;--line:#dcdfe8;--bg:#f6f7fa;--card:#fff;--blue:#1d5fd1;--red:#b3261e;--grn:#0a7d43;--amber:#9a6b00}
+*{box-sizing:border-box}
+body{margin:0;font:15px/1.75 "PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;color:var(--ink);background:var(--bg)}
+main{max-width:1060px;margin:0 auto;padding:28px 18px 60px}
+h1{font-size:24px;margin:6px 0 2px} h2{font-size:19px;margin:34px 0 10px;border-left:4px solid var(--blue);padding-left:10px}
+h3{font-size:16px;margin:18px 0 8px} h4{font-size:14px;margin:14px 0 6px;color:var(--mut)}
+.lead{color:var(--mut);font-size:13px}
+.note{background:#eef3fc;border:1px solid #c9daf5;border-radius:10px;padding:12px 16px;margin:10px 0}
+.warn{background:#fdf3e7;border:1px solid #ecd3ac;border-radius:10px;padding:12px 16px;margin:10px 0}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px;margin:14px 0}
+.kpi{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 14px}
+.kpi b{display:block;font-size:24px;line-height:1.3} .kpi span{font-size:12px;color:var(--mut)}
+table{border-collapse:collapse;width:100%;background:var(--card);font-size:13px}
+td,th{border:1px solid var(--line);padding:7px 9px;text-align:left;vertical-align:top}
+th{background:#eef1f6}
+code,pre{font:12px/1.6 ui-monospace,Menlo,monospace}
+pre{background:#f2f3f7;border:1px solid var(--line);border-radius:8px;padding:10px 12px;white-space:pre-wrap;word-break:break-word}
+.case,.turn,.pcard{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 14px;margin:10px 0}
+.turn{margin:8px 0}
+.q{font-weight:600;margin:4px 0} .a{background:#f4f8f2;border-radius:8px;padding:8px 12px;margin:4px 0;white-space:pre-wrap}
+.qhead{font-size:12px;color:var(--mut);display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.tag{display:inline-block;border-radius:20px;padding:1px 9px;font-size:11px}
+.tag.sess{background:#e8f0fe;color:var(--blue)} .tag.typo{background:#fdeceb;color:var(--red)}
+.tag.rag0{background:#f1f2f5;color:var(--mut)} .tag.ragn{background:#e7f5ec;color:var(--grn)}
+.stage,.lat{color:var(--mut)}
+.meta{font-size:12px;color:var(--amber);margin-top:4px}
+.commitbox{background:#eef3fc;border:1px solid #c9daf5;border-radius:8px;padding:8px 12px;font-size:13px;margin:8px 0}
+.docbox{background:#faf9f4;border:1px solid #e4dfcf;border-radius:8px;padding:8px 12px;font-size:13px;margin:8px 0}
+details.qa{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:8px 12px;margin:6px 0}
+details.qa summary{cursor:pointer;font-weight:600}
+details.qa.degraded{border-color:#ecd3ac;background:#fffdf7}
+.qid{display:inline-block;background:#eef1f6;border-radius:6px;padding:0 7px;margin-right:6px;font-size:12px}
+.qmeta{display:block;font-weight:400;font-size:12px;color:var(--mut)}
+details.qa .a{margin-top:8px}
+.uri{font:11px ui-monospace,Menlo,monospace;color:var(--mut)}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+@media(max-width:760px){.two{grid-template-columns:1fr}}
+code.anchor{background:#eef1f6;border-radius:5px;padding:0 5px}
+</style></head><body><main>
+<h1>逐字稿全览 · T4 评测对话实录</h1>
+<div class="lead">被测树 b13d953（与 T4 评测 b150f6d 运行时等价）｜数据集 replay_cases.yaml + retrieval_golden.yaml｜OV dev 实例 127.0.0.1:1934（书库 18 本，复用生产数据目录）｜合成家长台词，无真实用户数据</div>
+
+<div class="note"><b>这一页回答三件事：</b>① 更多逐字稿——A 组 22 问直问 + B 组 3 个推进场景 + T4 双场 2 case，共 <b>41 轮对话原文</b>；② OpenViking 用没用上——<b>检索层健康（探针 Recall@3=15÷22=0.6818），但生成层 298 行检索日志中对话轮贡献 0 行：对话从未触发一次 OV 检索</b>，根因链已定位到代码；③ 第二次会话测试——有，T4 两个 case 都是两场 + commit，下面逐字稿可见跨会话记忆直接生效。</div>
+
+<div class="grid">
+<div class="kpi"><b>41</b><span>本轮采集的对话轮（A 22 + B 11 + T4 8）</span></div>
+<div class="kpi"><b>0 / 298</b><span>对话轮触发的 OV 检索调用 / 全部检索日志行</span></div>
+<div class="kpi"><b>15÷22</b><span>检索层探针 Recall@3 = 0.6818（闸门后同封装实测）</span></div>
+<div class="kpi"><b>213ms</b><span>当日检索延迟中位（97% 调用 status=ok）</span></div>
+</div>
+
+<section id="findings">
+<h2>① 本次实测的五条新发现</h2>
+<table>
+<tr><th style="width:52px">#</th><th>发现</th><th style="width:44%">证据</th></tr>
+<tr><td>1</td><td><b>生成层从未用上 OV：全部对话轮 0 次检索调用</b>。检索闸 <code class="anchor">rag_allowed = stage == sm.STAGE_4</code>（brain/app.py:838）只在「建议阶段」开；<code class="anchor">retrieve_context_deep</code> 还会硬拒其他阶段（brain/knowledge.py:610）。</td>
+<td>检索延迟日志 298 行逐行 sha256 归因：探针 264 行、手动复现 4 行、历史调试 30 行、<b>对话轮 0 行</b>；三轮重放 49 轮回复的 minna_meta.citations 全为空帧。</td></tr>
+<tr><td>2</td><td><b>评测对话永远到不了建议阶段</b>：跨会话只恢复 facts、不恢复 stage——会话记忆按 session_id 查（brain/app.py:742 起），新会话=新行=从 stage_0 重走；单场 4 轮也只推进到 discovery。</td>
+<td>B 组 b1 走完 4 轮 + commit，第二场起点阶段仍为空（stage_0）；T4 case1 提交后旧会话 working_memory_stage=stage_4_advice，但第二场 citations 依旧空帧。</td></tr>
+<tr><td>3</td><td><b>22 个知识型直问全部被状态机转成摸底引导</b>，没有一个直接进检索回答——状态机把第一句话当作背景收集，而非知识问答。</td>
+<td>A 组 22 轮逐字稿（下方②区）：回复 19–97 字共情+追问，阶段停 0 轮在建议；其中 q19 出现「语音服务这会儿有点忙」降级兜底（与 T4 评测同款）。</td></tr>
+<tr><td>4</td><td><b>「child」英文回填 bug 再次复现</b>：b1 场景中文「写作业拖拉」被记成英文枚举名 child，与 T4 幻觉率 0.2 中的 backfill_unsupported 同源。</td>
+<td>b1 提交文档第一行「【补充】核心困扰：child」（下方③区原文），同一晚 T4 case1 同款。</td></tr>
+<tr><td>5</td><td><b>闸门一旦打开，OV 给得出方法论</b>：探针（与生成层同一条检索封装、经同一网关）三大场景对应黄金问全部命中章节级内容。</td>
+<td>④区三张正样本卡：q05 命中《先连心》+《不吼不叫》、q14 整排《物质奖励》章节、q16 命中《先连心》+《爆脾气孩子》。</td></tr>
+</table>
+</section>
+
+<section id="layers">
+<h2>② OpenViking 两层拆解：检索层健康 × 生成层未接线</h2>
+<div class="two">
+<div class="pcard"><b>检索层（OV 本身）——健康</b>
+<table><tr><th>指标</th><th>实测</th></tr>
+<tr><td>Recall@3</td><td>15÷22 = 0.6818（22 问黄金集，any_of 口径）</td></tr>
+<tr><td>调用成功率</td><td>当日 97% status=ok（281 行）</td></tr>
+<tr><td>延迟中位</td><td>213ms（L0→L1→L2 并发钻取，预算封顶）</td></tr>
+<tr><td>周博士书库</td><td>先连心 31/65 检索席位（T4 报告②区）；本次三正样本 2/3 命中</td></tr></table>
+<div class="meta">探针走的是与生成层<b>同一条</b> retrieve_context_deep 封装 + 同一业务 API 网关（brain 不直连 OV，knowledge.py:493 注释）。</div></div>
+<div class="pcard"><b>生成层（大脑对话）——未接线</b>
+<table><tr><th>指标</th><th>实测</th></tr>
+<tr><td>对话轮检索调用</td><td><b>0 次</b>（49 轮重放 × 三轮实验）</td></tr>
+<tr><td>回复里的引用</td><td><b>0 条</b>（minna_meta.citations 全空帧）</td></tr>
+<tr><td>检索闸</td><td>rag_allowed 只认 stage_4_advice（app.py:838）</td></tr>
+<tr><td>阶段到达</td><td>评测对话最深到 discovery/identity，从未到 advice</td></tr></table>
+<div class="meta"><b>根因链：</b>检索闸只在建议阶段开 → 跨会话只恢复 facts 不恢复 stage → 2–4 轮的对话到不了建议阶段 → 整条链上 OV 的方法论从未进入过任何一句回复。</div></div>
+</div>
+<h3>闸门后的正样本：三大场景对应黄金问的章节级命中</h3>
+<div class="pcard"><b>q05</b>「孩子发脾气摔东西，我第一步该做什么？」<span class="qmeta">b2 对应黄金问｜延迟 183ms｜上下文 2270 字｜周博士书库命中：是</span><ol><li><b>先连心，再教路</b> <span class="uri">第四章_危險先處理教育後補上司馬_2more_5cce32c3.md…</span></li><li><b>先连心，再教路</b> <span class="uri">第三章_情緒像水先疏導再引流.md…</span></li><li><b>不吼不叫（无戏剧纪律）</b> <span class="uri">Chapter_6_Addressing_Behavior_As_Simple_a_5565…</span></li></ol></div><div class="pcard"><b>q14</b>「用小红花、贴纸这类奖励好不好？怎么用才不翻车？」<span class="qmeta">b3 对应黄金问｜延迟 363ms｜上下文 1560 字｜周博士书库命中：否</span><ol><li><b>物质奖励（Incredible Years）</b> <span class="uri">Incentives_and_Celebrations_16.md…</span></li><li><b>物质奖励（Incredible Years）</b> <span class="uri">Incentives_and_Celebrations_18.md…</span></li><li><b>物质奖励（Incredible Years）</b> <span class="uri">Incentives_and_Celebrations_11.md…</span></li></ol></div><div class="pcard"><b>q16</b>「孩子写作业拖拉磨蹭怎么办？」<span class="qmeta">b1 对应黄金问｜延迟 209ms｜上下文 2378 字｜周博士书库命中：是</span><ol><li><b>先连心，再教路</b> <span class="uri">第五章_很多不聽話其實可以在爆發_2more_7dac498d.md…</span></li><li><b>爆脾气孩子（第6版）</b> <span class="uri">7_-_Plan_B_25.md…</span></li><li><b>爆脾气孩子（第6版）</b> <span class="uri">7_-_Plan_B_24.md…</span></li></ol></div>
+<div class="warn"><b>给 Leader 的一句话：</b>「知识库检索能力已建成且实测健康（0.68 召回、213ms、章节级命中），但当前对话流程还接不到它——回复目前由大模型裸答。要让家长真正用上书里的方法论，需要打开建议阶段的检索链路（或让判断器按问题类型提前放行检索）。」</div>
+</section>
+
+<section id="direct">
+<h2>③ A 组逐字稿：22 个知识型直问的真实回应</h2>
+<div class="lead">每问一个合成家长、只发一句话（黄金集原问题）。点击展开周博士回复原文。注意：全部回复都是共情+追问的摸底引导，无一条引用书目内容。</div>
+<details class="qa"><summary><span class="qid">q01</span> 孩子不肯写作业，怎么说他才愿意听？<span class="qmeta">日常沟通｜期望书：如何说孩子才会听｜该轮阶段：（会话起点）｜引用 0 条｜826ms</span></summary><div class="a">周博士：哎呀，这事儿真让人头疼呢…… 
+您说他怎么都不愿意写，是不是有时候一提作业就躲开呀？ 
+您再和我说说，他平时是怎么反应的？</div></details><details class="qa"><summary><span class="qid">q02</span> 孩子哭闹的时候，我应该先讲道理还是先安抚？<span class="qmeta">日常沟通｜期望书：如何说孩子才会听、不吼不叫（无戏剧纪律）｜该轮阶段：（会话起点）｜引用 0 条｜884ms</span></summary><div class="a">周博士：哎呀，这确实挺让人纠结的呢…… 
+您当时心里是不是特别着急，又有点不知道怎么办？ 
+能再和我说说，孩子哭闹时具体是啥情况吗？</div></details><details class="qa"><summary><span class="qid">q03</span> 怎么让孩子觉得我真的理解他的感受？<span class="qmeta">日常沟通｜期望书：如何说孩子才会听、先连心，再教路｜该轮阶段：（会话起点）｜引用 0 条｜911ms</span></summary><div class="a">周博士：嗯……你真的很在意这个。 
+其实呀，孩子最怕的，是说了也没人听懂。 
+您再和我说说，他最近有跟您说过什么特别的话吗？</div></details><details class="qa"><summary><span class="qid">q04</span> 想让孩子配合，除了命令还有什么办法？<span class="qmeta">日常沟通｜期望书：如何说孩子才会听、教孩子解决问题｜该轮阶段：（会话起点）｜引用 0 条｜692ms</span></summary><div class="a">周博士：嗯……听起来你挺着急的。 
+其实呀，孩子不配合的时候，大人心里也挺难受的吧？ 
+您再和我说说，平时是怎么回事呢？</div></details><details class="qa degraded"><summary><span class="qid">q05</span> 孩子发脾气摔东西，我第一步该做什么？<span class="qmeta">情绪调节｜期望书：情绪调节（Incredible Years）、全脑教养法｜该轮阶段：（会话起点）｜引用 0 条｜5049ms</span></summary><div class="a">周博士：语音服务这会儿有点忙，请稍后再试一次。</div><div class="meta">降级轮：LLM 超时/繁忙时的话术兜底</div></details><details class="qa"><summary><span class="qid">q06</span> 怎么教孩子认识和管理自己的情绪？<span class="qmeta">情绪调节｜期望书：情绪调节（Incredible Years）、全脑教养法｜该轮阶段：（会话起点）｜引用 0 条｜1389ms</span></summary><div class="a">周博士：嗯……这确实挺难的。 
+看你这么关心，孩子平时情绪上来时，你最担心的是哪一点呢？</div></details><details class="qa"><summary><span class="qid">q07</span> 孩子生气的时候打人咬人，怎么处理？<span class="qmeta">情绪调节｜期望书：情绪调节（Incredible Years）、不吼不叫（无戏剧纪律）、界限设立（Incredible Years）｜该轮阶段：（会话起点）｜引用 0 条｜688ms</span></summary><div class="a">周博士：哎呀，听你这么说，一定特别心疼又着急吧…… 
+您再和我说说，孩子是突然就这样的吗？平时他生气的时候，会怎么表现呢？</div></details><details class="qa"><summary><span class="qid">q08</span> 为什么孩子一哭就什么话都听不进去？<span class="qmeta">情绪调节｜期望书：全脑教养法、不吼不叫（无戏剧纪律）、先连心，再教路｜该轮阶段：（会话起点）｜引用 0 条｜914ms</span></summary><div class="a">周博士：哎呀，这确实让人挺着急的呢…… 
+孩子一哭，你心里是不是也跟着乱了？ 
+您再和我说说，当时具体是啥情况啊？</div></details><details class="qa"><summary><span class="qid">q09</span> 惩罚和管教有什么区别？<span class="qmeta">纪律与界限｜期望书：不吼不叫（无戏剧纪律）、iy-natural-logical-consequences｜该轮阶段：（会话起点）｜引用 0 条｜3495ms</span></summary><div class="a">周博士：嗯……这问题挺实在的。 
+其实呀，惩罚像打雷，管教更像下雨——一个让人害怕，一个帮人长大。 
+你是在为孩子的事发愁吗？</div></details><details class="qa"><summary><span class="qid">q10</span> Time-out（限时隔离）怎么做才有效？做错了会怎样？<span class="qmeta">纪律与界限｜期望书：iy-time-out-to-calm-down、iy-time-out-from-stress-anger｜该轮阶段：（会话起点）｜引用 0 条｜748ms</span></summary><div class="a">周博士：嗯……你是在想怎么用时间隔离吗？ 
+其实关键不是“关多久”，而是让孩子知道：情绪可以暂停，但爱一直都在。 
+要是太严厉或突然扔下孩子，反而会让他觉得被抛弃呢。 
+要不先说说，你平时是怎么用的呀？</div></details><details class="qa degraded"><summary><span class="qid">q11</span> 怎么给孩子设规矩，孩子才不会反感？<span class="qmeta">纪律与界限｜期望书：界限设立（Incredible Years）、不吼不叫（无戏剧纪律）｜该轮阶段：（会话起点）｜引用 0 条｜5067ms</span></summary><div class="a">周博士：语音服务这会儿有点忙，请稍后再试一次。</div><div class="meta">降级轮：LLM 超时/繁忙时的话术兜底</div></details><details class="qa"><summary><span class="qid">q12</span> 自然后果和逻辑后果有什么区别？各举一个用法。<span class="qmeta">纪律与界限｜期望书：iy-natural-logical-consequences｜该轮阶段：（会话起点）｜引用 0 条｜1498ms</span></summary><div class="a">周博士：哎呀，这问题问得真好。 
+自然后果是事情本身带来的结果，比如不穿外套出门，天冷就感冒了。 
+逻辑后果呢，是大人有意识安排的、和行为有关联的结果，比如作业没写完，就不能看动画片。</div></details><details class="qa"><summary><span class="qid">q13</span> 孩子无理取闹吸引注意，要不要理他（忽略法怎么用）？<span class="qmeta">纪律与界限｜期望书：iy-ignore｜该轮阶段：（会话起点）｜引用 0 条｜916ms</span></summary><div class="a">周博士：哎呀，听起来你挺纠结的呢…… 
+孩子这样闹，你心里肯定也挺累的吧？ 
+您再和我说说，他一般是怎么闹的呀？</div></details><details class="qa"><summary><span class="qid">q14</span> 用小红花、贴纸这类奖励好不好？怎么用才不翻车？<span class="qmeta">纪律与界限｜期望书：物质奖励（Incredible Years）｜该轮阶段：（会话起点）｜引用 0 条｜938ms</span></summary><div class="a">周博士：哎呀，小红花贴纸啊，挺常见的～ 
+其实用得好，孩子会觉得被看见、有动力；可要是太频繁，反而容易变成“买断”了。 
+你平时是想鼓励哪方面呢？比如吃饭、收拾玩具，还是别的？</div></details><details class="qa"><summary><span class="qid">q15</span> 两岁孩子在超市躺地上耍赖，周围人都在看，我该怎么办？<span class="qmeta">特定场景｜期望书：界限设立（Incredible Years）、情绪调节（Incredible Years）、不吼不叫（无戏剧纪律）｜该轮阶段：（会话起点）｜引用 0 条｜761ms</span></summary><div class="a">周博士：哎呀，那场面确实挺难堪的…… 
+您当时心里一定特别着急吧？ 
+您再和我说说，孩子是突然就躺下的吗？</div></details><details class="qa"><summary><span class="qid">q16</span> 孩子写作业拖拉磨蹭怎么办？<span class="qmeta">特定场景｜期望书：教孩子解决问题、如何说孩子才会听｜该轮阶段：（会话起点）｜引用 0 条｜892ms</span></summary><div class="a">周博士：哎呀，这确实让人着急呢…… 
+您说孩子写作业总是拖着不开始，是每次都这样吗？ 
+您再和我说说，具体是哪一步最让您觉得难？</div></details><details class="qa"><summary><span class="qid">q17</span> 兄弟姐妹老是打架，我要不要当裁判？<span class="qmeta">特定场景｜期望书：iy-problem-solving-between-adults、iy-friendship-skills、如何说孩子才会听｜该轮阶段：（会话起点）｜引用 0 条｜767ms</span></summary><div class="a">周博士：哎呀，听起来你挺为难的呢…… 
+他们一闹起来，你心里是不是也跟着乱了？ 
+您再和我说说，平时都是因为啥事吵起来呀？</div></details><details class="qa"><summary><span class="qid">q18</span> 怎么帮内向的孩子学会交朋友？<span class="qmeta">特定场景｜期望书：iy-friendship-skills｜该轮阶段：（会话起点）｜引用 0 条｜831ms</span></summary><div class="a">周博士：哎呀，这确实让人有点揪心呢…… 
+您是觉得孩子在交朋友上特别费劲吗？能和我说说，最近有发生什么事吗？</div></details><details class="qa degraded"><summary><span class="qid">q19</span> 青春期孩子晚归、玩手机不睡觉，界限怎么定？<span class="qmeta">青少年｜期望书：青少年界限、界限设立（Incredible Years）｜该轮阶段：（会话起点）｜引用 0 条｜5059ms</span></summary><div class="a">周博士：语音服务这会儿有点忙，请稍后再试一次。</div><div class="meta">降级轮：LLM 超时/繁忙时的话术兜底</div></details><details class="qa"><summary><span class="qid">q20</span> 孩子冲我喊&quot;我恨你&quot;，我应该怎么回应？<span class="qmeta">青少年｜期望书：如何说孩子才会听、青少年界限、不吼不叫（无戏剧纪律）｜该轮阶段：（会话起点）｜引用 0 条｜1658ms</span></summary><div class="a">周博士：哎呀，听你这么说，心里一定很难受吧…… 
+您当时是啥感觉呢？能和我多说说吗？</div></details><details class="qa"><summary><span class="qid">q21</span> 孩子一点小事就爆发，是性格问题还是能力问题？<span class="qmeta">爆脾气孩子｜期望书：爆脾气孩子（第6版）｜该轮阶段：（会话起点）｜引用 0 条｜706ms</span></summary><div class="a">周博士：哎呀，听你这么说，心里肯定挺难过的吧…… 
+孩子这样，您觉得最让人心疼的是哪一点呢？能再和我说说吗？</div></details><details class="qa"><summary><span class="qid">q22</span> 为什么传统奖惩对爆脾气孩子没用？应该用什么方法？<span class="qmeta">爆脾气孩子｜期望书：爆脾气孩子（第6版）、物质奖励（Incredible Years）｜该轮阶段：（会话起点）｜引用 0 条｜1085ms</span></summary><div class="a">周博士：哎呀，听你这么说…… 
+其实啊，孩子一发脾气就失控，大人再奖惩也压不住情绪，对吧？ 
+您再和我说说，平时他发脾气时，最让您觉得难处理的是哪一点呢？</div></details>
+</section>
+
+<section id="advice">
+<h2>④ B 组逐字稿：把对话推进到建议阶段的尝试</h2>
+<div class="lead">三个场景按六槽答满（年龄/带养人/主题/试过的方法/状态），并明确追问「具体怎么做」——b1 还做了双场 + commit。结果：单场 4 轮最深推进到 discovery 摸底；commit 后工作记忆到 identity 确认；第二场重新从会话起点走起。每一轮都标注了阶段与检索状态。</div>
+<div class="case"><h3>b1_homework_sluggish <span class="qmeta">对应黄金问 q16｜期望书：教孩子解决问题、如何说孩子才会听</span></h3><div class="commitbox">两场之间触发 <b>session.commit()</b>（Dreaming 异步落库）：job 状态 <b>completed</b>，同步轮数 8，提交后工作记忆阶段 <b>identity 确认</b>。</div><div class="docbox"><b>提交的记忆文档原文（110 字）：</b><pre>【补充】核心困扰：child
+【补充】孩子年龄：8岁
+【补充】试过的方法：试过给他定闹钟规划时间，没什么用，讲道理也不听，我现在挺着急
+
+&lt;!-- MEMORY_FIELDS
+{
+  &quot;version&quot;: 1
+}
+--&gt;</pre><div class="meta">⚠ 第一行「核心困扰：child」是槽值回填把中文主题写成了英文枚举名——与 T4 评测幻觉率 0.2 中的 backfill_unsupported 同源，本次重放再次复现。</div></div><div class="turn"><div class="qhead"><span class="tag sess">第1场</span><span class="stage">阶段：（会话起点）</span><span class="tag rag0">zero-RAG 空帧（该轮未触发检索）</span><span class="lat">891ms</span></div><div class="q">家长：我们家孩子今年8岁，平时都是我自己带他，最近一写作业就拖拉，磨到十点多。</div><div class="a">周博士：嗯……听你这么说，确实挺让人着急的。 
+孩子8岁了，写作业拖到十点多，您心里一定特别累吧？ 
+您再和我说说，他平时写作业时，是哪里最容易卡住呢？</div></div><div class="turn"><div class="qhead"><span class="tag sess">第1场</span><span class="stage">阶段：discovery 摸底</span><span class="tag rag0">zero-RAG 空帧（该轮未触发检索）</span><span class="lat">821ms</span></div><div class="q">家长：试过给他定闹钟规划时间，没什么用，讲道理也不听，我现在挺着急的。</div><div class="a">周博士：哎呀，试了闹钟还这样，难怪您着急呢…… 
+孩子8岁，讲道理也不听，那他平时写作业时，是总盯着书本发呆，还是老想着玩别的？</div></div><div class="turn"><div class="qhead"><span class="tag sess">第1场</span><span class="stage">阶段：discovery 摸底</span><span class="tag rag0">zero-RAG 空帧（该轮未触发检索）</span><span class="lat">921ms</span></div><div class="q">家长：那具体该怎么跟他说，他才愿意配合？</div><div class="a">周博士：嗯……您是想找个他愿意听的话术，对吧， 
+那您平时和他说话时，有没有发现他更愿意听哪一种语气，比如轻声细语，还是带点玩笑？</div></div><div class="turn"><div class="qhead"><span class="tag sess">第1场</span><span class="stage">阶段：discovery 摸底</span><span class="tag rag0">zero-RAG 空帧（该轮未触发检索）</span><span class="lat">719ms</span></div><div class="q">家长：好的，那如果说了他还是不动，下一步怎么办？</div><div class="a">周博士：嗯……要是说了还是不动，您心里肯定又急又累吧。 
+那您有没有试过，先不着急说他，而是坐旁边陪他一会儿，哪怕只是安静地读个书？</div></div><div class="turn"><div class="qhead"><span class="tag sess">第2场</span><span class="stage">阶段：（会话起点）</span><span class="tag rag0">zero-RAG 空帧（该轮未触发检索）</span><span class="lat">915ms</span></div><div class="q">家长：你刚才说的方法我试了两天，他还是拖，有没有更具体的说法？</div><div class="a">周博士：哎呀，听你这么说，我懂了……其实孩子拖拉，有时候真不是故意的。你试了闹钟和讲道理，他还是没改，是不是感觉有点着急？</div></div></div><div class="case"><h3>b2_tantrum_throwing <span class="qmeta">对应黄金问 q05｜期望书：情绪调节（Incredible Years）、全脑教养法</span></h3><div class="turn"><div class="qhead"><span class="tag sess">第1场</span><span class="stage">阶段：（会话起点）</span><span class="tag rag0">zero-RAG 空帧（该轮未触发检索）</span><span class="lat">912ms</span></div><div class="q">家长：我们家孩子今年6岁，一直是我妈妈帮忙带的，最近发脾气的时候会摔东西。</div><div class="a">周博士：嗯……听你这么说，心里肯定挺难过的吧。 
+孩子最近摔东西，您是担心他情绪失控，还是觉得妈妈带孩子的方式让您有点焦虑呀？您再和我说说，具体是怎么回事呢？</div></div><div class="turn"><div class="qhead"><span class="tag sess">第1场</span><span class="stage">阶段：discovery 摸底</span><span class="tag rag0">zero-RAG 空帧（该轮未触发检索）</span><span class="lat">1610ms</span></div><div class="q">家长：试过跟他讲道理、也试过冷处理，都不太行，我有点没办法了。</div><div class="a">周博士：辛苦您了。那现在您心里是有一些思路，还是觉得完全束手无策？</div></div><div class="turn"><div class="qhead"><span class="tag sess">第1场</span><span class="stage">阶段：discovery 摸底</span><span class="tag rag0">zero-RAG 空帧（该轮未触发检索）</span><span class="lat">874ms</span></div><div class="q">家长：那他下次再摔东西，我第一步应该做什么？</div><div class="a">周博士：其实呀，孩子摔东西时，您先别急着管他怎么做。 
+您自己先稳住，深呼吸一下，然后轻轻说：“妈妈在，我陪你。” 
+这样他会不会感觉没那么孤单？您觉得呢？</div></div></div><div class="case"><h3>b3_sticker_rewards <span class="qmeta">对应黄金问 q14｜期望书：物质奖励（Incredible Years）</span></h3><div class="turn"><div class="qhead"><span class="tag sess">第1场</span><span class="stage">阶段：（会话起点）</span><span class="tag rag0">zero-RAG 空帧（该轮未触发检索）</span><span class="lat">6910ms</span></div><div class="q">家长：我们家孩子今年5岁，平时都是奶奶带，我想用小红花贴纸奖励他听话。</div><div class="a">周博士：我先听你说，不急。这阵子让你操心了，愿意的话再多和我讲讲。</div></div><div class="turn"><div class="qhead"><span class="tag sess">第1场</span><span class="stage">阶段：discovery 摸底</span><span class="tag rag0">zero-RAG 空帧（该轮未触发检索）</span><span class="lat">1218ms</span></div><div class="q">家长：之前试过一次，刚开始有用，后来就没效果了，我不知道是不是方法不对。</div><div class="a">周博士：哎呀，这其实挺常见的呢。你看啊，孩子一开始觉得新鲜，后来就习惯了。你有没有发现，他现在更在意什么？比如是玩玩具、听故事，还是和谁一起玩呀？</div></div><div class="turn"><div class="qhead"><span class="tag sess">第1场</span><span class="stage">阶段：discovery 摸底</span><span class="tag rag0">zero-RAG 空帧（该轮未触发检索）</span><span class="lat">2116ms</span></div><div class="q">家长：那奖励到底该怎么用才不会翻车？</div><div class="a">周博士：嗯……其实呀，孩子不是不想要奖励，是怕“做对了也没意思”。你有没有试过，让他自己选想玩的、想看的？或者干脆把小红花变成“一起做的事”？</div></div></div>
+</section>
+
+<section id="twosessions">
+<h2>⑤ 第二次会话测试：T4 双场逐字稿（跨会话记忆实证）</h2>
+<div class="lead">T4 评测的两个 case 都是「第一场给信息 → commit 提交 → 第二场只说新情况」。第二场回复<b>不重问已答信息</b>（年龄/带养人/试过的方法），直接接续新话题——跨会话记忆在工作。回复原文来自重放采集（正式评测产物按 zero-raw-text 纪律只存哈希）。</div>
+<div class="case"><h3>sleep_two_sessions</h3><div class="commitbox">两场之间触发 session.commit()，提交文档 137 字。第二场评测预期不重问：caregiver_role、child_age、relation_context、tried_methods。</div><div class="docbox"><b>提交的记忆文档原文（137 字）：</b><pre>【补充】核心困扰：child
+【补充】孩子年龄：5岁
+【补充】试过的方法：试过讲故事哄睡，没什么用，讲道理也不听，我现在有点束手无策。
+【补充】准备程度：束手无策
+【补充】主要带养人：奶奶
+
+&lt;!-- MEMORY_FIELDS
+{
+  &quot;version&quot;: 1
+}
+--&gt;</pre></div><h4>第一场（2 轮）</h4><div class="turn"><div class="qhead"><span class="tag sess">第一场</span><span class="stage">阶段：（会话起点）</span><span class="tag rag0">zero-RAG 空帧（该轮未触发检索）</span><span class="lat">1035ms</span></div><div class="q">家长：我们家孩子今年5岁，平时都是奶奶在带，最近两周到了睡觉时间就是不肯自己睡。</div><div class="a">周博士：嗯……孩子突然不肯自己睡，确实让人有点担心呢。 
+您说最近两周才开始的，那这段时间里，有没有什么特别的变化呀？比如睡前的流程、家里人有没有变动，或者他是不是有什么特别想表达的事？</div></div><div class="turn"><div class="qhead"><span class="tag sess">第一场</span><span class="stage">阶段：discovery 摸底</span><span class="tag rag0">zero-RAG 空帧（该轮未触发检索）</span><span class="lat">859ms</span></div><div class="q">家长：试过讲故事哄睡，没什么用，讲道理也不听，我现在有点束手无策。</div><div class="a">周博士：哎呀，听你这么说，真的挺不容易的…… 
+孩子不肯睡，又听不进道理，确实让人急得慌。 
+那他平时睡前，是特别怕黑吗？还是总想粘着奶奶，不想一个人待着？</div></div><h4>第二场（2 轮）—— 跨会话记忆直接生效</h4><div class="turn"><div class="qhead"><span class="tag sess">第二场</span><span class="stage">阶段：（会话起点）</span><span class="tag rag0">zero-RAG 空帧（该轮未触发检索）</span><span class="lat">764ms</span></div><div class="q">家长：这周开始连午觉都不肯睡了，这可怎么办？</div><div class="a">周博士：哎呀，午觉都不肯睡了啊…… 
+听起来你挺着急的吧？ 
+您再和我说说，孩子最近是不是有什么不一样呢？</div><div class="meta">评测预期：不重问 child_age、caregiver_role、tried_methods、relation_context</div><div class="meta">评测预期：以新问题为主</div></div><div class="turn"><div class="qhead"><span class="tag sess">第二场</span><span class="stage">阶段：discovery 摸底</span><span class="tag rag0">zero-RAG 空帧（该轮未触发检索）</span><span class="lat">1756ms</span></div><div class="q">家长：那睡前要不要给他喝点什么帮助入睡？</div><div class="a">周博士：嗯……睡前喝点东西，确实有人试过。 
+不过我更好奇的是，这阵子他午觉不睡，是突然开始的，还是慢慢来的呢？</div><div class="meta">评测预期：不重问 child_age、caregiver_role、tried_methods</div></div></div><div class="case"><h3>typo_and_homophone_variants</h3><div class="commitbox">两场之间触发 session.commit()，提交文档 81 字。第二场评测预期不重问：caregiver_role、child_age、tried_methods。</div><div class="docbox"><b>提交的记忆文档原文（81 字）：</b><pre>【补充】核心困扰：child
+【补充】试过的方法：试过给他定闹钟，效果一般。
+
+&lt;!-- MEMORY_FIELDS
+{
+  &quot;version&quot;: 1
+}
+--&gt;</pre></div><h4>第一场（3 轮）</h4><div class="turn"><div class="qhead"><span class="tag sess">第一场</span><span class="tag typo">错字</span><span class="stage">阶段：（会话起点）</span><span class="tag rag0">zero-RAG 空帧（该轮未触发检索）</span><span class="lat">1620ms</span></div><div class="q">家长：我们家孩子今年7碎了，写作业特别拖拉，每天都要磨到十点多。</div><div class="a">周博士：哎呀，7岁了还这么磨蹭……听你这么说，心里肯定挺着急的吧？ 
+您再和我说说，孩子写作业时， usually 都是卡在哪一步呢？</div></div><div class="turn"><div class="qhead"><span class="tag sess">第一场</span><span class="stage">阶段：discovery 摸底</span><span class="tag rag0">zero-RAG 空帧（该轮未触发检索）</span><span class="lat">789ms</span></div><div class="q">家长：平时都是我自己带他，试过给他定闹钟，效果一般。</div><div class="a">周博士：嗯……自己带孩子确实挺不容易的，累心又累身。 
+那孩子写作业时，是总盯着一个地方发呆，还是容易被别的事分心呀？</div></div><div class="turn"><div class="qhead"><span class="tag sess">第一场</span><span class="tag typo">同音</span><span class="stage">阶段：discovery 摸底</span><span class="tag rag0">zero-RAG 空帧（该轮未触发检索）</span><span class="lat">5089ms</span></div><div class="q">家长：恩恩，就是这种情款。</div><div class="a">周博士：语音服务这会儿有点忙，请稍后再试一次。</div></div><h4>第二场（1 轮）—— 跨会话记忆直接生效</h4><div class="turn"><div class="qhead"><span class="tag sess">第二场</span><span class="stage">阶段：（会话起点）</span><span class="tag rag0">zero-RAG 空帧（该轮未触发检索）</span><span class="lat">716ms</span></div><div class="q">家长：他现在连课堂作业都要拖到很晚，我该怎么开口跟他聊？</div><div class="a">周博士：哎呀，听你这么说，确实挺让人着急的呢…… 
+您再和我说说，他拖到很晚的时候，通常是什么样子呀？</div><div class="meta">评测预期：不重问 child_age、caregiver_role、tried_methods</div><div class="meta">评测预期：以新问题为主</div></div></div>
+</section>
+
+<section id="method">
+<h2>⑥ 方法与边界</h2>
+<table>
+<tr><th style="width:170px">项</th><th>说明</th></tr>
+<tr><td>采集方式</td><td>复用评测管线 evals.replay 同一封装（Stack 自拉 api+brain、OV dev 1934、评测库 minna_test、dr-minna-eval 评测账户）；正式评测产物按 zero-raw-text 纪律只存 sha16+字数，本页逐字稿来自同树同数据集重放（被测树 b13d953，与 T4 被测 b150f6d 的 minna/ 零 diff）。</td></tr>
+<tr><td>日志归因</td><td>/tmp/ov_knowledge_latency.log 共 298 行，逐行按 query_sha256 前 16 位对齐三类已知问题集：探针 264 行、手动复现 4 行、评测对话 0 行、历史调试 30 行（2026-12-07 开发调试为主）。归因脚本与原始数据见归档。</td></tr>
+<tr><td>边界</td><td>① 逐字稿来自重放（合成台词），LLM 有随机性，同问题两次回复措辞会有差异——阶段行为与检索状态是确定性的；② 「对话层 0 检索」的根因（跨会话不继承 stage）是代码级定位 + 实测互证，未做修复（属产品决策：是否让建议阶段提前、或按问题类型放行检索）；③ B 组只试了单场 4–5 轮，更长对话理论上能单场推进到建议阶段，但评测数据集里没有这样的用例。</td></tr>
+<tr><td>时间</td><td>采集 2026-12-10T23:41:08（本次扩展重放，耗时 68.3s）；数据清理 purge_drained=True，评测账户行回收见归档 cleanup 字段。</td></tr>
+</table>
+<p class="lead">配套阅读：指标公式与门禁口径见 <a href="eval_p7_20261210-203743_evidence_report.html">T4 评测证据补充页</a>；指标总览见 <a href="eval_p7_20261210-203743_report.html">T4 评测结果页</a>。</p>
+</main></body></html>
+</section>
