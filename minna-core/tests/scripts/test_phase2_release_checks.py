@@ -35,6 +35,7 @@ def _compliant_env(tmp_path: Path) -> Path:
         MINNA_ENV="production",
         MINNA_JWT_SECRET="a-real-production-secret-0123456789abcdef",
         MINNA_DEFAULT_ACCOUNTS_ENABLED="false",
+        MINNA_FIXED_OTP_ENABLED="false",
         MINNA_CORE_INTERNAL_TOKEN="internal-token-from-private-env",
     )
 
@@ -47,7 +48,7 @@ def test_preflight_passes_with_all_redlines_satisfied(tmp_path):
     output = result.stdout.decode("utf-8")
 
     assert result.returncode == 0
-    assert "PASS 5 / FAIL 0" in output
+    assert "PASS 6 / FAIL 0" in output
     assert "a-real-production-secret" not in output
     assert "internal-token-from-private-env" not in output
 
@@ -60,8 +61,32 @@ def test_preflight_names_each_violated_redline(tmp_path):
     output = result.stdout.decode("utf-8")
 
     assert result.returncode == 1
-    for code in ("RL-2", "RL-3", "RL-4", "RL-5"):
+    for code in ("RL-2", "RL-3", "RL-4", "RL-5", "RL-6"):
         assert f"| {code} |" in output and "FAIL" in output
+
+
+def test_preflight_accepts_every_code_side_falsey_value(tmp_path):
+    """RL-4/RL-6 must accept exactly what the code's _FALSEY set accepts.
+
+    The gate used to miss "off", so an operator writing
+    MINNA_DEFAULT_ACCOUNTS_ENABLED=off (valid to the app) failed the gate."""
+    env_file = _env_file(
+        tmp_path,
+        MINNA_PERSISTENCE_DISABLED="true",
+        MINNA_ENV="production",
+        MINNA_JWT_SECRET="a-real-production-secret-0123456789abcdef",
+        MINNA_DEFAULT_ACCOUNTS_ENABLED="off",
+        MINNA_FIXED_OTP_ENABLED="off",
+        MINNA_CORE_INTERNAL_TOKEN="token",
+    )
+
+    result = subprocess.run(["bash", str(PREFLIGHT), "--env-file", str(env_file)],
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, check=False)
+    output = result.stdout.decode("utf-8")
+
+    assert result.returncode == 0
+    assert "| RL-4 | 默认账号开关已关闭 | PASS | MINNA_DEFAULT_ACCOUNTS_ENABLED=off |" in output
+    assert "| RL-6 | 固定验证码开关已关闭 | PASS | MINNA_FIXED_OTP_ENABLED=off |" in output
 
 
 def test_preflight_rejects_builtin_jwt_secret(tmp_path):
@@ -90,6 +115,47 @@ def test_prod_verify_does_not_register_or_mutate_production():
     assert "/admin/knowledge/assets/upload" not in source
     assert "versions/{version_id}/review" not in source
     assert '"DELETE"' not in source
+
+
+def test_prod_verify_reads_credentials_from_env_only():
+    """WP2 step 11 (G-11): the read-only prod self-check has no built-in accounts.
+
+    Seeding was removed in step 7, so the script must take every login from
+    MINNA_E2E_* environment variables and must not carry any repo-era
+    password — a missing variable has to FAIL loudly naming the variable.
+    """
+    source = PROD_VERIFY.read_text(encoding="utf-8")
+
+    for leaked in ("Minna2026", "MinnaAdmin2026", "MinnaReview2026", "123456"):
+        assert leaked not in source, leaked
+    for env_name in (
+        "MINNA_E2E_PARENT_ACCOUNT", "MINNA_E2E_PARENT_PASSWORD",
+        "MINNA_E2E_OPS_ACCOUNT", "MINNA_E2E_OPS_PASSWORD",
+        "MINNA_E2E_REVIEWER_ACCOUNT", "MINNA_E2E_REVIEWER_PASSWORD",
+    ):
+        assert env_name in source, env_name
+    # Credentials are resolved through os.environ, not module constants.
+    assert "os.environ.get(account_env" in source
+
+
+def test_dev_scripts_provision_accounts_instead_of_fixed_otp():
+    """WP2 step 11 (G-11): the dev scripts that call login endpoints build
+    their own accounts (bootstrap staff / invite-code register) and then use
+    password login; the fixed dev OTP and the seeded default-account
+    passwords are gone from every one of them and from the shared helper."""
+    scripts = [
+        REPO_ROOT / "minna-core" / "scripts" / "_dev_provisioning.py",
+        REPO_ROOT / "minna-core" / "scripts" / "seed_rich_media.py",
+        REPO_ROOT / "minna-core" / "scripts" / "load_test_50_parents.py",
+        REPO_ROOT / "minna-core" / "scripts" / "e2e_memory_commit_roundtrip.py",
+        REPO_ROOT / "cv-engine" / "scripts" / "e2e_wave15_state_machine_verify.py",
+        REPO_ROOT / "minna-core" / "tests" / "domains" / "test_seed_rich_media.py",
+    ]
+    for path in scripts:
+        source = path.read_text(encoding="utf-8")
+        assert "123456" not in source, f"{path}: fixed dev OTP still present"
+        assert "Minna2026" not in source, f"{path}: seeded default password still present"
+        assert "/auth/sms/verify" not in source, f"{path}: fixed-OTP login still wired"
 
 
 def test_run_domain_tests_brain_covers_all_brain_test_files():

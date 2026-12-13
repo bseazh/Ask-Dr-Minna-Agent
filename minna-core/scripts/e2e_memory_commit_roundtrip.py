@@ -44,11 +44,11 @@ import httpx
 
 REPO_MINNA_CORE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_MINNA_CORE))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from minna.ov_gateway import config as ov_gateway_config  # noqa: E402
 
 INTERNAL_TOKEN = "e2e-" + uuid.uuid4().hex[:12]
-OTP = "123456"
 RECALL_TOP_K = 3
 
 PARENT_LINES = (
@@ -202,16 +202,27 @@ def _db_query(env: dict[str, str]):
         engine.dispose()
 
 
-def _login(client: httpx.Client, base: str, phone: str, school_id: str) -> tuple[str, dict]:
-    res = client.post(f"{base}/api/v1/auth/sms/verify",
-                      json={"phone_e164": phone, "otp_code": OTP, "school_id": school_id,
-                            "role": "parent"}, timeout=15)
-    res.raise_for_status()
-    body = res.json()
-    headers = {"Authorization": f"Bearer {body['access_token']}"}
-    accept = client.post(f"{base}/api/v1/consent/accept", json={}, headers=headers, timeout=15)
-    accept.raise_for_status()
-    return str(body["user_id"]), headers
+def _provision_parents(client: httpx.Client, base: str, step: "Step") -> dict[str, tuple[str, dict]]:
+    """WP2 第 11 步 (G-11)：显式建 A/B/C 三个家长并密码登录态返回。
+
+    固定验证码登录链路已随账号包下线：邀请码注册（随机手机号+密码，
+    凭据只活在进程内）→ /auth/register → 知情同意。A/B 同校 sz_pilot、
+    C 异校 mo_pilot，保持 SCN-15 跨校隔离用例的学校布局。
+    """
+    from _dev_provisioning import PhoneSeries, mint_invite, random_password, register_parent
+
+    series = PhoneSeries()
+    invites = {
+        "sz_pilot": mint_invite("sz_pilot", max_uses=2),
+        "mo_pilot": mint_invite("mo_pilot", max_uses=1),
+    }
+    parents: dict[str, tuple[str, dict]] = {}
+    for label, school in (("A", "sz_pilot"), ("B", "sz_pilot"), ("C", "mo_pilot")):
+        session = register_parent(
+            base, client, invite_code=invites[school],
+            phone=series.next(), password=random_password())
+        parents[label] = (session["user_id"], session["headers"])
+    return parents
 
 
 def _admit(client: httpx.Client, base: str, headers: dict) -> str:
@@ -252,6 +263,9 @@ def _build_env(args) -> dict[str, str]:
     os.environ[ov_gateway_config.SERVICE_USER_ENV] = env[ov_gateway_config.SERVICE_USER_ENV]
     if root_key:
         os.environ[ov_gateway_config.ROOT_API_KEY_ENV] = root_key
+    # WP2 第 11 步 (G-11): 显式建号在父进程内走领域服务（邀请码），它连的库
+    # 必须与 API 子进程一致——先对齐再让 get_engine 的 lru_cache 生效。
+    os.environ["MINNA_DATABASE_URL"] = args.db
     return env
 
 
@@ -305,16 +319,10 @@ def _run_roundtrip(client_base: str, args, env: dict, step: Step, stack: Stack) 
         return
 
     with httpx.Client(trust_env=False, timeout=30) as client:
-        run_id = f"{uuid.uuid4().int % 100000:05d}"
         parents: dict[str, tuple[str, dict]] = {}
         try:
-            for label, phone, school in (
-                ("A", f"+86139110{run_id}1", "sz_pilot"),
-                ("B", f"+86139110{run_id}2", "sz_pilot"),
-                ("C", f"+86139110{run_id}3", "mo_pilot"),
-            ):
-                parents[label] = _login(client, client_base, phone, school)
-            step.ok("three parents logged in and consented", "A/B/C accounts minted")
+            parents = _provision_parents(client, client_base, step)
+            step.ok("three parents registered and consented", "A/B/C accounts minted (invite code)")
             _roundtrip(client, client_base, args, env, step, parents)
         finally:
             _cleanup(client, client_base, env, step, parents)

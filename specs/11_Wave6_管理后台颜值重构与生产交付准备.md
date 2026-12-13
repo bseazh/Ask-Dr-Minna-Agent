@@ -21,6 +21,7 @@
     5. `安全值班告警`（`/admin/alerts`）
     6. `付费核实与学校汇总`（`/admin/billing` / `/admin/schools`）
 - **登录页双模式升级**：
+  - > **【已下线，2026-12-12 里程碑一对齐 WP2】**固定验证码与默认账号已删除：登录不再有验证码 Tab，注册改「手机号 + 密码 + 学校邀请码」，后台账号由 `minna-core/scripts/bootstrap_staff.py` 从环境变量创建。现行做法见 `docs/reports/milestone-1/features/` 的 WP2 记录。以下为 Wave 6 当时的历史做法，仅存档。
   - 家长登录页 `/login` 支持「手机号 + 验证码（开发期 Mock `123456`）」与「手机号 + 密码（`POST /api/v1/auth/password/login`）」双 Tab 切换；
   - 管理后台登录页 `/admin/login` 支持「管理员账号 + 密码」登录（默认演示账号 `admin` / `MinnaAdmin2026!`）。
 - **知识库管理页（`/admin/knowledge`）视觉大升级**：

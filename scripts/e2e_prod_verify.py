@@ -8,8 +8,10 @@ does not register users, change passwords, create rooms, upload knowledge,
 review versions or delete resources. Any failed assertion exits non-zero.
 
 Checks:
-  1. 账号中心（只读）: default accounts can log in and /auth/me matches the
-     expected role, consent and balance contract.
+  1. 账号中心（只读）: the env-provided parent / ops / reviewer accounts can
+     log in and /auth/me matches the expected role, consent and balance
+     contract. Credentials come from MINNA_E2E_* environment variables —
+     built-in default accounts no longer exist (WP2 step 7 removed seeding).
   2. 看视频与富媒体: /catalog/home exposes real media and every signed link
      answers 200/206; every lesson MP4 has a real audio stream >=10s.
   3. 免费语音入口（只读）: the LiveKit voice page and engine health are up,
@@ -22,6 +24,14 @@ Checks:
      ./scripts/swarm_ctl.sh --cloud status online. Available memory is
      reported truthfully: >1.2Gi PASS; at/below the line WARN, never FAIL.
 
+Credentials (WP2 step 11 / G-11 — no built-in accounts, no repo passwords):
+    MINNA_E2E_PARENT_ACCOUNT / MINNA_E2E_PARENT_PASSWORD   parent-role account
+    MINNA_E2E_OPS_ACCOUNT    / MINNA_E2E_OPS_PASSWORD      ops-role account
+    MINNA_E2E_REVIEWER_ACCOUNT / MINNA_E2E_REVIEWER_PASSWORD reviewer-role account
+Accounts are E.164 phone numbers (the login endpoint's ``account`` field);
+passwords are the ones pinned by the ops team, never stored in this repo.
+A check whose credentials are missing reports FAIL with the variable names.
+
 Usage:
     python3 scripts/e2e_prod_verify.py                  # all 6 checks
     python3 scripts/e2e_prod_verify.py --check 2        # a single check
@@ -29,7 +39,8 @@ Usage:
     python3 scripts/e2e_prod_verify.py --help
 
 Exit code: 0 = every executed check passed; 1 = at least one FAIL.
-Secrets (tokens, API keys) never reach stdout — masked or fingerprinted only.
+Secrets (tokens, API keys, passwords) never reach stdout — masked or
+fingerprinted only.
 """
 from __future__ import annotations
 
@@ -53,14 +64,28 @@ DEFAULT_BASE = "https://call-minna.hehaizhao.site"
 DEFAULT_SERVER_IP = "134.175.154.244"
 DEFAULT_SERVER_USER = "ubuntu"
 DEFAULT_SSH_IDENTITY = REPO_DIR.parent / "private-workspace" / "tencent-deploy"
-DEFAULT_ADMIN_PASSWORD = "MinnaAdmin2026!"
 
-DEFAULT_ACCOUNTS: Tuple[Tuple[str, str, str], ...] = (
-    ("parent", "Minna2026!", "parent"),
-    ("vip", "Minna2026!", "parent"),
-    ("admin", None, "ops"),  # password resolved at runtime
-    ("reviewer", "MinnaReview2026!", "reviewer"),
+# WP2 step 11 (G-11): credentials live in the environment, never in this file.
+# (role, account_env, password_env) — checks 1/2/5 log in only these.
+ENV_CREDENTIALS: Tuple[Tuple[str, str, str], ...] = (
+    ("parent", "MINNA_E2E_PARENT_ACCOUNT", "MINNA_E2E_PARENT_PASSWORD"),
+    ("ops", "MINNA_E2E_OPS_ACCOUNT", "MINNA_E2E_OPS_PASSWORD"),
+    ("reviewer", "MINNA_E2E_REVIEWER_ACCOUNT", "MINNA_E2E_REVIEWER_PASSWORD"),
 )
+
+
+def load_credentials() -> Dict[str, Tuple[str, str]]:
+    """Read {role: (account, password)} from the environment.
+
+    Missing variables come back as empty strings; the consuming check reports
+    FAIL naming the exact variables so the operator knows what to export.
+    """
+    creds: Dict[str, Tuple[str, str]] = {}
+    for role, account_env, password_env in ENV_CREDENTIALS:
+        creds[role] = (os.environ.get(account_env, "").strip(),
+                       os.environ.get(password_env, ""))
+    return creds
+
 
 PASS = "PASS"
 FAIL = "FAIL"
@@ -231,26 +256,32 @@ def _business_url(base: str, path: str) -> str:
 # Check 1 · 账号中心（只读）
 # ---------------------------------------------------------------------------
 
-def check_register_flow(base: str, rng: random.Random) -> List[str]:
+def check_register_flow(base: str, rng: random.Random, creds: Dict[str, Tuple[str, str]]) -> List[str]:
     """Verify the account contract with login only; never register or mutate."""
     check = Check(1, "账号中心（只读）")
     del rng  # kept in the signature for compatibility with the old runner
 
-    admin_password = os.environ.get("MINNA_E2E_ADMIN_PASSWORD") or DEFAULT_ADMIN_PASSWORD
     parent_token = ""
-    for account, pwd, expected_role in DEFAULT_ACCOUNTS:
-        actual_pwd = admin_password if pwd is None else pwd
+    for role, _account_env, _password_env in ENV_CREDENTIALS:
+        account, password = creds.get(role, ("", ""))
+        if not account or not password:
+            env_names = f"{_account_env} / {_password_env}"
+            check.fail(
+                f"只读登录 {role}",
+                f"缺凭据：请导出 {env_names}（WP2 后不再内置默认账号）",
+            )
+            continue
         login = http_request("POST", f"{base}/business-api/api/v1/auth/password/login",
-                             json_body={"account": account, "password": actual_pwd})
+                             json_body={"account": account, "password": password})
         lj = login.json() or {}
-        ok = login.status == 200 and lj.get("role") == expected_role and bool(lj.get("access_token"))
+        ok = login.status == 200 and lj.get("role") == role and bool(lj.get("access_token"))
         check.expect(
-            f"只读登录 {account}",
+            f"只读登录 {role}",
             ok,
             f"role={lj.get('role')} balance={lj.get('balance_seconds')}",
             f"HTTP {login.status} role={lj.get('role')}",
         )
-        if account == "parent" and lj.get("access_token"):
+        if role == "parent" and lj.get("access_token"):
             parent_token = lj["access_token"]
 
     if parent_token:
@@ -281,14 +312,21 @@ def _signed_stream_ok(base: str, url: str, parent_token: str) -> Tuple[bool, int
     return r.status in (200, 206), r.status
 
 
-def check_rich_media(base: str) -> List[str]:
+def check_rich_media(base: str, creds: Dict[str, Tuple[str, str]]) -> List[str]:
     lines: List[str] = []
     check = Check(2, "看视频与富媒体")
     if not require_ffmpeg(check):
         return check.render()
 
+    account, password = creds.get("parent", ("", ""))
+    if not account or not password:
+        check.fail(
+            "parent 登录",
+            "缺凭据：请导出 MINNA_E2E_PARENT_ACCOUNT / MINNA_E2E_PARENT_PASSWORD",
+        )
+        return check.render()
     login = http_request("POST", f"{base}/business-api/api/v1/auth/password/login",
-                         json_body={"account": "parent", "password": "Minna2026!"})
+                         json_body={"account": account, "password": password})
     token = (login.json() or {}).get("access_token", "")
     if not check.expect("parent 登录", bool(token)):
         return check.render()
@@ -445,17 +483,23 @@ def check_avatar_room(base: str) -> List[str]:
 # Check 5 · 知识检索（只读）
 # ---------------------------------------------------------------------------
 
-def check_admin_asr_ov(base: str, args: argparse.Namespace) -> List[str]:
+def check_admin_asr_ov(base: str, args: argparse.Namespace, creds: Dict[str, Tuple[str, str]]) -> List[str]:
     """Preset-book search only; FR-010 removed all uploads and deletions."""
     del args
     lines: List[str] = []
     check = Check(5, "知识检索（只读）")
 
-    admin_password = os.environ.get("MINNA_E2E_ADMIN_PASSWORD") or DEFAULT_ADMIN_PASSWORD
+    account, password = creds.get("reviewer", ("", ""))
+    if not account or not password:
+        check.fail(
+            "reviewer 只读登录",
+            "缺凭据：请导出 MINNA_E2E_REVIEWER_ACCOUNT / MINNA_E2E_REVIEWER_PASSWORD",
+        )
+        return check.render()
     login = http_request("POST", f"{base}/business-api/api/v1/auth/password/login",
-                         json_body={"account": "reviewer", "password": "MinnaReview2026!"})
+                         json_body={"account": account, "password": password})
     token = (login.json() or {}).get("access_token", "")
-    if not check.expect("reviewer 只读登录", bool(token), f"admin_password_configured={bool(admin_password)}",
+    if not check.expect("reviewer 只读登录", bool(token), "reviewer 凭据来自环境变量",
                         f"HTTP {login.status}"):
         return check.render()
 
@@ -575,8 +619,6 @@ def main() -> int:
     parser.add_argument("--server-ip", default=DEFAULT_SERVER_IP)
     parser.add_argument("--server-user", default=DEFAULT_SERVER_USER)
     parser.add_argument("--ssh-identity", default=str(DEFAULT_SSH_IDENTITY))
-    parser.add_argument("--admin-password", default=DEFAULT_ADMIN_PASSWORD,
-                        help="ops 默认号密码 (亦可用 MINNA_E2E_ADMIN_PASSWORD)")
     parser.add_argument("--check", type=int, choices=[1, 2, 3, 4, 5, 6], action="append",
                         help="只跑指定 Check (可重复); 缺省全跑")
     parser.add_argument("--json-out", default="/tmp/w10_e2e_report/report.json",
@@ -588,18 +630,26 @@ def main() -> int:
     base = args.base_url.rstrip("/")
     selected = args.check or [1, 2, 3, 4, 5, 6]
     rng = random.Random()
+    creds = load_credentials()
+    missing = sorted({env_name
+                      for role, account_env, password_env in ENV_CREDENTIALS
+                      for env_name, value in ((account_env, creds[role][0]),
+                                              (password_env, creds[role][1]))
+                      if not value})
 
     print(f"e2e_prod_verify → {base}  checks={selected}  (read-only, 真域名真数据)")
+    if missing:
+        print(f"  [warn] 未设置的环境凭据: {', '.join(sorted(set(missing)))} — 相关账号检查将 FAIL")
     report: Dict[str, Any] = {"base_url": base, "mode": "read-only",
                               "started_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
                               "checks": {}}
     overall_ok = True
     runners = {
-        1: ("1_账号中心只读", lambda: check_register_flow(base, rng)),
-        2: ("2_看视频与富媒体", lambda: check_rich_media(base)),
+        1: ("1_账号中心只读", lambda: check_register_flow(base, rng, creds)),
+        2: ("2_看视频与富媒体", lambda: check_rich_media(base, creds)),
         3: ("3_免费语音入口只读", lambda: check_voice_turn(base)),
         4: ("4_数字人入口只读", lambda: check_avatar_room(base)),
-        5: ("5_知识检索只读", lambda: check_admin_asr_ov(base, args)),
+        5: ("5_知识检索只读", lambda: check_admin_asr_ov(base, args, creds)),
         6: ("6_全栈体检", lambda: check_fullstack(args)),
     }
     try:

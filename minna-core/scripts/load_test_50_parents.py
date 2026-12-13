@@ -8,7 +8,7 @@ monkeypatch 成脚本内嵌的本地 stub SSE 服务（随机空闲端口），�
 真实 OpenViking / DashScope。
 
 混合请求模型（50 名家长 closed-loop，单用户内串行保证状态机自洽）：
-  登录 sms/verify（+ 周期重登）/ 首页 catalog/home / L1 文本问答 chat/text
+  登录 password/login（+ 周期重登）/ 首页 catalog/home / L1 文本问答 chat/text
   （brain=stub）/ 排队准入 sessions/admit（L1 直进 + L3 抢 2 个 avatar
   slot 触发真实 FIFO 排队）/ 账本查询 ledger/me / 后台告警（1 个 ops
   账号轮询 admin/alerts + 家长 emergency/trigger 写告警）。
@@ -23,8 +23,11 @@ docs/reports/load_test_50_parents_report.md。
     .venv/bin/python scripts/load_test_50_parents.py --duration 10 # 冒烟
     MINNA_DATABASE_URL=... .venv/bin/python scripts/load_test_50_parents.py
 
-前置：本机 PostgreSQL 可达（minna_dev）。前置残留：脚本结束前用 finish /
-queue-cancel 把 50 个虚拟家长的会话全部收尾（drain），不留活跃会话行。
+前置：本机 PostgreSQL 可达（minna_dev）。WP2 第 11 步（G-11）后没有播种
+账号也没有固定验证码：开压前用随机手机号+密码显式建 50 个家长和 1 个 ops
+（邀请码注册 / bootstrap，凭据只活在进程内），登录全部走密码登录。前置
+残留：脚本结束前用 finish / queue-cancel 把 50 个虚拟家长的会话全部收尾
+（drain），不留活跃会话行。
 """
 from __future__ import annotations
 
@@ -46,14 +49,14 @@ REPO_ROOT = Path(__file__).resolve().parent.parent          # minna-core/
 # 直接以脚本运行时 sys.path[0] 是 scripts/，补上 minna-core 才能采 pg_stat_activity
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
+if str(Path(__file__).resolve().parent) not in sys.path:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
 REPORT_PATH = REPO_ROOT.parent / "docs/reports/load_test_50_parents_report.md"
 
 TARGET_HOST = "127.0.0.1"
 TARGET_PORT = int(os.environ.get("LOADTEST_TARGET_PORT", "18120"))
 PARENTS = 50
-OPS_PHONE = "+86138000000099"
 SCHOOL_ID = "sz_pilot"
-OTP = "123456"
 INTERNAL_TOKEN = "loadtest-internal-token"
 
 # 单校试点默认 avatar 并发上限（StateStore.max_concurrent_avatar = 2），
@@ -210,8 +213,9 @@ class Metrics:
 # ---------------------------------------------------------------------------
 
 class ParentUser:
-    def __init__(self, idx: int, client: httpx.AsyncClient, metrics: Metrics, base: str):
-        self.phone = f"+8613800000{idx:04d}"
+    def __init__(self, idx: int, account: dict, client: httpx.AsyncClient, metrics: Metrics, base: str):
+        self.phone = account["phone"]
+        self.password = account["password"]
         self.idx = idx
         self.client = client
         self.metrics = metrics
@@ -236,8 +240,8 @@ class ParentUser:
         return resp
 
     async def login(self) -> bool:
-        resp = await self._call("login", "POST", "/api/v1/auth/sms/verify", json={
-            "phone_e164": self.phone, "otp_code": OTP, "school_id": SCHOOL_ID, "role": "parent",
+        resp = await self._call("login", "POST", "/api/v1/auth/password/login", json={
+            "account": self.phone, "password": self.password,
         })
         if resp is None or resp.status_code != 200:
             return False
@@ -362,10 +366,11 @@ class ParentUser:
             await asyncio.sleep(self.rng.uniform(0.005, 0.03))  # think time
 
 
-async def ops_poller(client: httpx.AsyncClient, metrics: Metrics, base: str, stop_at: float) -> None:
+async def ops_poller(client: httpx.AsyncClient, metrics: Metrics, base: str, stop_at: float,
+                     ops_phone: str, ops_password: str) -> None:
     """1 个 ops 账号轮询后台告警面板（M14 ops desk）。"""
-    resp = await client.post(base + "/api/v1/auth/sms/verify", timeout=REQUEST_TIMEOUT, json={
-        "phone_e164": OPS_PHONE, "otp_code": OTP, "school_id": SCHOOL_ID, "role": "ops",
+    resp = await client.post(base + "/api/v1/auth/password/login", timeout=REQUEST_TIMEOUT, json={
+        "account": ops_phone, "password": ops_password,
     })
     if resp.status_code != 200:
         metrics.record_error("admin_alerts", f"ops login failed: {resp.status_code} {resp.text[:120]}")
@@ -613,12 +618,22 @@ async def run_load_test(duration: int, parents: int) -> tuple[dict, dict]:
             await wait_ready(client, base)
             metrics.rss_baseline_kb = proc_rss_kb(target.pid)
 
+            # WP2 第 11 步（G-11）：固定验证码与播种账号已下线，开压前显式建号
+            # （随机手机号+密码，家长走邀请码注册、ops 走 bootstrap），压测窗口
+            # 里的登录/重登全部走 /auth/password/login。
+            from _dev_provisioning import bootstrap_ops_account, provision_parents
+
+            with httpx.Client(trust_env=False, timeout=20) as sync_client:
+                accounts = provision_parents(base, sync_client, school_id=SCHOOL_ID, count=parents)
+                ops_phone, ops_password = bootstrap_ops_account()
+
             stop_at = time.perf_counter() + duration
             parents_tasks = [
-                asyncio.create_task(ParentUser(i, client, metrics, base).run(stop_at))
+                asyncio.create_task(ParentUser(i, accounts[i - 1], client, metrics, base).run(stop_at))
                 for i in range(1, parents + 1)
             ]
-            ops_task = asyncio.create_task(ops_poller(client, metrics, base, stop_at))
+            ops_task = asyncio.create_task(
+                ops_poller(client, metrics, base, stop_at, ops_phone, ops_password))
             sample_task = asyncio.create_task(sampler(metrics, target.pid, stop_at))
 
             # drain：压测窗口结束后等待所有在途会话周期收尾（finish/cancel 配对完成）

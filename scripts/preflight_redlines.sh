@@ -103,7 +103,7 @@ fi
 
 # RL-4: the four bootstrap accounts must be switched off in production.
 case "${MINNA_DEFAULT_ACCOUNTS_ENABLED:-}" in
-  false|0|no)
+  false|0|no|off)
     report RL-4 "默认账号开关已关闭" PASS "MINNA_DEFAULT_ACCOUNTS_ENABLED=${MINNA_DEFAULT_ACCOUNTS_ENABLED:-}"
     ;;
   *)
@@ -117,6 +117,20 @@ if [[ -n "${MINNA_CORE_INTERNAL_TOKEN:-}" ]]; then
 else
   report RL-5 "内部令牌已配置" FAIL "MINNA_CORE_INTERNAL_TOKEN 未设置"
 fi
+
+# RL-6 (A11): the fixed dev OTP codes must be switched off before release.
+# The code side additionally forces them off in production regardless of the
+# env; the gate still demands the explicit declaration so a config drift is
+# caught at preflight instead of at runtime. Same value set as the code's
+# _FALSEY frozenset ({"0", "false", "off", "no"}).
+case "${MINNA_FIXED_OTP_ENABLED:-}" in
+  false|0|no|off)
+    report RL-6 "固定验证码开关已关闭" PASS "MINNA_FIXED_OTP_ENABLED=${MINNA_FIXED_OTP_ENABLED:-}"
+    ;;
+  *)
+    report RL-6 "固定验证码开关已关闭" FAIL "MINNA_FIXED_OTP_ENABLED 未显式设为 false"
+    ;;
+esac
 
 echo "=== 发布红线检查 ==="
 printf '| 红线 | 检查项 | 结果 | 说明 |\n| --- | --- | --- | --- |\n'

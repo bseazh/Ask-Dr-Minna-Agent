@@ -51,11 +51,12 @@ def test_seed_rich_media_creates_streamable_rows_and_files(seed_module):
     assert stats["voice_tts"] + stats["voice_fallback"] == 20  # 16 lessons + 4 tool demos
 
     with TestClient(create_app()) as client:
-        login = client.post(
-            "/api/v1/auth/password/login", json={"account": "parent", "password": "Minna2026!"}
-        )
-        assert login.status_code == 200
-        headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+        # WP2 step 11 (G-11): provision a throwaway parent explicitly
+        # (invite -> register -> password login); no seeded default account.
+        session = seed_module.provision_parents(
+            "http://testserver", client, school_id=seed_module.catalog.DEFAULT_SCHOOL_ID, count=1
+        )[0]
+        headers = session["headers"]
         home = client.get("/api/v1/catalog/home", headers=headers)
         assert home.status_code == 200
         sections = home.json()
@@ -87,10 +88,10 @@ def test_seed_micro_lessons_carry_signed_cover_and_summary(seed_module):
 
     seed_module.seed_rich_media()
     with TestClient(create_app()) as client:
-        login = client.post(
-            "/api/v1/auth/password/login", json={"account": "parent", "password": "Minna2026!"}
-        )
-        headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+        session = seed_module.provision_parents(
+            "http://testserver", client, school_id=seed_module.catalog.DEFAULT_SCHOOL_ID, count=1
+        )[0]
+        headers = session["headers"]
         sections = client.get("/api/v1/catalog/home", headers=headers).json()
         lessons = [i for i in sections["video_library"] if i.get("cover_url")]
         assert len(lessons) >= 16

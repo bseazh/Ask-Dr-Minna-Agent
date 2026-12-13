@@ -47,9 +47,13 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+# Shared explicit-account provisioning (WP2 step 11 / G-11): no seeded
+# default accounts, no hardcoded password anywhere in this script.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from minna.domains.catalog import service as catalog  # noqa: E402
 from minna.domains.catalog.signing import resolve_local_media_path  # noqa: E402
+from _dev_provisioning import provision_parents  # noqa: E402
 
 AUDIO_SECONDS = 20
 MIN_VALID_FILE_BYTES = 1024
@@ -1026,7 +1030,8 @@ def _verify(school_id: str) -> None:
     # In-process pass (memory backend shares default_store with this process).
     with TestClient(create_app()) as client:
         seed_rich_media(school_id)
-        _assert_catalog_over_http(client, label="in-process")
+        session = provision_parents("http://testserver", client, school_id=school_id, count=1)[0]
+        _assert_catalog_over_http(client, label="in-process", headers=session["headers"])
 
     # Real-port pass: same app on a pre-bound ephemeral loopback port.
     with socket.socket() as binder:
@@ -1049,11 +1054,11 @@ def _verify(school_id: str) -> None:
                 raise RuntimeError("verify server did not come up on its port")
             time.sleep(0.1)
         with httpx.Client(base_url=base, timeout=60, trust_env=False) as http:
-            login = http.post(
-                "/api/v1/auth/password/login", json={"account": "parent", "password": "Minna2026!"}
-            )
-            login.raise_for_status()
-            headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+            # WP2 step 11 (G-11): explicitly provision a throwaway parent
+            # (invite -> register -> password login) instead of logging in a
+            # seeded default account with a repo-hardcoded password.
+            session = provision_parents(base, http, school_id=school_id, count=1)[0]
+            headers = session["headers"]
             home = http.get("/api/v1/catalog/home", headers=headers)
             home.raise_for_status()
             sections = home.json()
@@ -1106,10 +1111,8 @@ def _has_audio_stream(path: Path) -> bool:
     return completed.returncode == 0 and bool(completed.stdout.strip())
 
 
-def _assert_catalog_over_http(client, label: str) -> None:
-    login = client.post("/api/v1/auth/password/login", json={"account": "parent", "password": "Minna2026!"})
-    assert login.status_code == 200, login.text
-    headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+def _assert_catalog_over_http(client, label: str, headers: dict) -> None:
+    """Catalog assertions with the explicitly provisioned parent's Bearer token."""
     home = client.get("/api/v1/catalog/home", headers=headers)
     assert home.status_code == 200, home.text
     sections = home.json()

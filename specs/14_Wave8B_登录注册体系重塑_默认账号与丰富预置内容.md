@@ -1,5 +1,7 @@
 # Spec 14：Wave 8-B 登录注册体系重塑 + 开箱默认账号密码 + 对话输入引导与丰富预置内容
 
+> **【本 spec 的账号体系部分已下线，2026-12-12 里程碑一对齐 WP2】**默认四账号（`parent`/`vip`/`admin`/`reviewer` + 固定密码）、固定验证码 `123456`、体验账号一键填入、登录接口自填角色与学校——这些是本 spec 建立的机制，也是后来查出的「任何人可把自己变成管理员」漏洞的入口，已全部删除。现行做法：注册 = 手机号 + 密码 + 学校邀请码；登录 = 手机号 + 密码（生产拒绝用户名）；后台首个运营/审核员由 `minna-core/scripts/bootstrap_staff.py` 从环境变量创建，不再自动播种。见 `docs/reports/milestone-1/features/` 的 WP2 记录。下文为 Wave 8-B 当时的历史做法，仅存档。
+
 > **适用对象**：`haizhao` 无头研发蜂群（`minna-swarm`：`0: main` + `1: worker-be` + `2: worker-fe` + `3: ops`），与 `Spec 13` 同波次合并上线至腾讯云 `https://call-minna.hehaizhao.site`。
 > **核心目标**：彻底解决当前「外层弹窗拦路、家长无默认账号密码、手机号不输 `+86` 就报错、缺少手机号注册设密流程、进入后内容单薄且不知道怎么输入提问」五大痛点，做到**打开即登、一键体验、可自由注册、内容充实、各种输入异常全兜底**。
 > **强制汇报飞书文档（与 Spec 13 一起写入，附默认账号表与新登录/注册页截图）**：`https://zhihui-ai.feishu.cn/wiki/L9vDwRFkOikj31kVe1IcgpK5nwf?from=from_parent_docx`

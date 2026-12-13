@@ -60,9 +60,10 @@ Checks a-i from Spec 19 BE-5 + the Spec 19.1 boundary net, two targets:
   gate-h  loopback only: spawned brain/api log files plus the OV latency log
           contain none of the parent-turn probe fragments, and every OV
           latency line is the structured sha256 record (no raw query field)
-  gate-api loopback only: login extracts a token in-process (never printed),
-          consent passes, and POST /api/v1/chat/text relays to the brain
-          with the X-Minna-Session-ID contract (200 + non-empty SSE)
+  gate-api loopback only: an explicitly provisioned parent account (bootstrap
+          ops -> invite -> register, random credentials, never printed)
+          password-logs in in-process, consent passes, and POST /api/v1/chat/text
+          relays to the brain with the X-Minna-Session-ID contract (200 + non-empty SSE)
 
 All gates print verdicts only — no credential value and no full parent
 utterance is ever printed. Exit code 0 iff no gate FAILED (SKIP does not
@@ -349,8 +350,89 @@ def spawn_stack(workdir: Path, env_file: dict) -> dict | None:
             f'logs: {brain_log} {api_log}')
         _stop([brain_proc, api_proc])
         return None
+
+    # WP2 step 11 (G-11): seeded default accounts and the fixed dev OTP are
+    # gone — gate-api's password login needs an account that exists, so
+    # provision one explicitly (bootstrap ops -> invite -> register).
+    gate_account = _provision_gate_account(child_env)
+    if gate_account is None:
+        log('!! gate-api account provisioning failed (bootstrap_staff / invite / register)')
+        _stop([brain_proc, api_proc])
+        return None
     return {'brain': brain_proc, 'api': api_proc,
-            'brain_log': brain_log, 'api_log': api_log, 'ov_log': ov_log}
+            'brain_log': brain_log, 'api_log': api_log, 'ov_log': ov_log,
+            'gate_account': gate_account}
+
+
+def _provision_gate_account(child_env: dict) -> dict | None:
+    """Explicitly mint the gate-api parent account; random credentials, in-process only.
+
+    Chain mirrors production: ``bootstrap_staff.py`` creates the first ops
+    account, the ops token mints a one-shot school invite, the invite
+    registers a throwaway parent (random +86 number, random password). Any
+    failure returns None so gate-api FAILs loudly instead of silently falling
+    back to the retired fixed-OTP login.
+    """
+    ops_phone = f'+8613{secrets.randbelow(10**9):09d}'
+    parent_phone = f'+8613{secrets.randbelow(10**9):09d}'
+    password = 'wf' + secrets.token_hex(6)  # letters + digits, >= 8 chars
+    env = dict(child_env)
+    # bootstrap_staff_from_env reads BOTH staff specs and falls back to
+    # interactive input for a missing pair — provide both so the subprocess
+    # never blocks on stdin.
+    env['MINNA_BOOTSTRAP_OPS_PHONE'] = ops_phone
+    env['MINNA_BOOTSTRAP_OPS_PASSWORD'] = password
+    env['MINNA_BOOTSTRAP_REVIEWER_PHONE'] = f'+8613{secrets.randbelow(10**9):09d}'
+    env['MINNA_BOOTSTRAP_REVIEWER_PASSWORD'] = 'wf' + secrets.token_hex(6)
+    try:
+        proc = subprocess.run(  # noqa: S603 - fixed argv, no shell
+            [str(VENV_PYTHON), 'scripts/bootstrap_staff.py'],
+            cwd=str(MINNA_CORE), env=env, capture_output=True, timeout=120, check=False)
+    except (OSError, subprocess.SubprocessError) as exc:
+        log(f'!! bootstrap_staff.py failed to run: {type(exc).__name__}')
+        return None
+    if proc.returncode != 0:
+        log(f'!! bootstrap_staff.py rc={proc.returncode}: '
+            f'{proc.stderr.decode("utf-8", "replace")[-160:]!r}')
+        return None
+
+    api_base = f'http://127.0.0.1:{LOOPBACK_API_PORT}'
+    status, raw = http_post(f'{api_base}/api/v1/auth/password/login',
+                            payload={'account': ops_phone, 'password': password},
+                            accept='application/json', timeout=20)
+    ops_token = ''
+    if status == 200:
+        try:
+            ops_token = str(json.loads(raw).get('access_token') or '')
+        except ValueError:
+            ops_token = ''
+    if not ops_token:
+        log(f'!! ops login failed (http {status})')
+        return None
+
+    status, raw = http_post(f'{api_base}/api/v1/admin/invites',
+                            payload={'school_id': 'sz_pilot', 'max_uses': 1, 'ttl_days': 1},
+                            headers={'Authorization': f'Bearer {ops_token}'},
+                            accept='application/json', timeout=20)
+    invite_code = ''
+    if status == 200:
+        try:
+            invite_code = str(json.loads(raw).get('code') or '')
+        except ValueError:
+            invite_code = ''
+    if not invite_code:
+        log(f'!! invite minting failed (http {status})')
+        return None
+
+    status, raw = http_post(f'{api_base}/api/v1/auth/register',
+                            payload={'phone': parent_phone.removeprefix('+86'),
+                                     'country_code': '+86', 'password': password,
+                                     'invite_code': invite_code},
+                            accept='application/json', timeout=20)
+    if status != 200:
+        log(f'!! parent registration failed (http {status})')
+        return None
+    return {'phone': parent_phone, 'password': password}
 
 
 def _stop(procs: list[subprocess.Popen]) -> None:
@@ -1042,18 +1124,18 @@ def gate_api_relay(ctx: dict) -> list[Verdict]:
                         f'health unreachable: {type(exc).__name__}')]
 
     status, raw = http_post(
-        f'{api_base}/api/v1/auth/sms/verify',
-        payload={'phone_e164': '+8613800138000', 'otp_code': '123456',
-                 'school_id': 'sz_pilot', 'role': 'parent'},
+        f'{api_base}/api/v1/auth/password/login',
+        payload={'account': ctx['stack']['gate_account']['phone'],
+                 'password': ctx['stack']['gate_account']['password']},
         accept='application/json', timeout=20)
     if status != 200:
         return [Verdict('gate-api text relay', 'FAIL',
-                        f'sms verify http {status}')]
+                        f'password login http {status}')]
     token_value = ''
     try:
         token_value = str(json.loads(raw).get('access_token') or '')
     except ValueError:
-        return [Verdict('gate-api text relay', 'FAIL', 'sms verify body not JSON')]
+        return [Verdict('gate-api text relay', 'FAIL', 'password login body not JSON')]
     if not token_value:
         return [Verdict('gate-api text relay', 'FAIL', 'no access_token in response')]
     auth_headers = {'Authorization': f'Bearer {token_value}',
