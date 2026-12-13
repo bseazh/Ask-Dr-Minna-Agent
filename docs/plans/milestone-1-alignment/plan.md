@@ -263,6 +263,11 @@ WP8 上线切换演练 → 正式切换
 | new-by-this-task（名字建议） | 后台 `PilotConfigPage.vue`、`EvalDataPage.vue`、`RequestsPage.vue`；家长端 `AccountRequestsPage.vue`；对应的 `src/services/*.ts` | 新增 | 试点配置、评估数据、申请受理（P4、P5、P6、P10） | — |
 | new-by-this-task | `minna-core/tests/domains/` 下 `test_parent_requests.py`、`test_memory_setting_api.py`、`test_pilot_config.py`、`test_alert_tiers.py`、`test_school_summary_threshold.py`、`test_eval_export.py`、`test_survey_entry.py`；`tests/security/test_transcript_masking.py` | 新增 | 每条要求至少一条测试 | — |
 
+> **实际做法（WP6.2a 第一批已落地 2026-12-13，P9＋P12，提交见 `features/wp6.2a-入库遮蔽与值守手册/report.md`）**：
+> - **P9 遮蔽**：`redact_pii` 按预判挪到 `minna/shared/privacy.py`（规则集：手机号→座机→证件号→邮箱→≥7 位长数字，依次替换 `[已脱敏]`，幂等）；`report_gen.py` 改 import 时删干净了本地定义。全仓两条对话持久化入口入库前遮蔽——文字通道 `sessions_ledger/persistence.py` 的 `insert_message`、归档通道 `session_center/service.py` 的 `append_archive_message`（新调用方走这两个函数自动受保护）；接口响应仍回显原话，契约不变，P9 只约束入库。新测试 `tests/security/test_transcript_masking.py` 3 用例（文字通道／归档通道／无 PII 逐字存储）；两条通道各做一遍变异（删遮蔽行→对应用例红→还原复绿）。变异检查抓出一个真回归并当场修掉：report_gen 残存本地 `def redact_pii` 覆盖 import、引用已删常量，NameError 被兜底吞掉导致 5 个报告用例全挂——删残存定义复绿。全量 minna-core 808 过 4 跳 0 失败（基线 805＋3）。
+> - **P12 值守手册**：新增 `docs/22_值守手册.md`（Q-7 文字手册）。Q-6 三档口径写入第 3 节并给出当前版本可执行的定档规则（护栏自动上报一律按「紧急」起手；手动登记的五类映射；「需留意」当前不自动产生，宁高勿低）；分级字段与置顶筛选留待 WP6.2b，落地前后流程一致。手册里的事实逐一与代码核对：面板按钮与三态文案（待认领/已认领/已归档，认领时填备注、归档闭环）、10 秒自刷、热线表与 `safety_admin/service.py` HOTLINES 一致、`show_notified_badge` 恒 False、护栏 reason_code 固定 `self_harm_or_abuse`、无 token 通道静默关闭、探活两条 curl；面板无会话链接、无手动登记按钮两处如实写明（补录走接口、技术值班代办）。升级联系表留占位不编造；三档响应时限标注为建议默认值待负责人确认。
+> - **第二批（WP6.2b）待做**：P7 分级（迁移＋档位列＋置顶筛选＋G-16 失败记日志）、P6 试点配置（admit 门＋G-19 排队晋升覆盖＋PilotConfigPage）；**第三批（WP6.2c）**：P5 前后测入口＋P10 评估数据导出。
+
 ### WP7 同意书（A12）
 
 | 状态 | 文件 | 动作 | 为什么 |
