@@ -470,9 +470,6 @@ export const baseMessages = {
         chatBarTitle: '换个话题试试',
         voiceBarTitle: '不知道怎么开口？点选一个常见困扰直接问周博士',
         directSend: '直接发送',
-        prepTopicTitle: '今天最想聊哪件事？',
-        prepTopicOptional: '可不选，接通后自由开口',
-        sessionTopicNotice: '你刚才选了「{topic}」，可以从这里聊起，也可以聊别的。',
       },
       inputGuard: {
         empty: '先写一句话再发送吧。',
@@ -1504,9 +1501,6 @@ export const baseMessages = {
         chatBarTitle: 'Try another topic',
         voiceBarTitle: 'Not sure how to start? Pick a common concern and ask right away',
         directSend: 'Send now',
-        prepTopicTitle: 'What would you like to talk about today?',
-        prepTopicOptional: 'Optional — start freely once connected',
-        sessionTopicNotice: 'You picked "{topic}" earlier; feel free to start there — or anywhere else.',
       },
       inputGuard: {
         empty: 'Write a sentence first, then send.',
@@ -2537,9 +2531,6 @@ export const baseMessages = {
         chatBarTitle: '換個話題試試',
         voiceBarTitle: '不知道怎麼開口？點選一個常見困擾直接問周博士',
         directSend: '直接傳送',
-        prepTopicTitle: '今天最想聊哪件事？',
-        prepTopicOptional: '可不選，接通後自由開口',
-        sessionTopicNotice: '你剛才選了「{topic}」，可以從這裡聊起，也可以聊別的。',
       },
       inputGuard: {
         empty: '先寫一句話再傳送吧。',

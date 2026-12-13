@@ -4,8 +4,8 @@
  * The eight high-frequency parenting concerns from the spec, each carrying a
  * trilingual short title and a full starter question. The pages consume them
  * differently (centered cards on /parent/chat, a horizontal chip rail on
- * /parent/voice, optional topic tags on /parent/call-prep) but share one
- * source of truth so the wording never drifts between pages or locales.
+ * /parent/voice) but share one source of truth so the wording never drifts
+ * between pages or locales.
  */
 
 export interface PresetCopy {
@@ -112,17 +112,3 @@ export const PARENT_PROMPT_PRESETS: ParentPromptPreset[] = [
     },
   },
 ]
-
-/** sessionStorage key carrying the topic picked on /parent/call-prep. */
-export const PREP_TOPIC_STORAGE_KEY = 'minna_prep_topic'
-
-export function savePrepTopic(topic: string | null): void {
-  if (typeof window === 'undefined') return
-  if (topic) window.sessionStorage.setItem(PREP_TOPIC_STORAGE_KEY, topic)
-  else window.sessionStorage.removeItem(PREP_TOPIC_STORAGE_KEY)
-}
-
-export function loadPrepTopic(): string {
-  if (typeof window === 'undefined') return ''
-  return window.sessionStorage.getItem(PREP_TOPIC_STORAGE_KEY) ?? ''
-}
