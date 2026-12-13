@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test'
 import fs from 'node:fs'
 import path from 'node:path'
-import { adminLoginApi, createConsentedParent, setAdminToken, setParentToken } from './helpers'
+import { createConsentedParent, setAdminToken, setParentToken, staffLogin } from './helpers'
 
 // Wave 6 acceptance shots: the polished parent home plus the three full-width
 // admin workbenches. The real-media playback flow lives in wave6-media.spec.ts
@@ -23,7 +23,7 @@ test('polished parent home on mobile', async ({ page, request }) => {
 })
 
 test('admin knowledge workbench at desktop width', async ({ page, request }) => {
-  const token = await adminLoginApi(request, `+8617${Math.floor(Math.random() * 100_000_000).toString().padStart(8, '0')}01`, 'ops')
+  const token = await staffLogin(request, 'ops')
   await setAdminToken(page, token)
   await page.setViewportSize({ width: 1280, height: 800 })
   await page.goto('/admin/knowledge')
@@ -36,7 +36,7 @@ test('admin knowledge workbench at desktop width', async ({ page, request }) => 
 })
 
 test('admin alerts workbench at desktop width', async ({ page, request }) => {
-  const token = await adminLoginApi(request, `+8617${Math.floor(Math.random() * 100_000_000).toString().padStart(8, '0')}02`, 'ops')
+  const token = await staffLogin(request, 'ops')
   await setAdminToken(page, token)
   await page.setViewportSize({ width: 1280, height: 800 })
   await page.goto('/admin/alerts')
@@ -47,7 +47,7 @@ test('admin alerts workbench at desktop width', async ({ page, request }) => {
 })
 
 test('admin review + billing workbench at desktop width', async ({ page, request }) => {
-  const token = await adminLoginApi(request, `+8617${Math.floor(Math.random() * 100_000_000).toString().padStart(8, '0')}03`, 'ops')
+  const token = await staffLogin(request, 'ops')
   await setAdminToken(page, token)
   await page.setViewportSize({ width: 1280, height: 800 })
 

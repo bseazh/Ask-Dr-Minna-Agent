@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test'
 import fs from 'node:fs'
 import path from 'node:path'
-import { BUSINESS, createConsentedParent, setParentToken } from './helpers'
+import { BUSINESS, createConsentedParent, setParentToken, staffLogin } from './helpers'
 
 // Wave 6 acceptance: the real 27MB HEVC sample flows admin UI-API -> storage ->
 // parent catalog -> an actually-playing <video>. Bundled chromium cannot decode
@@ -20,12 +20,8 @@ test('admin uploads real sample_video_1.mp4 and parent plays it with a seekable 
 }) => {
   test.skip(!fs.existsSync(REAL_MP4), 'sample asset missing on this machine')
 
-  // 1) admin password login (the Wave 6 dual-mode backoffice entry)
-  const login = await request.post(`${BUSINESS}/auth/password/login`, {
-    data: { account: 'admin', password: 'MinnaAdmin2026!' },
-  })
-  expect(login.ok(), 'admin password login').toBeTruthy()
-  const { access_token: adminToken } = (await login.json()) as { access_token: string }
+  // 1) admin token via the bootstrapped ops staff account (no repo password)
+  const adminToken = await staffLogin(request, 'ops')
 
   // 2) the real 27MB multipart upload through the endpoint the admin UI calls
   const buffer = fs.readFileSync(REAL_MP4)

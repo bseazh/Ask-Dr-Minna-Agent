@@ -1,152 +1,129 @@
 import { expect, test, type Page } from '@playwright/test'
 import fs from 'node:fs'
 import path from 'node:path'
-import { BUSINESS, cleanupParent, createConsentedParent, setParentToken } from './helpers'
+import {
+  acceptConsent,
+  BUSINESS,
+  cleanupParent,
+  createConsentedParent,
+  getStaffCredential,
+  mintInvite,
+  randomPassword,
+  randomPhone,
+  registerParentOnly,
+  setParentToken,
+  staffLogin,
+} from './helpers'
 
-// Wave 8-B acceptance (Spec 14 track 2): the reshaped 3-tab login/register
-// page, the demo-account quick-fill chips (parent/vip + admin/reviewer), the
-// eight preset scenario bubbles on /parent/chat & /parent/voice, and the rich
-// seeded catalog (16 videos / 4 audios / 4 toolbox sets).
+// Wave 8-B acceptance (Spec 14 track 2), WP2 revision: the reshaped login and
+// register page (password sign-in + invite-code registration), the backoffice
+// sign-in page, the eight preset scenario bubbles on /parent/chat & /parent/
+// voice, and the rich seeded catalog. The demo quick-fill chips and the OTP
+// tab they fed on are gone since WP2.
 //
-// Backend capability gate: the resident 18118 E2E backend may predate Wave
-// 8-B (no /auth/register, no seeded default accounts, thin catalog). The
-// scenarios that need those pieces skip themselves with an honest reason so
-// the main controller can rerun them once worker-be lands — no backend code
-// is patched from this track.
+// Backend capability gate: the resident 18118 E2E backend may predate WP2
+// (no staff bootstrap file, no /auth/register). The scenarios that need those
+// pieces skip themselves with an honest reason.
 const OUT_DIR = path.resolve(new URL('.', import.meta.url).pathname, '../../../docs/reports/screenshots')
 
 test.use({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 })
 
-const caps = { register: false, defaultAccounts: false, brain: false }
+const caps = { staff: false, register: false, brain: false }
 
 test.beforeAll(async ({ request }) => {
-  // 404/501 means the endpoint does not exist yet; a 4xx contract error means
-  // Wave 8-B auth is live.
-  const reg = await request.post(`${BUSINESS}/auth/register`, {
-    data: { phone: '1', country_code: '+86', password: 'x', otp_code: '123456' },
-  })
-  caps.register = reg.status() !== 404 && reg.status() !== 501
+  // Staff bootstrap file + password login (WP2): without it nothing can mint
+  // invites, so registration scenarios skip honestly.
+  try {
+    const ops = await staffLogin(request, 'ops')
+    await mintInvite(request, ops, 1)
+    caps.staff = true
+  } catch {
+    caps.staff = false
+  }
 
-  const login = await request.post(`${BUSINESS}/auth/password/login`, {
-    data: { account: 'parent', password: 'Minna2026!' },
-  })
-  caps.defaultAccounts = login.ok()
-
-  // The brain powers real answers on /chat/text; the E2E backend may run
-  // without it (BRAIN_NOT_CONFIGURED), which downgrades the Q&A scenario to
-  // its UI-only sibling.
-  const phone = '+8617' + Math.floor(Math.random() * 1_000_000_000).toString().padStart(9, '0')
-  const sent = await request.post(`${BUSINESS}/auth/sms/send`, { data: { phone_e164: phone } })
-  if (sent.ok()) {
-    const verified = await request.post(`${BUSINESS}/auth/sms/verify`, {
-      data: { phone_e164: phone, otp_code: '123456' },
-    })
-    if (verified.ok()) {
-      const token = ((await verified.json()) as { access_token: string }).access_token
-      await request.post(`${BUSINESS}/consent/accept`, {
-        headers: { Authorization: `Bearer ${token}` },
-        data: {},
-      })
+  if (caps.staff) {
+    try {
+      const session = await registerParentOnly(request)
+      await acceptConsent(request, session.token)
+      caps.register = true
+      // The brain powers real answers on /chat/text; the E2E backend may run
+      // without it (BRAIN_NOT_CONFIGURED), which downgrades the Q&A scenario
+      // to its UI-only sibling.
       const probe = await request.post(`${BUSINESS}/chat/text`, {
-        headers: { Authorization: `Bearer ${token}` },
+        headers: { Authorization: `Bearer ${session.token}` },
         data: { message: '你好' },
       })
       caps.brain = probe.ok()
+    } catch {
+      caps.register = false
     }
   }
 })
-
-async function randomMainlandDigits(): Promise<string> {
-  // 11 digits starting with 1[3-9]; the prefix marks rows for cleanup.
-  const tail = Math.floor(Math.random() * 1_000_000_000)
-    .toString()
-    .padStart(9, '0')
-  return `17${tail}`
-}
 
 function logout(page: Page): Promise<void> {
   return page.evaluate(() => window.localStorage.clear())
 }
 
-test('quick-fill chips sign the demo parents straight into /parent', async ({ page }) => {
-  test.skip(
-    !caps.defaultAccounts,
-    '待 worker-be 交付 4 组默认账号后由主控联跑：当前 18118 E2E 后端尚无 parent/vip 默认账号',
-  )
-
-  // Password tab is the default; the parent chip fills and signs in directly.
-  await page.goto('/login')
-  await expect(page.getByRole('tab', { name: '密码登录' })).toHaveAttribute('aria-selected', 'true')
-  await page.getByRole('button', { name: /新家长体验号（parent）/ }).click()
-  await page.waitForURL(/\/parent$/, { timeout: 20_000 })
-  await expect(page.getByText(/本月面对面聊天还剩 20 分钟/)).toBeVisible({ timeout: 20_000 })
-
-  // The vip chip lands the same home, and the seeded plan/report history shows
-  // up under /parent/plan.
-  await logout(page)
-  await page.goto('/login')
-  await page.getByRole('button', { name: /回访老家长号（vip/ }).click()
-  await page.waitForURL(/\/parent$/, { timeout: 20_000 })
-  await page.goto('/parent/plan')
-  await expect(
-    page.getByText('早上起床和孩子玩猜动物叫声小游戏').first(),
-  ).toBeVisible({ timeout: 20_000 })
-})
-
 test('register tab signs a brand-new +86 parent up and back in', async ({ page }) => {
-  test.skip(
-    !caps.register,
-    '待 worker-be 交付 POST /auth/register 后由主控联跑：当前 18118 E2E 后端为 Wave 8 代码（无注册端点）',
-  )
+  test.skip(!caps.staff, '待 staff bootstrap 联跑：当前 18118 E2E 后端没有运营账号可发邀请码')
 
   await page.goto('/login')
   await page.getByRole('tab', { name: '手机号注册' }).click()
-  await expect(page.getByText('试点体验验证码：123456')).toBeVisible()
+  await expect(page.getByText('邀请码由学校老师提供；学校从邀请码带出，无需选择。')).toBeVisible()
 
-  const digits = await randomMainlandDigits()
+  const digits = randomPhone().replace(/^\+86/, '')
   // The combo stays on the default +86 option; bare local digits only.
   await page.locator('.phone-combo input').fill(digits)
-  await page.getByLabel('设置登录密码').fill('Minna2026!')
-  await page.getByLabel('确认密码').fill('Minna2026!')
-  // Mismatch feedback shows while typing, then clears once confirmed.
-  await page.getByLabel('确认密码').fill('Minna2026?')
-  await expect(page.getByText('两次输入的密码不一致，请再核对一下。')).toBeVisible()
-  await page.getByLabel('确认密码').fill('Minna2026!')
-  await page.getByRole('button', { name: '一键填入' }).click()
-  await expect(page.locator('input[autocomplete="one-time-code"]')).toHaveValue('123456')
+  // The WP2 strength gate answers client-side before any request.
+  await page.getByLabel('设置登录密码').fill('short1')
+  await page.getByLabel('学校邀请码').fill('XXXXXXXX')
+  await page.getByRole('button', { name: /立即注册并领取 20 分钟面对面额度/ }).click()
+  // Scoped to the error line: the static field hint below the password box
+  // repeats the same "至少 8 位" wording.
+  await expect(page.locator('.error-line')).toHaveText('密码至少 8 位，需包含字母和数字。')
 
+  // A real invite code from the ops desk + a valid password goes through.
+  const opsToken = await staffLogin(page.request, 'ops')
+  const inviteCode = await mintInvite(page.request, opsToken, 1)
+  const password = randomPassword()
+  await page.getByLabel('设置登录密码').fill(password)
+  await page.getByLabel('学校邀请码').fill(inviteCode)
   await page.getByRole('button', { name: /立即注册并领取 20 分钟面对面额度/ }).click()
   await page.waitForURL('**/consent', { timeout: 20_000 })
   await page.locator('input[type="checkbox"]').check()
   await page.locator('button', { hasText: '同意并继续' }).click()
   await page.waitForURL(/\/parent$/, { timeout: 20_000 })
-  await expect(page.getByText(/本月面对面聊天还剩 20 分钟/)).toBeVisible({ timeout: 20_000 })
 
   // Sign out, then back in with the bare 11-digit number + password.
   await logout(page)
   await page.goto('/login')
-  await page.getByLabel('账号').fill(digits)
-  // Role-scoped: the password toggle button shares the label but is not a textbox.
-  await page.getByRole('textbox', { name: /密码/ }).fill('Minna2026!')
+  await page.locator('input[autocomplete="username"]').fill(digits)
+  await page.locator('input[autocomplete="current-password"]').fill(password)
   await page.locator('form button[type="submit"]').click()
   await page.waitForURL(/\/parent$/, { timeout: 20_000 })
 })
 
-test('admin login quick-fill chips sign the ops and reviewer accounts in', async ({ page }) => {
-  test.skip(
-    !caps.defaultAccounts,
-    '待 worker-be 交付 4 组默认账号后由主控联跑：当前 18118 E2E 后端尚无 admin/reviewer 默认账号',
-  )
+test('backoffice sign-in page admits the bootstrapped ops and reviewer accounts', async ({
+  page,
+}) => {
+  test.skip(!caps.staff, '待 staff bootstrap 联跑：当前 18118 E2E 后端没有后台账号凭据')
 
+  const ops = getStaffCredential('ops')
   await page.goto('/admin/login')
-  await page.getByRole('button', { name: /运营上传号（admin）/ }).click()
+  await page.getByLabel('账号').fill(ops.phone)
+  // Role-scoped: the password toggle button shares the label but is not a textbox.
+  await page.getByRole('textbox', { name: '密码' }).fill(ops.password)
+  await page.getByRole('button', { name: '进入工作台' }).click()
   await page.waitForURL(/\/admin\//, { timeout: 20_000 })
 
-  // Reviewer chip from a clean storage (the page short-circuits when a token
-  // is already present).
+  // Reviewer signs in from a clean storage (the page short-circuits when a
+  // token is already present).
+  const reviewer = getStaffCredential('reviewer')
   await page.evaluate(() => window.localStorage.removeItem('minna_admin_token'))
   await page.goto('/admin/login')
-  await page.getByRole('button', { name: /独立审核号（reviewer）/ }).click()
+  await page.getByLabel('账号').fill(reviewer.phone)
+  await page.getByRole('textbox', { name: '密码' }).fill(reviewer.password)
+  await page.getByRole('button', { name: '进入工作台' }).click()
   await page.waitForURL(/\/admin\//, { timeout: 20_000 })
 })
 
@@ -278,16 +255,14 @@ test('home catalog is rich and every signed link answers 200/206', async ({ page
 })
 
 test('captures the reshaped login/register page', async ({ page }) => {
-  // Pure UI capture: works regardless of the backend Wave 8-B state.
+  // Pure UI capture: works regardless of the backend state (no submit).
   await page.goto('/login')
   await expect(page.getByRole('tab', { name: '手机号注册' })).toBeVisible()
   await page.getByRole('tab', { name: '手机号注册' }).click()
 
   await page.locator('.phone-combo input').fill('13800138000')
-  await page.getByLabel('设置登录密码').fill('Minna2026!')
-  await page.getByLabel('确认密码').fill('Minna2026!')
-  await page.getByRole('button', { name: '一键填入' }).click()
-  await expect(page.locator('input[autocomplete="one-time-code"]')).toHaveValue('123456')
+  await page.getByLabel('设置登录密码').fill(randomPassword())
+  await page.getByLabel('学校邀请码').fill('AB2345CD')
 
   fs.mkdirSync(OUT_DIR, { recursive: true })
   await page.screenshot({ path: `${OUT_DIR}/w8b_login_register.png` })

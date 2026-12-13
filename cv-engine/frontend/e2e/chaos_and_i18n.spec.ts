@@ -1,9 +1,9 @@
 import { expect, test, type Page } from '@playwright/test'
 import {
-  apiLogin,
   cleanupParent,
   createConsentedParent,
   randomPhone,
+  registerParentOnly,
   setParentToken,
 } from './helpers'
 
@@ -222,7 +222,7 @@ test.describe('m5 i18n screenshot matrix', () => {
       const pageErrors = collectPageErrors(page)
 
       const consented = await createConsentedParent(request)
-      const bareToken = await apiLogin(request, randomPhone())
+      const { token: bareToken } = await registerParentOnly(request, randomPhone())
 
       const applyLocale = (token: string) => {
         void page.addInitScript(

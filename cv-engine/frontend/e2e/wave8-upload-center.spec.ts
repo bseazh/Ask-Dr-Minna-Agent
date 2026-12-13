@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import fs from 'node:fs'
 import path from 'node:path'
-import { adminLoginApi, createConsentedParent, randomPhone, setAdminToken, setParentToken } from './helpers'
+import { createConsentedParent, ensureUploader, setAdminToken, setParentToken, staffLogin } from './helpers'
 
 // Wave 8 acceptance (Spec 13 track 2): the unified admin upload center.
 //  1. a knowledge .txt uploads with the real XHR progress bar and lands the
@@ -53,8 +53,9 @@ function seedMediaFixtures(): void {
   )
 }
 
-async function openUploadCenter(page: Page, role = 'uploader'): Promise<void> {
-  const token = await adminLoginApi(page.request, randomPhone(), role)
+async function openUploadCenter(page: Page, role: 'uploader' | 'ops' = 'uploader'): Promise<void> {
+  const token =
+    role === 'uploader' ? await ensureUploader(page.request) : await staffLogin(page.request, role)
   await setAdminToken(page, token)
   await page.goto('/admin/upload')
   // Vite dev-server HMR websocket keeps networkidle from firing; the tab cards

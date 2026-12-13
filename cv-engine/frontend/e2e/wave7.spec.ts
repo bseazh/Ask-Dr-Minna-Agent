@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test'
 import fs from 'node:fs'
 import path from 'node:path'
-import { DEV_OTP, createConsentedParent, setParentToken } from './helpers'
+import { createConsentedParent, setParentToken } from './helpers'
 
 // Wave 7 acceptance (Spec 12 track 1): the six prototype-loop regressions.
 //  1. "/" opens the parent home, never the CyberVerse landing page
@@ -61,18 +61,14 @@ test('root path redirects to the parent home', async ({ page, request }) => {
 })
 
 test('signing in lands an existing parent on /parent', async ({ page, request }) => {
-  const { phone } = await createConsentedParent(request)
-  const otpSent = page.waitForResponse(res =>
-    res.url().includes('/business-api/api/v1/auth/sms/send') && res.ok(),
-  )
+  // WP2: sign-in is phone + password (the account came from invite-code
+  // registration, which returns the generated password to the test).
+  const { phone, password } = await createConsentedParent(request)
 
   await page.goto('/login')
-  // Wave 8-B: the OTP form lives on the third tab now.
-  await page.getByRole('tab', { name: '验证码登录' }).click()
-  await page.locator('input[type="tel"]').fill(phone)
-  await page.getByRole('button', { name: /获取验证码/ }).click()
-  await otpSent
-  await page.locator('input[autocomplete="one-time-code"]').fill(DEV_OTP)
+  await page.getByRole('tab', { name: '密码登录' }).click()
+  await page.locator('input[autocomplete="username"]').fill(phone)
+  await page.locator('input[autocomplete="current-password"]').fill(password)
   await page.locator('form button[type="submit"]').click()
 
   await page.waitForURL(/\/parent$/, { timeout: 15_000 })

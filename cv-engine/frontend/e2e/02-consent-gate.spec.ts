@@ -1,11 +1,11 @@
 import { expect, test } from '@playwright/test'
-import { BUSINESS, apiLogin, cleanupParent, randomPhone, setParentToken } from './helpers'
+import { BUSINESS, cleanupParent, randomPhone, registerParentOnly, setParentToken } from './helpers'
 
 // Scenario 2: before consent, every business endpoint answers 403
 // CONSENT_REQUIRED and the UI funnels the parent onto the consent page.
 test('business API returns 403 CONSENT_REQUIRED before consent', async ({ request }) => {
   const phone = randomPhone()
-  const token = await apiLogin(request, phone)
+  const { token } = await registerParentOnly(request, phone)
 
   const res = await request.get(`${BUSINESS}/catalog/home`, {
     headers: { Authorization: `Bearer ${token}` },
@@ -26,7 +26,7 @@ test('business API returns 403 CONSENT_REQUIRED before consent', async ({ reques
 
 test('a signed-in parent without consent is redirected to the consent page', async ({ page, request }) => {
   const phone = randomPhone()
-  const token = await apiLogin(request, phone)
+  const { token } = await registerParentOnly(request, phone)
   await setParentToken(page, token)
 
   await page.goto('/parent')

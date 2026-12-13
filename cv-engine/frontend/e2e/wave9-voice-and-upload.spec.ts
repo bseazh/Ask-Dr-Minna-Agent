@@ -3,13 +3,13 @@ import fs from 'node:fs'
 import path from 'node:path'
 import {
   BUSINESS,
-  adminLoginApi,
   cleanupParent,
   createConsentedParent,
-  randomPhone,
+  ensureUploader,
   setAdminRole,
   setAdminToken,
   setParentToken,
+  staffLogin,
 } from './helpers'
 
 // Wave 9 acceptance (Spec 15 track 2):
@@ -35,8 +35,9 @@ test.use({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 })
 /** Unique-per-run titles so reruns append rows instead of colliding. */
 const RUN = new Date().toISOString().replace(/[-:TZ.]/g, '').slice(8, 14)
 
-async function openUploadCenter(page: Page, role = 'uploader'): Promise<void> {
-  const token = await adminLoginApi(page.request, randomPhone(), role)
+async function openUploadCenter(page: Page, role: 'uploader' | 'ops' = 'uploader'): Promise<void> {
+  const token =
+    role === 'uploader' ? await ensureUploader(page.request) : await staffLogin(page.request, role)
   await setAdminToken(page, token)
   await setAdminRole(page, role)
   await page.goto('/admin/upload')

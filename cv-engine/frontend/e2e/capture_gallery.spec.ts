@@ -4,14 +4,13 @@ import * as path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
   BUSINESS,
-  acceptConsent,
-  apiLogin,
-  adminLoginApi,
   cleanupParent,
   createConsentedParent,
   randomPhone,
+  registerParentOnly,
   setAdminToken,
   setParentToken,
+  staffLogin,
 } from './helpers'
 
 // Wave 5 M1 capture gallery: real Playwright screenshots of the aligned
@@ -42,9 +41,7 @@ async function expectNoHorizontalOverflow(page: Page): Promise<void> {
 }
 
 async function consentedToken(request: APIRequestContext): Promise<string> {
-  const phone = randomPhone()
-  const token = await apiLogin(request, phone)
-  await acceptConsent(request, token)
+  const { token } = await createConsentedParent(request)
   return token
 }
 
@@ -64,7 +61,7 @@ test.describe('m1 capture gallery', () => {
 
     // 2. consent gate (signed in, consent pending)
     const consentPhone = randomPhone()
-    const consentToken = await apiLogin(request, consentPhone)
+    const { token: consentToken } = await registerParentOnly(request, consentPhone)
     tokensToClean.push(consentToken)
     await setParentToken(mp, consentToken)
     await mp.goto('/consent')
@@ -159,8 +156,7 @@ test.describe('m1 capture gallery', () => {
     const dp = await desktop.newPage()
 
     // 9. admin knowledge review desk
-    const reviewer = randomPhone()
-    const reviewerToken = await adminLoginApi(request, reviewer, 'reviewer')
+    const reviewerToken = await staffLogin(request, 'reviewer')
     tokensToClean.push(reviewerToken)
     await setAdminToken(dp, reviewerToken)
     await dp.goto('/admin/knowledge')

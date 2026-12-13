@@ -26,3 +26,6 @@ dist-ssr
 # Playwright
 playwright-report
 test-results
+
+# WP2 E2E: bootstrapped staff credentials (random per install, never committed)
+e2e/.staff-credentials.json

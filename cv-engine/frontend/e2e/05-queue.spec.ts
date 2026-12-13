@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { BUSINESS, createConsentedParent, cleanupParent, randomPhone, apiLogin, acceptConsent, setParentToken } from './helpers'
+import { BUSINESS, createConsentedParent, cleanupParent, randomPhone, setParentToken } from './helpers'
 
 // Scenario 5: with MINNA_MAX_CONCURRENT_AVATAR=1 on the E2E backend, two
 // fillers occupy the room and the FIFO queue; finishing them promotes the UI
@@ -28,8 +28,7 @@ test('queue page shows the position and is promoted after a hangup', async ({ pa
 
   // The UI parent must join last so FIFO puts them behind both fillers.
   const phone = randomPhone()
-  const token = await apiLogin(request, phone)
-  await acceptConsent(request, token)
+  const { token } = await createConsentedParent(request, phone)
   await setParentToken(page, token)
 
   // The queue page admits on mount — arm the listener before navigating so the

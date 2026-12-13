@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import fs from 'node:fs'
 import path from 'node:path'
-import { adminLoginApi, createConsentedParent, randomPhone, setAdminToken, setParentToken } from './helpers'
+import { createConsentedParent, setAdminToken, setParentToken, staffLogin } from './helpers'
 
 // Wave 10 acceptance (Spec 16 track 2): the six-module frontend reshape.
 //  1. /parent home renders the cream ParentHeader (brand, nav, minutes badge,
@@ -133,7 +133,7 @@ test('avatar call: cream stage with status pill, controls and conversation card'
 
 test('admin upload: real AV intake drives the true transcript reader', async ({ page }) => {
   test.setTimeout(180_000)
-  const token = await adminLoginApi(page.request, randomPhone(), 'ops')
+  const token = await staffLogin(page.request, 'ops')
   await setAdminToken(page, token)
   await page.goto('/admin/upload')
 

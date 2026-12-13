@@ -1,10 +1,10 @@
 import { expect, test } from '@playwright/test'
-import { BUSINESS, acceptConsent, apiLogin, cleanupParent, randomPhone, setParentToken } from './helpers'
+import { BUSINESS, acceptConsent, cleanupParent, randomPhone, registerParentOnly, setParentToken } from './helpers'
 
 // Scenario 3: accepting the disclaimer unblocks the business API.
 test('accepting the consent unlocks business endpoints', async ({ page, request }) => {
   const phone = randomPhone()
-  const token = await apiLogin(request, phone)
+  const { token } = await registerParentOnly(request, phone)
   await setParentToken(page, token)
 
   await page.goto('/consent')
@@ -25,7 +25,7 @@ test('accepting the consent unlocks business endpoints', async ({ page, request 
 
 test('consent accept API also works headless without the UI', async ({ request }) => {
   const phone = randomPhone()
-  const token = await apiLogin(request, phone)
+  const { token } = await registerParentOnly(request, phone)
   await acceptConsent(request, token)
 
   const home = await request.get(`${BUSINESS}/catalog/home`, {

@@ -2,7 +2,7 @@ import { expect, test, type Page, type Response } from '@playwright/test'
 import { execSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
-import { adminLoginApi, cleanupParent, createConsentedParent, randomPhone, setAdminToken, setParentToken } from './helpers'
+import { cleanupParent, createConsentedParent, ensureUploader, setAdminToken, setParentToken, staffLogin } from './helpers'
 
 // Wave 11 front-end polish acceptance:
 //  1. library covers: every seeded micro-lesson gets a real cover_key, and the
@@ -58,8 +58,9 @@ function seedCoverKeys(): void {
   )
 }
 
-async function openUploadCenter(page: Page, role = 'uploader'): Promise<void> {
-  const token = await adminLoginApi(page.request, randomPhone(), role)
+async function openUploadCenter(page: Page, role: 'uploader' | 'ops' = 'uploader'): Promise<void> {
+  const token =
+    role === 'uploader' ? await ensureUploader(page.request) : await staffLogin(page.request, role)
   await setAdminToken(page, token)
   await page.goto('/admin/upload')
   // Vite dev-server HMR keeps networkidle from firing; the lane cards are the

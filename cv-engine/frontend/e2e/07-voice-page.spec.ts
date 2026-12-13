@@ -1,13 +1,12 @@
 import { chromium, expect, test } from '@playwright/test'
-import { BUSINESS, cleanupParent, drainBalance, randomPhone, apiLogin, acceptConsent, setParentToken } from './helpers'
+import { BUSINESS, cleanupParent, createConsentedParent, drainBalance, randomPhone, setParentToken } from './helpers'
 
 // Scenario 7: the free L2 web-voice page loads and states the remaining
 // face-to-face seconds; for a drained account that line reads 0 and the page
 // keeps stressing the L2 tier is free.
 test('L2 voice page loads with the zero-balance notice', async ({ page, request }) => {
   const phone = randomPhone()
-  const token = await apiLogin(request, phone)
-  await acceptConsent(request, token)
+  const { token } = await createConsentedParent(request, phone)
   await drainBalance(request, token)
 
   const ledger = await request.get(`${BUSINESS}/ledger/me`, {
@@ -38,8 +37,7 @@ test('L2 voice page loads with the zero-balance notice', async ({ page, request 
 
 test('language selector switches freely before the call', async ({ page, request }) => {
   const phone = randomPhone()
-  const token = await apiLogin(request, phone)
-  await acceptConsent(request, token)
+  const { token } = await createConsentedParent(request, phone)
 
   await setParentToken(page, token)
   await page.goto('/parent/voice')
@@ -73,8 +71,7 @@ test('language selector switches freely before the call', async ({ page, request
 
 test('live call locks the selector and the session request carries livekit + language', async ({ request }) => {
   const phone = randomPhone()
-  const token = await apiLogin(request, phone)
-  await acceptConsent(request, token)
+  const { token } = await createConsentedParent(request, phone)
 
   // A fake mic is required to walk past getUserMedia into the room handshake
   // (plain headless Chromium has no capture device and would stop at the

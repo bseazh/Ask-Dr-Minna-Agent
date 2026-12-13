@@ -1,11 +1,10 @@
 import { expect, test } from '@playwright/test'
-import { BUSINESS, adminLoginApi, cleanupParent, createConsentedParent, randomPhone, setAdminToken, setParentToken } from './helpers'
+import { BUSINESS, cleanupParent, createConsentedParent, ensureUploader, setAdminToken, setParentToken, staffLogin } from './helpers'
 
 // Scenario 10a: knowledge upload (uploader) -> review desk (reviewer) publishes
 // the version onto the retrieval whitelist.
 test('knowledge review desk publishes an uploaded version', async ({ page, request }) => {
-  const uploader = randomPhone()
-  const uploaderToken = await adminLoginApi(request, uploader, 'uploader')
+  const uploaderToken = await ensureUploader(request)
 
   // Unique per run: a fixed title left a pending row behind on every run and
   // the second run's review desk locator then hit strict-mode collisions.
@@ -61,7 +60,7 @@ test('knowledge review desk publishes an uploaded version', async ({ page, reque
   expect(['ready', 'parsed']).toContain(parsed)
 
   // Reviewer signs in through the desk UI and approves the version.
-  const reviewerToken = await adminLoginApi(request, randomPhone(), 'reviewer')
+  const reviewerToken = await staffLogin(request, 'reviewer')
   await setAdminToken(page, reviewerToken)
   await page.goto('/admin/review')
 
@@ -86,7 +85,7 @@ test('alerts desk claims a parent report and flips its status', async ({ page, r
   await page.locator('button', { hasText: '再按一次，确认上报' }).click()
   await expect(page.getByText('已进入值班队列')).toBeVisible({ timeout: 15_000 })
 
-  const opsToken = await adminLoginApi(request, randomPhone(), 'ops')
+  const opsToken = await staffLogin(request, 'ops')
   await setAdminToken(page, opsToken)
   await page.goto('/admin/alerts')
 
