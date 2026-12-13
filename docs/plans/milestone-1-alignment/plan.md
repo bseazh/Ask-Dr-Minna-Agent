@@ -462,7 +462,9 @@ WP8 上线切换演练 → 正式切换
 1. **先改夹具。** `login_and_consent` 改成直接写库造号，新增造运营、审核员、上传员的夹具；同时把现有测试里「用默认账号密码登录」和「绕开夹具按位置传角色」的写法全部换掉——测试里的默认账号是靠登录时顺手播种出来的，第 7 步去掉之后这些测试就登不进了。同一提交里给 `reset_state` 加重置登录失败计数（第 4 步要用），并让测试显式运行在非正式环境下。单独一个提交。此时漏洞还在，全量测试应该还是绿的——这一步只证明夹具改对了，没有把测试改瞎。
    > **实际做法（2026-12-12 已落地）**：造号后令牌用登录接口同款的 `issue_access_token` **自签**，不走密码登录接口——`authenticate_password` 在登录时会顺手播种四个默认账号（`admin_users/service.py:402`），家长/vip 的赠额度行会污染「全表无多余行」类账本断言（实测 `test_idor_minute_ledger_only_own_entries_visible` 变红）。显式测登录接口的用例（`test_admin_users_and_video_upload.py` 的密码登录路径、`test_auth_consent.py` 的播种机制参数化用例）保留直调接口。
 2. **先写会失败的回归测试。** 新建 `tests/security/test_auth_entry_hardening.py`，覆盖 A9 的五种情况。在基线上跑，应该全红。
+   > **实际做法（2026-12-12 已落地）**：与步骤 3–8 合并为一个提交（86fe438）——步骤 2 的「先红后绿」窗口在单提交内无法单独留证，改用变异检查补证：每处修复临时去掉、确认对应回归测试变红、再恢复（见步骤 13 的记录方式）。该文件最终 13 个用例，覆盖超出 A9 五种情况（节流、密码规则、邀请码三分类、并发核销都在内）。
 3. 关旁路：请求里的 `role`、`school_id` 不再生效；验证码登录只对家长有效；生产环境固定验证码强制关闭（`fixed_otp_enabled` 里先判 `is_production_env()`）；G-1 的两个接口下线（返回 404，前端封装一并删除）；G-2 的用户名登录在正式环境关闭。
+   > **实际做法（已落地）**：G-1 的 `/auth/wechat/callback` 与 `/auth/merge-phone` 直接删除（含 service 函数与前端封装），不是 404 桩——全仓零引用，符合「替换旧路径必须删旧入口」红线；G-2 落点 `admin_users/service.py:532`（生产拒绝非 E.164 账号串）。
 4. 失败计数（`shared/login_throttle.py`）：进程内，按账号记，10 分钟窗口内第 5 次失败后锁定，第 6 次起返回 429 `TOO_MANY_ATTEMPTS`。成功登录、运营重置密码时清零。日志只记账号的哈希（`shared/contracts.py:60` 的 `hash_text`）。密码登录、注册、验证码三条路共用。时钟做成可注入的，测试不靠等待。账号能查到用户时按用户编号计数，查不到时按提交的账号字符串计数，避免同一个人换着手机号和用户名试。
 5. 密码规则：至少 8 位，含字母和数字，错误码 `PASSWORD_TOO_WEAK`。只管新设的密码，已有的短密码照常能登录。前端两处校验同步（`LoginPage.vue`、`ParentHeader.vue:117`）。
 6. 邀请码：
@@ -476,7 +478,9 @@ WP8 上线切换演练 → 正式切换
 9. 登录页和注册页：照片、品牌字、手机号 + 密码、注册入口；注册三项。删掉体验账号快捷填入、运营入口、验证码标签页——是删代码，不是加开关。
 10. 门禁：红线脚本加一条「固定验证码开关必须关」；RL-4 认的取值和代码对齐。
 11. 线上自检、验收文档和开发脚本：`scripts/e2e_prod_verify.py` 改成从环境变量读账号和密码，不再内置默认账号；`docs/21` 的验收步骤同步；5 个会调登录接口的开发脚本改成显式建号或密码登录（G-11）。
+    > **实际做法（已落地）**：5 个脚本 + 2 个夹具共用新工具 `scripts/_dev_provisioning.py`（随机手机号/密码只在进程内存活，不落盘不打印，docstring 声明生产自检不得 import）；`bootstrap_staff.py` 对 reviewer 缺省也会交互输入，脚本注入时 ops/reviewer 两对环境变量都要给足；specs/11、specs/14 加已下线标记。红线 RL-6（固定验证码开关必须关）与 RL-4 取值对齐进 `preflight_redlines.sh`，2 个门禁测试锁住（提交 a9f6e94）。
 12. 端到端：`helpers.ts` 改成启动时播种 + 密码登录；`wave6-media` 改走同一个办法；新增注册登录旅程的 spec；依赖演示功能的 4 个 spec 重写或下线。
+    > **实际做法（已落地）**：凭据由 global-setup 随机生成 → 跑 `bootstrap_staff.py` → 落 `e2e/.staff-credentials.json`（gitignored），helpers 从文件读取后密码登录；家长 = `registerParentOnly`（铸码 + 邀请码注册）+ 同意，uploader 额外走 PATCH 指派角色再重登。01-login 下线，15 个 spec 适配，新增 `20-register-login-journey.spec.ts`（J-ACC-01 B1–B8、J-ACC-02 B9–B16 真实 UI）。踩坑两处：邀请码每校单码语义——journey 测试 setup 注册必须用台里发的码，helpers 自铸码会把台码停用（B7 超时根因）；`browser` fixture 没有 `.request`，API 调用要用测试签名注入的 `request`。全量 74 过 4 跳 0 失败（提交 64d61bd）。
 13. **变异检查**：每修一处，临时把修复去掉，确认对应的回归测试变红，再恢复。结果记进提交说明。
 
 ### WP3 内容审核、文章、后台字体
