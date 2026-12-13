@@ -17,6 +17,7 @@ from sqlalchemy.exc import IntegrityError
 from minna.db.models import ChatMessage
 from minna.db.session import get_engine, get_session_factory
 from minna.shared.contracts import InteractionStage, SessionStatus
+from minna.shared.privacy import redact_pii
 from minna.shared.store import new_id
 
 # Same window as the brain's state-machine TTL (FR-021 / D-06): a conversation
@@ -389,6 +390,9 @@ def append_archive_message(
             turn_no = int(row or 1)
     if turn_no is None:
         raise ValueError("minna turns must carry the parent turn_no")
+    # P9 (Q-8): mask personal information BEFORE the raw utterance persists —
+    # this is one of the only two transcript write paths in the codebase.
+    content = redact_pii(content)
     message = ChatMessage(
         id=new_id("msg"),
         school_id=owner["school_id"],

@@ -1,0 +1,38 @@
+"""Personal-information masking for anything about to persist (P9 / Q-8).
+
+One rule set, two consumers:
+
+- conversation transcripts BEFORE they land in ``chat_messages``
+  (``session_center.service.append_archive_message`` for the avatar/voice
+  archive channel and ``sessions_ledger.persistence.insert_message`` for the
+  text-chat channel) — Spec P9: phone numbers, ID numbers, e-mail addresses
+  and bank-card-like digit runs never reach the transcript table;
+- report generation (``minna.worker.report_gen``), which used to own this
+  helper and now imports it from here.
+
+The replacement token is deliberately the same ``[已脱敏]`` the report path
+has always produced, so masked transcripts read consistently everywhere.
+"""
+from __future__ import annotations
+
+import re
+
+_REDACTED = "[已脱敏]"
+
+# Ordered rules; each match is replaced with _REDACTED. Bank-card numbers are
+# covered by ``long_digits`` (16–19 digit runs).
+_PII_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("mobile", re.compile(r"(?<!\d)1[3-9]\d{9}(?!\d)")),
+    ("landline", re.compile(r"(?<!\d)0\d{2,4}-?\d{6,8}(?!\d)")),
+    ("id_card", re.compile(r"(?<!\d)\d{17}[0-9Xx](?!\d)")),
+    ("email", re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")),
+    ("long_digits", re.compile(r"(?<!\d)\d{7,}(?!\d)")),
+)
+
+
+def redact_pii(text: str) -> str:
+    """Mask phone numbers, emails, id-like digit runs before anything persists."""
+    cleaned = text or ""
+    for _name, pattern in _PII_RULES:
+        cleaned = pattern.sub(_REDACTED, cleaned)
+    return cleaned

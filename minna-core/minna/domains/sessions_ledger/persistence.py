@@ -27,6 +27,7 @@ from minna.db.session import get_engine, get_session_factory
 from minna.domains.session_center.service import CHANNEL_AVATAR
 from minna.shared.contracts import InteractionStage, SessionStatus
 from minna.shared.ledger import resolve_balance_seconds
+from minna.shared.privacy import redact_pii
 from minna.shared.store import new_id
 
 AVATAR_MODE = InteractionStage.L3_DIGITAL_HUMAN.value
@@ -429,6 +430,9 @@ def insert_message(
     role: str,
     content: str,
 ) -> dict[str, Any]:
+    # P9 (Q-8): mask personal information BEFORE the raw utterance persists —
+    # this is one of the only two transcript write paths in the codebase.
+    content = redact_pii(content)
     message_id = new_id("msg")
     with get_session_factory()() as session:
         row = ChatMessage(

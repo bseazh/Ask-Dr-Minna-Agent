@@ -17,26 +17,17 @@ and statuses, never raw utterance text.
 from __future__ import annotations
 
 import logging
-import re
 from typing import Any
 
 from minna.brain.prompts import style_check
 from minna.domains.plans_reports import service
 from minna.shared.contracts import hash_text
+from minna.shared.privacy import redact_pii
 
 logger = logging.getLogger("minna.worker.report_gen")
 
 CONCERN_MAX_CHARS = 60
 TOTAL_HAN_BUDGET = 190
-
-_REDACTED = "[已脱敏]"
-_PII_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
-    ("mobile", re.compile(r"(?<!\d)1[3-9]\d{9}(?!\d)")),
-    ("landline", re.compile(r"(?<!\d)0\d{2,4}-?\d{6,8}(?!\d)")),
-    ("id_card", re.compile(r"(?<!\d)\d{17}[0-9Xx](?!\d)")),
-    ("email", re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")),
-    ("long_digits", re.compile(r"(?<!\d)\d{7,}(?!\d)")),
-)
 
 EMPATHY_LINE = "我听得出来，你一直在用心想办法，这件事确实不容易。"
 QUESTION_LINE = "你更想先从哪一件小事开始？"
@@ -49,19 +40,6 @@ FAILURE_PAYLOAD = {
     "next_step_try": None,
     "failure_reason": "report_generation_failed",
 }
-
-
-# ---------------------------------------------------------------------------
-# PII redaction (privacy redline: zero raw transcript in reports)
-# ---------------------------------------------------------------------------
-
-
-def redact_pii(text: str) -> str:
-    """Mask phone numbers, emails, id-like digit runs before anything persists."""
-    cleaned = text or ""
-    for _name, pattern in _PII_RULES:
-        cleaned = pattern.sub(_REDACTED, cleaned)
-    return cleaned
 
 
 # ---------------------------------------------------------------------------

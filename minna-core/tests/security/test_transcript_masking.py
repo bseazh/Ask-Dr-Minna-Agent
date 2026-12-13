@@ -1,0 +1,106 @@
+"""P9 (Q-8) · transcript masking before persistence.
+
+Spec P9: phone numbers, ID numbers, e-mail addresses and bank-card-like digit
+runs must be masked BEFORE a conversation utterance lands in ``chat_messages``.
+Both write paths in the codebase are covered here:
+
+- text chat: ``POST /api/v1/sessions/{id}/messages`` →
+  ``sessions_ledger.persistence.insert_message``;
+- avatar/voice archive: ``POST /api/v1/internal/sessions/{id}/messages`` →
+  ``session_center.service.append_archive_message``.
+
+The masking helper itself lives in ``minna.shared.privacy`` (moved there from
+the report generator, which keeps using it — the report row must stay clean
+even when a masked transcript is replayed).
+"""
+from __future__ import annotations
+
+from sqlalchemy import text
+
+from minna.db.session import get_session_factory
+from tests.conftest import login_and_consent
+
+PHONE = "13812345678"
+ID_CARD = "440301199001011234"
+EMAIL = "parent@example.com"
+BANK_CARD = "6222020200112233445"
+MessyUtterance = f"孩子不肯起床。回拨我 {PHONE}，证件 {ID_CARD}，邮箱 {EMAIL}，卡号 {BANK_CARD}"
+MaskedUtterance = "孩子不肯起床。回拨我 [已脱敏]，证件 [已脱敏]，邮箱 [已脱敏]，卡号 [已脱敏]"
+
+
+def _create_session(client, headers) -> str:
+    res = client.post("/api/v1/sessions/admit", json={"mode": "audio_only"}, headers=headers)
+    assert res.status_code == 200, res.text
+    return res.json()["session_id"]
+
+
+def _stored_contents(session_id: str) -> list[str]:
+    with get_session_factory()() as db:
+        rows = db.execute(
+            text(
+                "SELECT content FROM chat_messages WHERE session_id = :sid "
+                "ORDER BY created_at, id"
+            ),
+            {"sid": session_id},
+        ).all()
+    return [row[0] for row in rows]
+
+
+def test_text_chat_transcript_is_masked_before_persist(client):
+    """The text-chat channel masks PII in the DB row and echoes the masked
+    text back — the raw numbers never reach ``chat_messages``."""
+    _, headers = login_and_consent(client, phone="+8617770088001")
+    sid = _create_session(client, headers)
+
+    res = client.post(
+        f"/api/v1/sessions/{sid}/messages",
+        json={"role": "parent", "content": MessyUtterance},
+        headers=headers,
+    )
+    assert res.status_code == 200
+    assert res.json()["message_id"]
+    # The endpoint echoes what was just said (response contract unchanged);
+    # the DB row is the masked one — that is what P9 requires.
+    stored = _stored_contents(sid)
+    assert stored, "message row must exist"
+    assert stored[-1] == MaskedUtterance
+    joined = "\n".join(stored)
+    for raw in (PHONE, ID_CARD, EMAIL, BANK_CARD):
+        assert raw not in joined, f"raw {raw} must not persist"
+    assert "[已脱敏]" in joined
+
+
+def test_avatar_archive_transcript_is_masked_before_persist(client, monkeypatch):
+    """The internal archive channel (avatar/voice turns) masks PII too —
+    both write paths share one rule set, neither can be forgotten."""
+    monkeypatch.setenv("MINNA_CORE_INTERNAL_TOKEN", "core-internal-token")
+    _, headers = login_and_consent(client, phone="+8617770088002")
+    sid = _create_session(client, headers)
+
+    res = client.post(
+        f"/api/v1/internal/sessions/{sid}/messages",
+        json={"role": "parent", "content": MessyUtterance},
+        headers={"X-Internal-Token": "core-internal-token"},
+    )
+    assert res.status_code == 200, res.text
+    assert res.json()["persisted"] is True
+
+    joined = "\n".join(_stored_contents(sid))
+    for raw in (PHONE, ID_CARD, EMAIL, BANK_CARD):
+        assert raw not in joined, f"raw {raw} must not persist"
+    assert "[已脱敏]" in joined
+
+
+def test_clean_text_is_stored_verbatim(client):
+    """Masking must not mangle ordinary conversation text (no false positives)."""
+    _, headers = login_and_consent(client, phone="+8617770088003")
+    sid = _create_session(client, headers)
+    plain = "孩子早上不肯起床，我们试了图表打卡的办法，这周好了一些。"
+
+    res = client.post(
+        f"/api/v1/sessions/{sid}/messages",
+        json={"role": "parent", "content": plain},
+        headers=headers,
+    )
+    assert res.status_code == 200
+    assert _stored_contents(sid)[-1] == plain
