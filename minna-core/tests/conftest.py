@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 from minna.api.app import create_app
 from minna.brain import context_assembler
 from minna.brain import state_machine as sm
+from minna.shared import login_throttle
 from minna.shared.store import default_store
 
 # Phase 4: the test database is the only persistence the suites may touch.
@@ -79,10 +80,24 @@ def reset_state():
     reset_postgres()
     context_assembler.reset_all()
     sm.reset_all()
+    login_throttle.reset_attempts()
     yield
     default_store.reset()
     context_assembler.reset_all()
     sm.reset_all()
+    login_throttle.reset_attempts()
+
+
+@pytest.fixture(autouse=True)
+def force_non_production_env(monkeypatch):
+    """WP2: every test runs pinned to a non-production environment.
+
+    Production flips security-relevant switches (fixed OTP forced off,
+    username login closed, default accounts never seeded) in later WP2
+    steps; pinning ``MINNA_ENV`` here keeps every case on the dev behaviour
+    regardless of the shell environment the suite is started from.
+    """
+    monkeypatch.setenv("MINNA_ENV", "development")
 
 
 @pytest.fixture(autouse=True)
@@ -104,6 +119,115 @@ def client() -> TestClient:
     return TestClient(create_app())
 
 
+# Fixture-side passwords for the accounts the tests seed themselves. They
+# satisfy the WP2 password policy (>= 8 chars, letters + digits) before that
+# rule even lands, so tightening it later cannot break the suites.
+TEST_PASSWORDS = {
+    "parent": "ParentTest2026a",
+    "uploader": "UploaderTest2026a",
+    "reviewer": "ReviewerTest2026a",
+    "ops": "OpsTest2026a",
+}
+
+
+def fixture_password(role: str) -> str:
+    return TEST_PASSWORDS.get(role) or TEST_PASSWORDS["parent"]
+
+
+def seed_account(
+    phone: str,
+    school_id: str = "sz_pilot",
+    role: str = "parent",
+    password: str | None = None,
+) -> str:
+    """Create the account straight in the test database (WP2 step 1).
+
+    The old fixture went through ``POST /api/v1/auth/sms/verify``, which both
+    created the account *and* trusted the request's ``role``/``school_id`` —
+    the A9 privilege-escalation hole. Tests must not rely on that path any
+    more: the row is inserted here and the token comes from the password
+    login endpoint instead.
+
+    Semantics mirror the OTP login it replaces: an existing phone keeps its
+    role/school (only the password identity is re-pinned so the fixture can
+    always sign in with a known password); a parent gets the same idempotent
+    1200s welcome grant and no pre-accepted consent, exactly like a first
+    OTP login used to produce.
+    """
+    from sqlalchemy import select
+
+    from minna.db.models import User, UserIdentity
+    from minna.db.session import get_session_factory
+    from minna.domains.admin_users.service import hash_password
+    from minna.shared.store import new_id
+
+    pw = password or fixture_password(role)
+    factory = get_session_factory()
+    with factory() as db:
+        row = db.scalar(select(User).where(User.phone_e164 == phone))
+        if row is None:
+            uid = new_id("usr")
+            db.add(
+                User(
+                    id=uid,
+                    school_id=school_id,
+                    phone_e164=phone,
+                    role=role,
+                    # No pre-accepted consent: exactly what a first OTP login
+                    # produced, so accept_consent still drives /consent/accept.
+                    consent_version=None,
+                    status="active",
+                )
+            )
+            db.add(
+                UserIdentity(
+                    id=new_id("ide"),
+                    school_id=school_id,
+                    user_id=uid,
+                    provider="phone",
+                    provider_uid=phone,
+                )
+            )
+            db.add(
+                UserIdentity(
+                    id=new_id("ide"),
+                    school_id=school_id,
+                    user_id=uid,
+                    provider="password_hash",
+                    provider_uid=f"{uid}:{hash_password(pw)}",
+                )
+            )
+            if role == "parent":
+                # Same idempotent welcome grant a first OTP login produces.
+                from minna.domains.auth_consent.service import _grant_initial_minutes_pg
+
+                _grant_initial_minutes_pg(db, uid, school_id)
+            db.commit()
+            return uid
+        uid = row.id
+        pinned = f"{uid}:{hash_password(pw)}"
+        pw_row = db.scalar(
+            select(UserIdentity).where(
+                UserIdentity.user_id == uid,
+                UserIdentity.provider == "password_hash",
+            )
+        )
+        if pw_row is None:
+            db.add(
+                UserIdentity(
+                    id=new_id("ide"),
+                    school_id=row.school_id,
+                    user_id=uid,
+                    provider="password_hash",
+                    provider_uid=pinned,
+                )
+            )
+        else:
+            pw_row.provider_uid = pinned
+        db.commit()
+        return uid
+
+
 def login_and_consent(
     client: TestClient,
     phone: str = "+8613800138000",
@@ -111,17 +235,41 @@ def login_and_consent(
     role: str = "parent",
     accept_consent: bool = True,
 ) -> tuple[str, dict[str, str]]:
-    res = client.post(
-        "/api/v1/auth/sms/verify",
-        json={"phone_e164": phone, "otp_code": "123456", "school_id": school_id, "role": role},
-    )
-    assert res.status_code == 200
-    body = res.json()
-    headers = {"Authorization": f"Bearer {body['access_token']}"}
+    """Seed the account in the DB, then issue its token directly (WP2 step 1).
+
+    Signature unchanged on purpose: the ~190 existing call sites keep working
+    while the account-creation path stops trusting the request's ``role``.
+
+    The token is signed with the very same ``issue_access_token`` the login
+    endpoints use, but the fixture does NOT call a login endpoint: both login
+    handlers still lazily re-seed the four pilot accounts (until WP2 step 7
+    removes that), which would pollute ledger tables behind "no extra rows"
+    assertions. Tests that exercise the login endpoints themselves call them
+    explicitly instead.
+    """
+    from sqlalchemy import select
+
+    from minna.db.models import User
+    from minna.db.session import get_session_factory
+    from minna.domains.auth_consent import service as auth_service
+    from minna.shared.store import default_store
+
+    uid = seed_account(phone, school_id=school_id, role=role)
+    with get_session_factory()() as db:
+        row = db.scalar(select(User).where(User.id == uid))
+        user = {
+            "id": row.id,
+            "school_id": row.school_id,
+            "phone_e164": row.phone_e164,
+            "role": row.role,
+            "consent_version": row.consent_version,
+        }
+    token = auth_service.issue_access_token(default_store, user)
+    headers = {"Authorization": f"Bearer {token}"}
     if role == "parent" and accept_consent:
         c_res = client.post("/api/v1/consent/accept", json={}, headers=headers)
         assert c_res.status_code == 200
-    return body["user_id"], headers
+    return uid, headers
 
 
 class _FakeOVUpstreamHandler(BaseHTTPRequestHandler):

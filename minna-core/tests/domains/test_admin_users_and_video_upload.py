@@ -3,14 +3,17 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from tests.conftest import login_and_consent
+from tests.conftest import login_and_consent, seed_account
+
+OPS_PHONE = "+8613800139001"
 
 
 def test_admin_password_login_and_user_management(client):
-    # Default ops admin logs in with username + password.
+    # Ops account is seeded by the fixture, then signs in via phone + password.
+    seed_account(OPS_PHONE, role="ops")
     login = client.post(
         "/api/v1/auth/password/login",
-        json={"account": "admin", "password": "MinnaAdmin2026!"},
+        json={"account": OPS_PHONE, "password": "OpsTest2026a"},
     )
     assert login.status_code == 200
     ops_h = {"Authorization": f"Bearer {login.json()['access_token']}"}
@@ -68,11 +71,7 @@ def test_admin_password_login_and_user_management(client):
 
 def test_admin_video_upload_and_http_206_range_streaming(client, tmp_path, monkeypatch):
     monkeypatch.setenv("MINNA_STORAGE_LOCAL_DIR", str(tmp_path))
-    ops_login = client.post(
-        "/api/v1/auth/password/login",
-        json={"account": "admin", "password": "MinnaAdmin2026!"},
-    ).json()
-    ops_h = {"Authorization": f"Bearer {ops_login['access_token']}"}
+    _, ops_h = login_and_consent(client, phone=OPS_PHONE, role="ops")
     _, parent_h = login_and_consent(client, phone="+8613987654321")
 
     # Upload a synthetic MP4 payload (256 KB) into emotion_behavior category.
@@ -104,11 +103,7 @@ def test_admin_video_upload_and_http_206_range_streaming(client, tmp_path, monke
 
 
 def test_admin_knowledge_test_search(client):
-    ops_login = client.post(
-        "/api/v1/auth/password/login",
-        json={"account": "admin", "password": "MinnaAdmin2026!"},
-    ).json()
-    ops_h = {"Authorization": f"Bearer {ops_login['access_token']}"}
+    _, ops_h = login_and_consent(client, phone=OPS_PHONE, role="ops")
     res = client.post(
         "/api/v1/admin/knowledge/test-search",
         json={"query": "孩子发脾气怎么处理", "limit": 3},

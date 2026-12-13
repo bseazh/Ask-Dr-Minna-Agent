@@ -229,12 +229,13 @@ def test_rbac_parent_blocked_from_every_admin_endpoint(client):
 
 
 def _login_raw_role(client, phone: str, role: str, school_id: str = "sz_pilot") -> dict[str, str]:
-    res = client.post(
-        "/api/v1/auth/sms/verify",
-        json={"phone_e164": phone, "otp_code": "123456", "school_id": school_id, "role": role},
-    )
-    assert res.status_code == 200, res.text
-    return {"Authorization": f"Bearer {res.json()['access_token']}"}
+    """Staff token via the fixture seam (WP2): the account is seeded straight
+    into the DB and the token comes from password login — never from the OTP
+    endpoint trusting a request-supplied ``role``."""
+    from tests.conftest import login_and_consent
+
+    _, headers = login_and_consent(client, phone=phone, school_id=school_id, role=role)
+    return headers
 
 
 def test_rbac_role_ladder_uploader_reviewer_cannot_cross(client):
@@ -471,6 +472,10 @@ def test_concurrent_finish_deducts_exactly_once(client):
 
 def test_concurrent_verify_credits_exactly_once(client):
     """20 并发重复核实同一付款凭证：manual_topup 严格只入账 1 次。"""
+    from tests.conftest import fixture_password, seed_account
+
+    # ops 号由夹具直写库造出（WP2）：OTP 接口不再被用来造管理员。
+    seed_account("+8613542000009", role="ops")
 
     async def _scenario():
         app = create_app()
@@ -485,7 +490,12 @@ def test_concurrent_verify_credits_exactly_once(client):
             )
             assert submitted.status_code == 200, submitted.text
             proof_id = submitted.json()["id"]
-            ops = await _async_login(ac, "+8613542000009", "sz_pilot", "ops")
+            ops_login = await ac.post(
+                "/api/v1/auth/password/login",
+                json={"account": "+8613542000009", "password": fixture_password("ops")},
+            )
+            assert ops_login.status_code == 200, ops_login.text
+            ops = {"Authorization": f"Bearer {ops_login.json()['access_token']}"}
 
             responses = await asyncio.gather(
                 *[
