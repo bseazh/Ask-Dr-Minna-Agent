@@ -150,9 +150,8 @@ function signOut(): void {
 .workbench {
   display: flex;
   min-height: 100vh;
-  background: #f2f4ec;
-  color: #294d39;
-  font-family: 'Noto Serif SC', 'Songti SC', serif;
+  background: var(--color-page);
+  color: var(--color-body);
   box-sizing: border-box;
 }
 
@@ -162,8 +161,8 @@ function signOut(): void {
   flex: none;
   display: flex;
   flex-direction: column;
-  background: #1b4332;
-  color: #e8f0e6;
+  background: var(--color-primary-active);
+  color: var(--color-card);
   padding: 20px 14px 16px;
   box-sizing: border-box;
 }
@@ -184,7 +183,7 @@ function signOut(): void {
   flex: none;
   border-radius: 12px;
   background: rgba(255, 253, 245, 0.12);
-  color: #d8ecd2;
+  color: var(--color-card);
 }
 
 .brand-mark svg {
@@ -201,7 +200,7 @@ function signOut(): void {
 .brand-copy strong {
   font-size: 15px;
   line-height: 1.2;
-  color: #fdfdf8;
+  color: var(--color-card);
   letter-spacing: 0.02em;
 }
 
@@ -230,13 +229,13 @@ function signOut(): void {
 
 .nav-item:hover {
   background: rgba(255, 253, 245, 0.08);
-  color: #fdfdf8;
+  color: var(--color-card);
 }
 
 .nav-item--active,
 .nav-item--active:hover {
-  background: #2d6a4f;
-  color: #fdfdf8;
+  background: var(--color-primary);
+  color: var(--color-card);
   font-weight: 600;
 }
 
@@ -261,7 +260,7 @@ function signOut(): void {
   height: 7px;
   flex: none;
   border-radius: 50%;
-  background: #74c69d;
+  background: var(--color-success-on-dark);
 }
 
 /* ---- main column ---- */
@@ -278,24 +277,23 @@ function signOut(): void {
   justify-content: space-between;
   gap: 16px;
   padding: 18px 28px 14px;
-  border-bottom: 1px solid #dfe5d9;
-  background: #f7f8f0;
+  border-bottom: 1px solid var(--color-border);
+  background: var(--color-panel);
 }
 
 .topbar-kicker {
   margin: 0 0 2px;
-  font-family: 'Azeret Mono', ui-monospace, monospace;
   font-size: 11px;
   letter-spacing: 0.16em;
   text-transform: uppercase;
-  color: #7d8b80;
+  color: var(--color-secondary);
 }
 
 .topbar-title {
   margin: 0;
   font-size: 21px;
   font-weight: 600;
-  color: #294d39;
+  color: var(--color-heading);
 }
 
 .topbar-side {
@@ -305,27 +303,27 @@ function signOut(): void {
 }
 
 .ops-chip {
-  border: 1px solid #dfe5d9;
+  border: 1px solid var(--color-border);
   border-radius: 999px;
-  background: #fffdf5;
+  background: var(--color-card);
   padding: 5px 12px;
   font-size: 12px;
-  color: #3d5d49;
+  color: var(--color-secondary);
 }
 
 .signout {
-  border: 1px solid #dfe5d9;
+  border: 1px solid var(--color-border);
   border-radius: 999px;
-  background: #fffdf5;
+  background: var(--color-card);
   padding: 6px 14px;
   font-size: 12px;
   font-family: inherit;
-  color: #3d5d49;
+  color: var(--color-secondary);
   cursor: pointer;
 }
 
 .signout:hover {
-  border-color: #3d5d49;
+  border-color: var(--color-primary);
 }
 
 .workbench-content {
@@ -339,29 +337,28 @@ function signOut(): void {
   width: 100%;
   border-collapse: collapse;
   font-size: 13px;
-  background: #fffdf5;
+  background: var(--color-card);
 }
 
 .wb-table th,
 .wb-table td {
-  border-bottom: 1px solid #eceee0;
+  border-bottom: 1px solid var(--color-border);
   padding: 10px 14px;
   text-align: left;
   vertical-align: middle;
 }
 
 .wb-table thead th {
-  font-family: 'Azeret Mono', ui-monospace, monospace;
   font-size: 10.5px;
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  color: #6b7a6f;
+  color: var(--color-secondary);
   font-weight: 500;
-  background: #f4f6ec;
+  background: var(--color-panel);
   white-space: nowrap;
 }
 
 .wb-table tbody tr:hover {
-  background: #fafbf3;
+  background: var(--color-panel);
 }
 </style>

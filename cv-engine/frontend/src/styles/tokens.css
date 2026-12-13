@@ -1,0 +1,48 @@
+/*
+ * 全站设计变量（Intent 附录 C：界面设计准则）。
+ * 九色取客户原型主题 B（暖绿）；换任何颜色只改这里，不要在页面里写十六进制字面量。
+ */
+
+:root {
+  /* ---- 色板 ---- */
+  --color-primary: #2b5c2e; /* 主按钮 */
+  --color-primary-active: #1b4332; /* 主按钮按压态 / 深绿面板（后台侧栏） */
+  --color-heading: #2c5026; /* 标题 */
+  --color-body: #213f22; /* 正文 */
+  --color-secondary: #556b50; /* 次要文字 */
+  --color-page: #f5ede0; /* 页面底色 */
+  --color-card: #fffcf8; /* 卡片 */
+  --color-panel: #f9eede; /* 浅底面板 */
+  --color-border: #c8ceba; /* 边框 */
+  --color-urgent: #9b4a3c; /* 紧急（砖红） */
+  --color-urgent-active: #8a4030; /* 紧急按钮按压态 */
+  --color-urgent-bg: #f7e8de; /* 紧急提示底 */
+  --color-urgent-border: #e0c5ac; /* 紧急提示边框 */
+
+  /* ---- 功能色（九色覆盖不到的语义） ---- */
+  --color-warn: #8a6d3b; /* 提醒文字（黄褐） */
+  --color-warn-bg: #f9f1dd; /* 提醒底 */
+  --color-warn-border: #e6cf9d; /* 提醒边框 */
+  --color-success: #2d6a4f; /* 成功 / 在线状态点 */
+  --color-success-on-dark: #74c69d; /* 深底上的成功点 */
+  --color-disabled: #9db8a6; /* 禁用按钮底 */
+  --color-stage: #14241b; /* 视频舞台深底 */
+
+  /* ---- 字体 ---- */
+  --font-serif: 'Noto Serif SC', 'Songti SC', Georgia, serif; /* 标题衬线 */
+  --font-sans: 'Inter', 'PingFang SC', system-ui, -apple-system, sans-serif; /* 正文无衬线 */
+  --font-mono: 'Azeret Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; /* 只给计时数字 */
+
+  /* ---- 字号 ---- */
+  --text-display: 32px; /* 大标题 */
+  --text-title: 24px; /* 页面标题 */
+  --text-body: 17px; /* 正文 */
+  --text-note: 13px; /* 说明 */
+
+  /* ---- 圆角 ---- */
+  --radius-card: 20px; /* 白色大圆角卡片 */
+  --radius-pill: 999px; /* 胶囊按钮 */
+
+  /* ---- 阴影 ---- */
+  --shadow-card: 0 8px 24px rgba(43, 92, 46, 0.08); /* 卡片柔阴影 */
+}

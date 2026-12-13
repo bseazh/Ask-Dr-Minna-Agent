@@ -843,8 +843,8 @@ onUnmounted(() => {
 <style scoped>
 .call-shell {
   min-height: 100dvh;
-  background: #f6f4ec;
-  color: #294d39;
+  background: var(--color-page);
+  color: var(--color-body);
   font-family: 'Noto Serif SC', 'Songti SC', serif;
 }
 
@@ -858,9 +858,9 @@ onUnmounted(() => {
 .missing-card {
   max-width: 380px;
   width: 100%;
-  border: 1px solid #e3ddc9;
+  border: 1px solid var(--color-border);
   border-radius: 20px;
-  background: #fffdf7;
+  background: var(--color-card);
   padding: 26px 22px;
   text-align: center;
   box-shadow: 0 14px 34px rgba(27, 67, 50, 0.1);
@@ -870,14 +870,14 @@ onUnmounted(() => {
   margin: 0;
   font-size: 17px;
   font-weight: 700;
-  color: #1b4332;
+  color: var(--color-heading);
 }
 
 .missing-copy {
   margin: 10px 0 16px;
   font-size: 13px;
   line-height: 1.7;
-  color: #56695d;
+  color: var(--color-secondary);
 }
 
 .call-page {
@@ -900,10 +900,10 @@ onUnmounted(() => {
 .call-lang-chip {
   display: inline-flex;
   align-items: center;
-  border: 1px solid #bfd8c6;
+  border: 1px solid var(--color-border);
   border-radius: 999px;
-  background: #e7f2e4;
-  color: #2f6b4c;
+  background: var(--color-panel);
+  color: var(--color-secondary);
   font-size: 11.5px;
   font-weight: 600;
   padding: 5px 12px;
@@ -915,9 +915,9 @@ onUnmounted(() => {
   align-items: center;
   gap: 7px;
   border-radius: 999px;
-  border: 1px solid #cfe0cf;
-  background: #fffdf7;
-  color: #1b4332;
+  border: 1px solid var(--color-border);
+  background: var(--color-card);
+  color: var(--color-heading);
   font-size: 12.5px;
   padding: 6px 14px;
 }
@@ -926,50 +926,50 @@ onUnmounted(() => {
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: #93a096;
+  background: var(--color-secondary);
 }
 
 .status-pill--welcome {
-  background: #e7f2e4;
-  border-color: #bfd8c6;
+  background: var(--color-panel);
+  border-color: var(--color-border);
 }
 
 .status-pill--welcome .status-dot {
-  background: #3f7a5e;
+  background: var(--color-success);
 }
 
 .status-pill--listening .status-dot {
-  background: #2d6a4f;
+  background: var(--color-success);
   animation: dot-breathe 1.6s ease-in-out infinite;
 }
 
 .status-pill--replying {
-  background: #e7f2e4;
+  background: var(--color-panel);
 }
 
 .status-pill--replying .status-dot {
-  background: #1b4332;
+  background: var(--color-success);
   animation: dot-breathe 1.1s ease-in-out infinite;
 }
 
 .status-pill--toolbox {
-  background: #f9f1dd;
-  border-color: #e6cf9d;
-  color: #7a5c22;
+  background: var(--color-warn-bg);
+  border-color: var(--color-warn-border);
+  color: var(--color-warn);
 }
 
 .status-pill--toolbox .status-dot {
-  background: #c89a3c;
+  background: var(--color-warn);
 }
 
 .status-pill--error {
-  background: #f7e8de;
-  border-color: #e0c5ac;
-  color: #8a5a3b;
+  background: var(--color-urgent-bg);
+  border-color: var(--color-urgent-border);
+  color: var(--color-urgent);
 }
 
 .status-pill--error .status-dot {
-  background: #a4543f;
+  background: var(--color-urgent);
 }
 
 @keyframes dot-breathe {
@@ -986,7 +986,7 @@ onUnmounted(() => {
 
 .welcome-note {
   font-size: 11.5px;
-  color: #6b7a6f;
+  color: var(--color-secondary);
 }
 
 .minutes-badge {
@@ -994,10 +994,10 @@ onUnmounted(() => {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  border: 1px solid #cfe0cf;
+  border: 1px solid var(--color-border);
   border-radius: 999px;
-  background: #fffdf7;
-  color: #1b4332;
+  background: var(--color-card);
+  color: var(--color-heading);
   font-size: 12px;
   padding: 6px 14px;
   white-space: nowrap;
@@ -1010,10 +1010,10 @@ onUnmounted(() => {
 }
 
 .reminder-banner {
-  border: 1px solid #e6cf9d;
+  border: 1px solid var(--color-warn-border);
   border-radius: 14px;
   background: linear-gradient(115deg, #f9f1dd, #f4e7c3);
-  color: #6d5320;
+  color: var(--color-warn);
   font-size: 13px;
   line-height: 1.7;
   padding: 10px 16px;
@@ -1028,9 +1028,9 @@ onUnmounted(() => {
 }
 
 .stage-card {
-  border: 1px solid #e3ddc9;
+  border: 1px solid var(--color-border);
   border-radius: 24px;
-  background: #fffdf7;
+  background: var(--color-card);
   overflow: hidden;
   box-shadow: 0 18px 44px rgba(27, 67, 50, 0.12);
 }
@@ -1039,7 +1039,7 @@ onUnmounted(() => {
   position: relative;
   width: 100%;
   aspect-ratio: 4 / 3;
-  background: #14241b;
+  background: var(--color-stage);
   overflow: hidden;
 }
 
@@ -1072,7 +1072,7 @@ onUnmounted(() => {
   height: 54px;
   border-radius: 50%;
   border: 3px solid rgba(246, 244, 236, 0.25);
-  border-top-color: #dcebdd;
+  border-top-color: var(--color-border);
   animation: veil-spin 1.1s linear infinite;
 }
 
@@ -1084,7 +1084,7 @@ onUnmounted(() => {
 
 .veil-copy {
   margin: 0;
-  color: #f6f4ec;
+  color: var(--color-card);
   font-size: 14px;
 }
 
@@ -1100,8 +1100,8 @@ onUnmounted(() => {
   justify-content: center;
   gap: 8px;
   padding: 12px;
-  background: #f6f4ec;
-  border-top: 1px solid #e9e2cf;
+  background: var(--color-panel);
+  border-top: 1px solid var(--color-border);
   flex-wrap: wrap;
 }
 
@@ -1109,10 +1109,10 @@ onUnmounted(() => {
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  border: 1px solid #d8d2bd;
+  border: 1px solid var(--color-border);
   border-radius: 999px;
-  background: #fffdf7;
-  color: #294d39;
+  background: var(--color-card);
+  color: var(--color-body);
   font-family: inherit;
   font-size: 12.5px;
   padding: 10px 16px;
@@ -1127,32 +1127,32 @@ onUnmounted(() => {
 }
 
 .ctl:active {
-  background: #eef3e4;
+  background: var(--color-panel);
 }
 
 .ctl--active {
-  background: #dcebdd;
-  border-color: #bfd8c6;
-  color: #1b4332;
+  background: var(--color-panel);
+  border-color: var(--color-border);
+  color: var(--color-heading);
 }
 
 .ctl--end {
-  background: #a4543f;
-  border-color: #a4543f;
-  color: #fffdf7;
+  background: var(--color-urgent);
+  border-color: var(--color-urgent);
+  color: var(--color-card);
   font-weight: 700;
   padding: 10px 22px;
 }
 
 .ctl--end:active {
-  background: #8a4030;
+  background: var(--color-urgent-active);
 }
 
 /* Conversation card */
 .chat-card {
-  border: 1px solid #e3ddc9;
+  border: 1px solid var(--color-border);
   border-radius: 24px;
-  background: #fffdf7;
+  background: var(--color-card);
   overflow: hidden;
   display: flex;
   flex-direction: column;
@@ -1165,8 +1165,8 @@ onUnmounted(() => {
   justify-content: space-between;
   width: 100%;
   border: none;
-  background: #f6f4ec;
-  color: #294d39;
+  background: var(--color-panel);
+  color: var(--color-body);
   font-family: inherit;
   font-size: 13px;
   font-weight: 600;
@@ -1202,7 +1202,7 @@ onUnmounted(() => {
   margin: 6px 0;
   text-align: center;
   font-size: 12px;
-  color: #93a096;
+  color: var(--color-secondary);
 }
 
 .bubble {
@@ -1218,20 +1218,20 @@ onUnmounted(() => {
 
 .bubble--parent {
   align-self: flex-end;
-  background: #dcebdd;
-  color: #1b4332;
+  background: var(--color-panel);
+  color: var(--color-heading);
 }
 
 .bubble--doctor {
   align-self: flex-start;
-  background: #f4f2e8;
-  border: 1px solid #e6e0cd;
-  color: #33413a;
+  background: var(--color-panel);
+  border: 1px solid var(--color-border);
+  color: var(--color-body);
 }
 
 .bubble--thinking {
   border-style: dashed;
-  color: #56695d;
+  color: var(--color-secondary);
 }
 
 .chat-form {
@@ -1247,18 +1247,18 @@ onUnmounted(() => {
 .chat-input {
   flex: 1;
   min-width: 0;
-  border: 1px solid #d8d2bd;
+  border: 1px solid var(--color-border);
   border-radius: 999px;
-  background: #fff;
+  background: var(--color-card);
   padding: 10px 16px;
   font-family: inherit;
   font-size: 13px;
-  color: #294d39;
+  color: var(--color-body);
   outline: none;
 }
 
 .chat-input:focus {
-  border-color: #3f7a5e;
+  border-color: var(--color-primary);
 }
 
 .btn {
@@ -1273,19 +1273,19 @@ onUnmounted(() => {
 
 .btn--primary {
   border: none;
-  background: #294d39;
-  color: #f6f4ec;
+  background: var(--color-primary);
+  color: var(--color-card);
 }
 
 .btn--primary:disabled {
-  background: #9db8a6;
+  background: var(--color-disabled);
   cursor: not-allowed;
 }
 
 .btn--ghost {
-  border: 1px solid #bfd8c6;
+  border: 1px solid var(--color-border);
   background: transparent;
-  color: #2f6b4c;
+  color: var(--color-secondary);
 }
 
 .chat-send {
@@ -1300,9 +1300,9 @@ onUnmounted(() => {
   transform: translateX(-50%);
   z-index: 80;
   width: min(420px, calc(100vw - 32px));
-  border: 1px solid #e3ddc9;
+  border: 1px solid var(--color-border);
   border-radius: 20px;
-  background: #fffdf7;
+  background: var(--color-card);
   box-shadow: 0 24px 60px rgba(27, 67, 50, 0.28);
   padding: 20px 20px 18px;
   text-align: center;
@@ -1312,14 +1312,14 @@ onUnmounted(() => {
   margin: 0;
   font-size: 16px;
   font-weight: 700;
-  color: #1b4332;
+  color: var(--color-heading);
 }
 
 .degrade-copy {
   margin: 8px 0 14px;
   font-size: 13px;
   line-height: 1.7;
-  color: #56695d;
+  color: var(--color-secondary);
 }
 
 .degrade-card .btn--primary {
@@ -1334,8 +1334,8 @@ onUnmounted(() => {
   bottom: 0;
   z-index: 85;
   width: min(400px, 92vw);
-  background: #fffdf7;
-  border-left: 1px solid #e3ddc9;
+  background: var(--color-card);
+  border-left: 1px solid var(--color-border);
   box-shadow: -18px 0 48px rgba(27, 67, 50, 0.2);
   padding: 18px 18px 24px;
   overflow-y: auto;
@@ -1363,14 +1363,14 @@ onUnmounted(() => {
   margin: 0;
   font-size: 16px;
   font-weight: 700;
-  color: #1b4332;
+  color: var(--color-heading);
 }
 
 .toolbox-close {
-  border: 1px solid #d8d2bd;
+  border: 1px solid var(--color-border);
   border-radius: 999px;
   background: transparent;
-  color: #44584b;
+  color: var(--color-secondary);
   font-family: inherit;
   font-size: 12.5px;
   padding: 7px 14px;
@@ -1379,10 +1379,10 @@ onUnmounted(() => {
 
 .toolbox-note {
   margin: 12px 0 0;
-  border: 1px solid #e6cf9d;
+  border: 1px solid var(--color-warn-border);
   border-radius: 12px;
-  background: #f9f1dd;
-  color: #7a5c22;
+  background: var(--color-warn-bg);
+  color: var(--color-warn);
   font-size: 12.5px;
   line-height: 1.6;
   padding: 9px 12px;
@@ -1391,14 +1391,14 @@ onUnmounted(() => {
 .toolbox-hint {
   margin: 10px 0 0;
   font-size: 12px;
-  color: #6b7a6f;
+  color: var(--color-secondary);
 }
 
 .toolbox-empty {
   margin: 18px 0;
   text-align: center;
   font-size: 12.5px;
-  color: #93a096;
+  color: var(--color-secondary);
 }
 
 .toolbox-list {
@@ -1410,9 +1410,9 @@ onUnmounted(() => {
 }
 
 .toolbox-item {
-  border: 1px solid #e6e0cd;
+  border: 1px solid var(--color-border);
   border-radius: 16px;
-  background: #f6f4ec;
+  background: var(--color-panel);
   padding: 12px 14px;
 }
 
@@ -1420,7 +1420,7 @@ onUnmounted(() => {
   display: block;
   font-size: 13.5px;
   font-weight: 600;
-  color: #294d39;
+  color: var(--color-body);
   line-height: 1.5;
 }
 

@@ -475,6 +475,20 @@ WP8 上线切换演练 → 正式切换
 
 先建 `tokens.css`，再改 `style.css` 的全局字体规则，然后按「5 个重点页 → 后台外壳 → 其余页面」的顺序替换硬编码颜色。每替换一批截一次图，防止改出视觉回归。
 
+**实际做法（WP1 回填，2026-12-13，记录见 `docs/reports/milestone-1/features/wp1-配色字体/report.md`）：**
+`tokens.css` 用 `:root` 纯 CSS 变量（不是 Tailwind v4 `@theme`——独立文件由 main.ts import 时不经 Tailwind 编译，
+`@theme` 变量不会展开），九色主色 + 扩展功能色 + 三族字体 + 字号/圆角/阴影。本批切换 6 个重点文件
+（HomePage、ParentAvatarCallPage、ParentHeader、AdminLayout、AlertsPage、UsersPage/InvitesPage）共 286 处颜色映射
+（脚本映射 277 + 人工补漏 9），改后残留十六进制仅白名单 7 处（插画 SVG 固有色 4 + 装饰渐变 3）。字体规则落地 8 处：
+后台衬线正文删除，表头/单元格等宽删除（`.mono-cell` 改 `.time-cell`），等宽只留 `ParentHeader` 通话计时。
+其余页面批次在 WP4 后扫尾（toolbox/voice/emergency/queue 页面局部色值与 TextChatPage）。视觉防回归按 plan 执行：
+capture_gallery 10 屏真实截图改前（worktree `0dd8e07`）/改后各一 + capture.py 重采 11 屏 × 2 侧共 22 张带凭据截图，
+LoginPage 负面对照逐字节一致；前后对照报告归档 `~/reports/2026-12-13-wp1-配色字体/`。顺手修复本批采图时复现的
+构建隐患：`cv-engine/.gitignore` 的 `assets/` 未锚定根级，吞掉了 WP2 引用的 `frontend/src/assets/brand/dr-minna-portrait.jpg`
+（全新克隆 vite build 解析 import 必失败）——规则改 `/assets/` 并入库头像。全量门禁绿：E2E 74/4/0、minna-core 773/4/0、
+pytest 231/7、type-check 0 错误、build 成功；go test 7 包 ok，livekit/mediapeer/orchestrator 3 包因本机缺 pkg-config
+编译失败（stash 前端改动后同样失败，与本批无关）。
+
 ### WP2 账号包（单独一个版本上线）
 
 内部顺序有讲究，**第一步是改测试夹具，不是改登录代码**：

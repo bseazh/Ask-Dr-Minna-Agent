@@ -162,7 +162,7 @@ function redeemersLabel(row: InviteRow): string {
           <tbody>
             <tr v-for="row in rows" :key="row.id">
               <td>
-                <span class="code-cell cv-mono" :class="{ 'code-cell--fresh': row.code === freshCode }">
+                <span class="code-cell" :class="{ 'code-cell--fresh': row.code === freshCode }">
                   {{ row.code }}
                 </span>
               </td>
@@ -172,9 +172,9 @@ function redeemersLabel(row: InviteRow): string {
                   {{ row.status === 'active' ? t('admin.invites.statusActive') : t('admin.invites.statusDisabled') }}
                 </span>
               </td>
-              <td class="cv-mono">{{ t('admin.invites.quotaCell', { used: row.used_count, total: row.max_uses }) }}</td>
+              <td>{{ t('admin.invites.quotaCell', { used: row.used_count, total: row.max_uses }) }}</td>
               <td class="muted-cell">{{ redeemersLabel(row) }}</td>
-              <td class="muted-cell cv-mono">{{ expiryLabel(row) }}</td>
+              <td class="muted-cell">{{ expiryLabel(row) }}</td>
               <td>
                 <button
                   v-if="row.status === 'active'"
@@ -354,7 +354,4 @@ function redeemersLabel(row: InviteRow): string {
   color: #3d6b4f;
 }
 
-.cv-mono {
-  font-family: 'Azeret Mono', ui-monospace, monospace;
-}
 </style>

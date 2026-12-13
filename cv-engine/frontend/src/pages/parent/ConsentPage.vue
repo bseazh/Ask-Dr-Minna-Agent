@@ -113,8 +113,8 @@ async function onAccept() {
   align-items: flex-start;
   justify-content: center;
   padding: 24px 16px 40px;
-  background: #f7f6ee;
-  color: #2b4b3a;
+  background: var(--color-page);
+  color: var(--color-body);
   font-family: 'Noto Serif SC', 'Songti SC', serif;
   box-sizing: border-box;
 }
@@ -122,8 +122,8 @@ async function onAccept() {
 .consent-card {
   width: 100%;
   max-width: 375px;
-  background: #fffdf5;
-  border: 1px solid #dfe5d9;
+  background: var(--color-card);
+  border: 1px solid var(--color-border);
   border-radius: 18px;
   padding: 22px 18px 20px;
 }
@@ -134,34 +134,34 @@ async function onAccept() {
   font-size: 11px;
   letter-spacing: 0.18em;
   text-transform: uppercase;
-  color: #7d8b80;
+  color: var(--color-secondary);
 }
 
 .consent-title {
   margin: 0 0 14px;
   font-size: 22px;
-  color: #294d39;
+  color: var(--color-heading);
   font-weight: 600;
 }
 
 .state-line {
   margin: 12px 0;
   font-size: 13px;
-  color: #6b7a6f;
+  color: var(--color-secondary);
 }
 
 .summary-line {
   margin: 0 0 10px;
-  border-left: 2px solid #3d5d49;
+  border-left: 2px solid var(--color-primary);
   padding-left: 10px;
   font-size: 13px;
   line-height: 1.7;
-  color: #294d39;
+  color: var(--color-body);
 }
 
 .summary-line.alt {
-  border-left-color: #dfe5d9;
-  color: #6b7a6f;
+  border-left-color: var(--color-border);
+  color: var(--color-secondary);
 }
 
 .consent-items {
@@ -171,7 +171,7 @@ async function onAccept() {
   gap: 8px;
   font-size: 13px;
   line-height: 1.7;
-  color: #294d39;
+  color: var(--color-body);
 }
 
 .agree-row {
@@ -181,20 +181,20 @@ async function onAccept() {
   gap: 10px;
   font-size: 13px;
   line-height: 1.6;
-  color: #294d39;
+  color: var(--color-body);
 }
 
 .agree-check {
   margin-top: 3px;
   width: 16px;
   height: 16px;
-  accent-color: #3d5d49;
+  accent-color: var(--color-primary);
 }
 
 .error-line {
   margin: 12px 0 0;
   font-size: 12px;
-  color: #a8433f;
+  color: var(--color-urgent);
 }
 
 .submit-row {
@@ -209,8 +209,8 @@ async function onAccept() {
   padding: 12px 20px;
   font-size: 15px;
   font-family: inherit;
-  color: #fffdf5;
-  background: #3d5d49;
+  color: var(--color-card);
+  background: var(--color-primary);
   cursor: pointer;
 }
 
@@ -219,12 +219,12 @@ async function onAccept() {
 }
 
 .submit-button:active {
-  background: #2f4d3a;
+  background: var(--color-primary-active);
 }
 
 .withdraw-note {
   font-size: 11px;
   line-height: 1.6;
-  color: #7d8b80;
+  color: var(--color-secondary);
 }
 </style>

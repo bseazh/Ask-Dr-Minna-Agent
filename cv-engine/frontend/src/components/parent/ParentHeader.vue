@@ -398,8 +398,8 @@ onUnmounted(() => {
   position: sticky;
   top: 0;
   z-index: 60;
-  background: #f6f4ec;
-  border-bottom: 1px solid #e3ddc9;
+  background: var(--color-page);
+  border-bottom: 1px solid var(--color-border);
   box-shadow: 0 1px 0 rgba(27, 67, 50, 0.04);
 }
 
@@ -432,8 +432,8 @@ onUnmounted(() => {
   border-radius: 10px;
   display: grid;
   place-items: center;
-  background: #1b4332;
-  color: #f6f4ec;
+  background: var(--color-primary);
+  color: var(--color-card);
 }
 
 .ph-brand-dot svg {
@@ -445,7 +445,7 @@ onUnmounted(() => {
   font-size: 15.5px;
   font-weight: 700;
   letter-spacing: 0.02em;
-  color: #1b4332;
+  color: var(--color-heading);
   white-space: nowrap;
 }
 
@@ -464,7 +464,7 @@ onUnmounted(() => {
   border-radius: 999px;
   font-family: inherit;
   font-size: 13.5px;
-  color: #294d39;
+  color: var(--color-body);
   padding: 8px 14px;
   cursor: pointer;
   white-space: nowrap;
@@ -475,8 +475,8 @@ onUnmounted(() => {
 }
 
 .ph-nav-link--active {
-  background: #1b4332;
-  color: #f6f4ec;
+  background: var(--color-primary);
+  color: var(--color-card);
   font-weight: 600;
 }
 
@@ -487,10 +487,10 @@ onUnmounted(() => {
   justify-content: center;
   width: 34px;
   height: 34px;
-  border: 1px solid #d8d2bd;
+  border: 1px solid var(--color-border);
   border-radius: 10px;
-  background: #fffdf7;
-  color: #1b4332;
+  background: var(--color-card);
+  color: var(--color-heading);
   cursor: pointer;
   flex: none;
 }
@@ -516,10 +516,10 @@ onUnmounted(() => {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  border: 1px solid #cfe0cf;
+  border: 1px solid var(--color-border);
   border-radius: 999px;
-  background: #fffdf7;
-  color: #1b4332;
+  background: var(--color-card);
+  color: var(--color-heading);
   padding: 5px 12px;
   white-space: nowrap;
 }
@@ -527,25 +527,25 @@ onUnmounted(() => {
 .ph-minutes svg {
   width: 14px;
   height: 14px;
-  color: #3f7a5e;
+  color: var(--color-primary);
 }
 
 .ph-minutes-label {
   font-size: 11px;
-  color: #3f7a5e;
+  color: var(--color-secondary);
 }
 
 .ph-minutes strong {
   font-size: 12.5px;
   font-variant-numeric: tabular-nums;
-  font-family: 'Azeret Mono', ui-monospace, monospace;
+  font-family: var(--font-mono);
 }
 
 .ph-langs {
   display: inline-flex;
-  border: 1px solid #d8d2bd;
+  border: 1px solid var(--color-border);
   border-radius: 999px;
-  background: #fffdf7;
+  background: var(--color-card);
   overflow: hidden;
   flex: none;
 }
@@ -555,14 +555,14 @@ onUnmounted(() => {
   background: transparent;
   font-family: inherit;
   font-size: 11.5px;
-  color: #44584b;
+  color: var(--color-secondary);
   padding: 5px 10px;
   cursor: pointer;
 }
 
 .ph-lang--active {
-  background: #294d39;
-  color: #f6f4ec;
+  background: var(--color-primary);
+  color: var(--color-card);
 }
 
 .ph-capsule-wrap {
@@ -574,9 +574,9 @@ onUnmounted(() => {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  border: 1px solid #d8d2bd;
+  border: 1px solid var(--color-border);
   border-radius: 999px;
-  background: #fffdf7;
+  background: var(--color-card);
   padding: 4px 12px 4px 5px;
   cursor: pointer;
   font-family: inherit;
@@ -589,8 +589,8 @@ onUnmounted(() => {
   border-radius: 50%;
   display: grid;
   place-items: center;
-  background: #3f7a5e;
-  color: #f6f4ec;
+  background: var(--color-primary);
+  color: var(--color-card);
   font-size: 12px;
   font-weight: 700;
   flex: none;
@@ -598,7 +598,7 @@ onUnmounted(() => {
 
 .ph-capsule-name {
   font-size: 12.5px;
-  color: #294d39;
+  color: var(--color-body);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -608,7 +608,7 @@ onUnmounted(() => {
 .ph-caret {
   width: 12px;
   height: 12px;
-  color: #56695d;
+  color: var(--color-secondary);
   transition: transform 120ms ease;
   flex: none;
 }
@@ -622,9 +622,9 @@ onUnmounted(() => {
   right: 0;
   top: calc(100% + 8px);
   width: 230px;
-  border: 1px solid #e3ddc9;
+  border: 1px solid var(--color-border);
   border-radius: 16px;
-  background: #fffdf7;
+  background: var(--color-card);
   box-shadow: 0 18px 40px rgba(27, 67, 50, 0.16);
   padding: 6px;
   z-index: 70;
@@ -632,7 +632,7 @@ onUnmounted(() => {
 
 .ph-menu-profile {
   padding: 10px 12px 8px;
-  border-bottom: 1px solid #eee8d8;
+  border-bottom: 1px solid var(--color-border);
   margin-bottom: 4px;
 }
 
@@ -640,14 +640,14 @@ onUnmounted(() => {
   margin: 0;
   font-size: 13.5px;
   font-weight: 700;
-  color: #1b4332;
+  color: var(--color-heading);
   word-break: break-all;
 }
 
 .ph-menu-school {
   margin: 4px 0 0;
   font-size: 11.5px;
-  color: #6b7a6f;
+  color: var(--color-secondary);
 }
 
 .ph-menu-item {
@@ -658,7 +658,7 @@ onUnmounted(() => {
   text-align: left;
   font-family: inherit;
   font-size: 13px;
-  color: #294d39;
+  color: var(--color-body);
   padding: 9px 12px;
   cursor: pointer;
 }
@@ -675,26 +675,26 @@ onUnmounted(() => {
 }
 
 .ph-menu-lang {
-  border: 1px solid #d8d2bd;
+  border: 1px solid var(--color-border);
   border-radius: 999px;
-  background: #fffdf7;
+  background: var(--color-card);
   font-family: inherit;
   font-size: 12px;
-  color: #294d39;
+  color: var(--color-body);
   padding: 4px 12px;
   cursor: pointer;
 }
 
 .ph-menu-lang--active {
-  background: #1b4332;
-  border-color: #1b4332;
-  color: #f6f4ec;
+  background: var(--color-primary);
+  border-color: var(--color-primary);
+  color: var(--color-card);
   font-weight: 600;
 }
 
 .ph-menu-item--signout {
-  color: #8a5a3b;
-  border-top: 1px solid #eee8d8;
+  color: var(--color-urgent);
+  border-top: 1px solid var(--color-border);
   border-radius: 0 0 10px 10px;
   margin-top: 2px;
 }
@@ -712,9 +712,9 @@ onUnmounted(() => {
 .ph-sheet {
   width: 100%;
   max-width: 380px;
-  border: 1px solid #e3ddc9;
+  border: 1px solid var(--color-border);
   border-radius: 20px;
-  background: #fffdf7;
+  background: var(--color-card);
   padding: 20px 18px;
   box-shadow: 0 24px 60px rgba(27, 67, 50, 0.24);
   box-sizing: border-box;
@@ -724,14 +724,14 @@ onUnmounted(() => {
   margin: 0 0 12px;
   font-size: 16px;
   font-weight: 700;
-  color: #1b4332;
+  color: var(--color-heading);
 }
 
 .ph-sheet-copy {
   margin: 0 0 8px;
   font-size: 13px;
   line-height: 1.7;
-  color: #44584b;
+  color: var(--color-secondary);
 }
 
 .ph-field {
@@ -742,32 +742,32 @@ onUnmounted(() => {
 .ph-field span {
   display: block;
   font-size: 12px;
-  color: #56695d;
+  color: var(--color-secondary);
   margin-bottom: 5px;
 }
 
 .ph-field input {
   width: 100%;
   box-sizing: border-box;
-  border: 1px solid #d8d2bd;
+  border: 1px solid var(--color-border);
   border-radius: 12px;
-  background: #fff;
+  background: var(--color-card);
   padding: 10px 12px;
   font-size: 13.5px;
-  color: #294d39;
+  color: var(--color-body);
   outline: none;
   font-family: inherit;
 }
 
 .ph-field input:focus {
-  border-color: #3f7a5e;
+  border-color: var(--color-primary);
 }
 
 .ph-sheet-note {
   margin: 10px 0 0;
   font-size: 12px;
   line-height: 1.6;
-  color: #8a6d3b;
+  color: var(--color-warn);
 }
 
 .ph-sheet-actions {
@@ -788,25 +788,25 @@ onUnmounted(() => {
 
 .ph-btn--primary {
   border: none;
-  background: #294d39;
-  color: #f6f4ec;
+  background: var(--color-primary);
+  color: var(--color-card);
 }
 
 .ph-btn--primary:disabled {
-  background: #9db8a6;
+  background: var(--color-disabled);
   cursor: not-allowed;
 }
 
 .ph-btn--warn {
   border: none;
-  background: #8a5a3b;
-  color: #f6f4ec;
+  background: var(--color-urgent);
+  color: var(--color-card);
 }
 
 .ph-btn--ghost {
-  border: 1px solid #d8d2bd;
+  border: 1px solid var(--color-border);
   background: transparent;
-  color: #44584b;
+  color: var(--color-secondary);
 }
 
 /* Narrow screens: the middle nav collapses into the hamburger panel and the
@@ -831,25 +831,25 @@ onUnmounted(() => {
     flex-wrap: wrap;
     gap: 6px;
     padding: 10px 14px 12px;
-    border-top: 1px solid #e3ddc9;
-    background: #fbf9f0;
+    border-top: 1px solid var(--color-border);
+    background: var(--color-panel);
   }
 
   .ph-mobile-link {
-    border: 1px solid #d8d2bd;
+    border: 1px solid var(--color-border);
     border-radius: 999px;
-    background: #fffdf7;
+    background: var(--color-card);
     font-family: inherit;
     font-size: 13px;
-    color: #294d39;
+    color: var(--color-body);
     padding: 8px 16px;
     cursor: pointer;
   }
 
   .ph-mobile-link--active {
-    background: #1b4332;
-    border-color: #1b4332;
-    color: #f6f4ec;
+    background: var(--color-primary);
+    border-color: var(--color-primary);
+    color: var(--color-card);
     font-weight: 600;
   }
 
@@ -891,7 +891,7 @@ onUnmounted(() => {
    turns cream. Admin workbenches never mount ParentHeader, so they keep their
    own surface. */
 body.parent-cream {
-  background-color: #f6f4ec;
+  background-color: var(--color-page);
   background-image: none;
 }
 </style>

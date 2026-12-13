@@ -231,7 +231,7 @@ async function act(userId: string, action: () => Promise<unknown>, okMessage: st
             <tr v-for="row in rows" :key="row.id">
               <td>
                 <span class="row-title">{{ row.phone_masked || '—' }}</span>
-                <span class="row-sub cv-mono">{{ row.id }}</span>
+                <span class="row-sub">{{ row.id }}</span>
               </td>
               <td>{{ row.school_id }}</td>
               <td>
@@ -255,8 +255,8 @@ async function act(userId: string, action: () => Promise<unknown>, okMessage: st
                   {{ row.status === 'active' ? t('admin.users.active') : t('admin.users.suspended') }}
                 </span>
               </td>
-              <td class="cv-mono">{{ balanceLabel(row.balance_seconds) }}</td>
-              <td class="muted-cell cv-mono">{{ row.created_at?.slice(0, 10) }}</td>
+              <td>{{ balanceLabel(row.balance_seconds) }}</td>
+              <td class="muted-cell">{{ row.created_at?.slice(0, 10) }}</td>
               <td>
                 <div class="action-cell">
                   <button type="button" class="chip-button" :disabled="actingId === row.id" @click="toggleStatus(row)">
@@ -529,7 +529,4 @@ async function act(userId: string, action: () => Promise<unknown>, okMessage: st
   color: #3d6b4f;
 }
 
-.cv-mono {
-  font-family: 'Azeret Mono', ui-monospace, monospace;
-}
 </style>

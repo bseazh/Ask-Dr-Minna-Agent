@@ -177,11 +177,11 @@ function timeLabel(alert: SafetyAlert): string {
           </thead>
           <tbody>
             <tr v-for="alert in alerts" :key="alert.id" :class="{ 'row-open': alert.status === 'open' }">
-              <td class="mono-cell">{{ timeLabel(alert) }}</td>
+              <td class="time-cell">{{ timeLabel(alert) }}</td>
               <td>{{ sourceLabel(alert.source) }}</td>
               <td class="reason-cell">
                 <span class="reason-main">{{ reasonLabel(alert.trigger_category) }}</span>
-                <span class="mono-cell ref-cell">{{ t('admin.alerts.ref') }} {{ alert.id }}</span>
+                <span class="ref-cell time-cell">{{ t('admin.alerts.ref') }} {{ alert.id }}</span>
               </td>
               <td>{{ alert.school_id }}</td>
               <td>
@@ -217,7 +217,7 @@ function timeLabel(alert: SafetyAlert): string {
                 >
                   {{ t('admin.alerts.archive') }}
                 </button>
-                <span v-if="alert.status === 'resolved' && alert.acknowledged_at" class="mono-cell">
+                <span v-if="alert.status === 'resolved' && alert.acknowledged_at" class="time-cell">
                   {{ alert.acknowledged_at.slice(5, 16).replace('T', ' ') }}
                 </span>
               </td>
@@ -338,7 +338,6 @@ function timeLabel(alert: SafetyAlert): string {
 }
 
 .alerts-table thead th {
-  font-family: 'Azeret Mono', ui-monospace, monospace;
   font-size: 10.5px;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -364,8 +363,7 @@ function timeLabel(alert: SafetyAlert): string {
   background: #f9eeda;
 }
 
-.mono-cell {
-  font-family: 'Azeret Mono', ui-monospace, monospace;
+.time-cell {
   font-size: 11.5px;
   color: #6b7a6f;
   white-space: nowrap;

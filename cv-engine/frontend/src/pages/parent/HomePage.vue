@@ -395,8 +395,8 @@ onMounted(() => {
   margin: 0 auto;
   min-height: 100dvh;
   padding: 20px 16px calc(32px + env(safe-area-inset-bottom, 0px));
-  background: #f7f6ee;
-  color: #2b4b3a;
+  background: var(--color-page);
+  color: var(--color-body);
   font-family: 'Noto Serif SC', 'Songti SC', serif;
   box-sizing: border-box;
 }
@@ -407,7 +407,7 @@ onMounted(() => {
   font-size: 11px;
   letter-spacing: 0.18em;
   text-transform: uppercase;
-  color: #7d8b80;
+  color: var(--color-secondary);
 }
 
 .hero {
@@ -425,14 +425,14 @@ onMounted(() => {
   font-size: 25px;
   line-height: 1.05;
   font-weight: 600;
-  color: #294d39;
+  color: var(--color-heading);
 }
 
 .hero-sub {
   margin: 0 0 10px;
   font-size: 12.5px;
   line-height: 1.6;
-  color: #6b7a6f;
+  color: var(--color-secondary);
 }
 
 .avatar-figure {
@@ -453,12 +453,12 @@ onMounted(() => {
   margin: 6px 0 0;
   font-size: 10.5px;
   letter-spacing: 0.1em;
-  color: #6b7a6f;
+  color: var(--color-secondary);
 }
 
 .talk-entry {
-  background: #fffdf5;
-  border: 1px solid #dfe5d9;
+  background: var(--color-card);
+  border: 1px solid var(--color-border);
   border-radius: 16px;
   padding: 12px 12px 12px;
 }
@@ -471,7 +471,7 @@ onMounted(() => {
 .minute-note strong {
   display: block;
   font-size: 14px;
-  color: #294d39;
+  color: var(--color-body);
 }
 
 .minute-note small {
@@ -479,7 +479,7 @@ onMounted(() => {
   margin-top: 4px;
   font-size: 11.5px;
   line-height: 1.6;
-  color: #6b7a6f;
+  color: var(--color-secondary);
 }
 
 .talk-button {
@@ -489,8 +489,8 @@ onMounted(() => {
   padding: 13px 6px;
   font-size: 13.5px;
   font-family: inherit;
-  color: #fffdf5;
-  background: #2d6a4f;
+  color: var(--color-card);
+  background: var(--color-primary);
   cursor: pointer;
   /* 375px single line: the label never wraps (143px hero column fits the
      zh label with headroom for wider serif fonts). */
@@ -500,7 +500,7 @@ onMounted(() => {
 }
 
 .talk-button:active {
-  background: #1b4332;
+  background: var(--color-primary-active);
 }
 
 .alt-chat-row {
@@ -512,10 +512,10 @@ onMounted(() => {
 }
 
 .alt-chat {
-  border: 1px solid #3d5d49;
+  border: 1px solid var(--color-border);
   border-radius: 999px;
   background: transparent;
-  color: #3d5d49;
+  color: var(--color-secondary);
   font-family: inherit;
   font-size: 13px;
   padding: 10px 8px;
@@ -533,8 +533,8 @@ onMounted(() => {
 }
 
 .alt-chat--text {
-  border-color: #7d8b80;
-  color: #445c4e;
+  border-color: var(--color-border);
+  color: var(--color-body);
 }
 
 .trust-row {
@@ -552,7 +552,7 @@ onMounted(() => {
   align-items: center;
   gap: 6px;
   font-size: 11.5px;
-  color: #445c4e;
+  color: var(--color-body);
   /* Wave 15 (Spec 19): wrap on narrow phones instead of clipping the en
      labels ("Professional" used to shrink to "Professio…"). */
   white-space: normal;
@@ -568,7 +568,7 @@ onMounted(() => {
   width: 15px;
   height: 15px;
   flex: none;
-  color: #2d6a4f;
+  color: var(--color-primary);
 }
 
 .plan-chip {
@@ -591,13 +591,13 @@ onMounted(() => {
   font-family: inherit;
   font-size: 13.5px;
   font-weight: 600;
-  color: #fffdf5;
-  background: #2d6a4f;
+  color: var(--color-card);
+  background: var(--color-primary);
   cursor: pointer;
 }
 
 .listen-chip:active {
-  background: #1b4332;
+  background: var(--color-primary-active);
 }
 
 .block {
@@ -607,7 +607,7 @@ onMounted(() => {
 .block-title {
   margin: 0 0 10px;
   font-size: 18px;
-  color: #294d39;
+  color: var(--color-heading);
   font-weight: 600;
 }
 
@@ -627,28 +627,28 @@ onMounted(() => {
   align-items: flex-start;
   gap: 7px;
   text-align: left;
-  border: 1px solid #dfe5d9;
+  border: 1px solid var(--color-border);
   border-radius: 16px;
-  background: #fffdf5;
+  background: var(--color-card);
   padding: 14px 12px 11px;
   font-family: inherit;
   cursor: pointer;
 }
 
 .topic-card:active {
-  border-color: #2d6a4f;
+  border-color: var(--color-primary);
 }
 
 .topic-icon {
   width: 26px;
   height: 26px;
-  color: #2d6a4f;
+  color: var(--color-primary);
 }
 
 .topic-card .topic-label {
   font-size: 13px;
   line-height: 1.4;
-  color: #294d39;
+  color: var(--color-body);
   font-weight: 600;
 }
 
@@ -660,7 +660,7 @@ onMounted(() => {
   margin: 0 0 10px;
   font-size: 13px;
   line-height: 1.6;
-  color: #6b7a6f;
+  color: var(--color-secondary);
 }
 
 .audio-list,
@@ -685,26 +685,26 @@ onMounted(() => {
 .quick-ask-input {
   flex: 1;
   min-width: 0;
-  border: 1px solid #dfe5d9;
+  border: 1px solid var(--color-border);
   border-radius: 999px;
-  background: #fffdf5;
+  background: var(--color-card);
   padding: 12px 16px;
   font-family: inherit;
   font-size: 13.5px;
-  color: #294d39;
+  color: var(--color-body);
   outline: none;
 }
 
 .quick-ask-input:focus {
-  border-color: #2d6a4f;
+  border-color: var(--color-primary);
 }
 
 .quick-ask-button {
   flex: none;
   border: none;
   border-radius: 999px;
-  background: #2d6a4f;
-  color: #fffdf5;
+  background: var(--color-primary);
+  color: var(--color-card);
   font-family: inherit;
   font-size: 13.5px;
   font-weight: 600;
@@ -714,19 +714,19 @@ onMounted(() => {
 }
 
 .quick-ask-button:active {
-  background: #1b4332;
+  background: var(--color-primary-active);
 }
 
 .quick-ask-hint {
   margin: 8px 0 0;
   font-size: 11.5px;
-  color: #7d8b80;
+  color: var(--color-secondary);
 }
 
 .topic-duration {
   font-family: 'Azeret Mono', ui-monospace, monospace;
   font-size: 11px;
-  color: #6b7a6f;
+  color: var(--color-secondary);
 }
 
 .audio-block {
@@ -756,8 +756,8 @@ onMounted(() => {
   gap: 10px;
   border: none;
   border-radius: 999px;
-  background: #2d6a4f;
-  color: #fffdf5;
+  background: var(--color-primary);
+  color: var(--color-card);
   font-family: inherit;
   font-size: 13.5px;
   font-weight: 600;
@@ -766,7 +766,7 @@ onMounted(() => {
 }
 
 .audio-play:active {
-  background: #1b4332;
+  background: var(--color-primary-active);
 }
 
 .audio-play svg {
@@ -800,8 +800,8 @@ onMounted(() => {
   display: flex;
   align-items: center;
   gap: 8px;
-  background: #fffdf5;
-  border: 1px solid #dfe5d9;
+  background: var(--color-card);
+  border: 1px solid var(--color-border);
   border-radius: 14px;
   padding: 10px 12px;
   font-family: inherit;
@@ -812,15 +812,15 @@ onMounted(() => {
 .audio-title {
   flex: 1;
   font-size: 14px;
-  color: #294d39;
+  color: var(--color-body);
   text-align: left;
 }
 
 .ghost-button {
-  border: 1px solid #3d5d49;
+  border: 1px solid var(--color-border);
   border-radius: 999px;
   background: transparent;
-  color: #3d5d49;
+  color: var(--color-secondary);
   font-family: inherit;
   font-size: 13px;
   padding: 7px 14px;
@@ -832,9 +832,9 @@ onMounted(() => {
 }
 
 .toolbox-block {
-  border: 1px solid #dfe5d9;
+  border: 1px solid var(--color-border);
   border-radius: 20px;
-  background: #fffdf5;
+  background: var(--color-card);
   padding: 4px 16px 16px;
 }
 
@@ -872,9 +872,9 @@ onMounted(() => {
   align-items: stretch;
   gap: 12px;
   text-align: left;
-  border: 1px solid #e2e4da;
+  border: 1px solid var(--color-border);
   border-radius: 16px;
-  background: #f4f5ef;
+  background: var(--color-panel);
   padding: 10px;
   font-family: inherit;
   cursor: pointer;
@@ -898,7 +898,7 @@ onMounted(() => {
 .tool-name {
   display: block;
   font-size: 14.5px;
-  color: #294d39;
+  color: var(--color-body);
   font-weight: 600;
 }
 
@@ -908,7 +908,7 @@ onMounted(() => {
   gap: 8px;
   margin-top: 6px;
   font-size: 12px;
-  color: #6b7a6f;
+  color: var(--color-secondary);
 }
 
 .footer-nav {
@@ -924,14 +924,14 @@ onMounted(() => {
   background: transparent;
   font-family: inherit;
   font-size: 13px;
-  color: #445c4e;
+  color: var(--color-body);
   text-decoration: underline;
   text-underline-offset: 3px;
   cursor: pointer;
 }
 
 .nav-link--sos {
-  color: #a4562f;
+  color: var(--color-urgent);
 }
 
 .state-block {
@@ -941,7 +941,7 @@ onMounted(() => {
 
 .skeleton {
   border-radius: 12px;
-  background: #e4e9dd;
+  background: var(--color-panel);
   animation: pulse 1.4s ease-in-out infinite;
 }
 
@@ -966,13 +966,13 @@ onMounted(() => {
   margin: 14px 0;
   font-size: 13px;
   line-height: 1.6;
-  color: #6b7a6f;
+  color: var(--color-secondary);
 }
 
 .empty-text {
   margin: 0;
   font-size: 13px;
-  color: #6b7a6f;
+  color: var(--color-secondary);
 }
 
 /* Desktop: widen the canvas and give the library four wide columns. */

@@ -5,7 +5,9 @@ __pycache__/
 .pytest_cache/
 logs/
 artifacts/
-assets/
+# 仅忽略 cv-engine 根级的推理资产目录；frontend/src/assets/ 是前端源码资产
+# （WP2 品牌头像等），必须入库，否则全新克隆 vite build 解析 import 失败。
+/assets/
 !docs/assets/
 !docs/assets/**
 examples/
