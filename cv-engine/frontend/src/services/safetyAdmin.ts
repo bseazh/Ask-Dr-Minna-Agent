@@ -331,3 +331,31 @@ export function updateSchoolPilot(
     body: JSON.stringify(payload),
   })
 }
+
+// ---------------------------------------------------------------------------
+// WP6.2c (P10/Q-12): per-school evaluation aggregates + de-identified export
+// ---------------------------------------------------------------------------
+
+/** One school's eval bucket: counters only, never conversation content. */
+export interface SchoolEvalRow {
+  school_id: string
+  school_name: string
+  parent_count: number
+  session_count: number
+  billable_seconds: number
+  alert_count: number
+  survey_participants: number
+}
+
+export function fetchEvalData(): Promise<{ schools: SchoolEvalRow[] }> {
+  return request('admin', '/admin/eval-data')
+}
+
+/** De-identified CSV export (`text/csv`), same raw-text bypass as the summary. */
+export async function fetchEvalDataCsv(): Promise<string> {
+  const res = await fetch(`${BUSINESS_API}/admin/eval-data/export`, {
+    headers: authHeaders('admin'),
+  })
+  if (!res.ok) throw await parseError(res)
+  return res.text()
+}

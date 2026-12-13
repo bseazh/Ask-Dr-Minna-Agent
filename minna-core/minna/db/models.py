@@ -48,6 +48,10 @@ class School(Base):
     pilot_ends_at: Mapped[object | None] = mapped_column(Date)
     member_cap: Mapped[int | None] = mapped_column(Integer)
     paused: Mapped[bool] = mapped_column(Boolean, default=False)
+    # WP6.2c (P5/Q-4): the pre/post questionnaire links are an ops config
+    # item; NULL until the real links arrive and the parent card hides them.
+    pretest_url: Mapped[str | None] = mapped_column(String(500))
+    posttest_url: Mapped[str | None] = mapped_column(String(500))
     created_at: Mapped[object] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
@@ -472,6 +476,26 @@ class ParentMemorySetting(Base):
     updated_at: Mapped[object] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
+class SurveyParticipation(Base):
+    """WP6.2c (P5/Q-4): parent ↔ survey participation code mapping.
+
+    One row per (parent, kind) — ``pre`` / ``post``. Only the SHA-256 of the
+    participation code is stored (Q-4: the mapping is never kept in
+    plaintext); the code itself is shown to the parent exactly once at
+    generation time and regenerating invalidates the previous code. The
+    evaluation-data export never includes these rows.
+    """
+
+    __tablename__ = "survey_participations"
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    school_id: Mapped[str] = mapped_column(String(40), ForeignKey("schools.id"))
+    user_id: Mapped[str] = mapped_column(String(40), ForeignKey("users.id"))
+    kind: Mapped[str] = mapped_column(String(10))
+    code_hash: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[object] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
 # ---------------------------------------------------------------------------
 # Performance indexes installed by the initial migration but not previously
 # declared on the models. Declaring them keeps ``alembic check`` honest: the
@@ -491,6 +515,8 @@ Index("ix_memory_commit_jobs_claim", MemoryCommitJob.status, MemoryCommitJob.not
 Index("ix_memory_commit_jobs_session", MemoryCommitJob.session_id)
 Index("ix_memory_commit_jobs_user", MemoryCommitJob.user_id)
 Index("ix_parent_memory_settings_expiry", ParentMemorySetting.last_commit_at)
+# WP6.2c: status lookups go by (user, kind); regenerating rewrites that row.
+Index("ix_survey_participations_user_kind", SurveyParticipation.user_id, SurveyParticipation.kind)
 
 # WP6.1 (DB-1/P13): every business table carries school_id but none of them
 # had an index on it — tenant-scoped listing queries (review queues, school

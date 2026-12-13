@@ -187,6 +187,13 @@ const router = createRouter({
           component: () => import('../pages/admin/PilotConfigPage.vue'),
           meta: { workbenchKicker: 'admin.pilot.kicker', workbenchTitle: 'admin.pilot.title' },
         },
+        // ---- WP6.2c (P10/Q-12): per-school evaluation aggregates + export. ----
+        {
+          path: 'eval-data',
+          name: 'admin-eval-data',
+          component: () => import('../pages/admin/EvalDataPage.vue'),
+          meta: { workbenchKicker: 'admin.evalData.kicker', workbenchTitle: 'admin.evalData.title' },
+        },
         {
           path: 'billing',
           name: 'admin-billing',

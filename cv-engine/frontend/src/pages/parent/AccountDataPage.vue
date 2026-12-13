@@ -21,6 +21,12 @@ import {
   type DataRequestType,
   type MemorySetting,
 } from '../../services/parentDataRights'
+import {
+  fetchSurveyStatus,
+  issueSurveyCode,
+  type SurveyKind,
+  type SurveyStatus,
+} from '../../services/surveyEval'
 
 const { t } = useI18n()
 
@@ -34,6 +40,67 @@ const requests = ref<DataRequest[]>([])
 const submittingType = ref<DataRequestType | null>(null)
 const requestNote = ref('')
 const requestsError = ref('')
+
+// WP6.2c (P5/Q-4): the growth-survey card. The participation code is shown
+// exactly once at generation time — it lives in `revealedCodes` only until
+// the page navigates away; nothing re-fetches or re-displays it.
+const survey = ref<SurveyStatus | null>(null)
+const surveyLoading = ref(true)
+const surveyError = ref('')
+const issuingKind = ref<SurveyKind | null>(null)
+const surveyNote = ref('')
+const revealedCodes = ref<Partial<Record<SurveyKind, string>>>({})
+const copiedKind = ref<SurveyKind | null>(null)
+
+const surveyOpen = computed(() => survey.value?.window?.in_window === true)
+
+const KIND_KEYS: Record<SurveyKind, string> = { pre: 'pretest', post: 'posttest' }
+
+async function reloadSurvey(): Promise<void> {
+  surveyLoading.value = true
+  surveyError.value = ''
+  try {
+    survey.value = await fetchSurveyStatus()
+  } catch {
+    surveyError.value = t('parent.accountData.surveyLoadFailed')
+  } finally {
+    surveyLoading.value = false
+  }
+}
+
+async function issueCode(kind: SurveyKind): Promise<void> {
+  if (issuingKind.value) return
+  issuingKind.value = kind
+  surveyNote.value = ''
+  surveyError.value = ''
+  try {
+    const result = await issueSurveyCode(kind)
+    revealedCodes.value = { ...revealedCodes.value, [kind]: result.code }
+    await reloadSurvey()
+  } catch (error) {
+    const code = (error as { code?: string }).code
+    surveyError.value =
+      code === 'SURVEY_WINDOW_CLOSED'
+        ? t('parent.accountData.surveyWindowClosed')
+        : t('parent.accountData.surveyIssueFailed')
+  } finally {
+    issuingKind.value = null
+  }
+}
+
+async function copyCode(kind: SurveyKind): Promise<void> {
+  const code = revealedCodes.value[kind]
+  if (!code) return
+  try {
+    await navigator.clipboard.writeText(code)
+    copiedKind.value = kind
+    setTimeout(() => {
+      if (copiedKind.value === kind) copiedKind.value = null
+    }, 1500)
+  } catch {
+    // Clipboard unavailable (insecure context): the code stays visible.
+  }
+}
 
 const statusLabel = (status: DataRequestStatus): string =>
   ({
@@ -51,7 +118,7 @@ const openTypes = computed(
 )
 
 onMounted(async () => {
-  await Promise.all([reloadSetting(), reloadRequests()])
+  await Promise.all([reloadSetting(), reloadRequests(), reloadSurvey()])
 })
 
 async function reloadSetting(): Promise<void> {
@@ -187,6 +254,56 @@ async function submitRequest(requestType: DataRequestType): Promise<void> {
             </li>
           </ul>
         </div>
+      </section>
+
+      <!-- Card 3: growth survey entry (WP6.2c P5/Q-4). Hidden entirely while
+           the school has no pilot window or the window is closed; the
+           questionnaire link only renders when ops configured one. -->
+      <section v-if="surveyOpen" class="ad-card" data-testid="ad-survey-card">
+        <h2 class="ad-card-title">{{ t('parent.accountData.surveyTitle') }}</h2>
+        <p class="ad-card-copy">{{ t('parent.accountData.surveyIntro') }}</p>
+
+        <div
+          v-for="kind in (['pre', 'post'] as SurveyKind[])"
+          :key="kind"
+          class="ad-survey-row"
+          :data-testid="`ad-survey-${kind}`"
+        >
+          <div class="ad-survey-info">
+            <span class="ad-survey-kind">{{ t(`parent.accountData.surveyKind_${KIND_KEYS[kind]}`) }}</span>
+            <span v-if="survey?.kinds[kind]?.issued" class="ad-survey-issued">
+              {{ t('parent.accountData.surveyIssuedAt', { date: (survey?.kinds[kind]?.issued_at ?? '').slice(0, 10) }) }}
+            </span>
+            <a
+              v-if="survey?.window?.[`${kind}test_url` as const]"
+              class="ad-survey-link"
+              :href="survey?.window?.[`${kind}test_url` as const] ?? '#'"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              {{ t('parent.accountData.surveyOpenLink', { kind: t(`parent.accountData.surveyKind_${KIND_KEYS[kind]}`) }) }}
+            </a>
+          </div>
+          <button
+            type="button"
+            class="ad-btn ad-btn--primary"
+            :data-testid="`ad-survey-generate-${kind}`"
+            :disabled="issuingKind !== null"
+            @click="issueCode(kind)"
+          >
+            {{ survey?.kinds[kind]?.issued ? t('parent.accountData.surveyRegenerate') : t('parent.accountData.surveyGenerate') }}
+          </button>
+        </div>
+
+        <!-- One-time plaintext reveal: never re-rendered after leaving/regenerating. -->
+        <div v-for="(code, kind) in revealedCodes" :key="`reveal-${kind}`" class="ad-survey-reveal" :data-testid="`ad-survey-code-${kind}`">
+          <span class="ad-survey-code">{{ code }}</span>
+          <button type="button" class="ad-survey-copy" :data-testid="`ad-survey-copy-${kind}`" @click="copyCode(kind)">
+            {{ copiedKind === kind ? t('parent.accountData.surveyCopied') : t('parent.accountData.surveyCopy') }}
+          </button>
+        </div>
+        <p class="ad-note">{{ t('parent.accountData.surveyOnceNote') }}</p>
+        <p v-if="surveyError" class="ad-error" data-testid="ad-survey-error">{{ surveyError }}</p>
       </section>
 
       <p v-if="loadError" class="ad-error">{{ loadError }}</p>
@@ -392,5 +509,67 @@ async function submitRequest(requestType: DataRequestType): Promise<void> {
   margin-left: auto;
   color: var(--color-secondary);
   font-variant-numeric: tabular-nums;
+}
+
+.ad-survey-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border-top: 1px solid var(--color-border);
+  padding-top: 10px;
+}
+
+.ad-survey-info {
+  display: grid;
+  gap: 3px;
+  font-size: 13px;
+  color: var(--color-body);
+}
+
+.ad-survey-kind {
+  font-weight: 700;
+  color: var(--color-heading);
+}
+
+.ad-survey-issued {
+  font-size: 12px;
+  color: var(--color-secondary);
+}
+
+.ad-survey-link {
+  font-size: 12.5px;
+  color: var(--color-primary);
+}
+
+.ad-survey-reveal {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border: 1px dashed var(--color-primary);
+  border-radius: 12px;
+  padding: 8px 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.ad-survey-code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--color-heading);
+  user-select: all;
+}
+
+.ad-survey-copy {
+  margin-left: auto;
+  border: 1px solid var(--color-border);
+  border-radius: 999px;
+  background: var(--color-card);
+  padding: 4px 12px;
+  font-family: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  color: var(--color-body);
 }
 </style>

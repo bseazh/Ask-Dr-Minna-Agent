@@ -15,7 +15,7 @@ const router = useRouter()
 interface NavItem {
   path: string
   labelKey: string
-  icon: 'upload' | 'knowledge' | 'videos' | 'review' | 'articles' | 'users' | 'invites' | 'alerts' | 'pilot' | 'billing'
+  icon: 'upload' | 'knowledge' | 'videos' | 'review' | 'articles' | 'users' | 'invites' | 'alerts' | 'pilot' | 'eval' | 'billing'
 }
 
 const NAV_ITEMS: NavItem[] = [
@@ -28,6 +28,7 @@ const NAV_ITEMS: NavItem[] = [
   { path: '/admin/invites', labelKey: 'admin.workbench.navInvites', icon: 'invites' },
   { path: '/admin/alerts', labelKey: 'admin.workbench.navAlerts', icon: 'alerts' },
   { path: '/admin/pilot', labelKey: 'admin.workbench.navPilot', icon: 'pilot' },
+  { path: '/admin/eval-data', labelKey: 'admin.workbench.navEvalData', icon: 'eval' },
   { path: '/admin/billing', labelKey: 'admin.workbench.navBilling', icon: 'billing' },
 ]
 
@@ -115,6 +116,11 @@ function signOut(): void {
             <rect x="4" y="5" width="16" height="15" rx="2" />
             <path d="M8 3v4M16 3v4M4 10h16" stroke-linecap="round" />
             <path d="M8.5 14.5h3M8.5 17h6" stroke-linecap="round" />
+          </svg>
+          <!-- bar-chart icon for the evaluation-data desk (WP6.2c) -->
+          <svg v-else-if="item.icon === 'eval'" class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6">
+            <path d="M4 20h16" stroke-linecap="round" />
+            <path d="M7 20v-6M12 20V9M17 20V4" stroke-linecap="round" />
           </svg>
           <svg v-else class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6">
             <circle cx="12" cy="12" r="8" />

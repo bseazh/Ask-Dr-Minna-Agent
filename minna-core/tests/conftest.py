@@ -42,6 +42,8 @@ BUSINESS_TABLES = (
     "knowledge_versions",
     "knowledge_assets",
     "deletion_requests",
+    # WP6.2c: FK -> users/schools, must clear before the parent accounts.
+    "survey_participations",
     "consent_records",
     "school_invites",
     "user_identities",
