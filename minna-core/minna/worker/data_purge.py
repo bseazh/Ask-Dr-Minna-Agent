@@ -30,6 +30,7 @@ import logging
 from typing import Any
 
 from minna.db.adapters import get_storage
+from minna.domains.parent_requests import service as parent_requests_service
 from minna.domains.safety_admin import persistence
 from minna.domains.session_center import service as session_center
 
@@ -77,6 +78,11 @@ def process_pending_once(worker_id: str = "purge_worker", limit: int = 50) -> di
     Every tick also sweeps the retention windows (expired dialogue memory +
     archive turns past 90 days, FR-022); a sweep failure never blocks the
     withdrawal drain.
+
+    WP6.1 (P4/G-13): the parent-submitted pipeline adds a second queue —
+    ``trigger='parent_request' AND request_type='delete' AND status='accepted'``.
+    A freshly submitted request sits at ``submitted`` and is NEVER touched by
+    this worker; only an ops accept moves it into the drain below.
     """
     processed = []
     failed = []
@@ -86,16 +92,25 @@ def process_pending_once(worker_id: str = "purge_worker", limit: int = 50) -> di
     except Exception as exc:  # noqa: BLE001 - retention sweep must not block the drain
         logger.warning("retention purge failed reason=%s", str(exc)[:MAX_ERROR_CHARS])
     requests = persistence.fetch_pending_deletion_requests(limit=max(1, int(limit)))
+    requests += parent_requests_service.fetch_accepted_delete_requests(limit=max(1, int(limit)))
     for request in requests:
         try:
             proof_keys = persistence.fetch_user_proof_keys(request["user_id"])
             counts = persistence.purge_user_rows(request["user_id"])
-            persistence.mark_deletion_request_purged(
-                request_id=request["id"],
-                school_id=request.get("school_id"),
-                user_id=request["user_id"],
-                counts=counts,
-            )
+            if request.get("trigger") == "parent_request":
+                parent_requests_service.mark_parent_request_purged(
+                    request_id=request["id"],
+                    school_id=request.get("school_id"),
+                    user_id=request["user_id"],
+                    counts=counts,
+                )
+            else:
+                persistence.mark_deletion_request_purged(
+                    request_id=request["id"],
+                    school_id=request.get("school_id"),
+                    user_id=request["user_id"],
+                    counts=counts,
+                )
             processed.append(
                 {
                     "request_id": request["id"],
@@ -107,6 +122,7 @@ def process_pending_once(worker_id: str = "purge_worker", limit: int = 50) -> di
             logger.warning("data_purge failed request=%s reason=%s", request["id"], str(exc)[:120])
             failed.append({"request_id": request["id"], "error": str(exc)[:MAX_ERROR_CHARS]})
     remaining = len(persistence.fetch_pending_deletion_requests(limit=max(1, int(limit))))
+    remaining += parent_requests_service.pending_parent_delete_count()
     return {
         "backend": "postgres",
         "processed": processed,

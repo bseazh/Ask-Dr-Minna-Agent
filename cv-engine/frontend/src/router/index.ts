@@ -106,6 +106,12 @@ const router = createRouter({
       name: 'parent-billing',
       component: () => import('../pages/parent/MyBillingPage.vue'),
     },
+    // ---- WP6.1: account & data (memory switch + delete/export requests). ----
+    {
+      path: '/parent/account-data',
+      name: 'parent-account-data',
+      component: () => import('../pages/parent/AccountDataPage.vue'),
+    },
     // ---- Wave 10 M-E2: parent avatar call stage (cream face-to-face surface). ----
     {
       path: '/parent/avatar-call/:id',
@@ -212,6 +218,7 @@ const PARENT_CATALOG_ROUTES = new Set([
   '/parent/plan',
   '/parent/emergency',
   '/parent/billing',
+  '/parent/account-data',
 ])
 
 // Wave 11: the browser tab follows the route — the bare "frontend" build
@@ -229,6 +236,7 @@ const ROUTE_TITLES: Record<string, string> = {
   '/parent/toolbox': 'parent.toolbox.title',
   '/parent/voice': 'parent.voice.title',
   '/parent/call-prep': 'parent.prep.title',
+  '/parent/account-data': 'parent.accountData.title',
 }
 
 router.afterEach(to => {

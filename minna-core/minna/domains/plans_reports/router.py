@@ -26,6 +26,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
 from minna.brain.prompts import RETURN_GREETING_TEMPLATE
+from minna.domains.memory_commit import service as memory_commit_service
 from minna.domains.plans_reports import service
 from minna.domains.sessions_ledger import persistence as session_pg
 from minna.shared.contracts import ActorContext
@@ -301,6 +302,10 @@ def get_return_greeting(
     store: StateStore = Depends(get_store),
 ):
     """Finalised follow-up line from the newest active plan (M8)."""
+    # G-18: the greeting follows the per-parent memory switch. With the switch
+    # off the plan itself is untouched — it just stops being spoken.
+    if not memory_commit_service.memory_enabled_for_user(actor.user_id):
+        return {"has_saved_plan": False, "greeting_zh": None}
     plan = service.latest_active_plan(actor.user_id)
     if not plan:
         return {"has_saved_plan": False, "greeting_zh": None}
@@ -324,6 +329,9 @@ def internal_return_greeting(user_id: str):
     user id it received from the chat proxy. Only the plan title and the
     finalized line leave this process — never the plan detail text.
     """
+    # G-18: same per-parent gate as the parent-facing variant.
+    if not memory_commit_service.memory_enabled_for_user(user_id):
+        return {"has_saved_plan": False, "plan_title": None, "greeting_zh": None}
     plan = service.latest_active_plan(user_id)
     if not plan:
         return {"has_saved_plan": False, "plan_title": None, "greeting_zh": None}

@@ -35,6 +35,9 @@ class School(Base):
     id: Mapped[str] = mapped_column(String(40), primary_key=True)
     code: Mapped[str] = mapped_column(String(40), unique=True)
     name: Mapped[str] = mapped_column(String(120))
+    # WP6.1 (P11): open-alert threshold for the per-school summary; NULL means
+    # the ops default (3). Purely a display/worklist knob — no engine gates on it.
+    alert_threshold: Mapped[int | None] = mapped_column(Integer)
     created_at: Mapped[object] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
@@ -112,6 +115,11 @@ class DeletionRequest(Base):
     user_id: Mapped[str] = mapped_column(String(40), ForeignKey("users.id"))
     trigger: Mapped[str] = mapped_column(String(40))
     status: Mapped[str] = mapped_column(String(20), default="pending")
+    # WP6.1 (P4/G-13): ``delete`` (purge my data) vs ``export`` (give me a
+    # copy). Consent-withdrawal rows keep the legacy ``delete`` default; the
+    # parent-submitted pipeline starts at ``submitted`` and only an ops
+    # ``accept`` hands a delete request to the purge worker.
+    request_type: Mapped[str] = mapped_column(String(20), default="delete")
     requested_at: Mapped[object] = mapped_column(DateTime(timezone=True), server_default=func.now())
     completed_at: Mapped[object | None] = mapped_column(DateTime(timezone=True))
 
@@ -469,3 +477,33 @@ Index("ix_memory_commit_jobs_claim", MemoryCommitJob.status, MemoryCommitJob.not
 Index("ix_memory_commit_jobs_session", MemoryCommitJob.session_id)
 Index("ix_memory_commit_jobs_user", MemoryCommitJob.user_id)
 Index("ix_parent_memory_settings_expiry", ParentMemorySetting.last_commit_at)
+
+# WP6.1 (DB-1/P13): every business table carries school_id but none of them
+# had an index on it — tenant-scoped listing queries (review queues, school
+# summaries, per-school exports) full-scanned. One single-column index per
+# table; ``media_catalog_items`` / ``school_invites`` are skipped here because
+# their existing composite indexes already lead with school_id. Installed by
+# migration 0007 with the same names.
+SCHOOL_ID_INDEX_TABLES: tuple[type, ...] = (
+    User,
+    UserIdentity,
+    ConsentRecord,
+    DeletionRequest,
+    KnowledgeAsset,
+    KnowledgeVersion,
+    KnowledgeReview,
+    ChatSession,
+    ChatMessage,
+    SessionMemory,
+    ActionPlan,
+    SessionReport,
+    MinuteLedger,
+    PaymentProof,
+    SafetyAlert,
+    AuditLog,
+    JobQueue,
+    MemoryCommitJob,
+    ParentMemorySetting,
+)
+for _model in SCHOOL_ID_INDEX_TABLES:
+    Index(f"ix_{_model.__tablename__}_school", _model.school_id)

@@ -1,0 +1,396 @@
+<script setup lang="ts">
+// Parent account & data page (WP6.1 — Spec MEM-1 / DATA-2). Two cards on one
+// calm surface:
+// - the long-term-memory switch: the parent's choice persists either way; when
+//   the deployment master switch is off we say so instead of pretending the
+//   flip does something (G-18);
+// - delete/export data requests: submitting lands in the ops queue as
+//   `submitted`; a same-type open request is rendered as "already in
+//   progress", never as an error. Conversation text can never appear here —
+//   the export payload is structure-only by backend contract.
+import { computed, onMounted, ref } from 'vue'
+import ParentHeader from '../../components/parent/ParentHeader.vue'
+import { useI18n } from 'vue-i18n'
+import {
+  fetchMemorySetting,
+  fetchMyDataRequests,
+  putMemorySetting,
+  submitDataRequest,
+  type DataRequest,
+  type DataRequestStatus,
+  type DataRequestType,
+  type MemorySetting,
+} from '../../services/parentDataRights'
+
+const { t } = useI18n()
+
+const setting = ref<MemorySetting | null>(null)
+const loading = ref(true)
+const loadError = ref('')
+const savingSwitch = ref(false)
+const switchError = ref('')
+
+const requests = ref<DataRequest[]>([])
+const submittingType = ref<DataRequestType | null>(null)
+const requestNote = ref('')
+const requestsError = ref('')
+
+const statusLabel = (status: DataRequestStatus): string =>
+  ({
+    submitted: t('parent.accountData.statusSubmitted'),
+    accepted: t('parent.accountData.statusAccepted'),
+    purged: t('parent.accountData.statusPurged'),
+  })[status]
+
+const typeLabel = (type: DataRequestType): string =>
+  type === 'delete' ? t('parent.accountData.requestDelete') : t('parent.accountData.requestExport')
+
+/** One open request per type disables its submit button (backend 409s anyway). */
+const openTypes = computed(
+  () => new Set(requests.value.filter(r => r.status !== 'purged').map(r => r.request_type)),
+)
+
+onMounted(async () => {
+  await Promise.all([reloadSetting(), reloadRequests()])
+})
+
+async function reloadSetting(): Promise<void> {
+  loading.value = true
+  loadError.value = ''
+  switchError.value = ''
+  try {
+    setting.value = await fetchMemorySetting()
+  } catch {
+    loadError.value = t('parent.accountData.loadFailed')
+  } finally {
+    loading.value = false
+  }
+}
+
+async function reloadRequests(): Promise<void> {
+  try {
+    requests.value = (await fetchMyDataRequests()).requests
+  } catch {
+    requestsError.value = t('parent.accountData.requestsLoadFailed')
+  }
+}
+
+async function toggleMemory(): Promise<void> {
+  if (!setting.value || savingSwitch.value) return
+  savingSwitch.value = true
+  switchError.value = ''
+  const next = !setting.value.memory_enabled
+  try {
+    setting.value = await putMemorySetting(next)
+  } catch {
+    switchError.value = t('parent.accountData.switchSaveFailed')
+  } finally {
+    savingSwitch.value = false
+  }
+}
+
+async function submitRequest(requestType: DataRequestType): Promise<void> {
+  if (submittingType.value) return
+  submittingType.value = requestType
+  requestNote.value = ''
+  requestsError.value = ''
+  try {
+    await submitDataRequest(requestType)
+    requestNote.value = t('parent.accountData.submittedNote', {
+      type: typeLabel(requestType),
+    })
+    await reloadRequests()
+  } catch (error) {
+    const code = (error as { code?: string }).code
+    requestNote.value =
+      code === 'REQUEST_ALREADY_OPEN'
+        ? t('parent.accountData.alreadyOpen', { type: typeLabel(requestType) })
+        : t('parent.accountData.submitFailed')
+  } finally {
+    submittingType.value = null
+  }
+}
+</script>
+
+<template>
+  <div class="account-data-page">
+    <ParentHeader />
+
+    <main class="ad-main">
+      <p class="ad-kicker">{{ t('parent.accountData.kicker') }}</p>
+      <h1 class="ad-title">{{ t('parent.accountData.title') }}</h1>
+      <p class="ad-sub">{{ t('parent.accountData.sub') }}</p>
+
+      <!-- Card 1: the memory switch -->
+      <section class="ad-card" data-testid="ad-memory-card">
+        <div class="ad-card-head">
+          <h2 class="ad-card-title">{{ t('parent.accountData.memoryTitle') }}</h2>
+          <button
+            type="button"
+            class="ad-switch"
+            data-testid="ad-memory-switch"
+            :class="{ 'ad-switch--on': setting?.memory_enabled }"
+            :disabled="savingSwitch || loading"
+            :aria-pressed="setting?.memory_enabled ?? false"
+            :aria-label="t('parent.accountData.memoryTitle')"
+            @click="toggleMemory"
+          >
+            <span class="ad-switch-knob" />
+            <span class="ad-switch-text">
+              {{ setting?.memory_enabled ? t('parent.accountData.switchOn') : t('parent.accountData.switchOff') }}
+            </span>
+          </button>
+        </div>
+        <p class="ad-card-copy">{{ t('parent.accountData.memoryCopy') }}</p>
+        <p v-if="setting && !setting.deployment_enabled" class="ad-note" data-testid="ad-memory-master-off">
+          {{ t('parent.accountData.masterOffNote') }}
+        </p>
+        <p v-if="switchError" class="ad-error">{{ switchError }}</p>
+      </section>
+
+      <!-- Card 2: delete / export requests -->
+      <section class="ad-card" data-testid="ad-requests-card">
+        <h2 class="ad-card-title">{{ t('parent.accountData.requestsTitle') }}</h2>
+        <p class="ad-card-copy">{{ t('parent.accountData.requestsCopy') }}</p>
+        <div class="ad-actions">
+          <button
+            type="button"
+            class="ad-btn ad-btn--primary"
+            data-testid="ad-request-export"
+            :disabled="submittingType !== null || openTypes.has('export')"
+            @click="submitRequest('export')"
+          >
+            {{ t('parent.accountData.requestExport') }}
+          </button>
+          <button
+            type="button"
+            class="ad-btn ad-btn--danger"
+            data-testid="ad-request-delete"
+            :disabled="submittingType !== null || openTypes.has('delete')"
+            @click="submitRequest('delete')"
+          >
+            {{ t('parent.accountData.requestDelete') }}
+          </button>
+        </div>
+        <p v-if="requestNote" class="ad-note" data-testid="ad-request-note">{{ requestNote }}</p>
+        <p v-else-if="requestsError" class="ad-error">{{ requestsError }}</p>
+
+        <div v-if="requests.length" class="ad-history">
+          <h3 class="ad-history-title">{{ t('parent.accountData.historyTitle') }}</h3>
+          <ul class="ad-list" data-testid="ad-request-list">
+            <li v-for="row in requests" :key="row.id" class="ad-list-row">
+              <span class="ad-list-type">{{ typeLabel(row.request_type) }}</span>
+              <span class="ad-list-status" :class="`ad-list-status--${row.status}`">
+                {{ statusLabel(row.status) }}
+              </span>
+              <span class="ad-list-date">{{ row.requested_at.slice(0, 10) }}</span>
+            </li>
+          </ul>
+        </div>
+      </section>
+
+      <p v-if="loadError" class="ad-error">{{ loadError }}</p>
+    </main>
+  </div>
+</template>
+
+<style scoped>
+.account-data-page {
+  min-height: 100dvh;
+}
+
+.ad-main {
+  max-width: 720px;
+  margin: 0 auto;
+  padding: 26px 20px 60px;
+  display: grid;
+  gap: 14px;
+  align-content: start;
+}
+
+.ad-kicker {
+  margin: 0;
+  font-size: 12px;
+  letter-spacing: 0.08em;
+  color: var(--color-secondary);
+}
+
+.ad-title {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 700;
+  color: var(--color-heading);
+}
+
+.ad-sub {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.7;
+  color: var(--color-secondary);
+}
+
+.ad-card {
+  border: 1px solid var(--color-border);
+  border-radius: 18px;
+  background: var(--color-card);
+  padding: 18px 20px;
+  display: grid;
+  gap: 10px;
+}
+
+.ad-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.ad-card-title {
+  margin: 0;
+  font-size: 15.5px;
+  font-weight: 700;
+  color: var(--color-heading);
+}
+
+.ad-card-copy {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.7;
+  color: var(--color-secondary);
+}
+
+.ad-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  border: 1px solid var(--color-border);
+  border-radius: 999px;
+  background: var(--color-card);
+  padding: 5px 14px 5px 6px;
+  cursor: pointer;
+  font-family: inherit;
+  flex: none;
+}
+
+.ad-switch-knob {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: var(--color-disabled);
+  transition: background 140ms ease;
+}
+
+.ad-switch--on .ad-switch-knob {
+  background: var(--color-primary);
+}
+
+.ad-switch-text {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-body);
+}
+
+.ad-switch:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.ad-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.ad-btn {
+  border-radius: 999px;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  padding: 9px 18px;
+  cursor: pointer;
+}
+
+.ad-btn--primary {
+  border: none;
+  background: var(--color-primary);
+  color: var(--color-card);
+}
+
+.ad-btn--danger {
+  border: none;
+  background: var(--color-urgent);
+  color: var(--color-card);
+}
+
+.ad-btn:disabled {
+  background: var(--color-disabled);
+  cursor: not-allowed;
+}
+
+.ad-note {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--color-primary);
+}
+
+.ad-error {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--color-urgent);
+}
+
+.ad-history {
+  border-top: 1px solid var(--color-border);
+  padding-top: 12px;
+  display: grid;
+  gap: 8px;
+}
+
+.ad-history-title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--color-heading);
+}
+
+.ad-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+
+.ad-list-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12.5px;
+  color: var(--color-body);
+}
+
+.ad-list-type {
+  min-width: 96px;
+  font-weight: 600;
+}
+
+.ad-list-status--submitted {
+  color: var(--color-warn);
+}
+
+.ad-list-status--accepted {
+  color: var(--color-primary);
+}
+
+.ad-list-status--purged {
+  color: var(--color-secondary);
+}
+
+.ad-list-date {
+  margin-left: auto;
+  color: var(--color-secondary);
+  font-variant-numeric: tabular-nums;
+}
+</style>

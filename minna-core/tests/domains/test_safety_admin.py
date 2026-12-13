@@ -268,7 +268,13 @@ def test_school_summary_is_numbers_only_zero_pii(client):
     assert summary["sz_pilot"]["billable_seconds"] == 300
     assert summary["sz_pilot"]["parent_count"] == 1
     for school in summary.values():
-        assert all(isinstance(v, int) for v in school.values())
+        # WP6.1 (P11) adds the threshold pair: an int knob plus its flag.
+        assert isinstance(school["alert_threshold"], int)
+        assert isinstance(school["over_threshold"], bool)
+        assert all(
+            isinstance(v, int) for k, v in school.items()
+            if k not in ("alert_threshold", "over_threshold")
+        )
 
 
 # ---------------------------------------------------------------------------

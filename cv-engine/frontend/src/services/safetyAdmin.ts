@@ -115,6 +115,10 @@ export interface SchoolSummaryRow {
   manual_topup_seconds: number
   manual_topup_count: number
   open_alert_count: number
+  // WP6.1 (P11): the ops worklist knob — the per-school threshold (the
+  // backend default is 3 when the column is NULL) plus its strictly-above flag.
+  alert_threshold: number
+  over_threshold: boolean
 }
 
 export interface SchoolsSummary {
@@ -256,4 +260,30 @@ export function verifyPaymentProof(proofId: string, approved: boolean, rejectRea
 
 export function fetchSchoolsSummary(): Promise<SchoolsSummary> {
   return request('admin', '/admin/schools/summary')
+}
+
+/** WP6.1 (P11): PATCH the school threshold; `null` resets to the ops default. */
+export function setSchoolAlertThreshold(schoolId: string, alertThreshold: number | null): Promise<{
+  school_id: string
+  alert_threshold: number | null
+  effective_threshold: number
+}> {
+  return request('admin', `/admin/schools/${encodeURIComponent(schoolId)}/alert-threshold`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ alert_threshold: alertThreshold }),
+  })
+}
+
+/**
+ * WP6.1 (P11): download the school summary as CSV. The endpoint answers
+ * `text/csv`, not JSON, so this bypasses the JSON `request` helper and hands
+ * the raw text to the caller (the page turns it into a blob download).
+ */
+export async function fetchSchoolsSummaryCsv(): Promise<string> {
+  const res = await fetch(`${BUSINESS_API}/admin/schools/summary/export`, {
+    headers: authHeaders('admin'),
+  })
+  if (!res.ok) throw await parseError(res)
+  return res.text()
 }

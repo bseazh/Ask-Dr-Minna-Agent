@@ -561,6 +561,13 @@ pytest 231/7、type-check 0 错误、build 成功；go test 7 包 ok，livekit/m
 
 能先做的四条（记忆开关、删除导出申请、学校汇总阈值和导出、索引）做法清楚，直接做，但各带一个约束：删除申请要先有「已提交、待受理」这个状态，运营点了受理才交给清理任务（G-13）；记忆开关从下一次会话起生效，「行动计划问候」一并受控（G-18）；会话前检查要覆盖排队之后的晋升（G-19，属于试点配置那一条）；大脑上报告警失败要记日志（G-16）。其余六条按第 6 节的推荐默认值准备，规则一到位就能接上。
 
+> **实际做法（WP6.1 已落地 2026-12-13，提交见 `features/wp6.1-账号与数据/report.md`）**：四条全交付。
+> - **记忆开关（MEM-1/G-18）**：`GET/PUT /api/v1/memory/setting` 挂在 `memory_setting` 新路由（读写 `memory_commit` 既有的 per-parent 开关行，缺行=开）；家长端新页 `/parent/account-data`（头部账号菜单新入口）带开关卡，如实显示部署总开关状态；G-18 按裁决落地——`plans_reports/router.py` 的家长版与 brain 内部版回访话术各加一道 `memory_enabled_for_user` 门，关闭时返回 `has_saved_plan=false`（内部版多 `plan_title: null`），计划行本身不动。变异 B（删两道门）→ 两个 G-18 用例红，还原复绿。
+> - **删除/导出申请（REQ-1/G-13）**：`deletion_requests` 沿用旧表加 `request_type` 列（迁移 `20261213_0007`，纯新增），`parent_requests` 新域提交/查我的申请/运营工作台/受理；状态机 `submitted→accepted→purged`，purge worker 只消费 `accepted` 的 delete 行（变异 A：去掉 accepted 过滤→删除全链用例红），export 停在 `accepted` 等运营下载，payload 只有账户身份/同意历史/计数（banned keys 断言无对话正文）；同类型 open 再提交 409 `REQUEST_ALREADY_OPEN`；旧 `withdraw_consent` 路径零改动。
+> - **学校汇总阈值与导出（SCH-1/P11）**：`schools.alert_threshold`（NULL=默认 3，严格大于；变异 C：`>`→`>=`→默认阈值用例红），PATCH 可改可置空恢复默认，非法值 422、未知学校 404、家长 403；CSV 导出 9 列无 PII（既有零 PII 用例扩展断言 alert_threshold/over_threshold 类型）。
+> - **索引（DB-1）**：迁移 `0007` 给 19 张业务表补 `ix_<table>_school`，测试用 pg_indexes 与 `SCHOOL_ID_INDEX_TABLES` 常量对齐断言。
+> - 前端：`AccountDataPage.vue` 新页 + `ParentHeader` 入口 + `SchoolsPage` 阈值列/超阈列/导出按钮，三语键齐全；E2E 新增 `wp6-account-data.spec.ts` 4 例（开关翻转持久/删除申请防重/菜单跳转/阈值保存与 CSV 下载），并抓出修掉 `type=number` v-model 返回 number 使保存按钮无响应的真实 bug。全量：minna-core 803 过 4 跳 0 失败（基线 783 净增 20）、E2E 84 过 4 跳 0 失败（基线 80 净增 4）、type-check 0 错；before（HEAD 临时副本 5220）/after（5210）真实渲染截图入库。已知问题（并发防重先查后插、导出就绪无家长侧通知、阈值改动无审计）登记在 features 报告。
+
 ### WP8 上线切换
 
 1. 上服务器核对现状（提出人已授权；现在还没上线，这一步留到切换前做。Q-1）：`/etc/minna/env` 里有没有 `MINNA_ENV=production`、两个开关的值、JWT 密钥是不是开发默认值；库里有哪些账号还在用默认密码；Go 引擎那边「不落库」开关的值。

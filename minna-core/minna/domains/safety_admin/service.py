@@ -218,5 +218,10 @@ def verify_proof(
 # School aggregates (M13)
 # ---------------------------------------------------------------------------
 
-def school_summary(store: StateStore) -> dict[str, dict[str, int]]:
+def school_summary(store: StateStore) -> dict[str, dict[str, int | bool]]:
     return persistence.school_summary()
+
+
+def set_school_alert_threshold(school_id: str, threshold: int | None) -> bool:
+    """WP6.1 (P11): per-school open-alert threshold; None resets to default."""
+    return persistence.set_school_alert_threshold(school_id, threshold)

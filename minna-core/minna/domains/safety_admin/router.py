@@ -18,11 +18,12 @@ import os
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel
 
 from minna.db.adapters import get_storage
 from minna.domains.safety_admin import service
-from minna.domains.safety_admin.persistence import ServiceError
+from minna.domains.safety_admin.persistence import DEFAULT_ALERT_THRESHOLD, ServiceError
 from minna.shared.contracts import EMERGENCY_COPY, ActorContext, AlertStatus, UserRole
 from minna.shared.deps import get_store, require_consented_parent, require_roles
 from minna.shared.store import StateStore, utc_now_iso
@@ -177,6 +178,10 @@ class SchoolBucket(BaseModel):
     manual_topup_seconds: int
     manual_topup_count: int
     open_alert_count: int
+    # WP6.1 (P11): the worklist knob — set per school, NULL column means the
+    # ops default; ``over_threshold`` flags schools strictly above it.
+    alert_threshold: int
+    over_threshold: bool
 
 
 class SchoolSummaryResponse(BaseModel):
@@ -474,7 +479,7 @@ def verify_payment_proof(
 
 @router.get(
     "/api/v1/admin/schools/summary",
-    summary="按校聚合运营指标（仅计数，无任何 PII）",
+    summary="按校聚合运营指标（仅计数，无任何 PII；带告警阈值与超阈值标记）",
     response_model=SchoolSummaryResponse,
 )
 def get_school_summary(
@@ -486,3 +491,68 @@ def get_school_summary(
         "schools": service.school_summary(store),
         "generated_at": utc_now_iso(),
     }
+
+
+class AlertThresholdUpdate(BaseModel):
+    """``alert_threshold: null`` resets the school back to the ops default."""
+
+    alert_threshold: int | None = None
+
+
+@router.patch(
+    "/api/v1/admin/schools/{school_id}/alert-threshold",
+    summary="设置学校的未处理告警阈值（null=恢复默认 3；仅运营）",
+)
+def set_school_alert_threshold(
+    school_id: str,
+    payload: AlertThresholdUpdate,
+    actor: ActorContext = Depends(require_roles(UserRole.OPS)),
+):
+    if payload.alert_threshold is not None and payload.alert_threshold < 1:
+        raise HTTPException(
+            status_code=422,
+            detail={"code": "INVALID_THRESHOLD", "message": "阈值必须是不小于 1 的整数。"},
+        )
+    if not service.set_school_alert_threshold(school_id, payload.alert_threshold):
+        raise HTTPException(
+            status_code=404,
+            detail={"code": "SCHOOL_NOT_FOUND", "message": "学校不存在。"},
+        )
+    return {
+        "school_id": school_id,
+        "alert_threshold": payload.alert_threshold,
+        "effective_threshold": payload.alert_threshold
+        if payload.alert_threshold is not None
+        else DEFAULT_ALERT_THRESHOLD,
+    }
+
+
+@router.get(
+    "/api/v1/admin/schools/summary/export",
+    summary="学校汇总导出 CSV（与 summary 同源的计数；无任何 PII）",
+    response_class=PlainTextResponse,
+)
+def export_school_summary_csv(
+    actor: ActorContext = Depends(require_roles(UserRole.OPS, UserRole.REVIEWER)),
+    store: StateStore = Depends(get_store),
+):
+    """The same numbers as ``/summary`` as CSV for the ops reports archive."""
+    summary: dict[str, dict[str, Any]] = service.school_summary(store)
+    lines = [
+        "school_id,parent_count,session_count,billable_seconds,"
+        "manual_topup_seconds,manual_topup_count,open_alert_count,"
+        "alert_threshold,over_threshold"
+    ]
+    for school_id in sorted(summary):
+        row = summary[school_id]
+        lines.append(
+            f"{school_id},{row['parent_count']},{row['session_count']},"
+            f"{row['billable_seconds']},{row['manual_topup_seconds']},"
+            f"{row['manual_topup_count']},{row['open_alert_count']},"
+            f"{row['alert_threshold']},{'true' if row['over_threshold'] else 'false'}"
+        )
+    return PlainTextResponse(
+        content="\n".join(lines) + "\n",
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="school-summary.csv"'},
+    )

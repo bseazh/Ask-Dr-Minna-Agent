@@ -46,6 +46,10 @@ _DELIVERED = "delivered"
 _PENDING = "pending"
 _CONFIRMING_STATUSES = ("acknowledged", "resolved")
 
+# WP6.1 (P11): default open-alert threshold when ``schools.alert_threshold``
+# is NULL — the ops worklist highlights schools strictly above this count.
+DEFAULT_ALERT_THRESHOLD = 3
+
 _ALERT_COLUMNS = (
     "id, school_id, user_id, session_id, alert_type, status, delivery_status, "
     "source, acknowledged_by, handled_note, created_at, acknowledged_at, resolved_at"
@@ -431,8 +435,14 @@ def verify_proof(
 # school aggregates (M13, numbers only)
 # ---------------------------------------------------------------------------
 
-def school_summary() -> dict[str, dict[str, int]]:
-    """Aggregate per-school counters straight from the real tables."""
+def school_summary() -> dict[str, dict[str, int | bool]]:
+    """Aggregate per-school counters straight from the real tables.
+
+    WP6.1 (P11): each bucket also carries the school's open-alert threshold
+    (``alert_threshold``; NULL column -> ``DEFAULT_ALERT_THRESHOLD``) and the
+    derived ``over_threshold`` flag on ``open_alert_count``. Display/worklist
+    only — nothing in the engine gates on these numbers.
+    """
     with get_engine().connect() as conn:
         parents = conn.execute(
             text("SELECT school_id, count(*) AS n FROM users WHERE role = 'parent' GROUP BY school_id")
@@ -452,10 +462,11 @@ def school_summary() -> dict[str, dict[str, int]]:
         open_alerts = conn.execute(
             text("SELECT school_id, count(*) AS n FROM safety_alerts WHERE status = 'open' GROUP BY school_id")
         ).all()
+        thresholds = conn.execute(text("SELECT id, alert_threshold FROM schools")).all()
 
     summary: dict[str, dict[str, int]] = {}
 
-    def bucket(school_id: Any) -> dict[str, int]:
+    def bucket(school_id: Any) -> dict[str, int | bool]:
         return summary.setdefault(
             str(school_id),
             {
@@ -465,9 +476,15 @@ def school_summary() -> dict[str, dict[str, int]]:
                 "manual_topup_seconds": 0,
                 "manual_topup_count": 0,
                 "open_alert_count": 0,
+                "alert_threshold": DEFAULT_ALERT_THRESHOLD,
+                "over_threshold": False,
             },
         )
 
+    threshold_map = {
+        str(school_id): int(threshold) if threshold is not None else DEFAULT_ALERT_THRESHOLD
+        for school_id, threshold in thresholds
+    }
     for school_id, n in parents:
         bucket(school_id)["parent_count"] = int(n)
     for school_id, n, secs in sessions:
@@ -480,7 +497,26 @@ def school_summary() -> dict[str, dict[str, int]]:
         row["manual_topup_seconds"] = int(secs)
     for school_id, n in open_alerts:
         bucket(school_id)["open_alert_count"] = int(n)
+    for school_id, row in summary.items():
+        row["alert_threshold"] = threshold_map.get(school_id, DEFAULT_ALERT_THRESHOLD)
+        row["over_threshold"] = bool(
+            int(row["open_alert_count"]) > int(row["alert_threshold"])
+        )
     return summary
+
+
+def set_school_alert_threshold(school_id: str, threshold: int | None) -> bool:
+    """Write the per-school open-alert threshold (NULL = back to the default).
+
+    Returns False when the school row does not exist (caller maps to 404).
+    """
+    with get_session_factory()() as session:
+        updated = session.execute(
+            text("UPDATE schools SET alert_threshold = :thr WHERE id = :sid"),
+            {"thr": threshold, "sid": school_id},
+        ).rowcount
+        session.commit()
+    return bool(updated)
 
 
 # ---------------------------------------------------------------------------

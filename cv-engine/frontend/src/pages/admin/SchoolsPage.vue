@@ -2,11 +2,15 @@
 // Pilot school aggregates (Spec 07 M13) in the Wave 6 workbench shell.
 // Numbers only by contract: the backend response carries no phone numbers and
 // no conversation content, and this page renders exactly those counters.
+// WP6.1 (P11): adds the per-school alert-threshold knob (blank = ops default
+// 3), the strictly-above flag, and a one-click CSV export of the same numbers.
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { getAdminToken } from '../../services/adminKnowledge'
 import {
   fetchSchoolsSummary,
+  fetchSchoolsSummaryCsv,
+  setSchoolAlertThreshold,
   type SchoolSummaryRow,
   type SafetyApiError,
   type SchoolsSummary,
@@ -48,17 +52,29 @@ const totals = computed(() => {
 
 const minutes = (seconds: number): number => Math.round(seconds / 60)
 
-onMounted(async () => {
-  if (getAdminToken()) {
-    await refresh()
+// WP6.1 (P11): per-school threshold drafts (blank = reset to the default 3),
+// the save round-trip and the CSV download. `type="number"` inputs hand the
+// v-model a real number, so the draft type is string | number.
+const thresholdDrafts = ref<Record<string, string | number>>({})
+const savingSchool = ref<string | null>(null)
+const thresholdNote = ref('')
+const thresholdError = ref('')
+const exporting = ref(false)
+
+function syncDrafts(): void {
+  const drafts: Record<string, string | number> = {}
+  for (const entry of rows.value) {
+    drafts[entry.school_id] = entry.row.alert_threshold
   }
-})
+  thresholdDrafts.value = drafts
+}
 
 async function refresh(): Promise<void> {
   loading.value = true
   loadError.value = ''
   try {
     summary.value = await fetchSchoolsSummary()
+    syncDrafts()
   } catch (error) {
     const apiError = error as SafetyApiError
     loadError.value =
@@ -69,6 +85,64 @@ async function refresh(): Promise<void> {
     loading.value = false
   }
 }
+
+async function saveThreshold(schoolId: string): Promise<void> {
+  if (savingSchool.value) return
+  thresholdNote.value = ''
+  thresholdError.value = ''
+  const raw = String(thresholdDrafts.value[schoolId] ?? '').trim()
+  let value: number | null
+  if (raw === '') {
+    value = null // blank resets to the backend default (3)
+  } else {
+    const parsed = Number(raw)
+    if (!Number.isInteger(parsed) || parsed < 1) {
+      thresholdError.value = t('admin.schools.thresholdInvalid')
+      return
+    }
+    value = parsed
+  }
+  savingSchool.value = schoolId
+  try {
+    const result = await setSchoolAlertThreshold(schoolId, value)
+    thresholdNote.value =
+      value === null
+        ? t('admin.schools.thresholdReset')
+        : t('admin.schools.thresholdSaved', { school: schoolId, n: result.effective_threshold })
+    await refresh()
+  } catch (error) {
+    const apiError = error as SafetyApiError
+    thresholdError.value = t('admin.schools.thresholdErr', { msg: apiError.message })
+  } finally {
+    savingSchool.value = null
+  }
+}
+
+async function exportCsv(): Promise<void> {
+  if (exporting.value) return
+  exporting.value = true
+  try {
+    const csv = await fetchSchoolsSummaryCsv()
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' })
+    const url = URL.createObjectURL(blob)
+    const anchor = document.createElement('a')
+    anchor.href = url
+    anchor.download = 'school-summary.csv'
+    anchor.click()
+    URL.revokeObjectURL(url)
+  } catch (error) {
+    const apiError = error as SafetyApiError
+    loadError.value = t('admin.schools.errExport', { msg: apiError.message })
+  } finally {
+    exporting.value = false
+  }
+}
+
+onMounted(async () => {
+  if (getAdminToken()) {
+    await refresh()
+  }
+})
 </script>
 
 <template>
@@ -110,6 +184,23 @@ async function refresh(): Promise<void> {
         </button>
       </div>
 
+      <p class="privacy-note threshold-hint">{{ t('admin.schools.thresholdHint') }}</p>
+
+      <div class="panel-actions">
+        <button
+          type="button"
+          class="ghost-button"
+          data-testid="schools-export-csv"
+          :disabled="exporting || loading"
+          @click="exportCsv"
+        >
+          {{ exporting ? t('admin.schools.exportingCsv') : t('admin.schools.exportCsv') }}
+        </button>
+      </div>
+
+      <p v-if="thresholdNote" class="ok-line" data-testid="schools-threshold-note">{{ thresholdNote }}</p>
+      <p v-if="thresholdError" class="warn-line" data-testid="schools-threshold-error">{{ thresholdError }}</p>
+
       <p v-if="loadError" class="warn-line">{{ loadError }}</p>
       <p v-else-if="loading && !summary" class="muted-line">{{ t('u.loading') }}</p>
       <p v-else-if="rows.length === 0" class="muted-line">{{ t('admin.schools.empty') }}</p>
@@ -120,15 +211,50 @@ async function refresh(): Promise<void> {
             <tr>
               <th scope="col">{{ t('admin.schools.colSchool') }}</th>
               <th v-for="col in COLUMN_KEYS" :key="col.key" scope="col">{{ t(col.label) }}</th>
+              <th scope="col">{{ t('admin.schools.colThreshold') }}</th>
+              <th scope="col">{{ t('admin.schools.colOverBadge') }}</th>
             </tr>
           </thead>
           <tbody>
             <tr v-for="entry in rows" :key="entry.school_id">
-              <th scope="row">{{ entry.school_id }}</th>
+              <th scope="row">
+                {{ entry.school_id }}
+                <span v-if="entry.row.over_threshold" class="over-badge" data-testid="schools-over-badge">
+                  {{ t('admin.schools.overBadge') }}
+                </span>
+              </th>
               <td v-for="col in COLUMN_KEYS" :key="col.key">
                 {{ col.key === 'billable_seconds' || col.key === 'manual_topup_seconds'
                   ? `${minutes(entry.row[col.key])} ${t('u.minutes')}`
                   : entry.row[col.key] }}
+              </td>
+              <td>
+                <span class="threshold-cell">
+                  <input
+                    v-model="thresholdDrafts[entry.school_id]"
+                    class="threshold-input"
+                    type="number"
+                    min="1"
+                    :placeholder="t('admin.schools.thresholdPlaceholder')"
+                    :aria-label="`${t('admin.schools.colThreshold')} ${entry.school_id}`"
+                    :data-testid="`schools-threshold-${entry.school_id}`"
+                  >
+                  <button
+                    type="button"
+                    class="ghost-button threshold-save"
+                    :disabled="savingSchool === entry.school_id"
+                    @click="saveThreshold(entry.school_id)"
+                  >
+                    {{ savingSchool === entry.school_id
+                      ? t('admin.schools.thresholdSaving')
+                      : t('admin.schools.thresholdSave') }}
+                  </button>
+                </span>
+              </td>
+              <td>
+                <span :class="entry.row.over_threshold ? 'over-flag over-flag--hit' : 'over-flag'">
+                  {{ entry.row.over_threshold ? t('admin.schools.overBadge') : '—' }}
+                </span>
               </td>
             </tr>
           </tbody>
@@ -323,5 +449,70 @@ async function refresh(): Promise<void> {
 
 .ghost-button:disabled {
   opacity: 0.5;
+}
+
+.threshold-hint {
+  margin-top: 10px;
+}
+
+.panel-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 10px;
+}
+
+.ok-line {
+  margin: 10px 0 0;
+  font-size: 12.5px;
+  line-height: 1.7;
+  color: #2d6a4f;
+}
+
+.over-badge {
+  display: inline-block;
+  margin-left: 8px;
+  border-radius: 999px;
+  background: #c98a2d;
+  color: #fffdf5;
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 2px 8px;
+  vertical-align: 1px;
+}
+
+.threshold-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.threshold-input {
+  width: 76px;
+  border: 1px solid #dfe5d9;
+  border-radius: 10px;
+  background: #fffdf5;
+  padding: 6px 8px;
+  font-size: 12.5px;
+  font-family: inherit;
+  color: #294d39;
+  text-align: right;
+}
+
+.threshold-input:focus {
+  outline: none;
+  border-color: #2d6a4f;
+}
+
+.threshold-save {
+  padding: 6px 12px;
+}
+
+.over-flag {
+  color: #7d8b80;
+}
+
+.over-flag--hit {
+  color: #c98a2d;
+  font-weight: 600;
 }
 </style>

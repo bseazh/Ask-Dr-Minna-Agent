@@ -143,6 +143,12 @@ function openWithdraw(): void {
   withdrawOpen.value = true
 }
 
+// WP6.1: jump to the account-data page (memory switch + data requests).
+function goAccountData(): void {
+  closeMenu()
+  void router.push('/parent/account-data')
+}
+
 async function confirmWithdraw(): Promise<void> {
   if (withdrawBusy.value) return
   withdrawBusy.value = true
@@ -309,6 +315,11 @@ onUnmounted(() => {
             </div>
             <button type="button" class="ph-menu-item" role="menuitem" @click="openWithdraw">
               {{ t('parent.header.withdrawConsent') }}
+            </button>
+            <!-- WP6.1: the account-data page (memory switch + delete/export
+                 requests) is one tap away from the same dropdown. -->
+            <button type="button" class="ph-menu-item" role="menuitem" data-testid="ph-account-data" @click="goAccountData">
+              {{ t('parent.header.accountData') }}
             </button>
             <button type="button" class="ph-menu-item ph-menu-item--signout" role="menuitem" @click="signOut">
               {{ t('parent.header.signOut') }}
