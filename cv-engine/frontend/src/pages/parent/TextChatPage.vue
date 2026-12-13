@@ -187,7 +187,8 @@ onMounted(() => {
 </script>
 
 <template>
-  <ParentHeader />
+  <!-- WP4: immersive page — the bottom tab bar would cover the own controls. -->
+  <ParentHeader immersive />
   <main class="chat-page">
     <div class="chat-shell mx-auto flex h-full w-full max-w-3xl flex-col px-4 py-6">
     <header class="chat-header">

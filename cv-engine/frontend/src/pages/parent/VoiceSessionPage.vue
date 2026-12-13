@@ -533,7 +533,8 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <ParentHeader />
+  <!-- WP4: immersive page — the bottom tab bar would cover the own controls. -->
+  <ParentHeader immersive />
   <main class="voice-page" :class="`voice-page--${viewState}`">
     <div class="voice-shell">
       <!-- The clone-voice sink lives at the page root so it stays mounted in

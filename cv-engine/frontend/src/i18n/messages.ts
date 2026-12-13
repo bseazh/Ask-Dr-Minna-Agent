@@ -486,6 +486,13 @@ export const baseMessages = {
         empty: '先写一句话再发送吧。',
         tooLong: '已经超过 500 字啦，可以拆成两条慢慢说。',
       },
+      bottomNav: {
+        ariaLabel: '底部导航',
+        home: '首页',
+        voice: '语音',
+        chat: '文字',
+        plan: '我的计划',
+      },
       header: {
         navAria: '快捷导航',
         navHome: '首页',
@@ -1521,6 +1528,13 @@ export const baseMessages = {
         empty: 'Write a sentence first, then send.',
         tooLong: 'That is over 500 characters; try splitting it into two messages.',
       },
+      bottomNav: {
+        ariaLabel: 'Bottom navigation',
+        home: 'Home',
+        voice: 'Voice',
+        chat: 'Chat',
+        plan: 'My plan',
+      },
       header: {
         navAria: 'Quick navigation',
         navHome: 'Home',
@@ -2554,6 +2568,13 @@ export const baseMessages = {
       inputGuard: {
         empty: '先寫一句話再傳送吧。',
         tooLong: '已經超過 500 字啦，可以拆成兩條慢慢說。',
+      },
+      bottomNav: {
+        ariaLabel: '底部導航',
+        home: '首頁',
+        voice: '語音',
+        chat: '文字',
+        plan: '我的計劃',
       },
       header: {
         navAria: '快速導覽',

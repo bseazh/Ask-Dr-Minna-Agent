@@ -171,8 +171,13 @@ test.describe('mobile 375', () => {
 
     await expect(page.getByTestId('ph-minutes')).toBeVisible()
     await expect(page.getByTestId('quick-ask-input')).toBeVisible()
-    // Under 860px the mid nav collapses; the capsule keeps its controls.
+    // Under 860px the mid nav collapses; WP4 moves phone navigation to the
+    // fixed bottom tab bar (home / voice / chat / plan).
     await expect(page.locator('.ph-nav')).toBeHidden()
+    const bottomNav = page.getByTestId('parent-bottom-nav')
+    await expect(bottomNav).toBeVisible()
+    await expect(bottomNav.locator('.pbn-tab')).toHaveCount(4)
+    await expect(bottomNav.locator('.pbn-tab--active')).toHaveText(/首页/)
 
     fs.mkdirSync(OUT_DIR, { recursive: true })
     await page.screenshot({ path: `${OUT_DIR}/w10_mobile_375_full.png`, fullPage: true })

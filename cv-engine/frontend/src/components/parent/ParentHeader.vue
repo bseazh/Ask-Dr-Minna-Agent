@@ -16,6 +16,12 @@ import { withdrawConsent } from '../../services/parentAuth'
 import { getMyLedger } from '../../services/sessionHooks'
 import { fetchParentMe, setParentPassword, type ParentMe } from '../../services/parentAccount'
 import { isWeakPassword } from '../../utils/passwordRules'
+import ParentBottomNav from './ParentBottomNav.vue'
+
+// WP4: immersive pages (text chat, voice session, avatar call) run the bar
+// without the mobile bottom tab bar — their own input/controls live at the
+// bottom edge and the tab bar would cover them.
+const props = defineProps<{ immersive?: boolean }>()
 
 const { t, locale } = useI18n()
 const route = useRoute()
@@ -25,9 +31,6 @@ const me = ref<ParentMe | null>(null)
 const balanceSeconds = ref<number | null>(null)
 const menuOpen = ref(false)
 const capsuleRef = ref<HTMLElement | null>(null)
-// Wave 11: collapsed nav panel for narrow screens (<900px), toggled by the
-// hamburger button that replaces the inline link row.
-const navOpen = ref(false)
 // Wave 15 (Spec 19): publish the live bar height as a page-level CSS var so
 // fixed-viewport pages (text chat) can size themselves to
 // `calc(100dvh - var(--parent-header-h))` and keep the input row on screen —
@@ -97,12 +100,6 @@ function toggleMenu(): void {
 
 function closeMenu(): void {
   menuOpen.value = false
-}
-
-/** Wave 11: mobile nav tap — collapse the panel, then navigate. */
-function goNav(path: string): void {
-  navOpen.value = false
-  void router.push(path)
 }
 
 function openPassword(): void {
@@ -176,7 +173,6 @@ function onOutsideClick(event: MouseEvent): void {
 function onKeydown(event: KeyboardEvent): void {
   if (event.key === 'Escape') {
     menuOpen.value = false
-    navOpen.value = false
     passwordOpen.value = false
     withdrawOpen.value = false
   }
@@ -234,23 +230,8 @@ onUnmounted(() => {
         <span class="ph-brand-text">Ask Dr Minna</span>
       </button>
 
-      <!-- Wave 11: narrow-screen hamburger; the inline link row hides <900px. -->
-      <button
-        type="button"
-        class="ph-burger"
-        :aria-expanded="navOpen"
-        :aria-label="t('parent.header.navAria')"
-        data-testid="ph-burger"
-        @click="navOpen = !navOpen"
-      >
-        <svg v-if="!navOpen" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
-          <path d="M4.5 7h15M4.5 12h15M4.5 17h15" />
-        </svg>
-        <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
-          <path d="m6.5 6.5 11 11m0-11-11 11" />
-        </svg>
-      </button>
-
+      <!-- WP4: the phone-width nav moved to the fixed bottom tab bar; the
+           inline link row remains the desktop nav (<900px it hides). -->
       <nav class="ph-nav" :aria-label="t('parent.header.navAria')">
         <button
           v-for="item in NAV_ITEMS"
@@ -337,19 +318,9 @@ onUnmounted(() => {
       </div>
     </div>
 
-    <!-- Wave 11: collapsed nav panel under the bar on narrow screens. -->
-    <nav v-if="navOpen" class="ph-mobile-nav" :aria-label="t('parent.header.navAria')">
-      <button
-        v-for="item in NAV_ITEMS"
-        :key="item.path"
-        type="button"
-        class="ph-mobile-link"
-        :class="{ 'ph-mobile-link--active': isActive(item.path) }"
-        @click="goNav(item.path)"
-      >
-        {{ t(item.labelKey) }}
-      </button>
-    </nav>
+    <!-- WP4: fixed bottom tab bar (home / voice / chat / plan) on phone
+         widths; immersive pages keep their own bottom controls instead. -->
+    <ParentBottomNav v-if="!props.immersive" />
 
     <!-- Password change sheet -->
     <div v-if="passwordOpen" class="ph-sheet-backdrop" @click.self="passwordOpen = false">
@@ -480,30 +451,8 @@ onUnmounted(() => {
   font-weight: 600;
 }
 
-/* Wave 11: hamburger — hidden on wide screens, the inline nav takes over. */
-.ph-burger {
-  display: none;
-  align-items: center;
-  justify-content: center;
-  width: 34px;
-  height: 34px;
-  border: 1px solid var(--color-border);
-  border-radius: 10px;
-  background: var(--color-card);
-  color: var(--color-heading);
-  cursor: pointer;
-  flex: none;
-}
-
-.ph-burger svg {
-  width: 18px;
-  height: 18px;
-}
-
-.ph-mobile-nav {
-  display: none;
-}
-
+/* WP4: the phone-width hamburger + collapsed panel are gone — navigation on
+   narrow screens is the fixed bottom tab bar (ParentBottomNav). */
 .ph-right {
   margin-left: auto;
   display: flex;
@@ -820,37 +769,6 @@ onUnmounted(() => {
 
   .ph-nav {
     display: none;
-  }
-
-  .ph-burger {
-    display: inline-flex;
-  }
-
-  .ph-mobile-nav {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-    padding: 10px 14px 12px;
-    border-top: 1px solid var(--color-border);
-    background: var(--color-panel);
-  }
-
-  .ph-mobile-link {
-    border: 1px solid var(--color-border);
-    border-radius: 999px;
-    background: var(--color-card);
-    font-family: inherit;
-    font-size: 13px;
-    color: var(--color-body);
-    padding: 8px 16px;
-    cursor: pointer;
-  }
-
-  .ph-mobile-link--active {
-    background: var(--color-primary);
-    border-color: var(--color-primary);
-    color: var(--color-card);
-    font-weight: 600;
   }
 
   .ph-minutes-label {

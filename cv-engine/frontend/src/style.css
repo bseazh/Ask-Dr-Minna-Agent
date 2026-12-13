@@ -181,3 +181,13 @@ body {
 ::-webkit-scrollbar-thumb:hover {
   background: var(--color-secondary);
 }
+
+/* WP4 bottom tab bar: reserve its height on phone widths so lists and action
+   buttons are never covered (specificity beats the scoped .parent-page rules).
+   Immersive pages (chat/voice/avatar) don't mount the bar and use their own
+   full-height layouts, so this only touches the scrolling parent pages. */
+@media (max-width: 899px) {
+  body.parent-cream main.parent-page {
+    padding-bottom: calc(84px + env(safe-area-inset-bottom));
+  }
+}
