@@ -275,3 +275,26 @@ def test_pilot_gate_unit_levels(client):
     with safety.get_engine().begin() as conn:
         conn.execute(safety.text("UPDATE schools SET paused = false WHERE id = :sid"), {"sid": SCHOOL})
     assert safety.pilot_admission_error("sz_ghost", today=date(2026, 12, 13)) is None
+
+
+def test_member_cap_defaults_to_50_for_new_school_rows(client):
+    """F19 close-out (Q-5): 「人数上限默认 50、可改」. Migration 0010 sets the
+    column default, so a school row inserted without a cap starts bounded at
+    50 while rows ops explicitly left NULL stay unlimited (sz_pilot is reset
+    to NULL by the autouse fixture)."""
+    with safety.get_engine().begin() as conn:
+        conn.execute(
+            safety.text(
+                "INSERT INTO schools (id, code, name) VALUES ('sz_cap_default', 'CAPD', '默认帽学校') "
+                "ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name"
+            )
+        )
+    try:
+        with safety.get_engine().begin() as conn:
+            cap = conn.execute(
+                safety.text("SELECT member_cap FROM schools WHERE id = 'sz_cap_default'")
+            ).scalar_one()
+        assert cap == 50
+    finally:
+        with safety.get_engine().begin() as conn:
+            conn.execute(safety.text("DELETE FROM schools WHERE id = 'sz_cap_default'"))
