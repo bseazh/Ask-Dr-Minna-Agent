@@ -186,6 +186,6 @@ Leader 2026-12 下发了里程碑一的合同功能清单（F01–F26 加一项�
 - **测试门禁缺口**：`tests/security/` 不在 `run_domain_tests.sh`、`verify_stage.sh`、`check_all.sh` 任何一项里。
 - **死代码**：前端顶层 10 个组件（约 3100 行）无人引用；连带 `LanguageSwitcher`、`TaskProgressCard`、`CitationPill`、`useWebRTC`、`useDirectWebRTC`、`useVisualInput`、`stores/`、`utils/launchModePreference.ts`；`frontend/public/liukanshan/` 7 张图 7.6MB 全仓零引用。不要删 `useChat.ts`（通话页在用）。
 - **断链 39 处**：历史规格里的本机绝对路径 24 处（`specs/16`、`17`、`18`），上游遗留 6 处，飞书图片语法 9 处（图片在，写法是 `@./`）。
-- **过程产物混在主树**：`docs/reports/` 99 个文件 19.7MB、`.pipeline/` 16 个文件（其中 10 个日志）、根目录 `OVERNIGHT_REPORT.md`、`.task/`、`intent/`，都没有索引；63 个入库文本文件含 `/Users/<用户>/` 绝对路径。
+- **过程产物混在主树**：`docs/reports/` 99 个文件 19.7MB、`.pipeline/` 16 个文件（其中 10 个日志）、根目录 `OVERNIGHT_REPORT.md`、`.task/`、`intent/`，都没有索引；63 个入库文本文件含家目录绝对路径。
 - **手工同步的两份文件已不一致**：`cv-engine/AGENTS.md` 与 `cv-engine/claude.md` 差 1 行。根目录已经用软链解决，这里照做。
 - **不删的**：`frontend-prototype/` 是 v1.13 唯一入库副本；`archive/` 有保留价值；`minna_log.py` 是生产组件。

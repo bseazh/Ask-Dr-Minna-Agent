@@ -44,7 +44,7 @@
 ## 二、后端任务清单（`1:worker-be`）
 
 ### BE-1：OpenViking L0→L1→L2 并发下钻 + 多轮改写 + 结构化 Citations（`minna-core/minna/brain/`）
-- 新建 [minna-core/minna/brain/knowledge.py](file:///Users/Apple/Documents/Project/Ask-Dr-Minna-Agent/github-repo/minna-core/minna/brain/knowledge.py)（或在 `app.py` 拆出独立清晰模块，便于单测）：
+- 新建 `minna-core/minna/brain/knowledge.py`（或在 `app.py` 拆出独立清晰模块，便于单测）：
   1. **18 本书完整中文标题映射表** `BOOK_TITLE_MAP`（动态覆盖 `viking://resources/parenting-books/<slug>/...` 下全部 18 本书）+ 章节标题提取器（从文件名或 L2 正文首行 `# ...` 提取可读中文/英文标题，去除 `Dr-Minna-Library_`、`v0.2_2`、哈希后缀、`.md`、下划线等噪声）。
   2. **多轮上下文检索改写** `build_retrieval_query(messages: list[dict]) -> tuple[str, bool]`：
      - 取最新一条 user 消息；若长度 ≤ 18 字或命中指代追问模式，自动向前提取最近 1–2 条 user 消息核心片段拼接（总长 ≤ 200 字），返回 `(query, rewritten=True)`。
@@ -53,19 +53,19 @@
      - 在剩余预算内（`voice` 总上限 `0.8s`，`text` 总上限 `1.2s`），用 `asyncio.gather` + `asyncio.wait_for` 对入选 Top-3 并发拉取 `GET /api/v1/content/read?uri=...`（L2）→ 失败/目录则 `GET /api/v1/content/overview?uri=...`（L1）→ 否则保留 L0 `abstract`；
      - 清洗正文噪声，返回 `RetrievalResult(context_text, citations, latency_ms, dr_minna_hit, depths_used, rewritten_query)`；
      - `ov_knowledge_latency.log` 仅记录统计指标（`latency_ms`, `dr_minna_hit`, `depths`, `rewritten`, `citation_count`，严格零原文）。
-- 更新 [minna-core/minna/brain/app.py](file:///Users/Apple/Documents/Project/Ask-Dr-Minna-Agent/github-repo/minna-core/minna/brain/app.py)：
+- 更新 `minna-core/minna/brain/app.py`：
   - 接收 `X-Minna-Channel`（`text` | `voice`，默认 `voice` 以保低延迟）；
   - 在 SSE 响应中先发射 `minna_meta (stage="searching")`，检索完成后发射 `minna_meta (stage="citations", citations=[...])`，再流式输出 LLM 正文（正文严格走既有去 AI 味、零引用清洗门禁）；
   - 非流式 JSON 响应中同步附带 `minna_meta` 字段。
 
 ### BE-2：`/api/v1/chat/text` 透传多轮 `history` 与 `X-Minna-Channel: text`
-- 更新 [minna-core/minna/api/app.py](file:///Users/Apple/Documents/Project/Ask-Dr-Minna-Agent/github-repo/minna-core/minna/api/app.py)（及请求 schema）：
+- 更新 `minna-core/minna/api/app.py`（及请求 schema）：
   - `TextChatRequest` 增加可选 `history: list[dict[str, str]] | None = None`（仅保留最近 4 条 `user`/`assistant`，单条截断 500 字，严禁记录日志原文）；
   - 转发给 `brain /v1/chat/completions` 时携带 `X-Minna-Channel: text` 与组装好的 `messages = [*history, {"role": "user", "content": req.message[:2000]}]`；
   - 透传 `brain` 的 `minna_meta` SSE 帧给前端。
 
 ### BE-3：语音实时链路透传 `minna_meta` 到 `/ws/chat/{sessionId}`
-- 检查 [cv-engine/inference/plugins/llm/openai_plugin.py](file:///Users/Apple/Documents/Project/Ask-Dr-Minna-Agent/github-repo/cv-engine/inference/plugins/llm/openai_plugin.py) 与 [cv-engine/server/internal/orchestrator/orchestrator.go](file:///Users/Apple/Documents/Project/Ask-Dr-Minna-Agent/github-repo/cv-engine/server/internal/orchestrator/orchestrator.go)：
+- 检查 `cv-engine/inference/plugins/llm/openai_plugin.py` 与 `cv-engine/server/internal/orchestrator/orchestrator.go`：
   - 确保 `openai_plugin.py` 解析 `brain` SSE 时遇到 `minna_meta` 帧**不会报错或当作正文朗读**，而是通过安全元数据事件（或 gRPC/WS 扩展事件 `kb_status` / `citations`）透传给前端 `/ws/chat/{sessionId}`（如 `{"type": "kb_status", "stage": "searching", "label": "正在查阅周博士资料…"}` 与 `{"type": "citations", "citations": [...]}`）；
   - 若 `openai_plugin.py` 侧 gRPC 协议改动过大，也允许在 `orchestrator` 调用 `brain` 或通过现有 `wsHub.BroadcastJSON` 推送 `kb_status` / `citations` 事件，要求：**语音播报正文绝不混入元数据，前端语音字幕气泡稳定收到真实 `citations`**。
 
@@ -82,21 +82,21 @@
 ## 三、前端任务清单（`2:worker-fe`）
 
 ### FE-1：SSE / WS 元数据通道与公共引用依据组件
-- 更新 [cv-engine/frontend/src/services/parentAuth.ts](file:///Users/Apple/Documents/Project/Ask-Dr-Minna-Agent/github-repo/cv-engine/frontend/src/services/parentAuth.ts)（`streamChatText`）与 [cv-engine/frontend/src/services/sessions.ts](file:///Users/Apple/Documents/Project/Ask-Dr-Minna-Agent/github-repo/cv-engine/frontend/src/services/sessions.ts)：
+- 更新 `cv-engine/frontend/src/services/parentAuth.ts`（`streamChatText`）与 `cv-engine/frontend/src/services/sessions.ts`：
   - `streamChatText` 支持可选 `history` 参数与可选回调 `{ onMeta?: (meta: ChatKnowledgeMeta) => void }`；
   - `parseSseLine` 识别 `chunk.minna_meta`（`stage === 'searching' | 'citations'`），走 `onMeta` 回调而不拼入正文。
-- 新建公共组件 [cv-engine/frontend/src/components/parent/CitationPill.vue](file:///Users/Apple/Documents/Project/Ask-Dr-Minna-Agent/github-repo/cv-engine/frontend/src/components/parent/CitationPill.vue)：
+- 新建公共组件 `cv-engine/frontend/src/components/parent/CitationPill.vue`：
   - **风格**：贴合全站奶油绿温暖极简视觉，**零 Emoji**（用精致线性书本/展开内联 SVG）；
   - **默认折叠态**：克制小胶囊，含周博士命中时显示 `周博士理念 · 参考 N 处`（其余显示 `育儿资料库 · 参考 N 处`），带平滑旋转箭头；
   - **点击展开态**：柔和浅奶绿卡片列出每条依据的中文书名、章节主题、精炼摘要与「深度原文 / 概览」小徽标（严格防御性过滤，绝不渲染任何 `viking://`）。
   - 同步提供轻量检索中提示状态条（`正在查阅周博士资料…` + 柔和脉冲呼吸点）。
 
 ### FE-2：接入文字对话 (`/parent/chat`) 与语音对话 (`/parent/voice`)
-- 更新 [cv-engine/frontend/src/pages/parent/TextChatPage.vue](file:///Users/Apple/Documents/Project/Ask-Dr-Minna-Agent/github-repo/cv-engine/frontend/src/pages/parent/TextChatPage.vue)：
+- 更新 `cv-engine/frontend/src/pages/parent/TextChatPage.vue`：
   - 每次发送携带最近 4 轮 `history`；
   - 检索阶段展示「正在查阅周博士资料…」，收到首字后平滑过渡为流式气泡；
   - 回复气泡下方渲染 `<CitationPill :citations="turn.citations" />`（有依据才渲染，默认折叠，可点击展开）。
-- 更新 [cv-engine/frontend/src/composables/useLiveKitVoice.ts](file:///Users/Apple/Documents/Project/Ask-Dr-Minna-Agent/github-repo/cv-engine/frontend/src/composables/useLiveKitVoice.ts) 与 [cv-engine/frontend/src/pages/parent/VoiceSessionPage.vue](file:///Users/Apple/Documents/Project/Ask-Dr-Minna-Agent/github-repo/cv-engine/frontend/src/pages/parent/VoiceSessionPage.vue)：
+- 更新 `cv-engine/frontend/src/composables/useLiveKitVoice.ts` 与 `cv-engine/frontend/src/pages/parent/VoiceSessionPage.vue`：
   - 消费 `/ws/chat/{sessionId}` 的 `kb_status` 与 `citations` 事件（及文字输入降级路径的 `onMeta`）；
   - 在右侧实时字幕区，周博士思考时显示「正在查阅周博士资料…」，回复字幕气泡下方渲染 `<CitationPill :citations="turn.citations" />`。
 

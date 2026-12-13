@@ -62,7 +62,7 @@
 
 ## 执行偏差与理由
 
-1. **Notma/Goalctl 派发基础设施不可用**：本机 notma-cli 默认 workspace 指向 `/Users/wow/Documents/CBD/ZH/team-workspace`（无权限，本机不存在），仓库内亦无 `.notma/`，goalctl 派发链路无法建立。改走 goal-autopilot 的 **direct execution**：编排 Agent 直接派发实现子代理，独立 Review 由独立会话代理执行（codex 不可用时 claude），验收命令照 plan.md 逐条跑。
+1. **Notma/Goalctl 派发基础设施不可用**：本机 notma-cli 默认 workspace 指向用户 wow 家目录下的 `Documents/CBD/ZH/team-workspace`（无权限，本机不存在），仓库内亦无 `.notma/`，goalctl 派发链路无法建立。改走 goal-autopilot 的 **direct execution**：编排 Agent 直接派发实现子代理，独立 Review 由独立会话代理执行（codex 不可用时 claude），验收命令照 plan.md 逐条跑。
 2. **不做 1.10 生产切换**：plan 划给运维岗且需生产服务器操作，夜间不得执行生产变更；本 Goal 只做本地实现、演练与验证。生产探针结论：未测（运维岗 1.1）。
 3. **T1 切换模式定为 `auth_mode: trusted`**（plan 引用的 trusted.py 即此插件）：api_key 模式下根密钥被数据接口 403 拒绝，1.10 切换清单须按 `--auth-mode trusted` 执行。
 4. **AGENTS.md 未提交改动与 CLAUDE.md/intent/docs/plans 不属于本任务**，不提交不还原（plan 待确认第 16 项）。
@@ -75,7 +75,7 @@
 - 环境：`MINNA_DATABASE_URL=postgresql+psycopg://postgres@localhost:5432/minna_test`（本机无 `haizhao` 角色，须显式 `postgres@`）。
 - 基线（`main@75756b9`）：domains **355 passed** + integration **1 passed**，EXIT=0。
 - 本机 OpenViking 0.5.6 dev 实例：`http://127.0.0.1:1933`（编排者为 T1/T2 探针与 T4 取数拉起，PID 6782，日志 /tmp/ov-local-server.log；终验收已停止回收，见「资源收尾」）。
-- Phase 4 改造前基线 worktree：`/Users/haizhao/project/minna/worktrees/ov-baseline-75756b9`（detached @75756b9）。
+- Phase 4 改造前基线 worktree：`~/project/minna/worktrees/ov-baseline-75756b9`（detached @75756b9）。
 - reviewer=codex 可用性：codex-cli 0.144.5 在 PATH，但 **T1/T2/T3/T4 四次评审派发前均确认认证令牌过期**（`access token could not be refreshed`，需交互式 `codex login`）→ 按用户预设降级 claude 独立会话评审（每 Phase 独立新会话，与实现者隔离）。
 
 ## 改动文件清单
@@ -88,7 +88,7 @@
 ## 资源收尾（终验收时点）
 
 - **本机 OpenViking 0.5.6 dev 实例（PID 6782，127.0.0.1:1933）**：编排者为 Phase 1/2 探针与 Phase 4 取数拉起，任务结束已停止并复查 1933 端口释放。其 cwd 相对数据目录 `minna-core/.openviking/`（约 78M，含灌书 media，untracked）**保留在磁盘**——收尾删除请求被权限系统拒绝，未强删；内容全部可由 `scripts/ov_reimport_books.py` 重灌重建，不需要时可手动 `rm -rf minna-core/.openviking/`。重启方法：`uv tool run openviking-server …`（见 /tmp/ov-local-server.log 历史命令）＋ `cd minna-core && ../cv-engine/.venv/bin/python scripts/ov_reimport_books.py` 灌书。
-- **基线 worktree `/Users/haizhao/project/minna/worktrees/ov-baseline-75756b9`（detached @75756b9）**：保留——ACC-P7-06 阈值拍定后 rerun 基线对照仍需要它；纯只读参照（无独立提交、无 WIP），裁决完成后可 `git worktree remove` 回收。
+- **基线 worktree `~/project/minna/worktrees/ov-baseline-75756b9`（detached @75756b9）**：保留——ACC-P7-06 阈值拍定后 rerun 基线对照仍需要它；纯只读参照（无独立提交、无 WIP），裁决完成后可 `git worktree remove` 回收。
 - **进程/端口终态复查**：无 pytest/uvicorn/run_eval 残留进程；18100/15051/18080/15173/18110/8082/1933 全部无监听。run_eval 各轮自拉的 api/brain 由脚本 finally 回收（stdout `reclaim … port re-checked free`）。
 - **临时产物**：`/tmp` 下探针输出、config_check 目录、测试日志（accept-t3/t4r 等）留给系统清理；早期中间评测产物 `docs/reports/eval/eval_p7_20261210-193953_{tested,}/194204_baseline`（修复前代码生成，schema 与入库代码不一致，**未入库**）保留在磁盘——删除请求被权限系统拒绝，确认无用后可手动删除；仓库工作树仅剩本报告与提交排除项（AGENTS.md 未提交改动、CLAUDE.md、intent/、docs/plans/）。
 

@@ -107,7 +107,7 @@ WP8 上线切换演练 → 正式切换
 | existing | `minna-core/tests/scripts/test_phase3_cleanup_baseline.py`、`test_release_scripts.py`、`test_phase2_release_checks.py` | 修改 | 它们断言体检脚本和红线脚本的内容，脚本改了要跟着改；`test_phase2_release_checks.py:50` 写死了 `PASS 5 / FAIL 0`，红线加第 6 条必破 | 打开看各自断言了什么。已看过：三份里没有永远为真的断言 |
 | existing | `AGENTS.md`、`README.md`、`HANDOFF.md`、`docs/README.md`、`specs/00_认知地图与执行总纲.md` | 修改 / 移动 | 五套入口说法（K1、K2）。搬动 `HANDOFF.md`、`specs/00` 会新增 8 条断链，要和 K7 在同一个提交里改 | — |
 | existing | `docs/13_项目目录与文件功能地图.md`、`docs/07_验收对照表.md`、`docs/08_部署与测试入口.md` | 修改 | 文件地图按实际重写；验收对照表登记本轮新待验收项；启动说明改对（K4） | — |
-| existing | `specs/16`、`17`、`18` 三份规格，以及另外二十来个含本机绝对路径的入库 Markdown | 修改 | 本机绝对路径改成仓库相对路径（K7）。入库的 Markdown 里共 24 个文件、118 行（`docs/reports` 54 行、`specs` 29 行、`intent` 20 行、`docs/plans` 7 行等）。另有 2 处 spec 没列的断链：`cv-engine/AGENTS.md:3`、`cv-engine/claude.md:3` 引用的 `AGENTS.local.md` 不存在 | `git grep -n '/Users/'` 列全 |
+| existing | `specs/16`、`17`、`18` 三份规格，以及另外二十来个含本机绝对路径的入库 Markdown | 修改 | 本机绝对路径改成仓库相对路径（K7）。入库的 Markdown 里共 24 个文件、118 行（`docs/reports` 54 行、`specs` 29 行、`intent` 20 行、`docs/plans` 7 行等）。另有 2 处 spec 没列的断链：`cv-engine/AGENTS.md:3`、`cv-engine/claude.md:3` 引用的 `AGENTS.local.md` 不存在 | 全库 grep 家目录前缀，数出 24 文件 118 行 |
 | existing | `.gitignore` | 修改 | 加上体检报告等检查产物的忽略规则（K8） | — |
 | existing | `.pipeline/` 下 10 个 `.log`、根目录 `OVERNIGHT_REPORT.md` | 取消跟踪 / 移动 | 日志不该入库；报告归到 `docs/reports/`（K8）。但这些日志被 `docs/07` 和 OpenViking 调优计划当作证据引用，直接删掉会让那两份文档的说法失去出处，去留见 Q-13 | `git ls-files .pipeline`；`git grep -n '\.pipeline' -- docs specs intent` |
 | existing | `cv-engine/claude.md` | 改成软链 | 和 `cv-engine/AGENTS.md` 只差第 63 行（K9）。根目录已有先例：`CLAUDE.md -> AGENTS.md`，git 记录为 120000 | — |
@@ -461,6 +461,15 @@ WP8 上线切换演练 → 正式切换
    type-check）；E2E 首轮 2 失败均为 18118 启动环境漏配（`MINNA_MAX_CONCURRENT_AVATAR=1` 与
    `BRAIN_INTERNAL_TOKEN`，config 头部有写），补齐后复跑绿。
 6. 断链清零；过程产物归位；`cv-engine/claude.md` 改软链。
+   **实际做法（WP0.6 回填，2026-12-13，记录见 `docs/reports/milestone-1/features/wp0.6-断链清零与归档/report.md`）：**
+   入库 Markdown 绝对路径清零（78 行 / 89 处，四类改写：仓库内删前缀 12、`~/` 化 46、旧机 `file:///Users/Apple/…`
+   死链接降级行内代码 24、特殊语义行逐句改 6；评测 JSON 快照与活代码默认路径按边界保留）。`.pipeline` 16 个
+   跟踪文件逐个 `cmp` 校验后归档到仓库外 `~/reports/2026-12-13-ov-tuning-pipeline-archive/` 再从仓库删除，
+   docs/07（9 处）与调优 plan（7 处）引用改指归档位置，交接提示词清单保留 `.pipeline/` 并注明去向。根目录
+   `OVERNIGHT_REPORT.md` 入位 `docs/reports/`（3 处引用改新路径，历史审计句加括注）。`cv-engine/claude.md`
+   改软链→`AGENTS.md`（120000，第 63 行漂移随之消失），`cv-engine/AGENTS.md:3` 死 `@./AGENTS.local.md`
+   删除，根 `AGENTS.md` 的「两份手工同步」踩坑条改写为软链事实。校验器 0 missing / 0 broken；全量门禁绿
+   （minna-core 773 过 4 跳、pytest 231 过 + go 全 ok）；E2E 未跑（本批零前端文件改动，WP0.5 已验前端全绿）。
 
 ### WP1 设计变量与字体
 

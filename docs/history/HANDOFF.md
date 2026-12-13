@@ -92,7 +92,7 @@
 
 ## 六、目录：读哪里，不读哪里
 
-项目根目录 `/Users/Apple/Documents/Project/Ask-Dr-Minna-Agent/`：
+项目根目录 `~/Documents/Project/Ask-Dr-Minna-Agent/`：
 
 ```
 ├── README.md              导航

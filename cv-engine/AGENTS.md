@@ -1,7 +1,5 @@
 # Project Guidelines
 
-@./AGENTS.local.md
-
 1. All code comments must be written in English.
 2. Frontend changes must consider internationalization and include both Chinese and English user-facing text where applicable.
 3. When modifying code, follow the minimum-change principle and keep edits narrowly scoped.

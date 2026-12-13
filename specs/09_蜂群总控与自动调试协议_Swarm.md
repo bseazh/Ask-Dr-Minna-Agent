@@ -1,6 +1,6 @@
 # Spec 09：无头服务器蜂群总控、端到端自调试与 GitHub 同步协议（Swarm Playbook）
 
-> 适用对象：运行在无头服务器 `ssh haizhao`（路径 `/Users/haizhao/project/Ask-Dr-Minna-Agent`）`tmux` 会话 `minna-swarm` 中的 **Claude Code CLI (`cc-d`) Main 主控 Agent** 及全部子 Agent。
+> 适用对象：运行在无头服务器 `ssh haizhao`（路径 `~/project/Ask-Dr-Minna-Agent`）`tmux` 会话 `minna-swarm` 中的 **Claude Code CLI (`cc-d`) Main 主控 Agent** 及全部子 Agent。
 
 ---
 
@@ -61,7 +61,7 @@
 
 ## 三、严禁触碰的红线（每次 Commit 前自动检查）
 
-1. **绝不提交凭据**：`private-workspace/`、`*.env` 严禁进入 git 暂存区（凭据位于仓库外 `/Users/haizhao/project/private-workspace/`，权限 `600`）。
+1. **绝不提交凭据**：`private-workspace/`、`*.env` 严禁进入 git 暂存区（凭据位于仓库外 `~/project/private-workspace/`，权限 `600`）。
 2. **绝不绕过 Brain**：所有问答入口必经 `minna-core/minna/brain`，延迟日志严禁出现用户问句原文。
 3. **绝不破坏生产冒烟基线**：保留 `/minna/baidu`、MiniMax 语速 `1.0`、克隆音色 `minna_cn_clone02`；Go 编译务必加 `-p 2`。
 4. **每次 Push 必带测试证据**：Commit message 或 PR 描述中写明 `verify_stage.sh` 的 PASS/WARN/FAIL 汇总。

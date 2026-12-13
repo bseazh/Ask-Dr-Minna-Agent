@@ -33,7 +33,7 @@
 
 #### 1.2 家长端首页 1:1 对标 `Sample Webpage.png` 左一列商业级精修
 - **Hero 区**：使用已入库的 `/images/dr-minna-chau.jpeg` 真人肖像替换绿色渐变圆圈，保留温和绿 `#2d6a4f` 主按钮 + 4 枚精致线性信任微标（专业可靠 / 实用策略 / 温暖陪伴 / 中英双语），**删掉「试听两分钟提醒」开发测试按钮**；
-- **育儿视频库八分类**：改为 **2 列宽卡片（移动端）/ 4 列（桌面端）**，每卡配精致线性 SVG 图标 + 标题 + 时长，点击后进入真实 `<video controls>` 播放页（实测上传 `/Users/haizhao/project/minna/000-Assets/sample-videos/sample_video_1.mp4` 和 `sample_video_2.mp4` 到后台并能在家长端点击真实播放与拖动进度条！）；
+- **育儿视频库八分类**：改为 **2 列宽卡片（移动端）/ 4 列（桌面端）**，每卡配精致线性 SVG 图标 + 标题 + 时长，点击后进入真实 `<video controls>` 播放页（实测上传 `~/project/minna/000-Assets/sample-videos/sample_video_1.mp4` 和 `sample_video_2.mp4` 到后台并能在家长端点击真实播放与拖动进度条！）；
 - **「给疲惫的你」音频卡**：直接引入已生成的实景配图 `/images/calm-headphones.jpg` + 绿色大播放键 + 音频时长；
 - **「实用工具箱」3 张卡片**：直接引入已生成的 3 张实景缩略图 `/images/tool-visual-schedule.jpg`、`/images/tool-behavior-chart.jpg`、`/images/tool-praise-cards.jpg`，拼出与 `Sample Webpage.png` 左列同水准的高级质感！
 

@@ -74,7 +74,7 @@
   - `cv-engine/frontend/src/pages/parent/HomePage.vue` 及全部 `/parent/*` 页面引入 `ParentHeader`
   - `cv-engine/frontend/src/pages/admin/AdminLoginPage.vue`（登录成功后默认跳转 **`/admin/upload`**，不再跳旧 `/admin/knowledge`！）
 - **要求**：
-  - `ParentHeader.vue` 采用温润奶油白顶栏 + 深绿字，对齐 [Sample Webpage.png](file:///Users/Apple/Documents/Project/Ask-Dr-Minna-Agent/000-Assets/User_requirements/03_SOURCES/Sample%20Webpage.png) 质感：左侧品牌标识 `Ask Dr Minna`（点回 `/parent`）；中间快捷导航（`首页` / `视频库` / `工具箱` / `我的计划`）；右侧展示 **剩余面对面分钟徽标** + **语言切换（简/繁/EN）** + **账号头像胶囊**（点开下拉支持：查看当前账号与校区、**修改密码**、**撤回知情同意**、**切换账号 / 退出登录**）。
+  - `ParentHeader.vue` 采用温润奶油白顶栏 + 深绿字，对齐 `Sample Webpage.png` 质感：左侧品牌标识 `Ask Dr Minna`（点回 `/parent`）；中间快捷导航（`首页` / `视频库` / `工具箱` / `我的计划`）；右侧展示 **剩余面对面分钟徽标** + **语言切换（简/繁/EN）** + **账号头像胶囊**（点开下拉支持：查看当前账号与校区、**修改密码**、**撤回知情同意**、**切换账号 / 退出登录**）。
   - 首页 `HomePage.vue` 在八分类下方增加对齐参考图的 **「快速问问 Dr Minna」直达输入框**（输入问题按回车直接带着问题跳 `/parent/chat` 发起问答！）。
 
 ### M-E2（重头戏！）：全新家长端面对面数字人通话页 `ParentAvatarCallPage.vue`（彻底替换老百度/CyberVerse 暗黑工程页！）
@@ -149,6 +149,6 @@
    - 在腾讯云生产环境运行新版 `seed_rich_media.py`（注入 `MINNA_STORE_BACKEND=postgres` 与 `MINIMAX_API_KEY`），把 16 条真实带周博士人声讲解的育儿微课 MP4 + 封面图落盘到生产；
    - 运行 `python3 scripts/e2e_prod_verify.py` 拿到 **6/6 PASS（0 Mock, 0 FAIL）** 的真实校验报告！
 3. **更新验收台账与飞书图文汇报**：
-   - 根据实测结果更新 [docs/07_验收对照表.md](file:///Users/Apple/Documents/Project/Ask-Dr-Minna-Agent/github-repo/docs/07_验收对照表.md) 中已通过的 `ACC-*` 项状态并提交推送 `origin/main`；
+   - 根据实测结果更新 `docs/07_验收对照表.md` 中已通过的 `ACC-*` 项状态并提交推送 `origin/main`；
    - 用 `lark-cli` 将 Wave 10 完整成果、Zero-Mock 6/6 真校验结果表、以及 6 张新版高清截图写入 `https://zhihui-ai.feishu.cn/wiki/L9vDwRFkOikj31kVe1IcgpK5nwf?from=from_parent_docx`；
    - 清理全部临时文件与测试进程。

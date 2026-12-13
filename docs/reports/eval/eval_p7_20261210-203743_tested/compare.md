@@ -1,7 +1,7 @@
 # eval_p7 改造前后对照（同一数据集）
 
-- 被测树（改造后）：`/Users/haizhao/project/minna/repo/minna-core`
-- 基线树（改造前）：`/Users/haizhao/project/minna/worktrees/ov-baseline-75756b9/minna-core`
+- 被测树（改造后）：`minna-core`
+- 基线树（改造前）：`~/project/minna/worktrees/ov-baseline-75756b9/minna-core`
 - 数据集：replay_cases 2 条 / golden 22 问（两棵树同一份，未改动）
 
 ## 检索层

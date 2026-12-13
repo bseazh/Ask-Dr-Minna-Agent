@@ -41,36 +41,36 @@
 ## 二、后端任务清单（`1:worker-be`）
 
 ### BE-1：环境加载与 `tencent-voice.yaml` 调优
-- [cv-engine/scripts/minna_run.py](file:///Users/Apple/Documents/Project/Ask-Dr-Minna-Agent/github-repo/cv-engine/scripts/minna_run.py)：增加加载 `PRIVATE / 'livekit.env'`（文件存在时注入 `LIVEKIT_URL`、`LIVEKIT_PUBLIC_URL`、`LIVEKIT_API_KEY`、`LIVEKIT_API_SECRET`）。
-- [deploy/tencent-voice.yaml](file:///Users/Apple/Documents/Project/Ask-Dr-Minna-Agent/github-repo/deploy/tencent-voice.yaml)：
+- `cv-engine/scripts/minna_run.py`：增加加载 `PRIVATE / 'livekit.env'`（文件存在时注入 `LIVEKIT_URL`、`LIVEKIT_PUBLIC_URL`、`LIVEKIT_API_KEY`、`LIVEKIT_API_SECRET`）。
+- `deploy/tencent-voice.yaml`：
   - `livekit` 增加 `public_url: ${LIVEKIT_PUBLIC_URL}`；
   - `inference.asr.qwen.vad_silence_duration_ms: 1200`；
   - `inference.tts.default: minimax`，`inference.tts.minimax.voice: minna_cn_clone03`，`speech_rate: 1.0`，`transport: bidi`，`model: speech-2.8-hd`；
   - 保留 `max_concurrent: 8`。
 
 ### BE-2：`cv-engine` Go Server + Python Inference 支持按会话 LiveKit 模式与三语双音色路由
-- [cv-engine/server/internal/config/config.go](file:///Users/Apple/Documents/Project/Ask-Dr-Minna-Agent/github-repo/cv-engine/server/internal/config/config.go)：`LiveKitConfig` 增加 `PublicURL string` (`yaml:"public_url"`), 兼容环境变量 `LIVEKIT_PUBLIC_URL`。
-- [cv-engine/server/internal/api/handlers.go](file:///Users/Apple/Documents/Project/Ask-Dr-Minna-Agent/github-repo/cv-engine/server/internal/api/handlers.go)：
+- `cv-engine/server/internal/config/config.go`：`LiveKitConfig` 增加 `PublicURL string` (`yaml:"public_url"`), 兼容环境变量 `LIVEKIT_PUBLIC_URL`。
+- `cv-engine/server/internal/api/handlers.go`：
   - `CreateSessionRequest` 增加 `Language string` (`json:"language"`, 枚举 `zh-CN` | `yue` | `en`, 默认 `zh-CN`) 和 `StreamingMode string` (`json:"streaming_mode"`, 支持 `"livekit"` / `"direct"`，当 `audio_only=true` 且未显式指定时默认 `"livekit"`；`livekit` 模式下 Room 名称加前缀 `minna-voice-<sessionID>` 以防与同机其他项目冲突)。
   - 返回的 `resp.LiveKitURL` 优先取 `r.cfg.LiveKit.PublicURL`（若非空），否则回退 `r.cfg.LiveKit.URL`；而服务端 `RoomManager` & `Bot` 仍连内网 `r.cfg.LiveKit.URL` (`ws://127.0.0.1:7880`)。
   - 将 `language` 写入 `session` 元数据，并按规则计算 `tts_voice`：
     - `language == "yue"` → `minna_yue_clone01`
     - 其他 (`zh-CN` / `en`) → `minna_cn_clone03`
-- [cv-engine/server/internal/orchestrator/orchestrator.go](file:///Users/Apple/Documents/Project/Ask-Dr-Minna-Agent/github-repo/cv-engine/server/internal/orchestrator/orchestrator.go)：
+- `cv-engine/server/internal/orchestrator/orchestrator.go`：
   - `SetupSession` 根据 session 级 `streamingMode`（`"livekit"` vs `"direct"`）选择创建 `livekit.Bot` 还是 `direct.Peer`（确保 L2 语音走 LiveKit，L3 百度数字人不受破坏）。
   - 调用 LLM（Brain `/v1/chat/completions`）时透传 `language`（通过请求头 `X-Minna-Language` 及 body 可选字段 / system context）；
   - 调用 gRPC TTS (`SynthesizeStream`) 时透传 `tts_voice`（`minna_cn_clone03` 或 `minna_yue_clone01`），保证 `minimax_tts_plugin.py` 按会话锁定音色。
   - 确认打断逻辑（`Interrupt` / 用户开口 VAD start）：立即 cancel LLM + 清空 TTS 队列 + 停止 LiveKit Bot 音频帧推送，确保停播延迟 ≤ 500ms。
-- [cv-engine/inference/plugins/asr/qwen_asr_plugin.py](file:///Users/Apple/Documents/Project/Ask-Dr-Minna-Agent/github-repo/cv-engine/inference/plugins/asr/qwen_asr_plugin.py)：
+- `cv-engine/inference/plugins/asr/qwen_asr_plugin.py`：
   - 支持从会话配置读取 `language` 提示（`zh` / `yue` / `en`）及 `vad_silence_duration_ms=1200`，优化粤语与英文识别准确率。
-- [cv-engine/inference/plugins/tts/minimax_tts_plugin.py](file:///Users/Apple/Documents/Project/Ask-Dr-Minna-Agent/github-repo/cv-engine/inference/plugins/tts/minimax_tts_plugin.py)：
+- `cv-engine/inference/plugins/tts/minimax_tts_plugin.py`：
   - 默认音色更新为 `minna_cn_clone03`；
   - 确认 `request_config.voice` 生效（`minna_yue_clone01` / `minna_cn_clone03`），并在安全日志中只记录 `voice_id` 与首块耗时 `first_chunk_ms`（零原文、零密钥）。
 - 旧语音域的服务实现（已于 Phase 3.1 下线）及全仓库角色卡/默认配置：
   - 将 `minna_cn_clone02` 全部更新为 `minna_cn_clone03`（国/英）与 `minna_yue_clone01`（粤）。
 
 ### BE-3：周博士内容加权 + 去 AI 味 + 彻底零引用（`minna-core/minna/brain/`）
-- [minna-core/minna/brain/app.py](file:///Users/Apple/Documents/Project/Ask-Dr-Minna-Agent/github-repo/minna-core/minna/brain/app.py) 与 [minna-core/minna/brain/prompts.py](file:///Users/Apple/Documents/Project/Ask-Dr-Minna-Agent/github-repo/minna-core/minna/brain/prompts.py)：
+- `minna-core/minna/brain/app.py` 与 `minna-core/minna/brain/prompts.py`：
   1. **彻底移除引用目录**：
      - 删除 `KNOWLEDGE_INSTRUCTION` 中要求点出书名/出处的语句；
      - `_absorb()` 严禁在 chunk 中拼接 `(出处: viking://...)` 或任何 URI/文件名；
@@ -103,14 +103,14 @@
 ## 三、前端任务清单（`2:worker-fe`）
 
 ### FE-1：新建 `useLiveKitVoice.ts`，彻底替换旧语音链路
-- 新建 [cv-engine/frontend/src/composables/useLiveKitVoice.ts](file:///Users/Apple/Documents/Project/Ask-Dr-Minna-Agent/github-repo/cv-engine/frontend/src/composables/useLiveKitVoice.ts)：
+- 新建 `cv-engine/frontend/src/composables/useLiveKitVoice.ts`：
   - 使用 `livekit-client` (`Room`, `RoomEvent`, `Track`, `ConnectionState`) 连接 `livekit_url` (`wss://call-minna.hehaizhao.site/livekit`) 与 `livekit_token`；
   - 发布本地麦克风（开启 `echoCancellation: true, noiseSuppression: true, autoGainControl: true`）；
   - 订阅远端音频轨自动挂接到 `<audio autoplay playsinline>` 播放周博士 MiniMax 克隆音色（兼容 Safari / 移动端用户手势解锁 AudioContext）；
   - 通过 `/ws/chat/{sessionId}` 实时收发字幕（流式 ASR 识别气泡 + Dr Minna 回复气泡）、对话状态（`connecting` / `listening` / `thinking` / `speaking` / `error`）与打断事件；
   - 支持用户开口自然打断（LiveKit 全双工）及手动点击「打断/停播」按钮；
   - 结束通话时完整 `room.disconnect()` + `DELETE /api/v1/sessions/{id}` + `finishSession()`（L2 计费恒 0）。
-- 改造 [cv-engine/frontend/src/pages/parent/VoiceSessionPage.vue](file:///Users/Apple/Documents/Project/Ask-Dr-Minna-Agent/github-repo/cv-engine/frontend/src/pages/parent/VoiceSessionPage.vue)：
+- 改造 `cv-engine/frontend/src/pages/parent/VoiceSessionPage.vue`：
   - **彻底删除**所有 `SpeechRecognition` / `webkitSpeechRecognition` / `window.speechSynthesis` 代码与旧语音 composable 的裸 WebRTC / REST 录音降级路径；
   - 连接失败/麦克风被拒/网络中断时，展示清晰温和的奶油绿重试卡片与操作指引，绝不降级浏览器机械音；
   - 零 Emoji（全用精致内联 SVG 图标）。

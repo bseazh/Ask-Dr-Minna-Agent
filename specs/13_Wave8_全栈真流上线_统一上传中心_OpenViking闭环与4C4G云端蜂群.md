@@ -138,7 +138,7 @@
 - **具体落地文件与操作**：
   1. **升级 `scripts/swarm_ctl.sh` + 新增 `scripts/swarm_bootstrap.sh`（跨 Mac `haizhao` 与 Linux 腾讯云自适应）**：
      - 自动检测 OS 与 `SWARM_MODE`（`haizhao` 默认 `full` 4 窗口：`0:main, 1:worker-be, 2:worker-fe, 3:ops`；腾讯云 Linux 4C4G 默认 `cloud-lite` 2 窗口：`0:main, 1:ops`）；
-     - 去除硬编码的 `/Users/haizhao/...` 路径，自适应 `/opt/homebrew/bin`、`/usr/local/bin`、`~/.nvm`、`~/.local/bin`；
+     - 去除硬编码的本机家目录绝对路径，自适应 `/opt/homebrew/bin`、`/usr/local/bin`、`~/.nvm`、`~/.local/bin`；
      - 在 `cloud-lite` 模式下启动 `claude`（`cc-d`）时自动注入 `NODE_OPTIONS="--max-old-space-size=384"`，且当执行 `dispatch be` / `dispatch fe` 时在 `cloud-lite` 模式自动路由给 `0: main` 串行安全执行，接口 100% 兼容！
      - `scripts/swarm_ctl.sh` 新增远程穿透参数：`./scripts/swarm_ctl.sh --cloud status` / `./scripts/swarm_ctl.sh --cloud dispatch main "<指令>"`，支持从本地 Mac 或 `haizhao` 一条命令直接调度腾讯云上的蜂群！
   2. **新增云端专属运维蜂群 Skill**：`github-repo/.claude/skills/minna-cloud-ops/SKILL.md` + 更新 `github-repo/.claude/skills/minna-swarm-dispatch/SKILL.md`：

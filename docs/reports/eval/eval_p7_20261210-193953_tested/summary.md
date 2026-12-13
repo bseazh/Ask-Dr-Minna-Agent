@@ -1,8 +1,8 @@
 # eval_p7 离线三层评测（tested）
 
 - 运行时间：2026-12-10 19:41:01
-- 被测树：`/Users/haizhao/project/minna/repo/minna-core`
-- 用例：`/Users/haizhao/project/minna/repo/minna-core/evals/datasets/replay_cases.yaml`（2 条）；黄金检索集：`/Users/haizhao/project/minna/repo/minna-core/evals/datasets/retrieval_golden.yaml`
+- 被测树：`minna-core`
+- 用例：`minna-core/evals/datasets/replay_cases.yaml`（2 条）；黄金检索集：`minna-core/evals/datasets/retrieval_golden.yaml`
 - 阈值文件：`evals/datasets/thresholds.yaml` — all_empty (UNDETERMINED by design, FC-10)
 - 栈：business API `http://127.0.0.1:63845` / brain `http://127.0.0.1:63846`（本进程拉起，运行结束已回收）
 - 隐私：全部为合成用例；产物只含 sha256、数值与原因码，不含家长原文与记忆正文

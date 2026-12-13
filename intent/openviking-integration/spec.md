@@ -307,29 +307,29 @@ OpenViking 自带的网关不支持多租户的可信身份模式（OV-18），�
 
 ### 外部依据
 
-以下均来自上游 OpenViking 文档，本机检出 `/Users/haizhao/project/minna/OV`（`volcengine/OpenViking@af5978f`）。生产实例是 0.5.5，是否具备这些能力未实测（FC-5）。
+以下均来自上游 OpenViking 文档，本机检出 `~/project/minna/OV`（`volcengine/OpenViking@af5978f`）。生产实例是 0.5.5，是否具备这些能力未实测（FC-5）。
 
 | 编号 | 位置 | 内容 |
 |---|---|---|
-| OV-1 | `/Users/haizhao/project/minna/OV/docs/zh/guides/04-authentication.md:645` | 可信模式必须配根密钥；数据请求必须带账户、用户与匹配的密钥 |
-| OV-2 | `/Users/haizhao/project/minna/OV/docs/zh/guides/04-authentication.md:647` | 角色头只接受 `user` 或 `admin` |
-| OV-3 | `/Users/haizhao/project/minna/OV/docs/zh/guides/04-authentication.md:212` | 编号字符规则 |
-| OV-4 | `/Users/haizhao/project/minna/OV/docs/zh/guides/04-authentication.md:499` | 受信身份批量注册与刷盘间隔 |
-| OV-5 | `/Users/haizhao/project/minna/OV/docs/zh/guides/04-authentication.md:651` | 开发模式身份固定为 default，仅本机 |
-| OV-6 | `/Users/haizhao/project/minna/OV/docs/zh/concepts/11-multi-tenant.md:25` | 账户是最外层租户边界 |
-| OV-7 | `/Users/haizhao/project/minna/OV/docs/zh/concepts/11-multi-tenant.md:78-82` | 共享区、用户区、同伴区的可见范围 |
-| OV-8 | `/Users/haizhao/project/minna/OV/docs/zh/concepts/11-multi-tenant.md:127-129` | 可把范围收窄到单个孩子维度（本期不用） |
-| OV-9 | `/Users/haizhao/project/minna/OV/docs/zh/api/05-sessions.md:45` | 会话记忆配置；含 `experiences` 会激活另两种类型 |
-| OV-10 | `/Users/haizhao/project/minna/OV/docs/zh/api/05-sessions.md:46-58` | 自动提交策略字段与取值范围（空闲触发最短 300 秒） |
-| OV-11 | `/Users/haizhao/project/minna/OV/docs/zh/api/05-sessions.md:1145` | 写消息接口 |
-| OV-12 | `/Users/haizhao/project/minna/OV/docs/zh/api/05-sessions.md:1401-1420` | 两阶段提交；受理不等于完成；失败的归档会堵住后续提交 |
-| OV-13 | `/Users/haizhao/project/minna/OV/docs/zh/api/05-sessions.md:1566-1582` | 会话目录结构 |
-| OV-14 | `/Users/haizhao/project/minna/OV/docs/zh/api/05-sessions.md:1611` | 归档重试接口 |
-| OV-15 | `/Users/haizhao/project/minna/OV/docs/zh/api/05-sessions.md:1640-1702` | 写入差异文件的结构 |
-| OV-16 | `/Users/haizhao/project/minna/OV/docs/zh/api/16-memory.md:5-17` | 内置记忆类型与存放位置 |
-| OV-17 | `/Users/haizhao/project/minna/OV/docs/zh/api/08-admin.md:977` | 用户级配置：有效期、隐私、记忆配置 |
-| OV-18 | `/Users/haizhao/project/minna/OV/docs/zh/guides/22-gateway-operations.md:24` | 自带网关不支持可信身份模式 |
-| OV-19 | `/Users/haizhao/project/minna/OV/docs/zh/about/02-changelog.md:129` | v0.4.5 的变更记录：认证角色序列化与可信模式修复（说明可信多租户早于该版本已存在） |
+| OV-1 | `~/project/minna/OV/docs/zh/guides/04-authentication.md:645` | 可信模式必须配根密钥；数据请求必须带账户、用户与匹配的密钥 |
+| OV-2 | `~/project/minna/OV/docs/zh/guides/04-authentication.md:647` | 角色头只接受 `user` 或 `admin` |
+| OV-3 | `~/project/minna/OV/docs/zh/guides/04-authentication.md:212` | 编号字符规则 |
+| OV-4 | `~/project/minna/OV/docs/zh/guides/04-authentication.md:499` | 受信身份批量注册与刷盘间隔 |
+| OV-5 | `~/project/minna/OV/docs/zh/guides/04-authentication.md:651` | 开发模式身份固定为 default，仅本机 |
+| OV-6 | `~/project/minna/OV/docs/zh/concepts/11-multi-tenant.md:25` | 账户是最外层租户边界 |
+| OV-7 | `~/project/minna/OV/docs/zh/concepts/11-multi-tenant.md:78-82` | 共享区、用户区、同伴区的可见范围 |
+| OV-8 | `~/project/minna/OV/docs/zh/concepts/11-multi-tenant.md:127-129` | 可把范围收窄到单个孩子维度（本期不用） |
+| OV-9 | `~/project/minna/OV/docs/zh/api/05-sessions.md:45` | 会话记忆配置；含 `experiences` 会激活另两种类型 |
+| OV-10 | `~/project/minna/OV/docs/zh/api/05-sessions.md:46-58` | 自动提交策略字段与取值范围（空闲触发最短 300 秒） |
+| OV-11 | `~/project/minna/OV/docs/zh/api/05-sessions.md:1145` | 写消息接口 |
+| OV-12 | `~/project/minna/OV/docs/zh/api/05-sessions.md:1401-1420` | 两阶段提交；受理不等于完成；失败的归档会堵住后续提交 |
+| OV-13 | `~/project/minna/OV/docs/zh/api/05-sessions.md:1566-1582` | 会话目录结构 |
+| OV-14 | `~/project/minna/OV/docs/zh/api/05-sessions.md:1611` | 归档重试接口 |
+| OV-15 | `~/project/minna/OV/docs/zh/api/05-sessions.md:1640-1702` | 写入差异文件的结构 |
+| OV-16 | `~/project/minna/OV/docs/zh/api/16-memory.md:5-17` | 内置记忆类型与存放位置 |
+| OV-17 | `~/project/minna/OV/docs/zh/api/08-admin.md:977` | 用户级配置：有效期、隐私、记忆配置 |
+| OV-18 | `~/project/minna/OV/docs/zh/guides/22-gateway-operations.md:24` | 自带网关不支持可信身份模式 |
+| OV-19 | `~/project/minna/OV/docs/zh/about/02-changelog.md:129` | v0.4.5 的变更记录：认证角色序列化与可信模式修复（说明可信多租户早于该版本已存在） |
 
 ## Prototype expression and implementation handoff
 

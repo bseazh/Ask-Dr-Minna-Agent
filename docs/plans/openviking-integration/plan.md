@@ -25,7 +25,7 @@ Reviewed by: 待确认 · Accepted by: —（未接受；不得据此编码）
 2. 有 18 项需要提出人或技术负责人裁决，见文末「待确认清单」。其中四项会改变文件清单或执行顺序：`cv-engine/scripts/` 三个脚本由谁改（第 3 项）、白名单放行口径（第 5 项）、云端通道是否收口（第 6 项）、`AGENTS.md` 工作区改动的处置（第 16 项）。
 3. 两个实现细节要在真实 OpenViking 上探测后才能定稿：`memory_diff.json` 从哪里读、补写与单条删除走哪个接口（Phase 2 步骤 2.1）；生产 0.5.5 在开发模式下是否认身份头（Phase 1 步骤 1.1）。
 4. Phase 1 涉及鉴权与租户边界、Phase 2 涉及数据库迁移与跨家长隔离，按 plan-first 的分级属于高风险，需要技术负责人会签。
-5. **另一个会话已经在按这份 Plan 的修订 1 实施。** 仓库根有一个未跟踪文件 `OVERNIGHT_REPORT.md`（2026-12-10 12:28），写明夜间无人值守执行把修订 1 当作「提出人本夜视为已批准」，正在做四个 Phase（本地提交到 main、不推送，不做 1.10 生产切换），并用「提出人预授权」代替技术负责人会签。下文把它叫作**并行执行**。撰写本 Plan 的会话没有参与它的任何一步，也没碰过它的文件。它的授权范围和「只输出计划、等审核」的说法对不上，需要提出人裁决（待确认第 18 项）；裁决之前本 Plan 仍是 draft。
+5. **另一个会话已经在按这份 Plan 的修订 1 实施。** 仓库根有一个未跟踪文件 `OVERNIGHT_REPORT.md`（2026-12-10 12:28；2026-12-13 起移到 `docs/reports/OVERNIGHT_REPORT.md` 入库），写明夜间无人值守执行把修订 1 当作「提出人本夜视为已批准」，正在做四个 Phase（本地提交到 main、不推送，不做 1.10 生产切换），并用「提出人预授权」代替技术负责人会签。下文把它叫作**并行执行**。撰写本 Plan 的会话没有参与它的任何一步，也没碰过它的文件。它的授权范围和「只输出计划、等审核」的说法对不上，需要提出人裁决（待确认第 18 项）；裁决之前本 Plan 仍是 draft。
 
 **不触碰的边界**：数字人渲染（`cv-engine/frontend/` 下的数字人页面与百度曦灵推流）、ASR 与 TTS 通道（`cv-engine/voice-agent/`、`cv-engine/inference/` 的识别与合成插件）、Go 引擎（`cv-engine/server/`）。本 Plan 在 `cv-engine/` 下只动本地启动与自检脚本，以及一处无消费者的前端开发代理配置。
 
@@ -39,9 +39,9 @@ Reviewed by: 待确认 · Accepted by: —（未接受；不得据此编码）
 | 仓库指令 | `AGENTS.md`（工作区有未提交改动：17 增 55 删） | `git status --short` 显示 ` M AGENTS.md`；本 Plan 引用的行号按工作区版本 | 改动不是本任务产生的，不触碰；需提出人决定提交或还原 |
 | 四岗分工 | `.claude/skills/minna/SKILL.md:19-21`（已被 git 跟踪） | 后端岗独占 `minna-core/`、`cv-engine/server/`、`cv-engine/inference/`；前端岗独占 `cv-engine/frontend/`；运维岗独占 `deploy/` | `cv-engine/scripts/` 未在分工表点名，归属见待确认第 9 项 |
 | 政策目录 | `.agents/skills/` 在仓库内不存在 | `ls` 报 No such file；`.gitignore:28` 忽略整个 `.agents/` | Spec FC-13 未裁决；本 Plan 以 `AGENTS.md` 与 `.claude/skills/` 为准 |
-| OpenViking 上游源码 | `volcengine/OpenViking@af5978f`（本机检出 `/Users/haizhao/project/minna/OV`，无版本标签） | 只读核对鉴权、会话、检索接口与文档 | **只作契约参考，不作执行基线**：生产实例是 0.5.5，能力未实测（FC-5）；本机安装的是 0.5.6 |
+| OpenViking 上游源码 | `volcengine/OpenViking@af5978f`（本机检出 `~/project/minna/OV`，无版本标签） | 只读核对鉴权、会话、检索接口与文档 | **只作契约参考，不作执行基线**：生产实例是 0.5.5，能力未实测（FC-5）；本机安装的是 0.5.6 |
 | OpenViking 运行实例 | 生产 `127.0.0.1:1933`（systemd 单元 `openviking`，配置 `~/.openviking/ov.conf`），0.5.5，鉴权模式与身份头行为未实测，探活脚本现在不带任何身份直连。本机 1933：2026-12-10 03:16 基线扫描时无监听，同日 12:30 复查时已有监听，是 0.5.6、开发模式，由并行执行拉起，不属于本任务 | `deploy/health_watchdog.sh:227-240`、`docs/08_部署与测试入口.md:126`；本机复查用 `lsof -nP -iTCP:1933 -sTCP:LISTEN` | Phase 1 的本地验证需要一个本机实例：执行前先复查 1933，有就确认归属后复用，没有再自己起并在结束时收掉；生产只做只读探针 |
-| 书库源文件 | 18 本 PDF 在本机 `/Users/haizhao/project/minna/000-Assets/Parenting books`（含 `Incredible years` 子目录），合计约 80 MB；清单在上游检出目录的未跟踪文件 `books_manifest.json` | 只读 `ls` 与 `du`；`000-Assets/` 被 `.gitignore:14` 忽略 | 重灌脚本从本机路径读取，PDF 与清单不入库 |
+| 书库源文件 | 18 本 PDF 在本机 `~/project/minna/000-Assets/Parenting books`（含 `Incredible years` 子目录），合计约 80 MB；清单在上游检出目录的未跟踪文件 `books_manifest.json` | 只读 `ls` 与 `du`；`000-Assets/` 被 `.gitignore:14` 忽略 | 重灌脚本从本机路径读取，PDF 与清单不入库 |
 
 本 Plan 没有 `upstream-expected` 条目：没有上游 Notma 任务，所有新增路径都由本任务拥有。
 
@@ -324,7 +324,7 @@ cd cv-engine/scripts && ../.venv/bin/python e2e_livekit_voice_verify.py --target
 - [ ] 4.3 `retrieval_probe.py` 与检索层指标：同一个探针，用 `PYTHONPATH` 分别指向基线树与被测树。
 - [ ] 4.4 `judge.py` 与 `metrics.py`：记忆层对照转写与 `memory_diff.json`；回复层判忠实度；红线复用 `minna.brain.prompts` 的规则闸，一项不过整次判失败。
 - [ ] 4.5 `gate.py` 与 `run_eval.py`：三态门禁、前后对比、产物落 `docs/reports/eval/eval_p7_<时间戳>/`。
-- [ ] 4.6 取改造前基线：`git worktree` 检出 `75756b9`，在独立端口起大脑做同集回放；改造后同集再跑一次；两份产物交提出人定阈值（ACC-P7-06）。记忆层改造前记「不适用」，另附现有 2 小时小结的六项覆盖作参照。并行执行已在 `/Users/haizhao/project/minna/worktrees/ov-baseline-75756b9` 建了一个检出 `75756b9` 的 worktree，再建之前先确认它的归属与用途，不重复建、不擅自删。
+- [ ] 4.6 取改造前基线：`git worktree` 检出 `75756b9`，在独立端口起大脑做同集回放；改造后同集再跑一次；两份产物交提出人定阈值（ACC-P7-06）。记忆层改造前记「不适用」，另附现有 2 小时小结的六项覆盖作参照。并行执行已在 `~/project/minna/worktrees/ov-baseline-75756b9` 建了一个检出 `75756b9` 的 worktree，再建之前先确认它的归属与用途，不重复建、不擅自删。
 - [ ] 4.7 文档：`evals/README.md`、`docs/08` 的评测入口、`docs/07` 登记。
 
 隔离：只在本机或预发栈跑，用账户 `dr-minna-eval` 与专用测试家长，不跑真实家长转写。回放脚本负责回收自己拉起的进程与测试数据。
@@ -403,7 +403,7 @@ Phase 1 的 1.10「生产切换」。理由有三条：影响面是整条书库�
 - **Phase 1**：单测与夹具在本机即可执行（需要 `minna_test` 测试库）；真实栈验证 `execution_ready` 部分就绪。本机 1933 上现在有一个 0.5.6 实例（2026-12-10 12:30 复查，开发模式），但它是并行执行拉起的、会随其收尾回收，不能当作长期依赖；生产只读探针还没做。负责人：后端岗保证本机实例（执行前复查，没有就自己起、用完收掉），运维岗在生产跑只读探针。再检查时机：步骤 1.1 与 1.8。测试文件：`tests/domains/test_ov_gateway.py`（根密钥注入、身份头、401、路径与 URI 越界、阈值与条数、预设前缀放行、零直连扫描），以及适配后的 `test_selfhost_ov.py`、`test_brain_knowledge_deep.py`、`test_media_ov_pipeline.py`、`test_knowledge.py`。
 - **Phase 2**：`execution_ready` 同样只差一个稳定的本机 OpenViking 实例（情况同 Phase 1：1933 上现有的属于并行执行，执行前复查）；迁移可在测试库先行。再检查时机：步骤 2.1。测试文件：`test_memory_commit.py`（四道触发、水位、幂等、取消、归档失败重试、六项核对、真名剔除）、`test_memory_isolation.py`（四条隔离）、`test_session_center.py`（归属校验）、`test_phase5_session_baseline.py`（清除表清单）、`tests/integration`（新表带 `school_id`，另由 `verify_stage.sh:152-161` 的红线 9 自动逐表核对）。
 - **Phase 3**：单测就绪；语音时延门禁 `execution_ready` 未就绪，需要本机语音栈（引擎、推理、大脑、MiniMax 实连）。负责人：后端岗。再检查时机：步骤 3.0。测试文件：`test_brain_guideline_router.py`（结构校验、合法值、只进一步、只退共情、超时回退、调用次数）、`test_brain_context_assembler.py`（5000 字封顶、回灌、降级）、`test_brain_state_machine.py`（熔断关闭时原样通过）、`test_brain_guardrails.py`（噪音轮）。
-- **Phase 4**：脚本与配置就绪程度取决于 Phase 2、3 的进度；基线 worktree 现在就能取（并行执行已建了一个检出 `75756b9` 的，在 `/Users/haizhao/project/minna/worktrees/ov-baseline-75756b9`，用之前先确认归属）。测试文件：`test_evals_datasets.py`。
+- **Phase 4**：脚本与配置就绪程度取决于 Phase 2、3 的进度；基线 worktree 现在就能取（并行执行已建了一个检出 `75756b9` 的，在 `~/project/minna/worktrees/ov-baseline-75756b9`，用之前先确认归属）。测试文件：`test_evals_datasets.py`。
 - **生产打开长期记忆开关的前置条件**（缺一不开）：FC-1、FC-2、FC-7 三项裁决落定并回写同意书与合规答复；家长记忆页（查看、关闭、删除）上线；FC-15 的保留天数落定。
 - **会签**：Phase 1（鉴权与租户边界）与 Phase 2（迁移、跨家长隔离）需要技术负责人会签。并行执行用「提出人预授权」代替了会签，并在它自己的报告里把这列为残留风险；这不等于会签完成。
 - 本任务没有界面，也没有原型，所以不适用前端设计绑定、线框与高保真验收，也不生成 Notma 任务卡验收条款。
@@ -500,7 +500,7 @@ Phase 1 的 1.10「生产切换」。理由有三条：影响面是整条书库�
 15. **「对齐 evals/」的落点**（`minna-core/evals/`；仓库与上游都没有现成的 `evals/` 目录）。
 16. **`AGENTS.md` 的未提交改动与 `CLAUDE.md` 软链怎么处置**（本任务不碰；建议先提交或还原，再锁定执行基线）。
 17. **记忆归到哪一级会话键**（按会话中心里会话键对应行的家长；引擎房间号也能解析到家长，所以通话准备页直通入口在记忆这一侧不缺身份，仍需真机确认）。
-18. **并行执行怎么处置**（另一个会话已把修订 1 当作已批准在实施，见 `OVERNIGHT_REPORT.md`）。追认，还是先停下来等本 Plan 审完再继续？追认的话，它依据的是修订 1，之后要按修订 4 对一遍，尤其是步骤 1.1 的只读口径：现有探针脚本会写生产，不能拿到生产上跑。
+18. **并行执行怎么处置**（另一个会话已把修订 1 当作已批准在实施，见 `docs/reports/OVERNIGHT_REPORT.md`）。追认，还是先停下来等本 Plan 审完再继续？追认的话，它依据的是修订 1，之后要按修订 4 对一遍，尤其是步骤 1.1 的只读口径：现有探针脚本会写生产，不能拿到生产上跑。
 
 ## 修订记录
 

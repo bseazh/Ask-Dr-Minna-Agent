@@ -21,7 +21,7 @@
 
 ## 二、四个深化阶段（M1 → M4，预计总耗时 4–6 小时）
 
-### Milestone 1（约 1.5h）：v1.13 原型 + comps 视觉稿 1:1 逐屏对齐 & 双端高清截图画廊 + 自建开源 OpenViking（`/Users/haizhao/project/OV`）并行启动
+### Milestone 1（约 1.5h）：v1.13 原型 + comps 视觉稿 1:1 逐屏对齐 & 双端高清截图画廊 + 自建开源 OpenViking（`~/project/OV`）并行启动
 - **派给 `worker-fe`（前端 1:1 原型对齐 + 10 张高清截图）**：
   - 严格逐屏对照仓库内 `frontend-prototype/prototype/Ask-Dr-Minna-final-requirements-prototype-v1.13.html`、`frontend-prototype/requirements/Confirmed-decisions-exact.md` 与 `frontend-prototype/comps/`（mobile m01–m13、desktop d01–d19）精修所有 Vue 3 家长端与后台页面：
     - 配色与字体：温和绿 + 奶油白，**全站 0 emoji**，375px 移动端零横向溢出；
@@ -38,9 +38,9 @@
     8. `m1_emergency_mobile.png`（紧急求助面板，核验无「已通知」字样）
     9. `m1_admin_knowledge_desktop.png`（后台知识上传与审核队列）
     10. `m1_admin_alerts_billing_desktop.png`（后台安全告警与付费核实面板）
-- **同时派给 `worker-be`（在 `/Users/haizhao/project/OV` 自建开源 OpenViking + 灌入 18 本真实 `Parenting books` PDF）**：
-  - 在 `/Users/haizhao/project/OV` 克隆/安装开源 `https://github.com/volcengine/OpenViking`，使用 `/Users/haizhao/project/private-workspace/` 中现成的百炼（DashScope）Embedding/VLM 凭据启动本地 OpenViking 服务（监听 `127.0.0.1:1933`，彻底摆脱云端 402 欠费！）；
-  - 将已同步至 `/Users/haizhao/project/000-Assets/Parenting books/` 的 **全部 18 份真实育儿 PDF**（含周博士《先連心再教路》+ 5 本经典育儿书 + 12 份《Incredible Years》单元）真实入库到本地 OpenViking（并在 M11 知识后台登记+独立审核发布进白名单）；
+- **同时派给 `worker-be`（在 `~/project/OV` 自建开源 OpenViking + 灌入 18 本真实 `Parenting books` PDF）**：
+  - 在 `~/project/OV` 克隆/安装开源 `https://github.com/volcengine/OpenViking`，使用 `~/project/private-workspace/` 中现成的百炼（DashScope）Embedding/VLM 凭据启动本地 OpenViking 服务（监听 `127.0.0.1:1933`，彻底摆脱云端 402 欠费！）；
+  - 将已同步至 `~/project/000-Assets/Parenting books/` 的 **全部 18 份真实育儿 PDF**（含周博士《先連心再教路》+ 5 本经典育儿书 + 12 份《Incredible Years》单元）真实入库到本地 OpenViking（并在 M11 知识后台登记+独立审核发布进白名单）；
   - 将 `brain (:18100)` 优先指向本地自建 OpenViking (`http://127.0.0.1:1933`)，实测问「Time-out 怎么做才有效」「孩子发脾气怎么先连心再教路」必须真实命中 18 本育儿书中的原文方法并返回出处！
 - **验收与飞书汇报**：
   - `npm run build` + `npx playwright test` 全绿；本地 OpenViking `:1933` 健康且 18 本书检索命中 > 0；
