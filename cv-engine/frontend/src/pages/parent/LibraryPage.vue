@@ -974,27 +974,12 @@ onMounted(() => {
   color: #6b7a6f;
 }
 
-/* Tablet: two card columns. */
-@media (min-width: 560px) {
-  .card-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-
-/* Desktop: wider canvas and three card columns (Spec 16 M-C2). */
+/* WP4 (customer mockups are phone-first): the course cards stay in a single
+   column at every width — no tablet/desktop multi-column grids. */
 @media (min-width: 900px) {
   .parent-page {
     max-width: 1080px;
     padding: 30px 32px 56px;
-  }
-
-  .card-grid {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 16px;
-  }
-
-  .article-strip {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 

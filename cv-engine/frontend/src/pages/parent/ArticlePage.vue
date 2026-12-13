@@ -389,21 +389,10 @@ watch(articleId, id => {
   color: #6b7a6f;
 }
 
-@media (min-width: 560px) {
-  .article-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-
 @media (min-width: 900px) {
   .parent-page {
     max-width: 1080px;
     padding: 30px 32px 56px;
-  }
-
-  .article-grid {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 16px;
   }
 
   /* The reading view stays on a comfortable single column. */
