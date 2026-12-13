@@ -73,6 +73,37 @@ export interface AdminCatalogItem {
   sort_order: number
   has_printable: boolean
   is_published?: boolean
+  /** WP3a review gate: pending_review | approved | rejected (older rows: undefined). */
+  review_status?: string
+  uploader_id?: string | null
+  reviewer_id?: string | null
+  reviewed_at?: string | null
+  review_comment?: string | null
+  /** Ops super-admin reviewed their own upload — surfaced for backoffice filtering. */
+  self_review?: boolean
+  /** WP3b: 'media' | 'article' — articles carry body_zh. */
+  content_type?: string
+  body_zh?: string | null
+  summary_zh?: string | null
+  summary_en?: string | null
+}
+
+export type ReviewDecision = 'approved' | 'rejected'
+
+export interface CatalogReviewResult {
+  item_id: string
+  review_status: string
+  is_published: boolean
+  self_review: boolean
+  reviewer_id: string | null
+}
+
+export interface AdminArticleInput {
+  titleZh: string
+  titleEn?: string
+  summaryZh?: string
+  summaryEn?: string
+  bodyZh: string
 }
 
 export interface AudioUploadResult {
@@ -252,17 +283,19 @@ export function uploadToolbox(input: {
 }
 
 /**
- * GET /admin/catalog/items?section=... — the unified admin shelf with signed
- * preview links. While worker-be's endpoint is still rolling out (404/405) the
- * public /catalog/home reader stands in: admin tokens pass the consent gate,
- * so the upload center stays fully usable during the parallel delivery.
+ * GET /admin/catalog/items?section=...&status=... — the unified admin shelf
+ * with signed preview links. While worker-be's endpoint is still rolling out
+ * (404/405) the public /catalog/home reader stands in: admin tokens pass the
+ * consent gate, so the upload center stays fully usable during the parallel
+ * delivery.
  */
 export async function fetchAdminCatalogItems(
   section: CatalogSectionFilter = 'all',
+  status: string = 'published',
 ): Promise<AdminCatalogShelf> {
   try {
     const body = await request<{ items?: AdminCatalogItem[] } | AdminCatalogItem[]>(
-      `/admin/catalog/items?section=${section}`,
+      `/admin/catalog/items?section=${section}&status=${encodeURIComponent(status)}`,
     )
     const items = Array.isArray(body) ? body : (body.items ?? [])
     return { items, degraded: false }
@@ -280,6 +313,79 @@ export async function fetchAdminCatalogItems(
     }
     return { items: home[section] ?? [], degraded: true }
   }
+}
+
+/**
+ * WP3a: GET /admin/catalog/review-queue — every content kind that still waits
+ * for a human decision (videos, calm audio, toolbox sets and articles), oldest
+ * first. 403 for parent/uploader roles; the caller surfaces the error text.
+ */
+export function fetchReviewQueue(): Promise<{ items: AdminCatalogItem[]; count: number }> {
+  return request('/admin/catalog/review-queue')
+}
+
+/**
+ * WP3a: POST /admin/catalog/items/{id}/review — approve or reject. The backend
+ * rejects reviewers who are the uploader (403 SELF_APPROVAL_FORBIDDEN) unless
+ * they are the ops super admin, whose decision is stamped self_review=true.
+ */
+export function reviewCatalogItem(
+  itemId: string,
+  decision: ReviewDecision,
+  comment = '',
+): Promise<CatalogReviewResult> {
+  return request(`/admin/catalog/items/${encodeURIComponent(itemId)}/review`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ decision, comment }),
+  })
+}
+
+// ---- WP3b: article backoffice (Q-3 图文页: 后台编辑 + 家长阅读页) ----
+
+export interface AdminArticleEntry extends AdminCatalogItem {
+  body_zh?: string | null
+}
+
+/** GET /admin/catalog/articles — full inventory incl. pending/rejected, with bodies. */
+export function fetchAdminArticles(): Promise<{ items: AdminArticleEntry[]; count: number }> {
+  return request('/admin/catalog/articles')
+}
+
+/** POST /admin/catalog/articles — create; lands pending_review like uploads. */
+export function createArticle(input: AdminArticleInput): Promise<{ item: AdminArticleEntry; review_status: string }> {
+  return request('/admin/catalog/articles', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      title_zh: input.titleZh,
+      title_en: input.titleEn ?? '',
+      summary_zh: input.summaryZh ?? '',
+      summary_en: input.summaryEn ?? '',
+      body_zh: input.bodyZh,
+    }),
+  })
+}
+
+/**
+ * PATCH /admin/catalog/articles/{id} — any edit re-enters pending review and
+ * parents lose sight of the article until a reviewer approves again.
+ */
+export function updateArticle(
+  itemId: string,
+  input: Partial<AdminArticleInput>,
+): Promise<{ item: AdminArticleEntry; review_status: string }> {
+  const payload: Record<string, string> = {}
+  if (input.titleZh !== undefined) payload.title_zh = input.titleZh
+  if (input.titleEn !== undefined) payload.title_en = input.titleEn
+  if (input.summaryZh !== undefined) payload.summary_zh = input.summaryZh
+  if (input.summaryEn !== undefined) payload.summary_en = input.summaryEn
+  if (input.bodyZh !== undefined) payload.body_zh = input.bodyZh
+  return request(`/admin/catalog/articles/${encodeURIComponent(itemId)}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
 }
 
 /** DELETE /admin/catalog/items/{id} — flips is_published; parent home hides it. */

@@ -141,7 +141,7 @@ async function refresh(): Promise<void> {
 <style scoped>
 .schools-page {
   display: grid;
-  gap: 16px;
+  gap: 18px;
 }
 
 .page-tabs {

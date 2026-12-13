@@ -15,7 +15,7 @@ const router = useRouter()
 interface NavItem {
   path: string
   labelKey: string
-  icon: 'upload' | 'knowledge' | 'videos' | 'review' | 'users' | 'invites' | 'alerts' | 'billing'
+  icon: 'upload' | 'knowledge' | 'videos' | 'review' | 'articles' | 'users' | 'invites' | 'alerts' | 'billing'
 }
 
 const NAV_ITEMS: NavItem[] = [
@@ -23,6 +23,7 @@ const NAV_ITEMS: NavItem[] = [
   { path: '/admin/knowledge', labelKey: 'admin.workbench.navKnowledge', icon: 'knowledge' },
   { path: '/admin/videos', labelKey: 'admin.workbench.navVideos', icon: 'videos' },
   { path: '/admin/review', labelKey: 'admin.workbench.navReview', icon: 'review' },
+  { path: '/admin/articles', labelKey: 'admin.workbench.navArticles', icon: 'articles' },
   { path: '/admin/users', labelKey: 'admin.workbench.navUsers', icon: 'users' },
   { path: '/admin/invites', labelKey: 'admin.workbench.navInvites', icon: 'invites' },
   { path: '/admin/alerts', labelKey: 'admin.workbench.navAlerts', icon: 'alerts' },
@@ -92,6 +93,10 @@ function signOut(): void {
             <path d="M12 3v3M12 18v3M4.5 8.7 7 10M17 14l2.5 1.3M4.5 15.3 7 14M17 10l2.5-1.3" stroke-linecap="round" />
             <circle cx="12" cy="12" r="4.2" />
           </svg>
+          <svg v-else-if="item.icon === 'articles'" class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6">
+            <path d="M5 4h11l3 3v13a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1Z" stroke-linejoin="round" />
+            <path d="M8 9h8M8 12.5h8M8 16h5" stroke-linecap="round" />
+          </svg>
           <svg v-else-if="item.icon === 'users'" class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6">
             <circle cx="9.5" cy="8.5" r="3.2" />
             <path d="M3.5 19c.6-3.2 3-5 6-5s5.4 1.8 6 5" stroke-linecap="round" />
@@ -152,6 +157,10 @@ function signOut(): void {
   min-height: 100vh;
   background: var(--color-page);
   color: var(--color-body);
+  /* U7: the workbench pins the design-system sans stack instead of relying on
+     body inheritance, so every admin page shares one type voice (mono stays
+     scoped to ids/URIs via .cv-mono / 'Azeret Mono' rules). */
+  font-family: var(--font-sans);
   box-sizing: border-box;
 }
 

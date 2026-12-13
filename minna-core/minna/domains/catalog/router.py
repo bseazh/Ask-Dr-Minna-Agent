@@ -226,7 +226,7 @@ def stream_signed_media(key: str, uid: str, exp: int, sig: str):
 
 @router.post(
     "/api/v1/admin/catalog/videos/upload",
-    summary="管理后台：流式上传教学视频 MP4（支持 100MB+ 大文件）并立即发布到指定育儿分类",
+    summary="管理后台：流式上传教学视频 MP4（支持 100MB+ 大文件），进入待审核队列（通过后家长可见）",
 )
 async def upload_catalog_video(
     file: UploadFile = File(...),
@@ -236,7 +236,7 @@ async def upload_catalog_video(
     duration_sec: int = Form(180),
     actor: ActorContext = Depends(require_roles(UserRole.UPLOADER, UserRole.OPS)),
 ):
-    """Stream-save an uploaded video to local storage and publish into the video catalog."""
+    """Stream-save an uploaded video and queue it for review (WP3a C1)."""
     storage_key, total_bytes = await _stream_save(
         file,
         allowed_exts=VIDEO_EXTS,
@@ -252,18 +252,20 @@ async def upload_catalog_video(
         duration_sec=duration_sec,
         cos_key=storage_key,
         school_id=actor.school_id,
+        uploader_id=actor.user_id,
     )
     return {
         "uploaded": True,
         "bytes": total_bytes,
         "item": service.serialize_item(item),
+        "review_status": item.get("review_status"),
         "play_url": _signed_link(storage_key, actor.user_id),
     }
 
 
 @router.post(
     "/api/v1/admin/catalog/audio/upload",
-    summary="管理后台：流式上传放松音频（「给疲惫的你」，100MB 上限）并立即发布",
+    summary="管理后台：流式上传放松音频（「给疲惫的你」，100MB 上限），进入待审核队列",
 )
 async def upload_catalog_audio(
     file: UploadFile = File(...),
@@ -272,7 +274,7 @@ async def upload_catalog_audio(
     duration_sec: int = Form(180),
     actor: ActorContext = Depends(require_roles(UserRole.UPLOADER, UserRole.OPS)),
 ):
-    """Stream-save a calm audio (1MB chunks) and publish it into audio_calm."""
+    """Stream-save a calm audio (1MB chunks) and queue it for review."""
     storage_key, total_bytes = await _stream_save(
         file,
         allowed_exts=AUDIO_EXTS,
@@ -287,18 +289,20 @@ async def upload_catalog_audio(
         duration_sec=duration_sec,
         cos_key=storage_key,
         school_id=actor.school_id,
+        uploader_id=actor.user_id,
     )
     return {
         "uploaded": True,
         "bytes": total_bytes,
         "item": service.serialize_item(item),
+        "review_status": item.get("review_status"),
         "play_url": _signed_link(storage_key, actor.user_id),
     }
 
 
 @router.post(
     "/api/v1/admin/catalog/toolbox/upload",
-    summary="管理后台：上传工具箱条目（可打印 PDF 必选 + 演示视频可选）并立即发布",
+    summary="管理后台：上传工具箱条目（可打印 PDF 必选 + 演示视频可选），进入待审核队列",
 )
 async def upload_catalog_toolbox(
     printable_file: UploadFile = File(...),
@@ -308,7 +312,7 @@ async def upload_catalog_toolbox(
     duration_sec: int = Form(150),
     actor: ActorContext = Depends(require_roles(UserRole.UPLOADER, UserRole.OPS)),
 ):
-    """Stream-save a printable (mandatory) plus optional demo video, publish the tool."""
+    """Stream-save a printable (mandatory) plus optional demo video, queue for review."""
     printable_key, printable_bytes = await _stream_save(
         printable_file,
         allowed_exts=PRINTABLE_EXTS,
@@ -335,11 +339,13 @@ async def upload_catalog_toolbox(
         cos_key=demo_key,
         printable_cos_key=printable_key,
         school_id=actor.school_id,
+        uploader_id=actor.user_id,
     )
     return {
         "uploaded": True,
         "bytes": printable_bytes + demo_bytes,
         "item": service.serialize_item(item),
+        "review_status": item.get("review_status"),
         "demo_play_url": _signed_link(demo_key, actor.user_id) if demo_key else None,
         "printable_url": _signed_link(printable_key, actor.user_id),
     }
@@ -347,29 +353,254 @@ async def upload_catalog_toolbox(
 
 @router.get(
     "/api/v1/admin/catalog/items",
-    summary="管理后台：全站已上传内容总表（section 筛选 + 签名预览 URL）",
+    summary="管理后台：全站内容总表（section + 审核状态筛选 + 签名预览 URL；默认只列已发布）",
 )
 def list_admin_catalog_items(
     section: str = "all",
+    status: str = "published",
     limit: int = 200,
     actor: ActorContext = Depends(require_roles(UserRole.UPLOADER, UserRole.REVIEWER, UserRole.OPS)),
 ):
-    """Backoffice inventory of published items with signed preview URLs."""
-    if section not in ("all", *service.SECTION_ORDER):
+    """Backoffice inventory with signed preview URLs.
+
+    ``status=published``（默认）keeps the legacy parent-visible view;
+    ``status=pending_review|approved|rejected|all`` widens it for the review
+    workflow. ``all`` returns every row regardless of state.
+    """
+    if section not in ("all", *service.SECTION_ORDER, "article"):
         raise HTTPException(status_code=400, detail={"code": "INVALID_SECTION"})
-    items = service.list_published_items(actor.school_id)
+    if status == "published":
+        items = service.admin_list_items(actor.school_id)
+    elif status == "all":
+        items = _admin_list_all(actor.school_id)
+    elif status in service.REVIEW_STATUSES:
+        items = service.admin_list_items(actor.school_id, review_status=status)
+    else:
+        raise HTTPException(status_code=400, detail={"code": "INVALID_STATUS"})
     if section != "all":
-        items = [item for item in items if item.get("section") == section]
+        if section == "article":
+            items = [item for item in items if item.get("content_type") == service.CONTENT_ARTICLE]
+        else:
+            items = [item for item in items if item.get("section") == section]
     items = items[: max(1, min(limit, 500))]
+    entries = [_admin_entry(item, actor) for item in items]
+    return {"items": entries, "count": len(entries), "section": section, "status": status}
+
+
+def _admin_list_all(school_id: str | None) -> list[dict]:
+    """Every catalog row for the backoffice, newest first."""
+    from sqlalchemy import select
+
+    from minna.db.models import MediaCatalogItem
+    from minna.db.session import get_session_factory
+
+    stmt = select(MediaCatalogItem)
+    if school_id:
+        stmt = stmt.where(
+            (MediaCatalogItem.school_id == school_id) | (MediaCatalogItem.school_id.is_(None))
+        )
+    stmt = stmt.order_by(MediaCatalogItem.created_at.desc(), MediaCatalogItem.id.desc())
+    with get_session_factory()() as session:
+        return [service._row_dict(row) for row in session.execute(stmt).scalars()]
+
+
+def _admin_entry(item: dict, actor: ActorContext) -> dict:
+    """Serialize one backoffice row: public shape + review fields + previews."""
+    entry = service.serialize_item(item, media_user_id=actor.user_id)
+    entry.update(
+        {
+            "review_status": item.get("review_status"),
+            "uploader_id": item.get("uploader_id"),
+            "reviewer_id": item.get("reviewer_id"),
+            "reviewed_at": item.get("reviewed_at").isoformat() if item.get("reviewed_at") else None,
+            "review_comment": item.get("review_comment"),
+            "self_review": item.get("self_review"),
+            "content_type": item.get("content_type") or service.CONTENT_MEDIA,
+            "is_published": bool(item.get("is_published")),
+            "body_zh": item.get("body_zh"),
+        }
+    )
+    entry["demo_play_url"] = _signed_link(item.get("cos_key"), actor.user_id) if item.get("cos_key") else None
+    entry["printable_url"] = (
+        _signed_link(item.get("printable_cos_key"), actor.user_id) if item.get("printable_cos_key") else None
+    )
+    return entry
+
+
+@router.get(
+    "/api/v1/admin/catalog/review-queue",
+    summary="管理后台：待审核内容队列（视频/音频/工具/文章四类，含上传人）",
+)
+def list_catalog_review_queue(
+    actor: ActorContext = Depends(require_roles(UserRole.REVIEWER, UserRole.OPS)),
+):
+    """Pending-review rows across all content kinds, oldest first (C2)."""
+    items = service.list_review_queue(actor.school_id)
+    return {
+        "items": [_admin_entry(item, actor) for item in items],
+        "count": len(items),
+    }
+
+
+class CatalogReviewRequest(BaseModel):
+    decision: str  # approved / rejected
+    comment: str = ""
+
+
+@router.post(
+    "/api/v1/admin/catalog/items/{item_id}/review",
+    summary="管理后台：内容审核决定（approved/rejected），上传人不能审自己（超管自审留标记）",
+)
+def review_catalog_item(
+    item_id: str,
+    req: CatalogReviewRequest,
+    actor: ActorContext = Depends(require_roles(UserRole.REVIEWER, UserRole.OPS)),
+):
+    """Approve or reject one catalog row (WP3a C1).
+
+    Separation of duties: an uploader cannot review their own upload — except
+    the ops super admin, whose decision is stamped ``self_review`` so the
+    backoffice can filter it (Q-16).
+    """
+    if req.decision not in (service.REVIEW_APPROVED, service.REVIEW_REJECTED):
+        raise HTTPException(status_code=400, detail={"code": "INVALID_DECISION"})
+    item = service.get_item(item_id)
+    if item is None:
+        raise HTTPException(status_code=404, detail={"code": "CATALOG_ITEM_NOT_FOUND"})
+    if item.get("uploader_id") and item["uploader_id"] == actor.user_id and actor.role != UserRole.OPS:
+        raise HTTPException(status_code=403, detail={"code": "SELF_APPROVAL_FORBIDDEN"})
+    reviewed = service.review_item(
+        item_id,
+        reviewer_id=actor.user_id,
+        decision=req.decision,
+        comment=req.comment,
+    )
+    return {
+        "reviewed": True,
+        "item_id": item_id,
+        "review_status": reviewed.get("review_status"),
+        "is_published": bool(reviewed.get("is_published")),
+        "self_review": bool(reviewed.get("self_review")),
+        "reviewer_id": reviewed.get("reviewer_id"),
+    }
+
+
+# ---------------------------------------------------------------------------
+# WP3b articles (C3/C4): backoffice editor + parent reader (Q-3 图文页)
+# ---------------------------------------------------------------------------
+
+class ArticleCreateRequest(BaseModel):
+    title_zh: str
+    title_en: str = ""
+    summary_zh: str = ""
+    summary_en: str = ""
+    body_zh: str
+    cover_key: str | None = None
+
+
+class ArticleUpdateRequest(BaseModel):
+    title_zh: str | None = None
+    title_en: str | None = None
+    summary_zh: str | None = None
+    summary_en: str | None = None
+    body_zh: str | None = None
+    cover_key: str | None = None
+
+
+@router.post(
+    "/api/v1/admin/catalog/articles",
+    summary="管理后台：新建图文文章，进入待审核队列",
+)
+def create_catalog_article(
+    req: ArticleCreateRequest,
+    actor: ActorContext = Depends(require_roles(UserRole.UPLOADER, UserRole.OPS)),
+):
+    """Create a long-form article; same pending-review gate as uploads."""
+    if not req.body_zh.strip():
+        raise HTTPException(status_code=400, detail={"code": "ARTICLE_BODY_REQUIRED"})
+    item = service.create_article_item(
+        title_zh=req.title_zh,
+        title_en=req.title_en,
+        summary_zh=req.summary_zh,
+        summary_en=req.summary_en,
+        body_zh=req.body_zh,
+        cover_key=req.cover_key,
+        school_id=actor.school_id,
+        uploader_id=actor.user_id,
+    )
+    entry = _admin_entry(item, actor)
+    return {"created": True, "item": entry, "review_status": entry["review_status"]}
+
+
+@router.patch(
+    "/api/v1/admin/catalog/articles/{item_id}",
+    summary="管理后台：编辑图文文章；内容变更后重新进入待审核",
+)
+def update_catalog_article(
+    item_id: str,
+    req: ArticleUpdateRequest,
+    actor: ActorContext = Depends(require_roles(UserRole.UPLOADER, UserRole.REVIEWER, UserRole.OPS)),
+):
+    """Edit an article; edits invalidate the previous approval (re-review)."""
+    item = service.get_article(item_id, published_only=False)
+    if item is None:
+        raise HTTPException(status_code=404, detail={"code": "CATALOG_ITEM_NOT_FOUND"})
+    updated = service.update_article_item(
+        item_id,
+        title_zh=req.title_zh,
+        title_en=req.title_en,
+        summary_zh=req.summary_zh,
+        summary_en=req.summary_en,
+        body_zh=req.body_zh,
+        cover_key=req.cover_key,
+    )
+    entry = _admin_entry(updated, actor)
+    return {"updated": True, "item": entry, "review_status": entry["review_status"]}
+
+
+@router.get(
+    "/api/v1/admin/catalog/articles",
+    summary="管理后台：文章全量列表（含审核状态与正文）",
+)
+def list_admin_articles(
+    actor: ActorContext = Depends(require_roles(UserRole.UPLOADER, UserRole.REVIEWER, UserRole.OPS)),
+):
+    """Full article inventory for the editor page."""
+    items = service.list_articles(actor.school_id, published_only=False)
+    return {"items": [_admin_entry(item, actor) for item in items], "count": len(items)}
+
+
+@router.get(
+    "/api/v1/catalog/articles",
+    summary="家长端：已发布的文章列表（不含正文，按时间倒序）",
+)
+def list_parent_articles(
+    actor: ActorContext = Depends(require_consented_parent),
+):
+    """Parent-side article list: approved+published rows, no bodies."""
+    items = service.list_articles(actor.school_id, published_only=True)
     entries = []
     for item in items:
         entry = service.serialize_item(item, media_user_id=actor.user_id)
-        entry["demo_play_url"] = _signed_link(item.get("cos_key"), actor.user_id) if item.get("cos_key") else None
-        entry["printable_url"] = (
-            _signed_link(item.get("printable_cos_key"), actor.user_id) if item.get("printable_cos_key") else None
-        )
         entries.append(entry)
-    return {"items": entries, "count": len(entries), "section": section}
+    return {"articles": entries, "count": len(entries)}
+
+
+@router.get(
+    "/api/v1/catalog/articles/{item_id}",
+    summary="家长端：文章详情（含正文段落）",
+)
+def get_parent_article(
+    item_id: str,
+    actor: ActorContext = Depends(require_consented_parent),
+):
+    """One approved+published article with its body; others 404."""
+    item = service.get_article(item_id, published_only=True)
+    if item is None:
+        raise HTTPException(status_code=404, detail={"code": "CATALOG_ITEM_NOT_FOUND"})
+    entry = service.serialize_item(item, media_user_id=actor.user_id)
+    entry["body_zh"] = item.get("body_zh") or ""
+    return {"article": entry}
 
 
 @router.delete(

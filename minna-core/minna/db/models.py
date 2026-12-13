@@ -177,6 +177,19 @@ class MediaCatalogItem(Base):
     summary_zh: Mapped[str] = mapped_column(String(300), default="")
     summary_en: Mapped[str] = mapped_column(String(300), default="")
     is_published: Mapped[bool] = mapped_column(Boolean, default=True)
+    # WP3a content review (C1/C2): no column default — every writer sets the
+    # status explicitly so a forgotten assignment can never auto-publish.
+    # Pre-review rows were backfilled to 'approved' by migration 0006.
+    review_status: Mapped[str | None] = mapped_column(String(20))  # pending_review/approved/rejected
+    uploader_id: Mapped[str | None] = mapped_column(String(40))
+    reviewer_id: Mapped[str | None] = mapped_column(String(40))
+    reviewed_at: Mapped[object] = mapped_column(DateTime(timezone=True), nullable=True)
+    review_comment: Mapped[str | None] = mapped_column(String(300))  # rejection reason
+    self_review: Mapped[bool | None] = mapped_column(Boolean)  # ops super-admin reviewed own upload
+    # WP3b articles (C3/C4): 'media' rows backfilled by migration 0006; articles
+    # are written explicitly and never rendered in the home three blocks.
+    content_type: Mapped[str | None] = mapped_column(String(20))  # media/article
+    body_zh: Mapped[str | None] = mapped_column(Text)
     sort_order: Mapped[int] = mapped_column(Integer, default=0)
     created_at: Mapped[object] = mapped_column(DateTime(timezone=True), server_default=func.now())
 

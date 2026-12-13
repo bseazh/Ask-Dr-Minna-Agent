@@ -942,6 +942,7 @@ def seed_rich_media(school_id: str = catalog.DEFAULT_SCHOOL_ID) -> dict[str, int
             school_id=school_id,
             cover_key=cover_key,
             summary_zh=summary_zh,
+            review_status=catalog.REVIEW_APPROVED,  # 示范内容随门禁上线保持发布
         )
         stats["video"] += 1
 
@@ -956,6 +957,7 @@ def seed_rich_media(school_id: str = catalog.DEFAULT_SCHOOL_ID) -> dict[str, int
             duration_sec=seconds,
             cos_key=key,
             school_id=school_id,
+            review_status=catalog.REVIEW_APPROVED,  # 示范内容随门禁上线保持发布
         )
         stats["audio"] += 1
 
@@ -990,6 +992,7 @@ def seed_rich_media(school_id: str = catalog.DEFAULT_SCHOOL_ID) -> dict[str, int
             school_id=school_id,
             cover_key=cover_key,
             summary_zh=fallback[0],
+            review_status=catalog.REVIEW_APPROVED,  # 示范内容随门禁上线保持发布
         )
         stats["toolbox"] += 1
     return stats

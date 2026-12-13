@@ -3,6 +3,10 @@
 // inside the Wave 6 AdminLayout shell via the /admin parent route. Reviewers
 // see the pending queue, read the extracted preview, then approve / reject /
 // unpublish with the full decision history per version.
+// WP3a extends the page with the content review queue: catalog uploads
+// (videos / calm audio / toolbox) and articles that wait for a human decision
+// before parents can see them. The ops super admin may review their own
+// uploads; those decisions carry the self_review stamp shown in the list.
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
@@ -15,6 +19,14 @@ import {
   type KnowledgePreview,
   type KnowledgeVersionRow,
 } from '../../services/adminKnowledge'
+import {
+  fetchCatalogPlayUrl,
+  fetchReviewQueue,
+  reviewCatalogItem,
+  toCatalogMediaUrl,
+  type AdminCatalogItem,
+  type ReviewDecision,
+} from '../../services/adminCatalog'
 
 const { t } = useI18n()
 
@@ -31,6 +43,20 @@ const acting = ref(false)
 const actionMessage = ref('')
 const actionError = ref('')
 const whitelist = ref<string[]>([])
+
+// --- WP3a: content review queue state ---
+const contentQueue = ref<AdminCatalogItem[]>([])
+const contentLoading = ref(false)
+const contentError = ref('')
+const contentPicked = ref<AdminCatalogItem | null>(null)
+const contentComment = ref('')
+const contentActing = ref(false)
+const contentMessage = ref('')
+const contentActionError = ref('')
+const contentPreviewUrl = ref('')
+const contentPreviewPrintable = ref('')
+const contentPreviewKind = ref<'video' | 'audio'>('video')
+const contentPreviewError = ref('')
 
 const whitelistCount = computed(() => whitelist.value.length)
 const parsedPending = computed(() => pending.value.filter(row => row.parse_status === 'ready' || row.parse_status === 'parsed').length)
@@ -67,6 +93,7 @@ const statusLabel = (status: string): string => {
 onMounted(async () => {
   if (getAdminToken()) {
     await refreshQueue()
+    await refreshContentQueue()
   }
 })
 
@@ -122,6 +149,98 @@ async function decide(decision: Decision) {
     acting.value = false
   }
 }
+
+// ================= WP3a: content review queue =================
+
+async function refreshContentQueue(): Promise<void> {
+  contentLoading.value = true
+  contentError.value = ''
+  try {
+    const body = await fetchReviewQueue()
+    contentQueue.value = body.items
+  } catch (error) {
+    const apiError = error as AdminApiError
+    contentError.value =
+      apiError.code === 'SELF_APPROVAL_FORBIDDEN'
+        ? t('admin.contentReview.errSelfApproval')
+        : t('admin.contentReview.errQueue', { msg: apiError.message })
+  } finally {
+    contentLoading.value = false
+  }
+}
+
+/** Article rows render their body inline; media rows fetch a signed preview. */
+async function pickContent(item: AdminCatalogItem): Promise<void> {
+  contentPicked.value = item
+  contentMessage.value = ''
+  contentActionError.value = ''
+  contentComment.value = ''
+  contentPreviewUrl.value = ''
+  contentPreviewPrintable.value = ''
+  contentPreviewError.value = ''
+  if (item.content_type === 'article') return
+  contentPreviewKind.value = item.section === 'audio_calm' ? 'audio' : 'video'
+  try {
+    const link = await fetchCatalogPlayUrl(item.id)
+    contentPreviewUrl.value = toCatalogMediaUrl(link.play_url)
+    contentPreviewPrintable.value = toCatalogMediaUrl(link.printable_url)
+    if (!contentPreviewUrl.value && !contentPreviewPrintable.value) {
+      contentPreviewError.value = t('admin.contentReview.linkFailed')
+    }
+  } catch {
+    contentPreviewError.value = t('admin.contentReview.linkFailed')
+  }
+}
+
+async function decideContent(decision: ReviewDecision): Promise<void> {
+  const item = contentPicked.value
+  if (!item || contentActing.value) return
+  contentActing.value = true
+  contentActionError.value = ''
+  contentMessage.value = ''
+  try {
+    const result = await reviewCatalogItem(item.id, decision, contentComment.value.trim())
+    contentMessage.value = t('admin.contentReview.decidedMsg', {
+      title: contentTitle(item),
+      decision: decision === 'approved' ? t('admin.review.decisionApproved') : t('admin.review.decisionRejected'),
+      extra: result.self_review ? t('admin.contentReview.decidedSelfExtra') : '',
+    })
+    contentPicked.value = null
+    contentComment.value = ''
+    await refreshContentQueue()
+  } catch (error) {
+    const apiError = error as AdminApiError
+    contentActionError.value =
+      apiError.code === 'SELF_APPROVAL_FORBIDDEN'
+        ? t('admin.contentReview.errSelfApproval')
+        : t('admin.contentReview.errDecide', { msg: apiError.message })
+  } finally {
+    contentActing.value = false
+  }
+}
+
+const CONTENT_LANE_KEYS: Record<string, string> = {
+  video_library: 'admin.uploadCenter.lane_video_library',
+  audio_calm: 'admin.uploadCenter.lane_audio_calm',
+  toolbox: 'admin.uploadCenter.lane_toolbox',
+  article: 'admin.uploadCenter.lane_article',
+}
+
+function contentLaneLabel(item: AdminCatalogItem): string {
+  const key = CONTENT_LANE_KEYS[item.section]
+  return key ? t(key) : item.section
+}
+
+function contentLaneTone(item: AdminCatalogItem): string {
+  if (item.section === 'video_library') return 'blue'
+  if (item.section === 'audio_calm') return 'amber'
+  if (item.section === 'toolbox') return 'violet'
+  return 'green'
+}
+
+function contentTitle(item: AdminCatalogItem): string {
+  return item.title_zh || item.title_en || item.id
+}
 </script>
 
 <template>
@@ -139,6 +258,10 @@ async function decide(decision: Decision) {
         <article class="kpi-card kpi-card--blue">
           <span class="kpi-value">{{ whitelistCount }}</span>
           <span class="kpi-label">{{ t('admin.review.kpiWhitelist') }}</span>
+        </article>
+        <article class="kpi-card" data-testid="content-review-kpi">
+          <span class="kpi-value">{{ contentQueue.length }}</span>
+          <span class="kpi-label">{{ t('admin.contentReview.pendingKpi') }}</span>
         </article>
       </section>
 
@@ -259,6 +382,120 @@ async function decide(decision: Decision) {
           </template>
         </section>
       </div>
+
+      <!-- WP3a: content review queue (catalog uploads + articles) -->
+      <section class="panel" data-testid="content-review-panel">
+        <div class="panel-head">
+          <div>
+            <h2 class="panel-title">{{ t('admin.contentReview.panelTitle') }}</h2>
+            <p class="panel-sub">{{ t('admin.contentReview.panelSub') }}</p>
+          </div>
+          <button type="button" class="ghost-button" :disabled="contentLoading" @click="refreshContentQueue">
+            {{ t('u.refresh') }}
+          </button>
+        </div>
+
+        <p v-if="contentError" class="warn-line">{{ contentError }}</p>
+        <p v-else-if="contentLoading" class="muted-line">{{ t('u.loading') }}</p>
+        <p v-else-if="!contentQueue.length" class="muted-line">{{ t('admin.contentReview.empty') }}</p>
+
+        <div v-else class="content-columns">
+          <ul class="content-list">
+            <li v-for="item in contentQueue" :key="item.id">
+              <button
+                type="button"
+                class="content-button"
+                :class="{ 'content-button--active': contentPicked?.id === item.id }"
+                :data-testid="`content-queue-${item.id}`"
+                @click="pickContent(item)"
+              >
+                <span class="content-head">
+                  <span class="content-title">{{ contentTitle(item) }}</span>
+                  <span v-if="item.self_review" class="tag tag--grey">{{ t('admin.status.selfReview') }}</span>
+                </span>
+                <span class="content-meta">
+                  <span class="tag" :class="`tag--${contentLaneTone(item)}`">{{ contentLaneLabel(item) }}</span>
+                  <span class="mono">{{ item.uploader_id ? item.uploader_id.slice(0, 10) : '—' }}</span>
+                </span>
+              </button>
+            </li>
+          </ul>
+
+          <div class="content-detail">
+            <template v-if="!contentPicked">
+              <p class="muted-line">{{ t('admin.contentReview.pickHint') }}</p>
+            </template>
+            <template v-else>
+              <h3 class="content-detail-title">{{ contentTitle(contentPicked) }}</h3>
+              <dl class="preview-meta">
+                <div class="meta-row">
+                  <dt>{{ t('admin.contentReview.uploaderLabel') }}</dt>
+                  <dd class="mono">{{ contentPicked.uploader_id || '—' }}</dd>
+                </div>
+                <div class="meta-row">
+                  <dt>{{ t('admin.uploadCenter.colLane') }}</dt>
+                  <dd>{{ contentLaneLabel(contentPicked) }}</dd>
+                </div>
+              </dl>
+
+              <p v-if="contentPicked.summary_zh" class="content-summary">{{ contentPicked.summary_zh }}</p>
+
+              <!-- Articles render their body; media rows stream a signed preview. -->
+              <template v-if="contentPicked.content_type === 'article'">
+                <p class="mono-label">{{ t('admin.contentReview.articleBodyTitle') }}</p>
+                <pre class="content-body">{{ contentPicked.body_zh || '—' }}</pre>
+              </template>
+              <template v-else>
+                <p v-if="contentPreviewError" class="muted-line">{{ contentPreviewError }}</p>
+                <video
+                  v-else-if="contentPreviewUrl && contentPreviewKind === 'video'"
+                  :key="contentPreviewUrl"
+                  class="content-player"
+                  :src="contentPreviewUrl"
+                  controls
+                  muted
+                  playsinline
+                  preload="metadata"
+                ></video>
+                <audio
+                  v-else-if="contentPreviewUrl && contentPreviewKind === 'audio'"
+                  :key="contentPreviewUrl"
+                  class="content-audio"
+                  :src="contentPreviewUrl"
+                  controls
+                  preload="metadata"
+                ></audio>
+                <a
+                  v-if="contentPreviewPrintable"
+                  class="ghost-button content-printable"
+                  :href="contentPreviewPrintable"
+                  target="_blank"
+                  rel="noopener"
+                >
+                  {{ t('admin.uploadCenter.toolbox.checkPrintable') }}
+                </a>
+              </template>
+
+              <label class="comment-field">
+                <span class="field-label">{{ t('admin.contentReview.commentLabel') }}</span>
+                <textarea v-model="contentComment" rows="2" class="comment-input" />
+              </label>
+
+              <div class="decision-row">
+                <button type="button" class="primary-button" :disabled="contentActing" @click="decideContent('approved')">
+                  {{ t('admin.contentReview.decideApproved') }}
+                </button>
+                <button type="button" class="danger-button" :disabled="contentActing" @click="decideContent('rejected')">
+                  {{ t('admin.contentReview.decideRejected') }}
+                </button>
+              </div>
+
+              <p v-if="contentMessage" class="ok-line">{{ contentMessage }}</p>
+              <p v-if="contentActionError" class="warn-line">{{ contentActionError }}</p>
+            </template>
+          </div>
+        </div>
+      </section>
     </div>
 </template>
 
@@ -270,7 +507,7 @@ async function decide(decision: Decision) {
 
 .kpi-row {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 14px;
 }
 
@@ -620,8 +857,136 @@ async function decide(decision: Decision) {
 }
 
 @media (max-width: 1100px) {
-  .review-columns {
+  .review-columns,
+  .content-columns {
     grid-template-columns: 1fr;
   }
+}
+
+/* ---- WP3a content review queue ---- */
+.panel-sub {
+  margin: 4px 0 0;
+  font-size: 12.5px;
+  color: #6b7a6f;
+}
+
+.content-columns {
+  display: grid;
+  grid-template-columns: minmax(280px, 360px) minmax(0, 1fr);
+  gap: 18px;
+  align-items: start;
+  margin-top: 12px;
+}
+
+.content-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+
+.content-button {
+  display: block;
+  width: 100%;
+  border: 1px solid #dfe5d9;
+  border-radius: 12px;
+  background: #fafbf6;
+  padding: 10px 12px;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.content-button--active {
+  border-color: #2d6a4f;
+  background: #eef3e2;
+}
+
+.content-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.content-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: #294d39;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.content-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.content-detail-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  color: #294d39;
+}
+
+.content-summary {
+  margin: 10px 0 0;
+  font-size: 13px;
+  line-height: 1.65;
+  color: #445c4e;
+}
+
+.content-body {
+  margin: 8px 0 0;
+  max-height: 300px;
+  overflow: auto;
+  white-space: pre-wrap;
+  border: 1px solid #dfe5d9;
+  border-radius: 12px;
+  background: #fafbf6;
+  padding: 14px;
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 1.75;
+  color: #294d39;
+}
+
+.content-player {
+  width: 100%;
+  max-width: 640px;
+  margin-top: 10px;
+  border-radius: 14px;
+  background: #14231b;
+  aspect-ratio: 16 / 9;
+}
+
+.content-audio {
+  width: 100%;
+  max-width: 480px;
+  margin-top: 10px;
+}
+
+.content-printable {
+  display: inline-block;
+  margin-top: 10px;
+}
+
+.tag--blue {
+  background: #e3ecf5;
+  color: #40618e;
+}
+
+.tag--violet {
+  background: #ece6f4;
+  color: #7d5ba6;
+}
+
+.tag--grey {
+  background: #eef0e8;
+  color: #6b7a6f;
 }
 </style>

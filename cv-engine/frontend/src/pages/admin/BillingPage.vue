@@ -199,7 +199,7 @@ function timeLabel(proof: PaymentProof): string {
 <style scoped>
 .billing-page {
   display: grid;
-  gap: 16px;
+  gap: 18px;
 }
 
 .page-tabs {

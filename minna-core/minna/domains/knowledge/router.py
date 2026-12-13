@@ -417,8 +417,12 @@ def _auto_publish_version(version_id: str, actor: ActorContext) -> bool:
     return True
 
 
-def _also_publish_to_catalog(body: dict[str, Any]) -> str | None:
-    """Mirror the stored media file into ``media_catalog_items`` (one file, two consumers)."""
+def _also_publish_to_catalog(body: dict[str, Any], actor: ActorContext) -> str | None:
+    """Mirror the stored media file into ``media_catalog_items`` (one file, two consumers).
+
+    WP3a: the mirrored row goes through the same pending-review gate as direct
+    uploads — parents see it only after a reviewer approves.
+    """
     storage = body.get("storage") or {}
     cos_key = str(storage.get("key") or "")
     if not cos_key:
@@ -431,6 +435,7 @@ def _also_publish_to_catalog(body: dict[str, Any]) -> str | None:
             title_en=title,
             duration_sec=max(1, duration),
             cos_key=cos_key,
+            uploader_id=actor.user_id,
         )
     else:
         item = catalog_service.create_video_item(
@@ -439,6 +444,7 @@ def _also_publish_to_catalog(body: dict[str, Any]) -> str | None:
             title_en=title,
             duration_sec=max(1, duration),
             cos_key=cos_key,
+            uploader_id=actor.user_id,
         )
     return str(item["id"])
 
@@ -491,7 +497,7 @@ async def upload_knowledge_asset_inline(
 
         catalog_item_id = None
         if body.get("also_publish_catalog"):
-            catalog_item_id = _also_publish_to_catalog(body)
+            catalog_item_id = _also_publish_to_catalog(body, actor)
         body["catalog_item_id"] = catalog_item_id
         return body
     body = await _register_direct_asset(request, actor)

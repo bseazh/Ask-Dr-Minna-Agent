@@ -120,6 +120,15 @@ def test_admin_video_upload_and_http_206_range_streaming(client, tmp_path, monke
     assert up.status_code == 200
     item_id = up.json()["item"]["id"]
 
+    # WP3a: approve the pending upload (reviewer != uploader) before playback.
+    _, reviewer_h = login_and_consent(client, phone="+8613987654322", role="reviewer")
+    approved = client.post(
+        f"/api/v1/admin/catalog/items/{item_id}/review",
+        json={"decision": "approved"},
+        headers=reviewer_h,
+    )
+    assert approved.status_code == 200, approved.text
+
     # Parent sees uploaded video on home catalog and gets a signed play URL.
     home = client.get("/api/v1/catalog/home", headers=parent_h).json()
     assert any(v["id"] == item_id for v in home["video_library"])

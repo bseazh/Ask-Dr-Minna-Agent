@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from minna.db.models import MediaCatalogItem
 from minna.db.session import get_session_factory
@@ -25,6 +25,18 @@ SECTION_VIDEO = "video_library"
 SECTION_AUDIO = "audio_calm"
 SECTION_TOOLBOX = "toolbox"
 SECTION_ORDER = (SECTION_VIDEO, SECTION_AUDIO, SECTION_TOOLBOX)
+
+# WP3a review gate (C1/C2): a row is parent-visible only when it is published
+# AND approved. The column carries no DB default — writers set it explicitly.
+REVIEW_PENDING = "pending_review"
+REVIEW_APPROVED = "approved"
+REVIEW_REJECTED = "rejected"
+REVIEW_STATUSES = (REVIEW_PENDING, REVIEW_APPROVED, REVIEW_REJECTED)
+
+# WP3b articles (C3/C4): content rows are 'media' (videos/audio/tools);
+# articles are separate long-form entries kept out of the home three blocks.
+CONTENT_MEDIA = "media"
+CONTENT_ARTICLE = "article"
 
 # Prototype v1.13 fixed order of the eight library categories (Spec 04 rule #1).
 VIDEO_CATEGORY_ORDER = (
@@ -68,6 +80,9 @@ def _seed_row(
         "cos_key": cos_key,
         "printable_cos_key": printable_cos_key,
         "is_published": True,
+        "review_status": REVIEW_APPROVED,  # sample seed: treated as published (C1)
+        "content_type": CONTENT_MEDIA,
+        "uploader_id": "seed",
         "sort_order": sort_order,
     }
 
@@ -255,6 +270,9 @@ def ensure_catalog_seed(school_id: str = DEFAULT_SCHOOL_ID) -> None:
                     cos_key=row["cos_key"],
                     printable_cos_key=row["printable_cos_key"],
                     is_published=row["is_published"],
+                    review_status=row["review_status"],
+                    content_type=row["content_type"],
+                    uploader_id=row["uploader_id"],
                     sort_order=row["sort_order"],
                 )
             )
@@ -283,6 +301,14 @@ def _row_dict(row: Any) -> dict[str, Any]:
         "summary_zh": getattr(row, "summary_zh", "") or "",
         "summary_en": getattr(row, "summary_en", "") or "",
         "is_published": bool(row.is_published),
+        "review_status": getattr(row, "review_status", None),
+        "uploader_id": getattr(row, "uploader_id", None),
+        "reviewer_id": getattr(row, "reviewer_id", None),
+        "reviewed_at": getattr(row, "reviewed_at", None),
+        "review_comment": getattr(row, "review_comment", None),
+        "self_review": getattr(row, "self_review", None),
+        "content_type": getattr(row, "content_type", None) or CONTENT_MEDIA,
+        "body_zh": getattr(row, "body_zh", None),
         "sort_order": int(row.sort_order or 0),
     }
 
@@ -311,8 +337,16 @@ def _sort_key(item: dict[str, Any]) -> tuple[int, int, int, str]:
 
 
 def list_published_items(school_id: str | None = None) -> list[dict[str, Any]]:
-    """Published items in the fixed prototype order (section -> category -> sort)."""
-    stmt = select(MediaCatalogItem).where(MediaCatalogItem.is_published.is_(True))
+    """Parent-visible items: published AND review-approved (WP3a C1 gate).
+
+    Pending and rejected rows never reach the parent, even when a stale
+    ``is_published`` flag says otherwise — approval is the stricter of the
+    two conditions and the sample seed is approved up front.
+    """
+    stmt = select(MediaCatalogItem).where(
+        MediaCatalogItem.is_published.is_(True),
+        MediaCatalogItem.review_status == REVIEW_APPROVED,
+    )
     if school_id:
         stmt = stmt.where(
             (MediaCatalogItem.school_id == school_id) | (MediaCatalogItem.school_id.is_(None))
@@ -320,6 +354,7 @@ def list_published_items(school_id: str | None = None) -> list[dict[str, Any]]:
     stmt = stmt.order_by(MediaCatalogItem.sort_order.asc(), MediaCatalogItem.id.asc())
     with get_session_factory()() as session:
         items = [_row_dict(row) for row in session.execute(stmt).scalars()]
+    items = [item for item in items if item.get("content_type") != CONTENT_ARTICLE]
     items.sort(key=_sort_key)
     return items
 
@@ -405,6 +440,8 @@ def create_video_item(
     cover_key: str | None = None,
     summary_zh: str = "",
     summary_en: str = "",
+    uploader_id: str | None = None,
+    review_status: str = REVIEW_PENDING,
 ) -> dict[str, Any]:
     """Persist an admin-uploaded video into media_catalog_items (dual-mode)."""
     code = category_code if category_code in _CATEGORY_LABELS_ZH else "emotion_behavior"
@@ -421,6 +458,8 @@ def create_video_item(
         cover_key=cover_key,
         summary_zh=summary_zh,
         summary_en=summary_en,
+        uploader_id=uploader_id,
+        review_status=review_status,
     )
 
 
@@ -431,6 +470,8 @@ def create_audio_item(
     duration_sec: int,
     cos_key: str,
     school_id: str | None = None,
+    uploader_id: str | None = None,
+    review_status: str = REVIEW_PENDING,
 ) -> dict[str, Any]:
     """Persist an admin-uploaded calm audio ("给疲惫的你", Spec 13 T1.2 #2)."""
     return create_catalog_item(
@@ -443,6 +484,8 @@ def create_audio_item(
         cos_key=cos_key,
         printable_cos_key=None,
         school_id=school_id,
+        uploader_id=uploader_id,
+        review_status=review_status,
     )
 
 
@@ -457,6 +500,8 @@ def create_toolbox_item(
     cover_key: str | None = None,
     summary_zh: str = "",
     summary_en: str = "",
+    uploader_id: str | None = None,
+    review_status: str = REVIEW_PENDING,
 ) -> dict[str, Any]:
     """Persist a toolbox entry (printable PDF mandatory, demo video optional).
 
@@ -476,6 +521,8 @@ def create_toolbox_item(
         cover_key=cover_key,
         summary_zh=summary_zh,
         summary_en=summary_en,
+        uploader_id=uploader_id,
+        review_status=review_status,
     )
 
 
@@ -494,8 +541,16 @@ def create_catalog_item(
     cover_key: str | None = None,
     summary_zh: str = "",
     summary_en: str = "",
+    uploader_id: str | None = None,
+    review_status: str = REVIEW_PENDING,
 ) -> dict[str, Any]:
-    """Persist one admin-uploaded catalog row into media_catalog_items."""
+    """Persist one admin-uploaded catalog row, gated to pending review (WP3a C1).
+
+    The row's review status is always written explicitly — uploads default to
+    ``pending_review`` (parents cannot see the row until a reviewer approves,
+    and no schema default could silently publish it); the sample-seed path
+    passes ``approved`` for content that predates the gate.
+    """
     from minna.shared.store import new_id
 
     item_id = new_id("cat")
@@ -514,6 +569,9 @@ def create_catalog_item(
         "summary_zh": (summary_zh or "").strip(),
         "summary_en": (summary_en or "").strip(),
         "is_published": True,
+        "review_status": review_status,
+        "content_type": CONTENT_MEDIA,
+        "uploader_id": uploader_id,
         "sort_order": sort_order,
     }
     with get_session_factory()() as session:
@@ -533,6 +591,9 @@ def create_catalog_item(
                 summary_zh=row_dict["summary_zh"],
                 summary_en=row_dict["summary_en"],
                 is_published=True,
+                review_status=review_status,
+                content_type=CONTENT_MEDIA,
+                uploader_id=uploader_id,
                 sort_order=sort_order,
             )
         )
@@ -571,3 +632,197 @@ def unpublish_item(item_id: str) -> dict[str, Any] | None:
         row.is_published = False
         session.commit()
         return _row_dict(row)
+
+
+# ---------------------------------------------------------------------------
+# WP3a review queue (C1/C2): approve / reject with separation of duties
+# ---------------------------------------------------------------------------
+
+def list_review_queue(school_id: str | None = None) -> list[dict[str, Any]]:
+    """Pending-review rows across all four content kinds, oldest first."""
+    stmt = select(MediaCatalogItem).where(MediaCatalogItem.review_status == REVIEW_PENDING)
+    if school_id:
+        stmt = stmt.where(
+            (MediaCatalogItem.school_id == school_id) | (MediaCatalogItem.school_id.is_(None))
+        )
+    stmt = stmt.order_by(MediaCatalogItem.created_at.asc(), MediaCatalogItem.id.asc())
+    with get_session_factory()() as session:
+        return [_row_dict(row) for row in session.execute(stmt).scalars()]
+
+
+def review_item(
+    item_id: str,
+    *,
+    reviewer_id: str,
+    decision: str,
+    comment: str = "",
+) -> dict[str, Any] | None:
+    """Apply an approve/reject decision to one catalog row.
+
+    ``approved`` publishes (parents see it immediately through the stricter
+    gate); ``rejected`` keeps it invisible and records the reason. The caller
+    enforces the separation-of-duties rule (uploader cannot review their own
+    upload unless they are the ops super admin) — the ``self_review`` flag is
+    stamped here so the backoffice can filter those rows.
+    """
+    if decision not in (REVIEW_APPROVED, REVIEW_REJECTED):
+        return None
+    with get_session_factory()() as session:
+        row = session.get(MediaCatalogItem, item_id)
+        if row is None:
+            return None
+        row.review_status = decision
+        row.reviewer_id = reviewer_id
+        row.reviewed_at = func.now()
+        row.review_comment = (comment or "").strip() or None
+        row.self_review = bool(row.uploader_id) and row.uploader_id == reviewer_id
+        if decision == REVIEW_APPROVED:
+            row.is_published = True
+        session.commit()
+        return _row_dict(row)
+
+
+def admin_list_items(
+    school_id: str | None = None,
+    *,
+    review_status: str | None = None,
+) -> list[dict[str, Any]]:
+    """Backoffice inventory, optionally filtered by review status.
+
+    ``None`` keeps the legacy published-only view (is_published + approved);
+    an explicit status returns every row carrying it.
+    """
+    stmt = select(MediaCatalogItem)
+    if review_status is None:
+        stmt = stmt.where(
+            MediaCatalogItem.is_published.is_(True),
+            MediaCatalogItem.review_status == REVIEW_APPROVED,
+        )
+    else:
+        stmt = stmt.where(MediaCatalogItem.review_status == review_status)
+    if school_id:
+        stmt = stmt.where(
+            (MediaCatalogItem.school_id == school_id) | (MediaCatalogItem.school_id.is_(None))
+        )
+    stmt = stmt.order_by(MediaCatalogItem.created_at.desc(), MediaCatalogItem.id.desc())
+    with get_session_factory()() as session:
+        return [_row_dict(row) for row in session.execute(stmt).scalars()]
+
+
+# ---------------------------------------------------------------------------
+# WP3b articles (C3/C4): long-form 图文 entries outside the home blocks
+# ---------------------------------------------------------------------------
+
+def create_article_item(
+    *,
+    title_zh: str,
+    title_en: str = "",
+    summary_zh: str = "",
+    summary_en: str = "",
+    body_zh: str,
+    cover_key: str | None = None,
+    school_id: str | None = None,
+    uploader_id: str | None = None,
+) -> dict[str, Any]:
+    """Persist a long-form article; same review gate as uploads (WP3b C3)."""
+    from minna.shared.store import new_id
+
+    item_id = new_id("art")
+    with get_session_factory()() as session:
+        session.add(
+            MediaCatalogItem(
+                id=item_id,
+                school_id=school_id,
+                section="article",
+                category_code="article",
+                category_label_zh="文章",
+                title_zh=title_zh.strip(),
+                title_en=(title_en or "").strip(),
+                duration_sec=0,
+                cos_key=None,
+                printable_cos_key=None,
+                cover_key=cover_key,
+                summary_zh=(summary_zh or "").strip(),
+                summary_en=(summary_en or "").strip(),
+                is_published=True,
+                review_status=REVIEW_PENDING,
+                content_type=CONTENT_ARTICLE,
+                uploader_id=uploader_id,
+                body_zh=body_zh,
+                sort_order=50,
+            )
+        )
+        session.commit()
+    return get_item(item_id)  # type: ignore[return-value]
+
+
+def update_article_item(
+    item_id: str,
+    *,
+    title_zh: str | None = None,
+    title_en: str | None = None,
+    summary_zh: str | None = None,
+    summary_en: str | None = None,
+    body_zh: str | None = None,
+    cover_key: str | None = None,
+) -> dict[str, Any] | None:
+    """Edit an article; content changes re-enter pending review (WP3b).
+
+    Only articles are editable here — media rows are immutable re-upload
+    artifacts. Any edit invalidates the previous approval: the row goes back
+    to ``pending_review`` and disappears from the parent side until re-approved.
+    """
+    with get_session_factory()() as session:
+        row = session.get(MediaCatalogItem, item_id)
+        if row is None or (row.content_type or CONTENT_MEDIA) != CONTENT_ARTICLE:
+            return None
+        if title_zh is not None and title_zh.strip():
+            row.title_zh = title_zh.strip()
+        if title_en is not None:
+            row.title_en = title_en.strip()
+        if summary_zh is not None:
+            row.summary_zh = summary_zh.strip()
+        if summary_en is not None:
+            row.summary_en = summary_en.strip()
+        if body_zh is not None and body_zh.strip():
+            row.body_zh = body_zh
+        if cover_key is not None:
+            row.cover_key = cover_key
+        row.review_status = REVIEW_PENDING
+        row.reviewer_id = None
+        row.reviewed_at = None
+        row.review_comment = None
+        row.self_review = None
+        row.is_published = True
+        session.commit()
+        return _row_dict(row)
+
+
+def list_articles(
+    school_id: str | None = None,
+    *,
+    published_only: bool = True,
+) -> list[dict[str, Any]]:
+    """Article rows. Parents get approved+published without bodies; the
+    backoffice passes ``published_only=False`` for the full inventory."""
+    stmt = select(MediaCatalogItem).where(MediaCatalogItem.content_type == CONTENT_ARTICLE)
+    if published_only:
+        stmt = stmt.where(
+            MediaCatalogItem.is_published.is_(True),
+            MediaCatalogItem.review_status == REVIEW_APPROVED,
+        )
+    if school_id:
+        stmt = stmt.where(
+            (MediaCatalogItem.school_id == school_id) | (MediaCatalogItem.school_id.is_(None))
+        )
+    stmt = stmt.order_by(MediaCatalogItem.created_at.desc(), MediaCatalogItem.id.desc())
+    with get_session_factory()() as session:
+        return [_row_dict(row) for row in session.execute(stmt).scalars()]
+
+
+def get_article(item_id: str, *, published_only: bool = True) -> dict[str, Any] | None:
+    """One article row (with body for the reader page)."""
+    for article in list_articles(published_only=published_only):
+        if article["id"] == item_id:
+            return article
+    return None

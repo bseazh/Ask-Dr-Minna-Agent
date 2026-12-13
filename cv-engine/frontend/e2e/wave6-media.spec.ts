@@ -57,8 +57,40 @@ test('admin uploads real sample_video_1.mp4 and parent plays it with a seekable 
   expect(probe.status(), 'HTTP 206 partial content').toBe(206)
   fs.writeFileSync(`${EVIDENCE_DIR}/11_media_206_status.txt`, String(probe.status()))
 
-  // 3) a consented parent finds the fresh item and actually plays it
+  // 3) a consented parent finds the fresh item and actually plays it.
+  // WP3a review gate: the upload starts pending_review, so it must NOT be in
+  // the parent catalog yet. The check is id-exact against /catalog/home —
+  // earlier approved runs of this same-title upload legitimately stay visible.
+  // Ops is the uploader here; the super-admin may self-approve, stamped
+  // self_review=true.
   const { token } = await createConsentedParent(request)
+  const parentVideoIds = async (): Promise<string[]> => {
+    const res = await request.get(`${BUSINESS}/catalog/home`, {
+      headers: { Authorization: `Bearer ${token}` },
+    })
+    expect(res.ok(), 'parent /catalog/home').toBeTruthy()
+    const body = (await res.json()) as { video_library: Array<{ id: string }> }
+    return body.video_library.map(item => item.id)
+  }
+  expect(
+    (await parentVideoIds()).includes(upBody.item.id),
+    'pending upload hidden from the parent catalog',
+  ).toBeFalsy()
+  const review = await request.post(`${BUSINESS}/admin/catalog/items/${upBody.item.id}/review`, {
+    headers: { Authorization: `Bearer ${adminToken}`, 'Content-Type': 'application/json' },
+    data: { decision: 'approved' },
+  })
+  expect(review.ok(), 'ops self-approval of own upload').toBeTruthy()
+  const reviewBody = (await review.json()) as { self_review: boolean }
+  expect(reviewBody.self_review, 'ops self-review is stamped').toBe(true)
+  fs.writeFileSync(
+    `${EVIDENCE_DIR}/12_review_decision.json`,
+    JSON.stringify(reviewBody, null, 2),
+  )
+  expect(
+    (await parentVideoIds()).includes(upBody.item.id),
+    'approved upload visible to parents',
+  ).toBeTruthy()
   await setParentToken(page, token)
   await page.goto('/parent/library?category=emotion_behavior')
   const row = page.locator('.course-card', { hasText: UPLOAD_TITLE_ZH }).first()

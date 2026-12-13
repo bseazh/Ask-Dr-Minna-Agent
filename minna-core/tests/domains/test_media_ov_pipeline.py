@@ -354,6 +354,7 @@ def test_assets_upload_also_publish_catalog_one_file_two_consumers(client, monke
     item = catalog_service.get_item(body["catalog_item_id"])
     assert item["section"] == "audio_calm"
     assert item["is_published"] is True
+    assert item["review_status"] == "pending_review"  # WP3a：旁路同样进待审核
     assert item["cos_key"] == body["storage"]["key"]  # 同一份流式落盘文件
     assert item["duration_sec"] >= 1
 
@@ -362,7 +363,16 @@ def test_assets_upload_also_publish_catalog_one_file_two_consumers(client, monke
     ).json()
     assert pipeline["catalog_item_id"] == body["catalog_item_id"]
 
-    # 家长端内容库立即出现这条音频。
+    # WP3a：待审核期间家长端看不到；审核通过后才出现在内容库。
+    home = client.get("/api/v1/catalog/home", headers=parent_h).json()
+    assert "给疲惫的你 · 晚安引导" not in [i["title_zh"] for i in home["audio_calm"]]
+    _, reviewer_h = login_and_consent(client, phone="+8613800000993", role="reviewer")
+    approved = client.post(
+        f"/api/v1/admin/catalog/items/{body['catalog_item_id']}/review",
+        json={"decision": "approved"},
+        headers=reviewer_h,
+    )
+    assert approved.status_code == 200, approved.text
     home = client.get("/api/v1/catalog/home", headers=parent_h).json()
     assert "给疲惫的你 · 晚安引导" in [i["title_zh"] for i in home["audio_calm"]]
 

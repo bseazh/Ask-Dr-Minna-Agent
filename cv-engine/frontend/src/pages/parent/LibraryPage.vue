@@ -13,11 +13,13 @@ import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import {
   fetchHomeCatalog,
+  fetchParentArticles,
   fetchPlayUrl,
   formatDuration,
   toMediaUrl,
   type CatalogItem,
   type HomeCatalog,
+  type ParentArticle,
 } from '../../services/catalog'
 
 type LoadState = 'loading' | 'ready' | 'error'
@@ -29,6 +31,7 @@ const zh = computed(() => locale.value.startsWith('zh'))
 
 const state = ref<LoadState>('loading')
 const catalog = ref<HomeCatalog | null>(null)
+const articles = ref<ParentArticle[]>([])
 const activeCategory = ref('')
 const playingId = ref('')
 const playerUrl = ref('')
@@ -106,6 +109,29 @@ function itemCover(item: CatalogItem | null): string {
   return toMediaUrl(item?.cover_url ?? null)
 }
 
+// WP3b: approved articles surface as a side entry below the course grid; the
+// fetch is best-effort so an articles outage never blocks the video library.
+function articleTitle(item: ParentArticle): string {
+  return zh.value ? item.title_zh || item.title_en : item.title_en || item.title_zh
+}
+
+function articleSummary(item: ParentArticle): string {
+  const text = zh.value ? item.summary_zh || item.summary_en : item.summary_en || item.summary_zh
+  return text || ''
+}
+
+function articleCover(item: ParentArticle): string {
+  return toMediaUrl(item.cover_url ?? null)
+}
+
+async function loadArticles(): Promise<void> {
+  try {
+    articles.value = (await fetchParentArticles()).articles
+  } catch {
+    articles.value = []
+  }
+}
+
 async function load(): Promise<void> {
   state.value = 'loading'
   try {
@@ -179,6 +205,10 @@ function guideHome(): void {
   void router.push('/parent')
 }
 
+function openArticle(item: ParentArticle): void {
+  void router.push(`/parent/articles/${item.id}`)
+}
+
 function askAboutCourse(): void {
   const title = itemTitle(selected.value)
   const question = title ? `${title} — ${t('parent.library.askAboutCourse')}` : t('parent.library.askAboutCourse')
@@ -187,6 +217,7 @@ function askAboutCourse(): void {
 
 onMounted(() => {
   void load()
+  void loadArticles()
 })
 </script>
 
@@ -337,6 +368,26 @@ onMounted(() => {
             </button>
           </div>
         </div>
+
+        <!-- WP3b: approved article cards, below the course grid. -->
+        <section v-if="articles.length" class="article-section" data-testid="library-articles" :aria-label="t('parent.articles.sectionAria')">
+          <h2 class="article-section-title">{{ t('parent.articles.title') }}</h2>
+          <ul class="article-strip">
+            <li v-for="item in articles.slice(0, 6)" :key="item.id">
+              <button type="button" class="article-card" @click="openArticle(item)">
+                <span class="article-thumb" :style="articleCover(item) ? undefined : { background: 'linear-gradient(135deg, #dde9d5, #f0e9d8)' }">
+                  <img v-if="articleCover(item)" :src="articleCover(item)" alt="" loading="lazy">
+                  <span v-else class="article-thumb-fallback">{{ articleTitle(item) }}</span>
+                </span>
+                <span class="article-copy">
+                  <span class="article-card-title">{{ articleTitle(item) }}</span>
+                  <span v-if="articleSummary(item)" class="article-card-summary">{{ articleSummary(item) }}</span>
+                  <span class="article-read">{{ t('parent.articles.readArticle') }}</span>
+                </span>
+              </button>
+            </li>
+          </ul>
+        </section>
       </template>
     </main>
   </div>
@@ -732,6 +783,111 @@ onMounted(() => {
   box-shadow: 0 10px 24px rgba(43, 75, 58, 0.12);
 }
 
+/* WP3b article strip. */
+.article-section {
+  margin-top: 22px;
+}
+
+.article-section-title {
+  margin: 0 0 10px;
+  font-size: 16px;
+  color: #1b4332;
+  font-weight: 700;
+}
+
+.article-strip {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 12px;
+}
+
+.article-card {
+  width: 100%;
+  display: flex;
+  gap: 12px;
+  border: 1px solid #e3ddc9;
+  border-radius: 16px;
+  background: #fffdf7;
+  padding: 10px;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: transform 120ms ease, box-shadow 120ms ease;
+}
+
+.article-card:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 10px 22px rgba(27, 67, 50, 0.12);
+}
+
+.article-thumb {
+  position: relative;
+  flex: none;
+  width: 132px;
+  aspect-ratio: 16 / 9;
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+.article-thumb img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.article-thumb-fallback {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 8px;
+  text-align: center;
+  color: #294d39;
+  font-size: 10.5px;
+  line-height: 1.4;
+  font-weight: 600;
+}
+
+.article-copy {
+  min-width: 0;
+  display: grid;
+  gap: 4px;
+  align-content: start;
+}
+
+.article-card-title {
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: #1b4332;
+  font-weight: 600;
+}
+
+.article-card-summary {
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: #6b7a6f;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.article-read {
+  justify-self: start;
+  border: 1px solid #cfe0cf;
+  border-radius: 999px;
+  background: #e7f2e4;
+  color: #2f6b4c;
+  font-size: 11px;
+  padding: 2px 10px;
+}
+
 .guide-copy {
   margin: 0;
   font-size: 14px;
@@ -835,6 +991,10 @@ onMounted(() => {
   .card-grid {
     grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 16px;
+  }
+
+  .article-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 

@@ -47,6 +47,17 @@ const router = createRouter({
       name: 'parent-library',
       component: () => import('../pages/parent/LibraryPage.vue'),
     },
+    // ---- WP3b: parent article reader (list + one article, same page). ----
+    {
+      path: '/parent/articles',
+      name: 'parent-articles',
+      component: () => import('../pages/parent/ArticlePage.vue'),
+    },
+    {
+      path: '/parent/articles/:id',
+      name: 'parent-article-detail',
+      component: () => import('../pages/parent/ArticlePage.vue'),
+    },
     {
       path: '/parent/audio',
       name: 'parent-audio',
@@ -140,6 +151,12 @@ const router = createRouter({
           meta: { workbenchKicker: 'admin.review.kicker', workbenchTitle: 'admin.review.title' },
         },
         {
+          path: 'articles',
+          name: 'admin-articles',
+          component: () => import('../pages/admin/ArticleEditorPage.vue'),
+          meta: { workbenchKicker: 'admin.articles.kicker', workbenchTitle: 'admin.articles.title' },
+        },
+        {
           path: 'users',
           name: 'admin-users',
           component: () => import('../pages/admin/UsersPage.vue'),
@@ -185,6 +202,7 @@ installWave1Guards(router)
 const PARENT_CATALOG_ROUTES = new Set([
   '/parent',
   '/parent/library',
+  '/parent/articles',
   '/parent/audio',
   '/parent/toolbox',
   '/parent/voice',
@@ -206,6 +224,7 @@ const ROUTE_TITLES: Record<string, string> = {
   '/parent': 'parent.header.navHome',
   '/parent/chat': 'parent.textChat.title',
   '/parent/library': 'parent.library.title',
+  '/parent/articles': 'parent.articles.title',
   '/parent/audio': 'parent.audio.title',
   '/parent/toolbox': 'parent.toolbox.title',
   '/parent/voice': 'parent.voice.title',
@@ -223,7 +242,10 @@ router.afterEach(to => {
 
 router.beforeEach(to => {
   // Dynamic call route: guard by prefix since the session id is part of the path.
-  const onParentRoute = PARENT_CATALOG_ROUTES.has(to.path) || to.path.startsWith('/parent/avatar-call/')
+  const onParentRoute =
+    PARENT_CATALOG_ROUTES.has(to.path)
+    || to.path.startsWith('/parent/avatar-call/')
+    || to.path.startsWith('/parent/articles/')
   if (!onParentRoute) return true
   if (getParentToken()) return true
   return {

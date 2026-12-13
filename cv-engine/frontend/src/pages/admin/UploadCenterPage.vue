@@ -76,7 +76,7 @@ const knowledgeRows = ref<KnowledgeVersionRow[]>([])
 const shelfDegraded = ref(false)
 const shelfLoading = ref(false)
 const shelfError = ref('')
-const shelfFilter = ref<'all' | 'knowledge' | 'video_library' | 'audio_calm' | 'toolbox'>('all')
+const shelfFilter = ref<'all' | 'knowledge' | 'video_library' | 'audio_calm' | 'toolbox' | 'article'>('all')
 
 const shelfRows = computed<ShelfRow[]>(() => {
   const knowledge = knowledgeRows.value.map(row => ({
@@ -92,7 +92,10 @@ const shelfRows = computed<ShelfRow[]>(() => {
     id: item.id,
     section: item.section,
     title: item.title_zh || item.title_en,
-    subtitle: `${item.category_label_zh || item.category_code} · ${formatDuration(item.duration_sec)}${item.has_printable ? ' · PDF' : ''}`,
+    subtitle:
+      item.content_type === 'article'
+        ? `${item.category_label_zh || t('admin.uploadCenter.lane_article')}${item.review_status && item.review_status !== 'approved' ? ` · ${statusLabel(item.review_status)}` : ''}`
+        : `${item.category_label_zh || item.category_code} · ${formatDuration(item.duration_sec)}${item.has_printable ? ' · PDF' : ''}`,
     catalog: item,
   }))
   const merged = [...knowledge, ...catalog]
@@ -227,16 +230,21 @@ async function refreshAll(): Promise<void> {
   shelfError.value = ''
   try {
     const [shelf, versions] = await Promise.all([
-      fetchAdminCatalogItems('all').catch(() => ({ items: [], degraded: true })),
+      // WP3a: pull every review state so uploaders see their pending rows (and
+      // the pending badge) instead of rows vanishing until a reviewer acts.
+      fetchAdminCatalogItems('all', 'all').catch(() => ({ items: [], degraded: true })),
       listVersions('all').catch(() => ({ versions: [] as KnowledgeVersionRow[], count: 0, scope: 'all' })),
     ])
     catalogItems.value = shelf.items
     shelfDegraded.value = shelf.degraded
     knowledgeRows.value = versions.versions
     counts.knowledge = versions.versions.filter(row => row.publish_status === 'published').length
-    counts.video = shelf.items.filter(item => item.section === 'video_library').length
-    counts.audio = shelf.items.filter(item => item.section === 'audio_calm').length
-    counts.toolbox = shelf.items.filter(item => item.section === 'toolbox').length
+    // "Live" keeps its strict meaning: published AND past the review gate.
+    const live = (item: AdminCatalogItem): boolean =>
+      Boolean(item.is_published) && catalogReviewStatus(item) === 'approved'
+    counts.video = shelf.items.filter(item => item.section === 'video_library' && live(item)).length
+    counts.audio = shelf.items.filter(item => item.section === 'audio_calm' && live(item)).length
+    counts.toolbox = shelf.items.filter(item => item.section === 'toolbox' && live(item)).length
   } catch (error) {
     shelfError.value = t('admin.uploadCenter.errShelf', { msg: (error as AdminApiError).message })
   } finally {
@@ -882,6 +890,21 @@ function sectionTone(section: string): string {
   if (section === 'toolbox') return 'violet'
   return 'green'
 }
+
+// WP3a: the shelf badge follows the real review gate — pending rows read
+// "待审核", rejected ones "未通过", only approved rows still read "已发布".
+// Rows seeded before the gate have no review_status and keep the old badge.
+function catalogReviewStatus(item: AdminCatalogItem): string {
+  return item.review_status ?? 'approved'
+}
+
+function catalogReviewLabel(item: AdminCatalogItem): string {
+  return statusLabel(catalogReviewStatus(item))
+}
+
+function catalogReviewTone(item: AdminCatalogItem): string {
+  return publishTone(catalogReviewStatus(item))
+}
 </script>
 
 <template>
@@ -1379,6 +1402,7 @@ function sectionTone(section: string): string {
             <option value="video_library">{{ t('admin.uploadCenter.filter_video') }}</option>
             <option value="audio_calm">{{ t('admin.uploadCenter.filter_audio') }}</option>
             <option value="toolbox">{{ t('admin.uploadCenter.filter_toolbox') }}</option>
+            <option value="article">{{ t('admin.uploadCenter.filter_article') }}</option>
           </select>
         </label>
         <button type="button" class="ghost-button" :disabled="shelfLoading" @click="refreshAll">
@@ -1421,13 +1445,25 @@ function sectionTone(section: string): string {
                 <span v-if="row.kind === 'knowledge'" class="tag" :class="`tag--${parseTone(row.knowledge!.parse_status)}`">
                   {{ statusLabel(row.knowledge!.parse_status) }}
                 </span>
-                <span class="tag" :class="row.kind === 'knowledge' ? `tag--${publishTone(row.knowledge!.publish_status)}` : 'tag--green'">
-                  {{ row.kind === 'knowledge' ? statusLabel(row.knowledge!.publish_status) : t('admin.videos.published') }}
+                <span
+                  v-if="row.kind === 'knowledge'"
+                  class="tag"
+                  :class="`tag--${publishTone(row.knowledge!.publish_status)}`"
+                >
+                  {{ statusLabel(row.knowledge!.publish_status) }}
+                </span>
+                <span
+                  v-else
+                  class="tag"
+                  :class="`tag--${catalogReviewTone(row.catalog!)}`"
+                  :data-testid="`shelf-review-${row.id}`"
+                >
+                  {{ catalogReviewLabel(row.catalog!) }}
                 </span>
               </td>
               <td class="actions-cell">
                 <button
-                  v-if="row.kind === 'catalog'"
+                  v-if="row.kind === 'catalog' && row.catalog?.content_type !== 'article'"
                   type="button"
                   class="chip-button"
                   @click="previewRow(row)"
@@ -1444,6 +1480,13 @@ function sectionTone(section: string): string {
                 </button>
                 <router-link v-if="row.kind === 'knowledge'" class="chip-button" to="/admin/review">
                   {{ t('admin.knowledge.gotoReview') }}
+                </router-link>
+                <router-link
+                  v-if="row.kind === 'catalog' && row.catalog?.content_type === 'article'"
+                  class="chip-button"
+                  to="/admin/articles"
+                >
+                  {{ t('admin.articles.editAction') }}
                 </router-link>
                 <button
                   v-if="row.kind === 'catalog'"

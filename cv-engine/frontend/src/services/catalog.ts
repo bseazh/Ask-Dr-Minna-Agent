@@ -135,3 +135,27 @@ export function formatDuration(seconds: number): string {
 export function remainingMinutes(seconds: number): number {
   return Math.max(0, Math.ceil(seconds / 60))
 }
+
+// ---- WP3b: parent article reader (Q-3 图文页) ----
+
+export interface ParentArticle {
+  id: string
+  section: string
+  title_zh: string
+  title_en: string
+  summary_zh?: string | null
+  summary_en?: string | null
+  cover_url?: string | null
+  /** Only present on the detail endpoint; the list omits bodies. */
+  body_zh?: string | null
+}
+
+/** GET /catalog/articles — approved+published articles, newest first, no bodies. */
+export function fetchParentArticles(): Promise<{ articles: ParentArticle[]; count: number }> {
+  return request('/catalog/articles')
+}
+
+/** GET /catalog/articles/{id} — one article with its body; unapproved -> 404. */
+export function fetchParentArticle(itemId: string): Promise<{ article: ParentArticle }> {
+  return request(`/catalog/articles/${encodeURIComponent(itemId)}`)
+}

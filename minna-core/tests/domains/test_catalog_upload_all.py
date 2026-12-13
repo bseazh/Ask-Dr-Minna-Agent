@@ -35,6 +35,7 @@ def _reviewer_headers(client, phone: str) -> dict[str, str]:
 def test_admin_audio_upload_publishes_and_parent_plays(client, tmp_path, monkeypatch):
     monkeypatch.setenv("MINNA_STORAGE_LOCAL_DIR", str(tmp_path))
     ops_h = _ops_headers(client)
+    reviewer_h = _reviewer_headers(client, "+8613911110009")
     _, parent_h = login_and_consent(client, phone="+8613911110001")
 
     fake_mp3 = b"\xff\xfb" + (b"\x00" * 4096)
@@ -51,6 +52,22 @@ def test_admin_audio_upload_publishes_and_parent_plays(client, tmp_path, monkeyp
     assert body["item"]["section"] == "audio_calm"
     assert body["item"]["category_code"] == "calm"
     assert body["play_url"].startswith("/api/v1/catalog/media?")
+    # WP3a: uploads land pending review and stay invisible to parents.
+    assert body["review_status"] == "pending_review"
+    assert all(
+        a["id"] != body["item"]["id"]
+        for a in client.get("/api/v1/catalog/home", headers=parent_h).json()["audio_calm"]
+    )
+
+    # Reviewer approves (reviewer != uploader) -> parent sees it instantly.
+    review = client.post(
+        f"/api/v1/admin/catalog/items/{body['item']['id']}/review",
+        json={"decision": "approved"},
+        headers=reviewer_h,
+    )
+    assert review.status_code == 200, review.text
+    assert review.json()["review_status"] == "approved"
+    assert review.json()["self_review"] is False
 
     # The streamed file really landed under catalog/audio/ inside the storage root.
     home = client.get("/api/v1/catalog/home", headers=parent_h).json()
@@ -95,6 +112,7 @@ def test_audio_upload_by_uploader_role_defaults_and_disk_path(client, tmp_path, 
 def test_admin_toolbox_upload_with_demo_video(client, tmp_path, monkeypatch):
     monkeypatch.setenv("MINNA_STORAGE_LOCAL_DIR", str(tmp_path))
     ops_h = _ops_headers(client)
+    reviewer_h = _reviewer_headers(client, "+8613911110010")
     _, parent_h = login_and_consent(client, phone="+8613911110003")
 
     printable = b"%PDF-1.4\n%fake printable\n"
@@ -115,6 +133,14 @@ def test_admin_toolbox_upload_with_demo_video(client, tmp_path, monkeypatch):
     assert body["item"]["section"] == "toolbox"
     assert body["item"]["has_printable"] is True
     assert body["demo_play_url"] and body["printable_url"]
+    assert body["review_status"] == "pending_review"
+
+    review = client.post(
+        f"/api/v1/admin/catalog/items/{body['item']['id']}/review",
+        json={"decision": "approved"},
+        headers=reviewer_h,
+    )
+    assert review.status_code == 200, review.text
 
     home = client.get("/api/v1/catalog/home", headers=parent_h).json()
     assert any(t["id"] == body["item"]["id"] for t in home["toolbox"])
@@ -141,7 +167,9 @@ def test_admin_toolbox_upload_pdf_only_placeholder_demo(client, tmp_path, monkey
     assert body["printable_url"]
     assert body["item"]["duration_sec"] == 150  # default duration
     item = client.get(
-        "/api/v1/admin/catalog/items", params={"section": "toolbox"}, headers=ops_h
+        "/api/v1/admin/catalog/items",
+        params={"section": "toolbox", "status": "pending_review"},
+        headers=ops_h,
     ).json()
     mine = next(i for i in item["items"] if i["id"] == body["item"]["id"])
     assert mine["demo_play_url"] is None
@@ -275,6 +303,22 @@ def test_admin_items_list_section_filter_and_takedown(client, tmp_path, monkeypa
         headers=uploader_h,
     )
     item_id = up.json()["item"]["id"]
+
+    # WP3a: the fresh upload is pending review — visible in the queue and the
+    # pending filter, absent from the default published inventory.
+    queue = client.get("/api/v1/admin/catalog/review-queue", headers=reviewer_h).json()
+    assert any(i["id"] == item_id for i in queue["items"])
+    pending = client.get(
+        "/api/v1/admin/catalog/items", params={"status": "pending_review"}, headers=ops_h
+    ).json()
+    assert any(i["id"] == item_id for i in pending["items"])
+    assert all(i["id"] != item_id for i in client.get("/api/v1/admin/catalog/items", headers=ops_h).json()["items"])
+    approve = client.post(
+        f"/api/v1/admin/catalog/items/{item_id}/review",
+        json={"decision": "approved"},
+        headers=reviewer_h,
+    )
+    assert approve.status_code == 200, approve.text
 
     # Section filters only surface their own section.
     audio_list = client.get(

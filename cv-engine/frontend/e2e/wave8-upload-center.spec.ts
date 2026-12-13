@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import fs from 'node:fs'
 import path from 'node:path'
-import { createConsentedParent, ensureUploader, setAdminToken, setParentToken, staffLogin } from './helpers'
+import { BUSINESS, createConsentedParent, ensureUploader, setAdminToken, setParentToken, staffLogin } from './helpers'
 
 // Wave 8 acceptance (Spec 13 track 2): the unified admin upload center.
 //  1. a knowledge .txt uploads with the real XHR progress bar and lands the
@@ -71,6 +71,31 @@ async function uploadAndWaitProgress(page: Page, scope: Page['locator'], buttonN
   await expect(page.locator('.progress-label').first()).toHaveText(/100%/, { timeout: 30_000 })
 }
 
+/**
+ * WP3a review gate: uploads land pending_review and stay invisible to parents
+ * until a reviewer decides. The uploader here is the promoted uploader role,
+ * so ops (a different staff account) approves through the review queue —
+ * exercising the real non-self-review path (wave6 covers the ops self-review
+ * exception).
+ */
+async function approveViaOps(request: Page['request'], title: string): Promise<void> {
+  const opsToken = await staffLogin(request, 'ops')
+  const queue = await request.get(`${BUSINESS}/admin/catalog/review-queue`, {
+    headers: { Authorization: `Bearer ${opsToken}` },
+  })
+  expect(queue.ok(), 'ops opens the review queue').toBeTruthy()
+  const body = (await queue.json()) as { items: Array<{ id: string; title_zh: string }> }
+  const row = body.items.find(item => item.title_zh === title)
+  expect(row, `pending item ${title} sits in the review queue`).toBeTruthy()
+  const review = await request.post(`${BUSINESS}/admin/catalog/items/${row!.id}/review`, {
+    headers: { Authorization: `Bearer ${opsToken}`, 'Content-Type': 'application/json' },
+    data: { decision: 'approved' },
+  })
+  expect(review.ok(), `ops approves ${title}`).toBeTruthy()
+  const reviewBody = (await review.json()) as { self_review: boolean }
+  expect(reviewBody.self_review, 'uploader != reviewer, so no self-review stamp').toBe(false)
+}
+
 test('knowledge doc uploads with real progress, shows the OpenViking badge and probes retrieval', async ({
   page,
 }) => {
@@ -132,7 +157,7 @@ test('video uploads with real byte progress and shows up in the admin registry a
   )
   await videoPanel.getByLabel('标题').fill(VIDEO_TITLE)
 
-  await uploadAndWaitProgress(page, videoPanel, /上传并发布/)
+  await uploadAndWaitProgress(page, videoPanel, /上传并送审/)
 
   // Inline muted autoplay preview over a signed play-url.
   const preview = videoPanel.locator('video.preview-player')
@@ -148,16 +173,22 @@ test('video uploads with real byte progress and shows up in the admin registry a
     { timeout: 30_000 },
   )
 
-  // The registry row appears immediately (unified endpoint or degraded view).
+  // The registry row appears immediately (unified endpoint or degraded view)
+  // and still shows the pending-review badge: the shelf lists every review
+  // state so uploaders can track their own submissions.
   await page.getByTestId('upload-center-shelf-filter').selectOption('video_library')
-  await expect(page.locator('.wb-table .row-title', { hasText: VIDEO_TITLE }).first()).toBeVisible({
-    timeout: 20_000,
-  })
+  const shelfRow = page.locator('.wb-table tr', { hasText: VIDEO_TITLE }).first()
+  await expect(shelfRow).toBeVisible({ timeout: 20_000 })
+  await expect(shelfRow.locator('[data-testid^="shelf-review-"]')).toHaveText(/待审核/)
 
   // Parent-side verification in the same browser profile (admin + parent
-  // tokens live in separate localStorage keys).
+  // tokens live in separate localStorage keys). WP3a: the pending upload must
+  // NOT reach the parent shelf — only after ops approves it.
   const { token } = await createConsentedParent(page.request)
   await setParentToken(page, token)
+  await page.goto('/parent/library')
+  await expect(page.locator('.course-card', { hasText: VIDEO_TITLE })).toHaveCount(0, { timeout: 5_000 })
+  await approveViaOps(page.request, VIDEO_TITLE)
   await page.goto('/parent/library')
   const row = page.locator('.course-card', { hasText: VIDEO_TITLE }).first()
   await expect(row).toBeVisible({ timeout: 20_000 })
@@ -182,17 +213,20 @@ test('calm audio uploads and reaches the parent audio shelf', async ({ page }) =
   )
   await audioPanel.getByLabel('标题').fill(AUDIO_TITLE)
 
-  await uploadAndWaitProgress(page, audioPanel, /上传音频并发布/)
+  await uploadAndWaitProgress(page, audioPanel, /上传音频并送审/)
   await expect(audioPanel.locator('audio.preview-audio')).toBeVisible({ timeout: 20_000 })
 
-  // Registry row + parent shelf.
+  // Registry row (pending badge) + parent shelf behind the review gate.
   await page.getByTestId('upload-center-shelf-filter').selectOption('audio_calm')
-  await expect(page.locator('.wb-table .row-title', { hasText: AUDIO_TITLE }).first()).toBeVisible({
-    timeout: 20_000,
-  })
+  const shelfRow = page.locator('.wb-table tr', { hasText: AUDIO_TITLE }).first()
+  await expect(shelfRow).toBeVisible({ timeout: 20_000 })
+  await expect(shelfRow.locator('[data-testid^="shelf-review-"]')).toHaveText(/待审核/)
 
   const { token } = await createConsentedParent(page.request)
   await setParentToken(page, token)
+  await page.goto('/parent/audio')
+  await expect(page.locator('.audio-card', { hasText: AUDIO_TITLE })).toHaveCount(0, { timeout: 5_000 })
+  await approveViaOps(page.request, AUDIO_TITLE)
   await page.goto('/parent/audio')
   const card = page.locator('.audio-card', { hasText: AUDIO_TITLE }).first()
   await expect(card).toBeVisible({ timeout: 20_000 })
@@ -219,7 +253,7 @@ test('toolbox set uploads printable PDF plus demo video and reaches the parent t
   await inputs.nth(1).setInputFiles(path.join(FIXTURE_DIR, 'w8_tiny_video.mp4'))
   await toolPanel.getByLabel('工具名称').fill(TOOL_TITLE)
 
-  await uploadAndWaitProgress(page, toolPanel, /上传工具并发布/)
+  await uploadAndWaitProgress(page, toolPanel, /上传工具并送审/)
 
   // Demo video plays and the printable PDF exposes a signed link.
   const demo = toolPanel.locator('video.preview-player')
@@ -236,14 +270,17 @@ test('toolbox set uploads printable PDF plus demo video and reaches the parent t
   await expect(pdfLink).toBeVisible()
   expect(await pdfLink.getAttribute('href')).toContain('/business-api/')
 
-  // Registry row + parent toolbox.
+  // Registry row (pending badge) + parent toolbox behind the review gate.
   await page.getByTestId('upload-center-shelf-filter').selectOption('toolbox')
-  await expect(page.locator('.wb-table .row-title', { hasText: TOOL_TITLE }).first()).toBeVisible({
-    timeout: 20_000,
-  })
+  const shelfRow = page.locator('.wb-table tr', { hasText: TOOL_TITLE }).first()
+  await expect(shelfRow).toBeVisible({ timeout: 20_000 })
+  await expect(shelfRow.locator('[data-testid^="shelf-review-"]')).toHaveText(/待审核/)
 
   const { token } = await createConsentedParent(page.request)
   await setParentToken(page, token)
+  await page.goto('/parent/toolbox')
+  await expect(page.locator('.tool-row', { hasText: TOOL_TITLE })).toHaveCount(0, { timeout: 5_000 })
+  await approveViaOps(page.request, TOOL_TITLE)
   await page.goto('/parent/toolbox')
   const tool = page.locator('.tool-row', { hasText: TOOL_TITLE }).first()
   await expect(tool).toBeVisible({ timeout: 20_000 })

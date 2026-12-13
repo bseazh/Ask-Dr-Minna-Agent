@@ -526,6 +526,7 @@ pytest 231/7、type-check 0 错误、build 成功；go test 7 包 ok，livekit/m
 - 后台的「审核发布队列」扩到四类内容。
 - 文章在 Q-3 确认前只做后端类型和接口，不做界面。
 - 部署脚本回滚只回代码、不降数据库，所以迁移必须向后兼容：老代码配上新库还能跑。
+  > **实际做法（已落地）**：迁移 `20261213_0006_content_review.py` 纯新增 8 列，老数据回填 `approved`、字段无发布默认值；家长可见改双条件取严（`is_published AND review_status=='approved'`，play-url 路径同样校验）。Q-3 已确认按图文页做，所以文章不只做了后端：`content_type='article'` 五个端点（后台 POST/PATCH/GET 全量、家长 GET 列表/详情，未过审 404），后台新页 `ArticleEditorPage`、家长新页 `ArticlePage`（列表+阅读二合一）、`LibraryPage` 文章入口（无文章时整段隐藏）；编辑文章任何字段 → 重置回 pending。分离职责在 `router.review_catalog_item`：上传人审自己 403 `SELF_APPROVAL_FORBIDDEN`，ops 例外落 `self_review=true`；「一份文件两处用」镜像带 `uploader_id` 进同一道门。审核队列 `GET /admin/catalog/review-queue` 四类按创建时间升序；`KnowledgeReviewPage` 加内容审核面板（文章渲染正文、媒体签名预览）。上传中心 shelf 改拉全量审核状态（上传人看得到自己的待审行与「待审核」徽标），「已上线 N」KPI 只数过审行；上传/完成文案三语改「送审」。后台字体（U7）经审计只修真实差异：Billing/Schools gap 16→18px、AdminLayout 显式锚定 `var(--font-sans)`，AdminLoginPage 衬线为布局外品牌页保留。E2E 契约升级：wave6 ops 自审批准（断言 self_review 标记）、wave8 三用例 uploader 上传→待审徽标→家长不可见→ops 批准→可见。验证：minna-core 全量 781 过 4 跳 0 失败（基线 773+8）；变异检查两条（删审核门条件→3 用例红、删自审拦截→自审用例红，还原逐字节一致）；E2E 74 过 4 跳 0 失败；cv-engine pytest 231 过 7 跳、go 7 包 ok（8 项 build failed 为本机缺 pkg-config 环境问题，本批未改 server/ Go 代码）；type-check 0 错、vite build 成功。详细记录见 features 报告。
 
 ### WP4 家长端重点页
 
