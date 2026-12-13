@@ -1,0 +1,505 @@
+{
+  "schema_version": 1,
+  "repository": {
+    "path": "/Users/Apple/Documents/Project/Ask-Dr-Minna-Agent/github-repo",
+    "revision": "d9aba611d8eb023f01fdd974d5e251d7d07c5f2c",
+    "scope": "."
+  },
+  "request": {
+    "summary": "里程碑一对齐：账号漏洞修复、邀请码+密码登录、合同缺口补齐、界面统一、仓库整理",
+    "stage": "spec"
+  },
+  "capabilities": [
+    {
+      "id": "CAP-01",
+      "kind": "instructions",
+      "status": "reusable",
+      "scope": ".",
+      "sources": [
+        {
+          "path": "AGENTS.md",
+          "sha256": "9127bd11e4fd212e3203c0f3cae592594b5a96a383bb8c86e865963d8050e91e",
+          "role": "authority"
+        }
+      ],
+      "recommended_action": "Apply the nearest applicable instructions; use repo-memory only for durable missing operation knowledge."
+    },
+    {
+      "id": "CAP-02",
+      "kind": "repository_skills",
+      "status": "missing",
+      "scope": ".",
+      "sources": [],
+      "recommended_action": "No repository_skills evidence found; treat as a gap only if the current task requires it."
+    },
+    {
+      "id": "CAP-03",
+      "kind": "design_system",
+      "status": "missing",
+      "scope": ".",
+      "sources": [],
+      "recommended_action": "No design_system evidence found; treat as a gap only if the current task requires it."
+    },
+    {
+      "id": "CAP-04",
+      "kind": "ui_components",
+      "status": "evidence_pending",
+      "scope": ".",
+      "sources": [
+        {
+          "path": "cv-engine/frontend/src/components/AppHeader.vue",
+          "sha256": "e43a133246145980ca5b57df4b4264a329e0c6b40eb4d8678d9371a351d9d524",
+          "role": "implementation"
+        },
+        {
+          "path": "cv-engine/frontend/src/components/AvatarUpload.vue",
+          "sha256": "f98bddfec1a41222a4cb80459ba127cf7fe97b246c80b20ab7eb951251a3b070",
+          "role": "implementation"
+        },
+        {
+          "path": "cv-engine/frontend/src/components/BaiduXilingPlayer.vue",
+          "sha256": "d88ac3413621a78041359e0a3f505c94b4731e3015594b85bacd2917950eab79",
+          "role": "implementation"
+        },
+        {
+          "path": "cv-engine/frontend/src/components/CharacterCard.vue",
+          "sha256": "13f327ed105a4c273011778d7fbb8ab5b3914dddcb83792c3f155494a5cfffdb",
+          "role": "implementation"
+        },
+        {
+          "path": "cv-engine/frontend/src/components/ChatPanel.vue",
+          "sha256": "369e05e9287a212896df8d69fe6e6e9fc7e548db8034cecb2fb527b71538b091",
+          "role": "implementation"
+        },
+        {
+          "path": "cv-engine/frontend/src/components/ControlBar.vue",
+          "sha256": "25383377584146a871237e542f6af21528cca7e04ed0578ed5433f97bc53b4e4",
+          "role": "implementation"
+        },
+        {
+          "path": "cv-engine/frontend/src/components/CvSelect.vue",
+          "sha256": "f34592e3b4e62f530bf83cba7fe1d012897a817cab5e218254d216ffe7a0ba42",
+          "role": "implementation"
+        },
+        {
+          "path": "cv-engine/frontend/src/components/KnowledgeSourceManager.vue",
+          "sha256": "556167d3f1ae6738444d3855c2b7230dce58bdfd1b654b182e4b6736baa646c5",
+          "role": "implementation"
+        },
+        {
+          "path": "cv-engine/frontend/src/components/LanguageSwitcher.vue",
+          "sha256": "f90723e3c00676b018a021a5ef4bb91fa1efae4ed6b78d71f9e76d0153557093",
+          "role": "implementation"
+        },
+        {
+          "path": "cv-engine/frontend/src/components/SetupBanner.vue",
+          "sha256": "604546f757481ab18c367a767170ed9b0dff365fd0822e5b6b3f912686851dc6",
+          "role": "implementation"
+        },
+        {
+          "path": "cv-engine/frontend/src/components/TaskProgressCard.vue",
+          "sha256": "072607209eb8ddaa5405510d2613931ab89e4f8791c5bf88b12fa08ec4327c42",
+          "role": "implementation"
+        },
+        {
+          "path": "cv-engine/frontend/src/components/VideoPlayer.vue",
+          "sha256": "b8426ee31855e3d2a332c07239e60f92aff26f6596af1e4f5597d0aa99d16c0e",
+          "role": "implementation"
+        },
+        {
+          "path": "cv-engine/frontend/src/components/VoiceWaveform.vue",
+          "sha256": "f62c63dd494b91fdca6ee1fec1f660c26b6c42a5c59f55beae4f7b6501868b46",
+          "role": "implementation"
+        }
+      ],
+      "recommended_action": "Reuse established components and patterns before proposing new primitives."
+    },
+    {
+      "id": "CAP-05",
+      "kind": "domain_model",
+      "status": "missing",
+      "scope": ".",
+      "sources": [],
+      "recommended_action": "No domain_model evidence found; treat as a gap only if the current task requires it."
+    },
+    {
+      "id": "CAP-06",
+      "kind": "access_policy",
+      "status": "evidence_pending",
+      "scope": ".",
+      "sources": [
+        {
+          "path": "cv-engine/.venv/lib/python3.11/site-packages/dashscope/acli/permission.py",
+          "sha256": "dee927dbd96a5f79472c73f145fc9cdc286c3a4506cc67c6d6fb43fb96a570d6",
+          "role": "authority"
+        },
+        {
+          "path": "cv-engine/.venv/lib/python3.11/site-packages/google/api/policy_pb2.py",
+          "sha256": "0bbee8a4cf3eb5bebc4caf45ed6b5864c80f5c778ff0da8878d2807b576ea797",
+          "role": "authority"
+        },
+        {
+          "path": "cv-engine/.venv/lib/python3.11/site-packages/numpy/_core/tests/test_mem_policy.py",
+          "sha256": "49aec928d28552d581ce6772ec9c8641aec222cb8075da6a80df2be1948248d7",
+          "role": "authority"
+        },
+        {
+          "path": "cv-engine/.venv/lib/python3.11/site-packages/openai/resources/admin/organization/projects/hosted_tool_permissions.py",
+          "sha256": "67b1a684d926329308dd132dfa7664d0b90e1ff77378749be583ee912ae7e64f",
+          "role": "authority"
+        },
+        {
+          "path": "cv-engine/.venv/lib/python3.11/site-packages/openai/resources/admin/organization/projects/model_permissions.py",
+          "sha256": "aa196f15bac761082994bc84d517a8b4899179f15c02d6bd8ff01c70112a0c37",
+          "role": "authority"
+        },
+        {
+          "path": "cv-engine/.venv/lib/python3.11/site-packages/openai/resources/fine_tuning/checkpoints/permissions.py",
+          "sha256": "f3a867328d2b98e0fff9ecc7b501b60fad0115cc6cbb64055c3ce4a4a1c762e0",
+          "role": "authority"
+        },
+        {
+          "path": "cv-engine/.venv/lib/python3.11/site-packages/openai/types/admin/organization/projects/hosted_tool_permission_update_params.py",
+          "sha256": "2827168184840394854df13c036785116c7a4fba60bd157bb9ffab8041c18c04",
+          "role": "authority"
+        },
+        {
+          "path": "cv-engine/.venv/lib/python3.11/site-packages/openai/types/admin/organization/projects/model_permission_update_params.py",
+          "sha256": "32bd40564cbb7151dc36c58e610e94bdb6e249bb7796fd8aed3a8cec74cc3f80",
+          "role": "authority"
+        },
+        {
+          "path": "cv-engine/.venv/lib/python3.11/site-packages/openai/types/admin/organization/projects/project_hosted_tool_permissions.py",
+          "sha256": "740c9678cedfe64757700ca01c17d10748d0f4f47437567cc81e6ecc323fd664",
+          "role": "authority"
+        },
+        {
+          "path": "cv-engine/.venv/lib/python3.11/site-packages/openai/types/admin/organization/projects/project_model_permissions.py",
+          "sha256": "029624db40cf8f4031f5c63da7994ee4e84cf687e4824407469202fda1122686",
+          "role": "authority"
+        },
+        {
+          "path": "cv-engine/.venv/lib/python3.11/site-packages/openai/types/admin/organization/projects/project_model_permissions_deleted.py",
+          "sha256": "f76ecc7610f880497d42eb78c59d64a947303c811dacd74fc0528d1e056bdb87",
+          "role": "authority"
+        },
+        {
+          "path": "cv-engine/.venv/lib/python3.11/site-packages/openai/types/beta/beta_container_network_policy_allowlist.py",
+          "sha256": "0e0ac6a9c1bc3b9b1e81749fba4be6cce60cd24362d2e4fce8b9aeb5afaf7d70",
+          "role": "authority"
+        },
+        {
+          "path": "cv-engine/.venv/lib/python3.11/site-packages/openai/types/beta/beta_container_network_policy_allowlist_param.py",
+          "sha256": "4e97e50747528ba8ee4c043dc8d929a092f38430d864cebc2465364cd8efc82f",
+          "role": "authority"
+        },
+        {
+          "path": "cv-engine/.venv/lib/python3.11/site-packages/openai/types/beta/beta_container_network_policy_disabled.py",
+          "sha256": "2d717139e242a74aa37cac04afd46adb7a13937a6ff445ce7e3837d3bb3e13b7",
+          "role": "authority"
+        },
+        {
+          "path": "cv-engine/.venv/lib/python3.11/site-packages/openai/types/beta/beta_container_network_policy_disabled_param.py",
+          "sha256": "b8c041237e6e66840a72d03fb88e67b718c7afa3aefa8ca59ad9f6b3ba148501",
+          "role": "authority"
+        },
+        {
+          "path": "cv-engine/.venv/lib/python3.11/site-packages/openai/types/beta/beta_container_network_policy_domain_secret.py",
+          "sha256": "6c2e26483f95d5577c3480bbb3d2143df7ba7d5add08bbf86811b8138e9a67e3",
+          "role": "authority"
+        },
+        {
+          "path": "cv-engine/.venv/lib/python3.11/site-packages/openai/types/beta/beta_container_network_policy_domain_secret_param.py",
+          "sha256": "3e727920a1c01357360067ae9f4514569bf4b2fe16cae949e18b811cc474ff49",
+          "role": "authority"
+        },
+        {
+          "path": "cv-engine/.venv/lib/python3.11/site-packages/openai/types/fine_tuning/checkpoints/permission_create_params.py",
+          "sha256": "203f30a1047ce912b6b3ed3726816ed059af42a18a0ab140e8af57e653a86cff",
+          "role": "authority"
+        },
+        {
+          "path": "cv-engine/.venv/lib/python3.11/site-packages/openai/types/fine_tuning/checkpoints/permission_create_response.py",
+          "sha256": "5f43d3a7551b12f4a8b562b5d7ca9872046ac81412497b1f9437bc40ec859307",
+          "role": "authority"
+        },
+        {
+          "path": "cv-engine/.venv/lib/python3.11/site-packages/openai/types/fine_tuning/checkpoints/permission_delete_response.py",
+          "sha256": "513e2a9c5fbccc76a6f4215626fc768802a9afd5f1715924cf775ecb0fcabd61",
+          "role": "authority"
+        },
+        {
+          "path": "cv-engine/.venv/lib/python3.11/site-packages/openai/types/fine_tuning/checkpoints/permission_list_params.py",
+          "sha256": "6b8cadc20d8869b607711487ada80b421a53b74c3c28c46001e26ccc706e910c",
+          "role": "authority"
+        },
+        {
+          "path": "cv-engine/.venv/lib/python3.11/site-packages/openai/types/fine_tuning/checkpoints/permission_list_response.py",
+          "sha256": "981f305411a0f73564fc016b5328e2042c6a01321fef50a714511ac22781f617",
+          "role": "authority"
+        },
+        {
+          "path": "cv-engine/.venv/lib/python3.11/site-packages/openai/types/fine_tuning/checkpoints/permission_retrieve_params.py",
+          "sha256": "6fbf99b007b264e80b76fb58d2157aa658a614652b8719808eaaea42ca835fc4",
+          "role": "authority"
+        },
+        {
+          "path": "cv-engine/.venv/lib/python3.11/site-packages/openai/types/fine_tuning/checkpoints/permission_retrieve_response.py",
+          "sha256": "cf933ee21fe480a48575c5a963cd55cfb4f106c9bd9d85371393ab0d69ccd1b3",
+          "role": "authority"
+        },
+        {
+          "path": "cv-engine/.venv/lib/python3.11/site-packages/openai/types/responses/container_network_policy_allowlist.py",
+          "sha256": "abb3ee06bb184cb32e0f4fc21c09aff946b378a46f20aa9b2ad5d6150ec78150",
+          "role": "authority"
+        },
+        {
+          "path": "cv-engine/.venv/lib/python3.11/site-packages/openai/types/responses/container_network_policy_allowlist_param.py",
+          "sha256": "45f39e6540c54259edf9b019756c0c934d165cadbee1cc80967425e13828449a",
+          "role": "authority"
+        },
+        {
+          "path": "cv-engine/.venv/lib/python3.11/site-packages/openai/types/responses/container_network_policy_disabled.py",
+          "sha256": "f86ce0a0a4a12c07fa68d687caaf8a4d2cf2d5674fda8acacfb4bebafffcd81d",
+          "role": "authority"
+        },
+        {
+          "path": "cv-engine/.venv/lib/python3.11/site-packages/openai/types/responses/container_network_policy_disabled_param.py",
+          "sha256": "cc8ad6f106c025f61cd827d0ab1d433849d1790b13e3541bb02276c8bdd4acdb",
+          "role": "authority"
+        },
+        {
+          "path": "cv-engine/.venv/lib/python3.11/site-packages/openai/types/responses/container_network_policy_domain_secret.py",
+          "sha256": "a63ff41523a530f8e00ed16a2f6a265a50e5da5325828bb65b208ddce760eba4",
+          "role": "authority"
+        },
+        {
+          "path": "cv-engine/.venv/lib/python3.11/site-packages/openai/types/responses/container_network_policy_domain_secret_param.py",
+          "sha256": "9b1d76289c403f6b1b90ea16e504c44dde0e09f5ee04a6c2ba97e65b34e44216",
+          "role": "authority"
+        },
+        {
+          "path": "cv-engine/.venv/lib/python3.11/site-packages/scipy/stats/_axis_nan_policy.py",
+          "sha256": "f9bd0b2838b796e6bc1519fca871e6d76ac1b7309e25fb2ab6d3cf1836db810f",
+          "role": "authority"
+        },
+        {
+          "path": "cv-engine/.venv/lib/python3.11/site-packages/scipy/stats/tests/test_axis_nan_policy.py",
+          "sha256": "b8410d89fc342ecb3b3c8a0b712d2bfc93e38bf933138196c71d27ea6cfa435c",
+          "role": "authority"
+        }
+      ],
+      "recommended_action": "Apply the owning policy; unresolved user-visible access boundaries belong in the Spec."
+    },
+    {
+      "id": "CAP-07",
+      "kind": "acceptance",
+      "status": "evidence_pending",
+      "scope": ".",
+      "sources": [
+        {
+          "path": "cv-engine/Makefile",
+          "sha256": "069a7d7ba71f0442cf649e583e5a673ace947e504c10f31992be001e15298a50",
+          "role": "implementation"
+        },
+        {
+          "path": "cv-engine/.venv/lib/python3.11/site-packages/certifi/tests/__init__.py",
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "role": "implementation"
+        },
+        {
+          "path": "cv-engine/.venv/lib/python3.11/site-packages/certifi/tests/test_certify.py",
+          "sha256": "7c179d1edf37f7e912b133663735fb46c6338d5d0e5f8915d11c3bc287d227b8",
+          "role": "implementation"
+        },
+        {
+          "path": "cv-engine/.venv/lib/python3.11/site-packages/colorama/tests/__init__.py",
+          "sha256": "32480f004cc641df91ab4c343d95d25f62da7515a150409c8ac258f254ab9b84",
+          "role": "implementation"
+        },
+        {
+          "path": "cv-engine/.venv/lib/python3.11/site-packages/colorama/tests/ansi_test.py",
+          "sha256": "15e5620eb50834865caf9d393c0c6f5380235f3d5ab048802ecf465cc87045a1",
+          "role": "implementation"
+        },
+        {
+          "path": "cv-engine/.venv/lib/python3.11/site-packages/colorama/tests/ansitowin32_test.py",
+          "sha256": "44dec0221309e44a83b186828d5a3ea38bbc2730c3e2e9096e67af58a4bbd2b6",
+          "role": "implementation"
+        },
+        {
+          "path": "cv-engine/.venv/lib/python3.11/site-packages/colorama/tests/initialise_test.py",
+          "sha256": "05b3f2f977f21f027accaa33b903af36f419cecc7dbdd6ffd1b6179fb86c0537",
+          "role": "implementation"
+        },
+        {
+          "path": "cv-engine/.venv/lib/python3.11/site-packages/colorama/tests/isatty_test.py",
+          "sha256": "3e0dba2d1a6fd3240307901cfacc605571bb86c035358bdaa45800a597d8cd98",
+          "role": "implementation"
+        },
+        {
+          "path": "cv-engine/.venv/lib/python3.11/site-packages/colorama/tests/utils.py",
+          "sha256": "d48211ca51b7f73e7e773ab4f51fe782e7f1c8f67182574d6ebc4ac541b018a1",
+          "role": "implementation"
+        },
+        {
+          "path": "cv-engine/.venv/lib/python3.11/site-packages/colorama/tests/winterm_test.py",
+          "sha256": "aa85853c48f29b9826d91b8cc297f7a4e8acddae6bfcf259142ccadb9e092fc0",
+          "role": "implementation"
+        },
+        {
+          "path": "cv-engine/.venv/lib/python3.11/site-packages/greenlet/tests/__init__.py",
+          "sha256": "12d4ed41fa510dd7b4321b1d00ce429bb2d821f4bf1ca508170aae887e10eda7",
+          "role": "implementation"
+        },
+        {
+          "path": "cv-engine/.venv/lib/python3.11/site-packages/greenlet/tests/_test_extension.c",
+          "sha256": "908bd1862a5c4018e6e038bf887f9b0a08b4e48ccf1bac16d313904d462aaea2",
+          "role": "implementation"
+        },
+        {
+          "path": "cv-engine/.venv/lib/python3.11/site-packages/greenlet/tests/_test_extension.cpython-311-darwin.so",
+          "sha256": "74dfd4761ce99f05bea363ad1f3d40c0be1e264dbf352648fd8526e1ef0b3b45",
+          "role": "implementation"
+        },
+        {
+          "path": "cv-engine/.venv/lib/python3.11/site-packages/greenlet/tests/_test_extension_cpp.cpp",
+          "sha256": "3f6aad95dcde38b4d575feca4ba8a5df72ac3bd9a0da450ed279986d7bd515a1",
+          "role": "implementation"
+        },
+        {
+          "path": "cv-engine/.venv/lib/python3.11/site-packages/greenlet/tests/_test_extension_cpp.cpython-311-darwin.so",
+          "sha256": "212d20d5e631c890c15259387bb3cad7fbff49e48690a7c874c520b19db4797e",
+          "role": "implementation"
+        },
+        {
+          "path": "cv-engine/.venv/lib/python3.11/site-packages/greenlet/tests/fail_c_stack_refs_suspended_gc.py",
+          "sha256": "f4a32967669325cb09d9dc82434e2c6c2dd4c50d12ef6f8cd59bfdb2d9863ac4",
+          "role": "implementation"
+        },
+        {
+          "path": "cv-engine/.venv/lib/python3.11/site-packages/greenlet/tests/fail_clearing_run_switches.py",
+          "sha256": "a38df7a00fe7502b4e3da30419cf1512164829aef58a65475c5c3b4ec5da3fc3",
+          "role": "implementation"
+        },
+        {
+          "path": "cv-engine/.venv/lib/python3.11/site-packages/greenlet/tests/fail_cpp_exception.py",
+          "sha256": "a3f65b8a95a292893c06373ebe3890bdc6f91478769d55be31c18a30b70cce1d",
+          "role": "implementation"
+        },
+        {
+          "path": "cv-engine/.venv/lib/python3.11/site-packages/greenlet/tests/fail_initialstub_already_started.py",
+          "sha256": "b7110d9f9232cc6c76a7e5d1d5707ba97982f095ffe26283100f246015d440a7",
+          "role": "implementation"
+        },
+        {
+          "path": "cv-engine/.venv/lib/python3.11/site-packages/greenlet/tests/fail_issue_515_freethread_gc.py",
+          "sha256": "e645b1181cd5cf8ec76da1a07df14c456fc4762b96e364a91eeb72c8a0dac053",
+          "role": "implementation"
+        },
+        {
+          "path": "cv-engine/.venv/lib/python3.11/site-packages/greenlet/tests/fail_slp_switch.py",
+          "sha256": "ac90597197d3591dded84450b4f02e77a60a4a1883b0ff383e6c0e25ba787b2d",
+          "role": "implementation"
+        },
+        {
+          "path": "cv-engine/.venv/lib/python3.11/site-packages/greenlet/tests/fail_switch_critical_section.py",
+          "sha256": "7844efee221fd2798d9be63977416aaaa3b75f6107e6b33f51af3496c9230b3b",
+          "role": "implementation"
+        },
+        {
+          "path": "cv-engine/.venv/lib/python3.11/site-packages/greenlet/tests/fail_switch_three_greenlets.py",
+          "sha256": "cd28ad57bae43676a81d857300618b9f1cfec8fb68857249cda13c7a11434343",
+          "role": "implementation"
+        },
+        {
+          "path": "cv-engine/.venv/lib/python3.11/site-packages/greenlet/tests/fail_switch_three_greenlets2.py",
+          "sha256": "14f25e9ec9f6109c68ae8a65d372524d53f79203f7de4d3887a683596a33ace9",
+          "role": "implementation"
+        },
+        {
+          "path": "cv-engine/.venv/lib/python3.11/site-packages/greenlet/tests/fail_switch_two_greenlets.py",
+          "sha256": "d42688f2cdf9d3855b6c5d6f8f5b8162ecbecf10475731cf2007752c873c38d8",
+          "role": "implementation"
+        },
+        {
+          "path": "cv-engine/.venv/lib/python3.11/site-packages/greenlet/tests/leakcheck.py",
+          "sha256": "b73e0fd9120f23a085c0416af164b2c04fd283fe0cd03415618257f01b23e93d",
+          "role": "implementation"
+        },
+        {
+          "path": "cv-engine/.venv/lib/python3.11/site-packages/greenlet/tests/test_contextvars.py",
+          "sha256": "6cc5af745dbabb16b03ccda14afb8fb1c76f4403f0404de000ceaacea12d6606",
+          "role": "implementation"
+        },
+        {
+          "path": "cv-engine/.venv/lib/python3.11/site-packages/greenlet/tests/test_cpp.py",
+          "sha256": "438b08c3866b7a79e9ab440c685a95f22e5b5548e1ebc43aef08c91afe694f90",
+          "role": "implementation"
+        },
+        {
+          "path": "cv-engine/.venv/lib/python3.11/site-packages/greenlet/tests/test_extension_interface.py",
+          "sha256": "53eea92aea10adc24421be31b413f4b8b87e462c700a787e5ebcabc005df0285",
+          "role": "implementation"
+        },
+        {
+          "path": "cv-engine/.venv/lib/python3.11/site-packages/greenlet/tests/test_gc.py",
+          "sha256": "6f9940e2e84fc9f3b863de446fa2caaa222fd97d13a833c6a0258d5d59e1ffe5",
+          "role": "implementation"
+        },
+        {
+          "path": "cv-engine/.venv/lib/python3.11/site-packages/greenlet/tests/test_generator.py",
+          "sha256": "b4e3578937fdf151a6df8ee8d5bfbcd7475a3e2c1d95ae5c6e9160e902354758",
+          "role": "implementation"
+        },
+        {
+          "path": "cv-engine/.venv/lib/python3.11/site-packages/greenlet/tests/test_generator_nested.py",
+          "sha256": "eefe07398adfd5764fdfd764e4850cb9b759f32737ca7c1972a8fd1942723120",
+          "role": "implementation"
+        },
+        {
+          "path": "cv-engine/.venv/lib/python3.11/site-packages/greenlet/tests/test_greenlet.py",
+          "sha256": "d9611fdb0d98af60af5cccb4258cb05644e56861de0b4bdf63a77fb477d44d99",
+          "role": "implementation"
+        },
+        {
+          "path": "cv-engine/.venv/lib/python3.11/site-packages/greenlet/tests/test_greenlet_trash.py",
+          "sha256": "33de3399e981002150d46f657eeaabd9d099319d5801009a815b889f73bf4ee2",
+          "role": "implementation"
+        },
+        {
+          "path": "cv-engine/.venv/lib/python3.11/site-packages/greenlet/tests/test_interpreter_shutdown.py",
+          "sha256": "1542efa9c7a4c237409f7721eb5802ca3dab4ecbf1c3444ee05592321b093739",
+          "role": "implementation"
+        },
+        {
+          "path": "cv-engine/.venv/lib/python3.11/site-packages/greenlet/tests/test_leaks.py",
+          "sha256": "e0bff14e659129addf602f5bc593b245609bb73d6810c863a6acaef8f4f9ac94",
+          "role": "implementation"
+        },
+        {
+          "path": "cv-engine/.venv/lib/python3.11/site-packages/greenlet/tests/test_stack_saved.py",
+          "sha256": "7b2cea358d95086b86971853fc89fa4ef67a3a46f40171595720449cad630f00",
+          "role": "implementation"
+        },
+        {
+          "path": "cv-engine/.venv/lib/python3.11/site-packages/greenlet/tests/test_throw.py",
+          "sha256": "bb64d0fd6bef09de8de89757588c5511c5e42aee5f7a90e5cfd764b58766b678",
+          "role": "implementation"
+        },
+        {
+          "path": "cv-engine/.venv/lib/python3.11/site-packages/greenlet/tests/test_tracing.py",
+          "sha256": "370538678cfb62dd9e92fec607cf9d54cdda27764cc75bada9ba6fffe294e41f",
+          "role": "implementation"
+        },
+        {
+          "path": "cv-engine/.venv/lib/python3.11/site-packages/greenlet/tests/test_version.py",
+          "sha256": "f25938f71d706afd51586a50939300f22fd93fe3343a1a475d47edbaa54def67",
+          "role": "implementation"
+        }
+      ],
+      "recommended_action": "Reuse the repository checks and bind scenario evidence to the current revision."
+    }
+  ],
+  "conflicts": []
+}

@@ -559,7 +559,7 @@ if not state_known:
 
 | 编号 | 裁决项 | 锁定结论 |
 |---|---|---|
-| D-1 | 引用可见性口径（M2 vs Spec 17/前端零引用卡） | **选项 A**：AC-T1 = 接口 `minna_meta.citations` 结构化字段非空；回复正文继续守 Spec 17 零书名红线；前端本期零改动（如需家长端展示引用卡，另起前端 Intent） |
+| D-1 | 引用可见性口径（M2 vs Spec 17/前端零引用卡） | **选项 A**：AC-T1 = 接口 `minna_meta.citations` 结构化字段非空；回复正文继续守 Spec 17 零书名红线；前端本期零改动（如需家长端展示引用卡，另起前端 Intent）。**2026-12-13 补充裁决（提出人）：家长端恢复引用卡展示，由里程碑一 Spec 的 P2 执行（`intent/milestone-1-alignment/spec.md`）；「回复正文零书名」红线不变** |
 | D-2 | 判断器开关与超时预算 | `evals/run_eval.py` 默认注入 `MINNA_ROUTER_ENABLED=1` + `MINNA_ROUTER_TIMEOUT_S=2.0`（支持 `--router-off`/`--router-timeout`）；生产代码保持默认关，文字通道灰发由部署 env 设 `MINNA_ROUTER_TIMEOUT_S=1.5` |
 | D-3 | 非 advice 知识直问提前检索的通道范围 | **选项 A**：仅 `channel == "text"` 放行；`voice` 维持仅 advice 阶段检索（严守 0.8s 预算与 AC-T9）；语音通道放开须另起 Intent 并补测首响 |
 | D-4 | 三处实码事实对齐 | 按实码链路实施：T-9 保留内部路由枚举、独立持久化 `core_issue` 写文档；T-13 走 `ov_convert_pilot_books.py` + `ov_reimport_books.py --replace` 删旧重导；T-7 文字通道自动检测覆盖现有前端三语选择器 pin，检测不出才回落 pin |
