@@ -276,6 +276,10 @@ WP8 上线切换演练 → 正式切换
 >   - **P10 评估数据（Q-12）**：`GET /api/v1/admin/eval-data`（仅 ops）每校 parent_count/session_count/billable_seconds/alert_count/survey_participants 三汉字汇总，从 users/chat_sessions/safety_alerts/survey_participations 直查（与学校汇总同源的计数口径）；`GET /api/v1/admin/eval-data/export`（仅 ops）CSV 七列无 user_id 无原话，写 `eval_data_export` 审计（沿用 `knowledge/service.py` `record_audit`）；后台 `EvalDataPage.vue`（＋路由 `/admin/eval-data`＋导航项「评估数据」＋条形图标），三语文案齐。
 >   - **验证**：新增 test_survey_eval.py 7 例（窗内签发与 hash 存储、窗外/未配置 403、重生成失效旧码、kind 校验与鉴权、汇总数值与权限、CSV 去标识+审计、签发审计不含明文），全量 minna-core 830 过 4 跳 0 失败（基线 823＋7）；5 处变异全红绿闭环（UPSERT 改 DO NOTHING／摘窗口门／摘 export 审计／CSV 加 user_id 列／eval-data 放开给家长）；E2E 84 过 4 跳 0 失败（重启 18118 加载新域，迁移 0009 对 minna_test 与 minna_e2e 均已执行）；type-check 0 错；前后截图 5 张（before 家长页无测评卡/`/admin/eval-data` 空白，after 测评卡＋明文一次性展示＋评估数据表）。conftest BUSINESS_TABLES 补 `survey_participations` 防测试间残留。
 
+> - **第四批（WP6.2d）已落地 2026-12-13，F22 后半（FR-RT-08＋NFR-C-02），提交见 `features/wp6.2d-AI标识展示/report.md`**：
+>   - **AI 标识**：新组件 `AiIdentityBadge.vue`（胶囊徽章：机器人图标＋「AI 数字人」，可选附注；法务确认样式未到，按平静胶囊默认落地，样式到位只改此文件）。三页接入——TextChatPage 标题行右侧（`chat-title-row`）、VoiceSessionPage 标题下（`voice-ai-badge-row`）、ParentAvatarCallPage 顶栏（带「不是 Dr Minna 本人」附注）＋画面 stage 内「AI 生成」角标（深绿半透明、不挡操作）。文案三语齐备（`messages.ts` aiBadge 区块）。FR-RT-08 后半（欢迎语说明是 AI）改前已由 `spoken_copy.py` 欢迎语满足，未改。
+>   - **验证**：常驻 E2E `wp6-ai-badge.spec.ts` 3 例（两页徽章断言＋数字人页合成 launch state 断言顶栏徽章与画面角标），全量 E2E 87 过 4 跳 0 失败（基线 84＋3）；变异（摘除 TextChatPage 徽章）→ 用例红 → 还原复绿；type-check 0 错；前后截图 6 张（三页 before 无标识 / after 徽章＋角标，同视口同后端采集）。
+
 ### WP7 同意书（A12）
 
 | 状态 | 文件 | 动作 | 为什么 |
