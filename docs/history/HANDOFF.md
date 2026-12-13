@@ -1,5 +1,7 @@
 # HANDOFF：接手这个项目，先读这一页
 
+> **已被取代（2026-12-12，WP0.2）**：现状入口改读 [docs/00_项目现状与入口.md](../00_项目现状与入口.md)；命令、约定红线改读根目录 AGENTS.md。本文描述的是 2026-11-27 的快照（当时业务层未开工），仅作历史存档，内容不再维护。
+
 > 2026-11-27。为交给另一个 AI 做前后端规划而整理。读完大约 5 分钟，你会知道：项目是什么、做到哪了、该读什么、不能动什么。
 
 ---
@@ -9,10 +11,10 @@
 | 顺序 | 读什么 | 为什么 |
 | --- | --- | --- |
 | 1 | 本文 | 全局 |
-| 2 | [`docs/16_模块技术栈与任务时间线.md`](docs/16_模块技术栈与任务时间线.md) | 做哪些模块、用什么技术、每周做到哪。时间是按客户合同排期倒推的 |
-| 3 | [`docs/15_数据库与知识库接入总纲.md`](docs/15_数据库与知识库接入总纲.md) | 知识库现在怎么跑通、后台直接上传还差什么、数据库现状 |
-| 4 | [`docs/research/数字人接入现状_百度曦灵与MiniMax.md`](docs/research/数字人接入现状_百度曦灵与MiniMax.md) | 数字人这条链路怎么跑通、代码和凭据在哪 |
-| 5 | [`frontend-prototype/requirements/Note to the technical team.md`](frontend-prototype/requirements/Note%20to%20the%20technical%20team.md)，以及《06》的 3.2 节 | 客户要什么，14 个功能模块各自的定义 |
+| 2 | [`docs/16_模块技术栈与任务时间线.md`](../16_模块技术栈与任务时间线.md) | 做哪些模块、用什么技术、每周做到哪。时间是按客户合同排期倒推的 |
+| 3 | [`docs/15_数据库与知识库接入总纲.md`](../15_数据库与知识库接入总纲.md) | 知识库现在怎么跑通、后台直接上传还差什么、数据库现状 |
+| 4 | [`docs/research/数字人接入现状_百度曦灵与MiniMax.md`](../research/数字人接入现状_百度曦灵与MiniMax.md) | 数字人这条链路怎么跑通、代码和凭据在哪 |
+| 5 | [`frontend-prototype/requirements/Note to the technical team.md`](../../frontend-prototype/requirements/Note%20to%20the%20technical%20team.md)，以及《06》的 3.2 节 | 客户要什么，14 个功能模块各自的定义 |
 
 按需再读：
 
