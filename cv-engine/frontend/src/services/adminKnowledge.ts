@@ -13,8 +13,6 @@ export const ADMIN_TOKEN_KEY = 'minna_admin_token'
 /** Wave 9: the signed-in admin role gates the auto-publish whitelist switch. */
 export const ADMIN_ROLE_KEY = 'minna_admin_role'
 
-export type AdminRole = 'uploader' | 'reviewer' | 'ops'
-
 export interface AdminApiError extends Error {
   status: number
   code: string
@@ -153,20 +151,6 @@ export async function request<T>(path: string, init: RequestInit = {}): Promise<
   const res = await fetch(`${BUSINESS_API}${path}`, { ...init, headers: authHeaders(init.headers) })
   if (!res.ok) throw await parseError(res)
   return (await res.json()) as T
-}
-
-/** Quick backoffice sign-in: dev OTP flow, no consent gate for admin roles. */
-export async function adminLogin(phone: string, otp: string, role: AdminRole): Promise<AdminLoginResponse> {
-  const res = await fetch(`${BUSINESS_API}/auth/sms/verify`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ phone_e164: phone, otp_code: otp, school_id: 'sz_pilot', role }),
-  })
-  if (!res.ok) throw await parseError(res)
-  const body = (await res.json()) as AdminLoginResponse
-  setAdminToken(body.access_token)
-  setAdminRole(body.role)
-  return body
 }
 
 /** Wave 6 admin workbench sign-in: account (username/phone) + password. */

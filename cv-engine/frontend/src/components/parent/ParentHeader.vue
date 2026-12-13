@@ -15,6 +15,7 @@ import { clearParentToken } from '../../services/parentAuth'
 import { withdrawConsent } from '../../services/parentAuth'
 import { getMyLedger } from '../../services/sessionHooks'
 import { fetchParentMe, setParentPassword, type ParentMe } from '../../services/parentAccount'
+import { isWeakPassword } from '../../utils/passwordRules'
 
 const { t, locale } = useI18n()
 const route = useRoute()
@@ -114,8 +115,8 @@ function openPassword(): void {
 
 async function submitPassword(): Promise<void> {
   if (passwordBusy.value) return
-  if (passwordDraft.value.length < 6) {
-    passwordNote.value = t('parent.header.passwordTooShort')
+  if (isWeakPassword(passwordDraft.value)) {
+    passwordNote.value = t('parent.header.passwordTooWeak')
     return
   }
   if (passwordDraft.value !== passwordConfirm.value) {

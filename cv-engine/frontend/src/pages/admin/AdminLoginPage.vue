@@ -1,7 +1,8 @@
 <script setup lang="ts">
-// Wave 6 admin workbench sign-in: account + password (default demo account
-// admin / MinnaAdmin2026!). Successful login lands on the requested workbench
-// page, defaulting to the knowledge desk.
+// Wave 6 admin workbench sign-in: account (username or phone) + password.
+// Successful login lands on the requested workbench page, defaulting to the
+// upload center. WP2 step 9 removed the demo chips and the written-down
+// credentials — accounts are seeded at startup / via bootstrap_staff.py.
 import { ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
@@ -10,10 +11,6 @@ import { adminPasswordLogin, getAdminToken, type AdminApiError } from '../../ser
 const { t } = useI18n()
 const router = useRouter()
 const route = useRoute()
-
-// Wave 11: the demo credentials hint and one-tap chips can be switched off
-// for the public release with VITE_SHOW_DEMO_HINTS=false — zero code changes.
-const showDemoHints = import.meta.env.VITE_SHOW_DEMO_HINTS !== 'false'
 
 const account = ref('')
 const password = ref('')
@@ -53,14 +50,6 @@ function goParentLogin(): void {
   void router.push('/login')
 }
 
-// Wave 8-B demo chips: seed the form and sign in with one tap. Bypasses the
-// inline validation since the chips always carry complete credentials.
-async function quickFill(chipAccount: string, chipPassword: string): Promise<void> {
-  if (signingIn.value) return
-  account.value = chipAccount
-  password.value = chipPassword
-  await onLogin()
-}
 </script>
 
 <template>
@@ -95,7 +84,7 @@ async function quickFill(chipAccount: string, chipPassword: string): Promise<voi
               v-model="account"
               type="text"
               autocomplete="username"
-              :placeholder="showDemoHints ? 'admin' : ''"
+              placeholder=""
               class="field-input"
             >
           </label>
@@ -121,20 +110,6 @@ async function quickFill(chipAccount: string, chipPassword: string): Promise<voi
           <button type="submit" :disabled="signingIn" class="submit-button">
             {{ signingIn ? t('u.signingIn') : t('admin.login.signIn') }}
           </button>
-
-          <p v-if="showDemoHints" class="dev-hint">{{ t('admin.login.devHint') }}</p>
-
-          <div v-if="showDemoHints" class="quick-fill">
-            <p class="quick-mark">{{ t('admin.login.quickFillMark') }}</p>
-            <div class="quick-chips">
-              <button type="button" class="chip" @click="quickFill('admin', 'MinnaAdmin2026!')">
-                {{ t('admin.login.quickAdmin') }}
-              </button>
-              <button type="button" class="chip" @click="quickFill('reviewer', 'MinnaReview2026!')">
-                {{ t('admin.login.quickReviewer') }}
-              </button>
-            </div>
-          </div>
 
           <button type="button" class="link-button" @click="goParentLogin">
             {{ t('admin.login.parentEntry') }}
@@ -327,49 +302,6 @@ async function quickFill(chipAccount: string, chipPassword: string): Promise<voi
 
 .submit-button:active {
   background: #1b4332;
-}
-
-.dev-hint {
-  margin: 0;
-  font-family: 'Azeret Mono', ui-monospace, monospace;
-  font-size: 11px;
-  color: #7d8b80;
-}
-
-.quick-fill {
-  border-top: 1px solid #e6ebe0;
-  padding-top: 10px;
-}
-
-.quick-mark {
-  margin: 0 0 8px;
-  font-size: 11px;
-  color: #7d8b80;
-}
-
-.quick-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.chip {
-  border: 1px solid #c9d6cb;
-  border-radius: 999px;
-  background: #f4f8ef;
-  color: #3d5d49;
-  font-family: inherit;
-  font-size: 12px;
-  padding: 7px 12px;
-  cursor: pointer;
-}
-
-.chip:hover {
-  background: #eaf1e3;
-}
-
-.chip:active {
-  background: #dfe9d6;
 }
 
 .link-button {

@@ -146,6 +146,12 @@ const router = createRouter({
           meta: { workbenchKicker: 'admin.users.kicker', workbenchTitle: 'admin.users.title' },
         },
         {
+          path: 'invites',
+          name: 'admin-invites',
+          component: () => import('../pages/admin/InvitesPage.vue'),
+          meta: { workbenchKicker: 'admin.invites.kicker', workbenchTitle: 'admin.invites.title' },
+        },
+        {
           path: 'alerts',
           name: 'admin-alerts',
           component: () => import('../pages/admin/AlertsPage.vue'),

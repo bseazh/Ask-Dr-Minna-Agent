@@ -15,7 +15,7 @@ const router = useRouter()
 interface NavItem {
   path: string
   labelKey: string
-  icon: 'upload' | 'knowledge' | 'videos' | 'review' | 'users' | 'alerts' | 'billing'
+  icon: 'upload' | 'knowledge' | 'videos' | 'review' | 'users' | 'invites' | 'alerts' | 'billing'
 }
 
 const NAV_ITEMS: NavItem[] = [
@@ -24,6 +24,7 @@ const NAV_ITEMS: NavItem[] = [
   { path: '/admin/videos', labelKey: 'admin.workbench.navVideos', icon: 'videos' },
   { path: '/admin/review', labelKey: 'admin.workbench.navReview', icon: 'review' },
   { path: '/admin/users', labelKey: 'admin.workbench.navUsers', icon: 'users' },
+  { path: '/admin/invites', labelKey: 'admin.workbench.navInvites', icon: 'invites' },
   { path: '/admin/alerts', labelKey: 'admin.workbench.navAlerts', icon: 'alerts' },
   { path: '/admin/billing', labelKey: 'admin.workbench.navBilling', icon: 'billing' },
 ]
@@ -95,6 +96,10 @@ function signOut(): void {
             <circle cx="9.5" cy="8.5" r="3.2" />
             <path d="M3.5 19c.6-3.2 3-5 6-5s5.4 1.8 6 5" stroke-linecap="round" />
             <path d="M16 5.6a3.2 3.2 0 0 1 0 5.8M17.5 14.4c1.7.7 2.8 2.2 3.2 4.1" stroke-linecap="round" />
+          </svg>
+          <svg v-else-if="item.icon === 'invites'" class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6">
+            <path d="M4 8.5A1.5 1.5 0 0 1 5.5 7h13A1.5 1.5 0 0 1 20 8.5v2a1.8 1.8 0 0 0 0 3.5v2a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 16v-2a1.8 1.8 0 0 0 0-3.5v-2Z" stroke-linejoin="round" />
+            <path d="M12 8.5v1.6M12 13.4V15" stroke-linecap="round" stroke-dasharray="0.1 2.6" />
           </svg>
           <svg v-else-if="item.icon === 'alerts'" class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6">
             <path d="M12 4a5.5 5.5 0 0 1 5.5 5.5c0 4 1.2 5.4 1.9 6.1H4.6c.7-.7 1.9-2.1 1.9-6.1A5.5 5.5 0 0 1 12 4Z" stroke-linejoin="round" />

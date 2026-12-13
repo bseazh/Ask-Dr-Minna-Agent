@@ -24,34 +24,12 @@ export interface ParentApiError extends Error {
   code: string
 }
 
-export interface SmsSendResponse {
-  sent: boolean
-  backend: string
-  expires_in_seconds: number
-  message_zh: string
-  message_en: string
-}
-
 export interface SmsVerifyResponse {
   access_token: string
   user_id: string
   role: string
   school_id: string
   needs_consent: boolean
-  balance_seconds: number
-}
-
-export interface WechatLoginResponse {
-  access_token: string
-  user_id: string
-  openid: string
-  needs_phone_bind: boolean
-  needs_consent: boolean
-}
-
-export interface MergePhoneResponse {
-  canonical_user_id: string
-  phone_e164: string
   balance_seconds: number
 }
 
@@ -150,20 +128,6 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   return (await res.json()) as T
 }
 
-export async function sendSmsCode(phone: string): Promise<SmsSendResponse> {
-  return request('/auth/sms/send', {
-    method: 'POST',
-    body: JSON.stringify({ phone_e164: phone }),
-  })
-}
-
-export async function verifySmsCode(phone: string, otp: string): Promise<SmsVerifyResponse> {
-  return request('/auth/sms/verify', {
-    method: 'POST',
-    body: JSON.stringify({ phone_e164: phone, otp_code: otp }),
-  })
-}
-
 /**
  * Wave 6: phone + password login, sharing the admin `/auth/password/login`
  * endpoint with the parent's E.164 phone as `account`. Runs on a bare fetch
@@ -185,40 +149,26 @@ export interface RegisterParentPayload {
   phone: string
   country_code: string
   password: string
-  otp_code: string
-  school_id: string
-  display_name?: string
+  /** School invite code (WP2): proof-of-school, the school comes from it. */
+  invite_code: string
 }
 
 /**
- * Wave 8-B: phone registration with password (Spec 14 track 1 contract).
+ * WP2 step 9: phone + password + invite-code registration (three fields).
  * Bare fetch like `parentPasswordLogin` on purpose: a failed registration
- * (400 INVALID_PHONE_FORMAT / PASSWORD_TOO_SHORT / INVALID_OTP, 409
- * PHONE_ALREADY_REGISTERED) must stay on this page with an inline message
- * instead of tripping the 401 -> /login funnel redirect.
+ * (400 INVALID_PHONE_FORMAT / PASSWORD_TOO_WEAK / INVALID_INVITE_CODE /
+ * INVITE_EXPIRED / INVITE_EXHAUSTED, 409 PHONE_ALREADY_REGISTERED) must stay
+ * on this page with an inline message instead of tripping the 401 -> /login
+ * funnel redirect.
  */
 export async function registerParentAccount(payload: RegisterParentPayload): Promise<SmsVerifyResponse> {
   const res = await fetch(`${BUSINESS_API}/auth/register`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ display_name: '', ...payload }),
+    body: JSON.stringify(payload),
   })
   if (!res.ok) throw await parseError(res)
   return (await res.json()) as SmsVerifyResponse
-}
-
-export async function loginWithWechatCode(code: string): Promise<WechatLoginResponse> {
-  return request('/auth/wechat/callback', {
-    method: 'POST',
-    body: JSON.stringify({ code }),
-  })
-}
-
-export async function mergePhone(phone: string, otp: string): Promise<MergePhoneResponse> {
-  return request('/auth/merge-phone', {
-    method: 'POST',
-    body: JSON.stringify({ phone_e164: phone, otp_code: otp }),
-  })
 }
 
 export async function getLatestConsent(): Promise<ConsentLatest> {

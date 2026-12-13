@@ -12,6 +12,7 @@ import {
   type AdminUserRow,
 } from '../../services/adminUsers'
 import { getAdminToken, type AdminApiError } from '../../services/adminKnowledge'
+import { isWeakPassword } from '../../utils/passwordRules'
 
 const { t } = useI18n()
 
@@ -28,6 +29,8 @@ const query = ref('')
 const filterRole = ref('')
 const filterSchool = ref('')
 const filterStatus = ref('')
+// S1: masked phones by default; ops may reveal the full E.164 (?reveal=true).
+const reveal = ref(false)
 
 // per-row pending edits
 const roleDrafts = ref<Record<string, string>>({})
@@ -59,6 +62,7 @@ async function refresh(): Promise<void> {
       role: filterRole.value,
       schoolId: filterSchool.value,
       status: filterStatus.value,
+      reveal: reveal.value,
     })
     rows.value = list.users
     total.value = list.total
@@ -67,13 +71,28 @@ async function refresh(): Promise<void> {
     roleDrafts.value = nextRoles
   } catch (error) {
     const apiError = error as AdminApiError
-    listError.value =
-      apiError.status === 401
-        ? t('u.sessionExpired')
-        : t('admin.users.errList', { msg: apiError.message })
+    if (apiError.status === 401) {
+      listError.value = t('u.sessionExpired')
+    } else if (apiError.status === 403) {
+      // Only ops may reveal; fall back to the masked list.
+      reveal.value = false
+      listError.value = t('admin.users.errForbidden')
+    } else {
+      listError.value = t('admin.users.errList', { msg: apiError.message })
+    }
   } finally {
     loading.value = false
   }
+}
+
+async function toggleReveal(): Promise<void> {
+  if (reveal.value) {
+    reveal.value = false
+    await refresh()
+    return
+  }
+  reveal.value = true
+  await refresh()
 }
 
 function balanceLabel(seconds: number): string {
@@ -92,8 +111,14 @@ async function toggleStatus(row: AdminUserRow): Promise<void> {
 }
 
 async function resetPassword(row: AdminUserRow): Promise<void> {
-  const password = window.prompt(t('admin.users.resetPrompt', { id: row.id }), 'Minna2026!')
+  // WP2 step 9: no pre-filled default password; enforce the same strength
+  // rule as registration (>=8 chars with letters and digits).
+  const password = window.prompt(t('admin.users.resetPrompt', { id: row.id }), '')
   if (!password) return
+  if (isWeakPassword(password)) {
+    rowError.value = t('admin.users.errWeakPassword')
+    return
+  }
   await act(row.id, () => resetUserPassword(row.id, password), t('admin.users.resetDone'))
 }
 
@@ -176,6 +201,9 @@ async function act(userId: string, action: () => Promise<unknown>, okMessage: st
           <button type="button" class="primary-button" :disabled="loading" @click="refresh">
             {{ t('admin.users.searchAction') }}
           </button>
+          <button type="button" class="ghost-button" :disabled="loading" @click="toggleReveal">
+            {{ reveal ? t('admin.users.hideFullPhone') : t('admin.users.revealFullPhone') }}
+          </button>
           <button v-if="hasActiveFilter" type="button" class="ghost-button" @click="query = ''; filterRole = ''; filterSchool = ''; filterStatus = ''; refresh()">
             {{ t('admin.users.clearFilters') }}
           </button>
@@ -202,7 +230,7 @@ async function act(userId: string, action: () => Promise<unknown>, okMessage: st
           <tbody>
             <tr v-for="row in rows" :key="row.id">
               <td>
-                <span class="row-title">{{ row.phone_e164 || '—' }}</span>
+                <span class="row-title">{{ row.phone_masked || '—' }}</span>
                 <span class="row-sub cv-mono">{{ row.id }}</span>
               </td>
               <td>{{ row.school_id }}</td>

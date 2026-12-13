@@ -10,7 +10,8 @@ import { request, type AdminApiError } from './adminKnowledge'
 
 export interface AdminUserRow {
   id: string
-  phone_e164: string | null
+  phone_masked: string | null
+  phone_e164?: string | null
   school_id: string
   role: string
   status: string
@@ -36,6 +37,8 @@ export interface UserListFilter {
   role?: string
   schoolId?: string
   status?: string
+  /** Ops-only: include the full E.164 numbers (reviewers get 403). */
+  reveal?: boolean
 }
 
 export function listUsers(filter: UserListFilter = {}): Promise<AdminUserList> {
@@ -44,6 +47,7 @@ export function listUsers(filter: UserListFilter = {}): Promise<AdminUserList> {
   if (filter.role) params.set('role', filter.role)
   if (filter.schoolId) params.set('school_id', filter.schoolId)
   if (filter.status) params.set('status', filter.status)
+  if (filter.reveal) params.set('reveal', 'true')
   const qs = params.toString()
   return request(`/admin/users${qs ? `?${qs}` : ''}`)
 }
