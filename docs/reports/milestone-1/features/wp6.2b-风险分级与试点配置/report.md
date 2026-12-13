@@ -12,7 +12,7 @@
 | 改前 | 告警只有状态(待认领/已认领/已归档)没有档位,值班按时间排序读;学校没有任何试点配置,无法限制人数或暂停接新;大脑上报告警 `school_id` 恒为空串、上报失败完全无日志(G-16);排队晋升不检查学校状态(G-19)。 |
 | 改后 | 迁移 0008 给 `safety_alerts` 加 `tier`、给 `schools` 加 `pilot_started_at`/`pilot_ends_at`/`member_cap`/`paused`;写入时按规则定档(护栏或四类人身安全码→紧急,手动其他→需跟进,需留意档位保留未启用),值班列表紧急置顶+前端档位筛选 chip;`GET/PUT /api/v1/admin/schools/{school_id}/pilot`(仅运营)整份配置,起止日期成对必填且结束晚于开始,人数上限为家长账号注册上限(注册是唯一入口,达帽 403 `PILOT_MEMBER_CAP_REACHED`);`admit_session` 与排队晋升(G-19)都过试点门,拒新通话返回 `PILOT_PAUSED`/`PILOT_ENDED`/`PILOT_NOT_STARTED`,未配置学校不拦(向后兼容);brain `_report_internal_alert` 带 school_id(header `x-school-id` 经 minna-core 两个中继传入),失败记 error 日志(仅会话哈希+错误类型,不落正文)。 |
 | 怎么验证的 | minna-core 全量 823 passed / 4 skipped / 0 failed(808 基线 + 新增 test_alert_tiers.py 4 例、test_pilot_config.py 9 例、test_alert_report_g16.py 2 例);7 处变异检查全部红→绿(insert_alert 改死档位、list_alerts 去置顶排序、admit 门摘除、晋升门摘除、注册 cap 摘除、brain 失败日志摘除、text 中继去 X-School-Id,各自锁定测试先红后绿);E2E 84 passed / 4 skipped / 0 failed(重启 18118 加载新代码);前端 `npm run type-check` 0 错;前后截图 5 张(见下)。 |
-| 提交号 | feat:`待回填`(代码);docs:`待回填`(记录与总表) |
+| 提交号 | feat:`087b497`(代码);docs:`待回填`(总表与 plan 回填) |
 | 没做的已知问题 | ①「需留意」档位规则未接入轻信号规则,当前不自动产生,仅保留档位与筛选;②`tier` 的迁移回填 CASE 与 `tier_for` 是人工镜像,改规则要同步两处(persistence.py docstring 已注明);③引擎(Go)侧对话通道未带 `X-School-Id`,护栏告警的 school 归属目前只覆盖 text 与 summary 中继(登记为遗留,不影响家长触发告警——那条走业务 API 自带 school);④试点门的暂停/过期不给家长端专门文案,家长看到的是通用「无法开始通话」;⑤E2E 库家长已累积 3353 个,截图演示用 cap=9999,生产配置时应按真实规模设。 |
 
 ## 前后截图

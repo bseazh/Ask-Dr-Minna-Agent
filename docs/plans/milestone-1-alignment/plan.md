@@ -266,7 +266,12 @@ WP8 上线切换演练 → 正式切换
 > **实际做法（WP6.2a 第一批已落地 2026-12-13，P9＋P12，提交见 `features/wp6.2a-入库遮蔽与值守手册/report.md`）**：
 > - **P9 遮蔽**：`redact_pii` 按预判挪到 `minna/shared/privacy.py`（规则集：手机号→座机→证件号→邮箱→≥7 位长数字，依次替换 `[已脱敏]`，幂等）；`report_gen.py` 改 import 时删干净了本地定义。全仓两条对话持久化入口入库前遮蔽——文字通道 `sessions_ledger/persistence.py` 的 `insert_message`、归档通道 `session_center/service.py` 的 `append_archive_message`（新调用方走这两个函数自动受保护）；接口响应仍回显原话，契约不变，P9 只约束入库。新测试 `tests/security/test_transcript_masking.py` 3 用例（文字通道／归档通道／无 PII 逐字存储）；两条通道各做一遍变异（删遮蔽行→对应用例红→还原复绿）。变异检查抓出一个真回归并当场修掉：report_gen 残存本地 `def redact_pii` 覆盖 import、引用已删常量，NameError 被兜底吞掉导致 5 个报告用例全挂——删残存定义复绿。全量 minna-core 808 过 4 跳 0 失败（基线 805＋3）。
 > - **P12 值守手册**：新增 `docs/22_值守手册.md`（Q-7 文字手册）。Q-6 三档口径写入第 3 节并给出当前版本可执行的定档规则（护栏自动上报一律按「紧急」起手；手动登记的五类映射；「需留意」当前不自动产生，宁高勿低）；分级字段与置顶筛选留待 WP6.2b，落地前后流程一致。手册里的事实逐一与代码核对：面板按钮与三态文案（待认领/已认领/已归档，认领时填备注、归档闭环）、10 秒自刷、热线表与 `safety_admin/service.py` HOTLINES 一致、`show_notified_badge` 恒 False、护栏 reason_code 固定 `self_harm_or_abuse`、无 token 通道静默关闭、探活两条 curl；面板无会话链接、无手动登记按钮两处如实写明（补录走接口、技术值班代办）。升级联系表留占位不编造；三档响应时限标注为建议默认值待负责人确认。
-> - **第二批（WP6.2b）待做**：P7 分级（迁移＋档位列＋置顶筛选＋G-16 失败记日志）、P6 试点配置（admit 门＋G-19 排队晋升覆盖＋PilotConfigPage）；**第三批（WP6.2c）**：P5 前后测入口＋P10 评估数据导出。
+> - **第二批（WP6.2b）已落地 2026-12-13，P7＋P6＋G-16/G-19，提交见 `features/wp6.2b-风险分级与试点配置/report.md`**：
+>   - **P7 分级**：迁移 `20261213_0008_alert_tiers_pilot_config.py` 给 `safety_alerts` 加 `tier`（默认 followup＋CASE 回填，与 `persistence.tier_for` 人工镜像、docstring 注明须同步）、给 `schools` 加试点四列；写入时定档（护栏或四类人身安全码→urgent，手动 other→followup，watch 保留不自动产生）；`list_alerts` 改 `ORDER BY (tier = :urgent) DESC, created_at DESC`；前端 AlertsPage 加档位列（红/琥珀/灰 pill）与筛选 chip。变异抓出一个测试缺陷：置顶排序测试原先「先造 followup 再造 urgent」，纯时间序也能过——反转运造顺序（urgent 先造）后变异才红，测试真正锁住契约。
+>   - **P6 试点配置**：`GET/PUT /api/v1/admin/schools/{school_id}/pilot`（仅 ops，整份保存，日期成对必填 end>start、cap≥1）；`admit_session` 开头过 `pilot_admission_error` 门（paused→PILOT_PAUSED / ends<today→PILOT_ENDED / started>today→PILOT_NOT_STARTED / 未配置放行）；G-19：`_maybe_promote_next_queued_pg` 晋升前查 owner school 同一门；注册 cap 在 `admin_users/service.py` redeem 事务内检查（达帽 403 `PILOT_MEMBER_CAP_REACHED` 不烧配额）；新后台 `PilotConfigPage.vue`（＋路由 `/admin/pilot`＋导航项＋`services/safetyAdmin.ts` 两函数），三语文案齐。
+>   - **G-16**：brain `_report_internal_alert` 加 `school_id` 参数（text/summary 两个中继带 `X-School-Id`），失败 `logger.error`（仅 session_hash＋error_type，不落正文）；引擎 Go 通道不带（遗留已登记）。
+>   - **验证**：新增 15 例（tiers 4＋pilot 9＋g16 2），全量 minna-core 823 过 4 跳 0 失败；7 处变异全红绿闭环；E2E 84 过 4 跳 0 失败（重启 18118）；type-check 0 错；前后截图 5 张（before 值班台无档位/`/admin/pilot` 空白，after 档位列＋筛选＋紧急置顶＋试点配置页）。顺手修掉 WP6.2a 遗漏：`docs/22_值守手册.md` 未登 `docs/README.md` 索引被门禁测试拦下，补登复绿。
+> - **第三批（WP6.2c）待做**：P5 前后测入口＋P10 评估数据导出。
 
 ### WP7 同意书（A12）
 
