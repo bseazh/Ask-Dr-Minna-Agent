@@ -57,7 +57,7 @@ async function pageLayoutMetrics(page: Page) {
 test.describe('Wave 15 layout bar: five pages x two viewports', () => {
   for (const viewport of VIEWPORTS) {
     for (const target of PAGES) {
-      test(`${target.name} @ ${viewport.name}: no horizontal overflow, no occlusion, no citation leftovers, no emoji`, async ({ page, request }) => {
+      test(`${target.name} @ ${viewport.name}: no horizontal overflow, no occlusion, no idle citation surface, no emoji`, async ({ page, request }) => {
         const { token } = await createConsentedParent(request)
         await setParentToken(page, token)
         await page.setViewportSize({ width: viewport.width, height: viewport.height })
@@ -72,7 +72,8 @@ test.describe('Wave 15 layout bar: five pages x two viewports', () => {
         // Hard bar 1: no page-level horizontal overflow.
         expect(overflowPx, `${target.path} scrollWidth must not exceed clientWidth`).toBeLessThanOrEqual(0)
 
-        // Hard bar 2: zero Wave 14 citation surface anywhere on the page.
+        // Hard bar 2 (WP5): with no exchange yet there is nothing to cite —
+        // the citation surface stays hidden until a reply carries citations.
         await expect(page.getByTestId('citation-pill')).toHaveCount(0)
         await expect(page.getByTestId('kb-searching')).toHaveCount(0)
         for (const banned of WIDE_BAN_WORDS) {
@@ -124,7 +125,7 @@ test.describe('Wave 15 text channel: session pin + scripted state machine', () =
     if (stubMode) fs.rmSync(CAPTURE_FILE, { force: true })
   })
 
-  test('four real turns: stable session_id, 3 empathy rounds, discovery on round 4, zero citation UI', async ({ page, request }) => {
+  test('four real turns: stable session_id, 3 empathy rounds, discovery on round 4, citations visible under each reply', async ({ page, request }) => {
     test.skip(!stubMode, 'needs e2e/wave15-state-machine-proxy.mjs (WAVE15_SM_STUB=1)')
     const { token } = await createConsentedParent(request)
     await setParentToken(page, token)
@@ -156,10 +157,12 @@ test.describe('Wave 15 text channel: session pin + scripted state machine', () =
         expect(replyText).toContain('几岁')
       }
 
-      // Zero citation UI in every round even though the stub still emits
-      // the Wave 14 meta frames.
-      await expect(page.getByTestId('citation-pill')).toHaveCount(0)
+      // WP5 (O7): the stub emits the Wave 14 meta frames, so EVERY reply must
+      // show the citation pill; the transient searching line is gone once the
+      // reply settles. The reply text itself never names the book (red line).
+      await expect(page.getByTestId('citation-pill').last()).toBeVisible({ timeout: 10_000 })
       await expect(page.getByTestId('kb-searching')).toHaveCount(0)
+      expect(replyText).not.toContain('先连心')
     }
 
     // Wire contract: every turn carries ONE stable uuid session_id.

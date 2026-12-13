@@ -9,6 +9,7 @@ import {
   type AgentTaskEvent,
 } from '../services/api'
 import { translate } from '../i18n'
+import type { ChatKnowledgeCitation } from '../services/knowledge'
 
 export type TaskStatus = 'queued' | 'running' | 'waiting_user' | 'completed' | 'failed' | 'cancelled'
 
@@ -52,6 +53,8 @@ export interface ChatMessage {
   sessionId?: string
   artifactUrl?: string
   task?: ChatTaskState
+  /** WP5 (O7): knowledge references behind this reply; nothing renders when absent. */
+  citations?: ChatKnowledgeCitation[]
 }
 
 export type AvatarStatus = 'idle' | 'speaking' | 'processing'
@@ -84,6 +87,19 @@ export function useChat(sessionId: () => string, audioHandler?: (event: MinnaAud
   const voiceDrafts = new Map<string, string>()
   const lastTaskSeqByTaskId = new Map<string, number>()
 
+  // WP5 (O7): knowledge citation channel. The engine relays the brain's
+  // minna_meta as `kb_status` (searching) and `citations` WS events, both
+  // BEFORE the first reply token. Citations park here and land on the reply
+  // message the moment it is finalized; with no citations nothing renders.
+  const kbSearching = ref(false)
+  let pendingCitations: ChatKnowledgeCitation[] | null = null
+
+  function takePendingCitations(): ChatKnowledgeCitation[] | undefined {
+    const parked = pendingCitations
+    pendingCitations = null
+    return parked && parked.length ? parked : undefined
+  }
+
   // Computed property to show the appropriate response based on active pipeline
   const currentLLMResponse = computed(() => {
     // Show whichever has content, prioritizing the active pipeline
@@ -108,6 +124,7 @@ export function useChat(sessionId: () => string, audioHandler?: (event: MinnaAud
     currentVoiceResponse.value = ''
     currentTextResponse.value = ''
     currentTranscript.value = ''
+    kbSearching.value = false
   }
 
   function parseTurnSeq(data: any): number {
@@ -500,6 +517,7 @@ export function useChat(sessionId: () => string, audioHandler?: (event: MinnaAud
                   role,
                   content: finalText,
                   timestamp: Date.now(),
+                  citations: takePendingCitations(),
                 }, turnSeq ? `user-${turnSeq}` : undefined)
               }
 
@@ -570,6 +588,7 @@ export function useChat(sessionId: () => string, audioHandler?: (event: MinnaAud
                 role: 'assistant',
                 content: data.accumulated,
                 timestamp: Date.now(),
+                citations: takePendingCitations(),
               }, turnSeq ? `user-${turnSeq}` : undefined)
             }
 
@@ -594,6 +613,21 @@ export function useChat(sessionId: () => string, audioHandler?: (event: MinnaAud
 
         case 'task_event': {
           handleTaskEvent(data)
+          break
+        }
+
+        // WP5 (O7): engine-relayed brain knowledge metadata. Both events
+        // arrive before the first reply token; citations stay parked until
+        // the reply message is finalized.
+        case 'kb_status': {
+          kbSearching.value = data.stage === 'searching'
+          break
+        }
+
+        case 'citations': {
+          kbSearching.value = false
+          const list = Array.isArray(data.citations) ? (data.citations as ChatKnowledgeCitation[]) : []
+          pendingCitations = list.length ? list : null
           break
         }
 
@@ -781,6 +815,7 @@ export function useChat(sessionId: () => string, audioHandler?: (event: MinnaAud
     messages,
     currentTranscript,
     currentLLMResponse,  // Now a computed property
+    kbSearching,
     avatarStatus,
     idleVideoUrl,
     idleVideoUrls,

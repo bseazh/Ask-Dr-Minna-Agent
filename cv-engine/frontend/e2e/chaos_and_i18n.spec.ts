@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test'
+import { chromium, expect, test, type Page } from '@playwright/test'
 import {
   cleanupParent,
   createConsentedParent,
@@ -68,9 +68,16 @@ test('chaos A: offline degrades to the error state, reconnect recovers', async (
   await cleanupParent(request, token)
 })
 
-test('chaos B: refused microphone permission lands on the L2 retry card', async ({ page, request }) => {
-  const pageErrors = collectPageErrors(page)
+test('chaos B: refused microphone permission lands on the L2 retry card', async ({ request }) => {
   const { token } = await createConsentedParent(request)
+
+  // W5-1 (WP5): the shared test browser now carries a FAKE mic with the
+  // permission auto-granted (playwright.config.ts) so the call-prep device
+  // check passes. A REAL refusal therefore needs its own browser that denies
+  // permission prompts — the same pattern as wave16-prep-checks.
+  const browser = await chromium.launch({ args: ['--deny-permission-prompts'] })
+  const page = await (await browser.newContext({ locale: 'zh-CN' })).newPage()
+  const pageErrors = collectPageErrors(page)
   await setParentToken(page, token)
 
   await page.goto('/parent/voice')
@@ -80,9 +87,9 @@ test('chaos B: refused microphone permission lands on the L2 retry card', async 
   await expect(mic).toBeEnabled({ timeout: 20_000 })
   await mic.click()
 
-  // Wave 12 (Spec 17): headless Chromium has no capture device, so
-  // getUserMedia refuses and the gentle cream-green retry card explains the
-  // fix — the page never degrades to a browser voice.
+  // Wave 12 (Spec 17): the denied getUserMedia shows the gentle cream-green
+  // retry card explaining the fix — the page never degrades to a browser
+  // voice.
   const retry = page.getByTestId('voice-retry-card')
   await expect(retry).toBeVisible({ timeout: 15_000 })
   await expect(retry).toContainText('暂时无法使用麦克风')
@@ -94,6 +101,7 @@ test('chaos B: refused microphone permission lands on the L2 retry card', async 
   await expect(typing).toBeEditable()
   expect(pageErrors).toEqual([])
 
+  await browser.close()
   await cleanupParent(request, token)
 })
 

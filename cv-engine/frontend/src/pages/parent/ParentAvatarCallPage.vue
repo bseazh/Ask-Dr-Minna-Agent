@@ -16,8 +16,10 @@ import { useI18n } from 'vue-i18n'
 import BaiduXilingPlayer from '../../components/BaiduXilingPlayer.vue'
 import { useChat, type BaiduXilingAudioEvent } from '../../composables/useChat'
 import { useLiveKitVoice } from '../../composables/useLiveKitVoice'
+import CitationPill from '../../components/parent/CitationPill.vue'
 import { deleteSession } from '../../services/api'
 import { getParentToken } from '../../services/parentAuth'
+import type { ChatKnowledgeCitation } from '../../services/knowledge'
 import { VOICE_LANGUAGES, storedVoiceLanguage } from '../../constants/voiceLanguages'
 import { getMyLedger, getMyQueueStatus } from '../../services/sessionHooks'
 import {
@@ -60,6 +62,7 @@ const {
   messages,
   currentTranscript,
   currentLLMResponse,
+  kbSearching,
   avatarStatus,
   sendText,
   connect: chatConnect,
@@ -469,11 +472,11 @@ const chatDraft = ref('')
 const chatExpanded = ref(false)
 
 const logTurns = computed(() => {
-  const list: { key: string; role: 'parent' | 'doctor'; content: string }[] = []
+  const list: { key: string; role: 'parent' | 'doctor'; content: string; citations?: ChatKnowledgeCitation[] }[] = []
   for (const message of messages.value) {
     const role = message.role === 'user' ? 'parent' : 'doctor'
     const content = typeof message.content === 'string' ? message.content : ''
-    if (content.trim()) list.push({ key: `m-${list.length}`, role, content })
+    if (content.trim()) list.push({ key: `m-${list.length}`, role, content, citations: message.citations })
   }
   const transcript = currentTranscript.value.trim()
   if (transcript) list.push({ key: 'asr', role: 'parent', content: transcript })
@@ -483,6 +486,11 @@ const logTurns = computed(() => {
 })
 
 const doctorThinking = computed(() => avatarStatus.value === 'processing' && !currentLLMResponse.value.trim())
+
+// WP5: captions (the conversation text) default OFF on the call page — the
+// parent is here to talk, not to read. The topbar toggle reveals both sides'
+// bubbles plus the thinking line; nothing renders while it is off.
+const captionsOn = ref(false)
 
 function sendChatText() {
   const text = chatDraft.value.trim()
@@ -685,6 +693,17 @@ onUnmounted(() => {
         <!-- Wave 12 (Spec 17 FE-2): the language was pinned BEFORE the call on
              the prep page; this chip is read-only proof of which voice speaks. -->
         <span class="call-lang-chip" data-testid="avatar-call-language">{{ languageLabel }}</span>
+        <!-- WP5: captions toggle, default off, lives in the top bar. -->
+        <button
+          type="button"
+          class="captions-toggle"
+          :class="{ 'captions-toggle--on': captionsOn }"
+          :aria-pressed="captionsOn"
+          data-testid="avatar-call-captions"
+          @click="captionsOn = !captionsOn"
+        >
+          {{ captionsOn ? t('parent.avatarCall.captionsHide') : t('parent.avatarCall.captionsShow') }}
+        </button>
         <span class="minutes-badge" data-testid="avatar-call-minutes">
           {{ t('parent.avatarCall.minutesLeft') }}
           <strong>{{ remainingBadge }}</strong>
@@ -774,16 +793,24 @@ onUnmounted(() => {
               </svg>
             </button>
             <div class="chat-log" data-testid="avatar-call-chat">
-              <p v-if="logTurns.length === 0 && !doctorThinking" class="chat-empty">
-                {{ t('parent.avatarCall.chatEmpty') }}
-              </p>
-              <template v-for="turn in logTurns" :key="turn.key">
-                <p v-if="turn.role === 'parent'" class="bubble bubble--parent">{{ turn.content }}</p>
-                <p v-else class="bubble bubble--doctor">{{ turn.content }}</p>
+              <template v-if="captionsOn">
+                <p v-if="logTurns.length === 0 && !doctorThinking" class="chat-empty">
+                  {{ t('parent.avatarCall.chatEmpty') }}
+                </p>
+                <template v-for="turn in logTurns" :key="turn.key">
+                  <p v-if="turn.role === 'parent'" class="bubble bubble--parent">{{ turn.content }}</p>
+                  <template v-else>
+                    <p class="bubble bubble--doctor">{{ turn.content }}</p>
+                    <!-- WP5 (O7): show the source pill only when citations exist. -->
+                    <CitationPill v-if="turn.citations?.length" :citations="turn.citations" />
+                  </template>
+                </template>
+                <CitationPill v-if="kbSearching && !doctorThinking" searching />
+                <p v-if="doctorThinking" class="bubble bubble--doctor bubble--thinking">
+                  {{ t('parent.avatarCall.thinking') }}
+                </p>
               </template>
-              <p v-if="doctorThinking" class="bubble bubble--doctor bubble--thinking">
-                {{ t('parent.avatarCall.thinking') }}
-              </p>
+              <p v-else class="chat-empty">{{ t('parent.avatarCall.captionsOffNote') }}</p>
             </div>
             <form class="chat-form" @submit.prevent="sendChatText">
               <input
@@ -909,6 +936,27 @@ onUnmounted(() => {
   font-weight: 600;
   padding: 5px 12px;
   white-space: nowrap;
+}
+
+/* WP5: captions toggle — quiet chip when off, brand green when on. */
+.captions-toggle {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--color-border);
+  border-radius: 999px;
+  background: var(--color-card);
+  color: var(--color-secondary);
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 5px 12px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.captions-toggle--on {
+  border-color: var(--color-primary);
+  background: var(--color-panel);
+  color: var(--color-heading);
 }
 
 .status-pill {

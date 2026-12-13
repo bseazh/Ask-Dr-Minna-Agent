@@ -37,7 +37,8 @@ import {
   type ParentApiError,
   type SessionMessageRole,
 } from '../../services/sessions'
-import { buildHistoryWindow } from '../../services/knowledge'
+import { buildHistoryWindow, type ChatKnowledgeCitation } from '../../services/knowledge'
+import CitationPill from '../../components/parent/CitationPill.vue'
 import {
   VOICE_LANGUAGES,
   saveVoiceLanguage,
@@ -56,6 +57,8 @@ interface Turn {
   id: number
   role: SessionMessageRole
   content: string
+  /** WP5 (O7): knowledge references behind this reply; nothing renders when absent. */
+  citations?: ChatKnowledgeCitation[]
 }
 
 const sessionId = ref('')
@@ -120,6 +123,7 @@ interface LogTurn {
   key: string
   role: SessionMessageRole
   content: string
+  citations?: ChatKnowledgeCitation[]
 }
 
 const logTurns = computed<LogTurn[]>(() => {
@@ -127,6 +131,7 @@ const logTurns = computed<LogTurn[]>(() => {
     key: `typed-${turn.id}`,
     role: turn.role,
     content: turn.content,
+    citations: turn.citations,
   }))
   const live: LogTurn[] = lk.turns.value
     .filter(turn => turn.text)
@@ -134,6 +139,7 @@ const logTurns = computed<LogTurn[]>(() => {
       key: `lk-${turn.id}`,
       role: turn.role === 'doctor' ? ('doctor' as const) : ('parent' as const),
       content: turn.text,
+      citations: turn.citations,
     }))
   return [...typed, ...live]
 })
@@ -486,6 +492,8 @@ async function submitUtterance(text: string) {
   const history = buildHistoryWindow(turns.value.filter(turn => turn.id < parentId))
 
   try {
+    // WP5 (O7): the brain's minna_meta frames ride the onMeta callback —
+    // citations land on this reply's bubble, never on the spoken text.
     await parseChatSSE(message, delta => {
       thinking.value = false
       streaming.value = true
@@ -493,6 +501,11 @@ async function submitUtterance(text: string) {
     }, {
       language: language.value,
       history,
+      onMeta: meta => {
+        if (meta.stage === 'citations' && meta.citations?.length) {
+          stored.citations = meta.citations
+        }
+      },
     })
   } catch (error) {
     errorMessage.value = friendlyError(error)
@@ -708,8 +721,11 @@ onUnmounted(() => {
                   <p v-else-if="asrTextOn && lk.phase.value === 'thinking'" class="bubble bubble-doctor bubble-thinking">
                     {{ t('parent.voice.thinkingBubble') }}
                   </p>
+                  <!-- WP5 (O7): source pill only when the reply has citations. -->
+                  <CitationPill v-if="turn.citations?.length" :citations="turn.citations" />
                 </template>
               </template>
+              <CitationPill v-if="lk.kbSearching.value" searching />
             </div>
 
             <form class="voice-form" @submit.prevent="onSend">
@@ -875,8 +891,11 @@ onUnmounted(() => {
               <p v-else-if="!asrTextOn && turn.content && turn.content.trim()" class="bubble bubble-doctor bubble-hidden">
                 {{ t('parent.voice.answeredHidden') }}
               </p>
+              <!-- WP5 (O7): source pill only when the reply has citations. -->
+              <CitationPill v-if="turn.citations?.length" :citations="turn.citations" />
             </template>
           </template>
+          <CitationPill v-if="lk.kbSearching.value" searching />
         </section>
 
         <p v-if="persistWarning" class="voice-hint">{{ persistWarning }}</p>

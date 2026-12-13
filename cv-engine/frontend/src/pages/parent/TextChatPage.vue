@@ -14,7 +14,8 @@ import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import { streamChatText, type ParentApiError } from '../../services/parentAuth'
 import { admitSession } from '../../services/sessions'
-import { buildHistoryWindow } from '../../services/knowledge'
+import { buildHistoryWindow, type ChatKnowledgeCitation } from '../../services/knowledge'
+import CitationPill from '../../components/parent/CitationPill.vue'
 import {
   VOICE_LANGUAGES,
   saveVoiceLanguage,
@@ -63,6 +64,8 @@ interface ChatBubble {
   id: number
   role: 'parent' | 'minna'
   content: string
+  /** WP5 (O7): knowledge references behind this reply; nothing renders when absent. */
+  citations?: ChatKnowledgeCitation[]
 }
 
 const MAX_INPUT_CHARS = 500
@@ -71,6 +74,7 @@ const messages = ref<ChatBubble[]>([])
 const draft = ref('')
 const thinking = ref(false)
 const streaming = ref(false)
+const kbSearching = ref(false)
 const errorMessage = ref('')
 const emptyNote = ref('')
 const inputEl = ref<HTMLTextAreaElement | null>(null)
@@ -148,6 +152,15 @@ async function send(text: string) {
       language: language.value,
       history,
       sessionId: sessionId.value,
+      // WP5 (O7): the brain's minna_meta frames ride the onMeta callback —
+      // citations land on this reply's bubble, never on the spoken text.
+      onMeta: meta => {
+        if (meta.stage === 'searching') kbSearching.value = true
+        else {
+          kbSearching.value = false
+          if (meta.citations?.length) reply.citations = meta.citations
+        }
+      },
     })
   } catch (error) {
     errorMessage.value = friendlyError(error)
@@ -157,6 +170,7 @@ async function send(text: string) {
   } finally {
     thinking.value = false
     streaming.value = false
+    kbSearching.value = false
     scrollToBottom()
   }
 }
@@ -267,7 +281,15 @@ onMounted(() => {
             <template v-else>{{ message.content }}</template>
             <span v-if="message.role === 'minna' && (thinking || streaming) && message.content" class="cv-mono animate-pulse">▍</span>
           </div>
+          <!-- WP5 (O7): source pill only when the reply has citations. -->
+          <CitationPill
+            v-if="message.role === 'minna' && message.citations?.length"
+            :citations="message.citations"
+          />
         </div>
+      </div>
+      <div v-if="kbSearching" class="chat-row flex justify-start">
+        <CitationPill searching />
       </div>
     </section>
 

@@ -14,7 +14,12 @@
 // The prep admit row is ended at 0 seconds right after admission so the M9
 // one-active-call check cannot reject the engine's own hook admit; the real
 // deduction lives on the engine session id only.
-import { computed, onMounted, ref } from 'vue'
+//
+// WP5 (O5): the device gate runs BEFORE the balance/ledger load, in the order
+// network -> microphone -> everything else. A blocked gate never silently
+// falls through to "start call": the parent gets a fix-it card with Retry and
+// a way home. Browsing the catalog (/parent) never runs this gate.
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import ParentHeader from '../../components/parent/ParentHeader.vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
@@ -37,6 +42,40 @@ const duplicateCall = ref(false)
 const degraded = ref(false)
 const degradedCopy = ref('')
 const errorMessage = ref('')
+
+// Device gate state machine: 'checking' during the gate run, 'offline' /
+// 'mic_denied' when a step blocks, 'ready' once both steps pass.
+const checkState = ref<'checking' | 'offline' | 'mic_denied' | 'ready'>('checking')
+
+/** Ask for the microphone once and release it immediately — the check is
+ * about the permission, not about keeping the capture device busy. */
+async function probeMicrophone(): Promise<boolean> {
+  if (!navigator.mediaDevices?.getUserMedia) return false
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+    stream.getTracks().forEach((track) => track.stop())
+    return true
+  } catch {
+    return false
+  }
+}
+
+async function runDeviceCheck(): Promise<void> {
+  checkState.value = 'checking'
+  if (!navigator.onLine) {
+    checkState.value = 'offline'
+    return
+  }
+  const micOk = await probeMicrophone()
+  checkState.value = micOk ? 'ready' : 'mic_denied'
+}
+
+function handleConnectivityChange(): void {
+  // Dropping offline blocks immediately; coming back online re-runs the gate
+  // so the parent never sits on a stale "ready" screen.
+  if (!navigator.onLine) checkState.value = 'offline'
+  else void runDeviceCheck()
+}
 
 const remainingText = computed(() => {
   if (remainingSeconds.value === null) return ''
@@ -100,12 +139,22 @@ onMounted(async () => {
     router.replace({ path: '/login', query: { redirect: '/parent/call-prep' } })
     return
   }
+  window.addEventListener('online', handleConnectivityChange)
+  window.addEventListener('offline', handleConnectivityChange)
+  // Gate first (network -> mic), balance after — the ledger is informational
+  // and must not delay or mask a blocked device.
+  await runDeviceCheck()
   try {
     const ledger = await getMyLedger()
     remainingSeconds.value = ledger.remaining_seconds
   } catch {
     // Balance is informational here; the admit re-checks it server-side.
   }
+})
+
+onUnmounted(() => {
+  window.removeEventListener('online', handleConnectivityChange)
+  window.removeEventListener('offline', handleConnectivityChange)
 })
 </script>
 
@@ -119,6 +168,32 @@ onMounted(async () => {
         <p class="prep-sub">{{ t('parent.prep.sub') }}</p>
         <p v-if="remainingText" class="prep-balance">{{ remainingText }}</p>
       </header>
+
+      <!-- WP5 device gate: fix-it cards block the start button entirely. -->
+      <section v-if="checkState === 'offline'" class="prep-check" role="alert">
+        <p class="check-title">{{ t('parent.prep.checkOfflineTitle') }}</p>
+        <p class="check-copy">{{ t('parent.prep.checkOfflineCopy') }}</p>
+        <div class="check-actions">
+          <button type="button" class="primary check-retry" @click="runDeviceCheck">
+            {{ t('parent.prep.checkRetry') }}
+          </button>
+        </div>
+      </section>
+
+      <section v-else-if="checkState === 'mic_denied'" class="prep-check" role="alert">
+        <p class="check-title">{{ t('parent.prep.checkMicTitle') }}</p>
+        <p class="check-copy">{{ t('parent.prep.checkMicCopy') }}</p>
+        <p class="check-hint">{{ t('parent.prep.checkMicHint') }}</p>
+        <div class="check-actions">
+          <button type="button" class="primary check-retry" @click="runDeviceCheck">
+            {{ t('parent.prep.checkRetry') }}
+          </button>
+        </div>
+      </section>
+
+      <p v-else-if="checkState === 'checking'" class="prep-checking" role="status">
+        {{ t('parent.prep.checkChecking') }}
+      </p>
 
       <section class="prep-rules" aria-live="polite">
         <div class="rule">
@@ -143,7 +218,7 @@ onMounted(async () => {
       </section>
 
       <button
-        v-else
+        v-else-if="checkState === 'ready'"
         type="button"
         class="primary"
         :disabled="preparing"
@@ -214,6 +289,49 @@ onMounted(async () => {
   font-size: 12px;
   color: var(--color-primary);
   margin: 10px 0 0;
+}
+
+.prep-check {
+  margin-top: 16px;
+  border: 1px solid var(--color-warn);
+  border-radius: 14px;
+  background: var(--color-card);
+  padding: 14px;
+}
+
+.check-title {
+  margin: 0 0 6px;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--color-heading);
+}
+
+.check-copy {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--color-body);
+}
+
+.check-hint {
+  margin: 8px 0 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--color-secondary);
+}
+
+.check-actions {
+  margin-top: 12px;
+}
+
+.check-retry {
+  margin-top: 0;
+}
+
+.prep-checking {
+  margin: 16px 0 0;
+  font-size: 12px;
+  color: var(--color-secondary);
 }
 
 .prep-rules {

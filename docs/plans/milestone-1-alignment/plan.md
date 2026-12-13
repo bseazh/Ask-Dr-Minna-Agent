@@ -548,6 +548,15 @@ pytest 231/7、type-check 0 错误、build 成功；go test 7 包 ok，livekit/m
 - 引用要和端到端在同一个提交里改：`wave15-fe.spec.ts` 那 10 个用例的断言，从「引用数为 0」改成「有依据时显示、没有时不显示」；`wave14-citations.spec.ts` 锁着的 6 个导出保持不变。提出人已确认恢复引用，这条照做；回答正文「不提书名」的红线不动。
 - 设备检查会挡住端到端里走到通话前页的路径：先给浏览器配假麦克风（`playwright.config.ts` 里授予权限并指定假设备），再合入通话前检查。
 
+  > **实际做法（已落地 2026-12-13）**：
+  > - **设备检查（SES-1/SES-2）**：`CallPrepPage.vue` 在余额/排队之前加联网 → 麦克风两步——`navigator.onLine` 为假出「网络断开」修复卡；`getUserMedia` 被拒出「还没有麦克风权限」修复卡（含浏览器设置恢复指引）；两卡 `role="alert"` 带「重试」，页面始终有「返回首页」；通过前不渲染「开始通话」；online/offline 事件实时重查，检查中显示状态行。内容库不经此页，天然不被挡。
+  > - **字幕开关（O5/F07）**：`ParentAvatarCallPage.vue` 顶栏加「打开字幕/关闭字幕」chip（`aria-pressed`，testid `avatar-call-captions`），默认关；关闭时对话区显示引导文案，开启后显示双方气泡、思考中气泡与空态。顺带删 `voice.subtitles`/`subtitleHint` 三语死键（全仓无消费方）。
+  > - **引用恢复（KB-1/O7/F09）**：`TextChatPage.vue` 消费 `/chat/text` SSE 的 `minna_meta`（`searching`→检索中胶囊，`citations`→挂到回答气泡下方）；`useChat.ts` 新增 `kb_status`/`citations` WS case（原来直接丢弃），`kbSearching` + `pendingCitations` 随 final transcript 透传；`ParentAvatarCallPage.vue` 渲染 `CitationPill`（组件一行未改，红线遵守）；`VoiceSessionPage.vue` SSE 通道接 `onMeta`，LiveKit 通道沿用 Wave 14 的 `turn.citations` 只补渲染。无依据时什么都不显示。
+  > - **断言与测试基建**：`wave15-fe.spec.ts` 10 个常开用例改「无交流时引用面为 0」；stub 四轮用例改「每条回答下方胶囊可见 + 检索中清零 + 正文不含『先连心』」；新增 `wave16-prep-checks.spec.ts`（3 例：假麦克风通过/断网卡+离线重试不误放行+恢复自动重查/真实拒绝）与 `wave16-citations-captions.spec.ts`（2 例：文字页引用只随有依据的回答/通话页字幕默认关开启翻转）；`playwright.config.ts` 全局配假麦克风自动授权，真实拒绝用例单独 launch `--deny-permission-prompts`（chaos B 同步改造，语义不变）。
+  > - **验证**：vue-tsc 0 错；E2E 全量 80 过 4 跳 0 失败（基线 75 过，净增 5 例）；minna-core 全量 783 过 4 跳 0 失败（本波次未改后端）；变异两条（字幕默认改 `true`→字幕用例红；`onMeta` 不落 citations→文字页引用用例红）均还原复绿；截图：通话前页 before/after（含麦克风被拒修复卡）+ 通话页字幕关/开，公共截图库只更新受影响两页（`m1_call_prep_mobile.png`、`w10_avatar_call_cream.png`）。记录：`features/wp5-设备检查字幕引用/report.md`。
+
+
+
 ### WP6 合同缺口
 
 能先做的四条（记忆开关、删除导出申请、学校汇总阈值和导出、索引）做法清楚，直接做，但各带一个约束：删除申请要先有「已提交、待受理」这个状态，运营点了受理才交给清理任务（G-13）；记忆开关从下一次会话起生效，「行动计划问候」一并受控（G-18）；会话前检查要覆盖排队之后的晋升（G-19，属于试点配置那一条）；大脑上报告警失败要记日志（G-16）。其余六条按第 6 节的推荐默认值准备，规则一到位就能接上。

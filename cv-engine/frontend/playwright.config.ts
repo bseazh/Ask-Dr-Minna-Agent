@@ -24,6 +24,14 @@ export default defineConfig({
     locale: 'zh-CN',
     screenshot: 'only-on-failure',
     trace: 'retain-on-failure',
+    // WP5 device gate (O5): every spec gets an auto-granted fake microphone so
+    // paths through /parent/call-prep pass the gate. The negative scenarios
+    // (real refusal, real offline) launch their own contexts inside
+    // wave16-prep-checks.spec.ts instead of using this default.
+    permissions: ['microphone'],
+    launchOptions: {
+      args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'],
+    },
   },
   webServer: {
     command: 'npm run dev -- --host 127.0.0.1 --port 5199 --strictPort',
