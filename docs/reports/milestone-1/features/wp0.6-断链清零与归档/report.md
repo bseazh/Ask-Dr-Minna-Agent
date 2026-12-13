@@ -15,7 +15,7 @@
 
 ## 改后
 
-- **绝对路径清零**：`git grep -n '/Users/' -- '*.md'` 返回 0 行。改写分四类——仓库内路径删前缀变仓库相对（12 处）；本机仓库外路径 `/Users/haizhao/…` 改 `~/…`（46 处，保留家目录展开语义、去用户名）；旧机器死链接 `[路径](file:///Users/Apple/…)` 降级为行内代码（24 处，%20 已解码；历史规格文本不变、只去掉必断的链接语法）；3 处语义特殊行逐句改写（specs/13 的「去除硬编码路径」改「去除硬编码的本机家目录绝对路径」、OVERNIGHT_REPORT 里另一用户的路径改文字描述、根 AGENTS.md 的手工同步告警改为软链事实）。
+- **绝对路径清零**：入库 Markdown 家目录绝对路径 0 行（口径见下表）。改写分四类——仓库内路径删前缀变仓库相对（12 处）；本机仓库外路径 `/Users/haizhao/…` 改 `~/…`（46 处，保留家目录展开语义、去用户名）；旧机器死链接 `[路径](file:///Users/Apple/…)` 降级为行内代码（24 处，%20 已解码；历史规格文本不变、只去掉必断的链接语法）；3 处语义特殊行逐句改写（specs/13 的「去除硬编码路径」改「去除硬编码的本机家目录绝对路径」、OVERNIGHT_REPORT 里另一用户的路径改文字描述、根 AGENTS.md 的手工同步告警改为软链事实）。
 - **`.pipeline` 归档**（提交见下）：16 个文件原样复制到仓库外 `~/reports/2026-12-13-ov-tuning-pipeline-archive/`（逐文件 `cmp` 校验一致后）从仓库删除；`docs/07` 9 处与调优 plan 7 处引用改为 `~/reports/2026-12-13-ov-tuning-pipeline-archive/<文件名>`；交接提示词的「运行时目录不要提交」清单保留 `.pipeline/` 并加注归档去向（防再犯提醒，不是归档引用）。
 - **报告入位**：`OVERNIGHT_REPORT.md` `git mv` 到 `docs/reports/`（该目录在 README 索引里是目录粒度，无需逐文件登记）；tuning plan 的行号引用改新路径；OpenViking plan 两处历史审计描述加「2026-12-13 起移到 docs/reports/」括注（历史事实保留，现状可查）。
 - **软链**：`cv-engine/claude.md` 从普通文件（100644）改为指向 `cv-engine/AGENTS.md` 的软链（120000，与根目录 `CLAUDE.md→AGENTS.md` 同模式），第 63 行的那处漂移随软链消失（以 AGENTS.md 为准）；`cv-engine/AGENTS.md:3` 的死 @import 行删除；根 `AGENTS.md` 的「两份手工同步」踩坑条目改写为软链事实。
