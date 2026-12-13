@@ -5,7 +5,7 @@
 // ("My plan" below it), the eight video categories as colored brand-icon
 // cards in a four-column grid, the calm-audio card with its track list always
 // visible, the toolbox expanded inline, and a deep-green brand footer.
-// Voice and text-chat entries live in the bottom nav (WP4.1), so the hero
+// Voice and text-chat entries live in the bottom nav (WP4.0), so the hero
 // keeps exactly one primary action. Browsing is always free; the balance
 // shown above the talk button comes from GET /catalog/home and is never
 // deducted here.
