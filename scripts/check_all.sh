@@ -33,12 +33,6 @@ record() {
   esac
 }
 
-skip_step() {
-  local name="$1" reason="$2"
-  record "$name" SKIP 0 0 0 0 "$reason"
-  DETAILS+=("### ${name}" "" "SKIP: ${reason}" "")
-}
-
 run_step() {
   local name="$1"
   shift
@@ -69,20 +63,20 @@ run_step "引擎与前端构建" make -C "${REPO_DIR}/cv-engine" build
 run_step "引擎与推理服务测试" make -C "${REPO_DIR}/cv-engine" test
 
 # Phase 4 / FR-016: PostgreSQL is the only store backend, so the test database
-# must be reachable before this step can run.
-if [[ -n "${MINNA_DATABASE_URL:-}" ]]; then
-  run_step "业务与大脑测试（数据库后端）" env PYTEST_BIN="${PYTEST_BIN:-}" \
-    bash "${CORE_DIR}/scripts/run_domain_tests.sh" all
-else
-  skip_step "业务与大脑测试（数据库后端）" "MINNA_DATABASE_URL 未设置；测试库就绪后此步自动启用"
-fi
+# must be reachable before this step can run. An unset variable no longer skips
+# the step silently (that read as green): fall back to the dedicated test
+# database so an unreachable/missing test database records a real FAIL and the
+# script exits non-zero.
+export MINNA_DATABASE_URL="${MINNA_DATABASE_URL:-postgresql+psycopg://postgres@127.0.0.1:5432/minna_test}"
+run_step "业务与大脑测试（数据库后端）" env PYTEST_BIN="${PYTEST_BIN:-}" \
+  bash "${CORE_DIR}/scripts/run_domain_tests.sh" all
 
 if [[ -n "${DOMAIN_PYTEST_BIN:-${PYTEST_BIN:-}}" ]]; then
   run_step "发布检查脚本测试" env PYTHONPATH="${CORE_DIR}" \
     "${DOMAIN_PYTEST_BIN:-${PYTEST_BIN}}" -q "${CORE_DIR}/tests/scripts"
 else
   run_step "发布检查脚本测试" env PYTHONPATH="${CORE_DIR}" \
-    "${PYTHON_BIN}" -m pytest -q "${CORE_DIR}/tests/scripts"
+    "${REPO_DIR}/cv-engine/.venv/bin/pytest" -q "${CORE_DIR}/tests/scripts"
 fi
 run_step "语音接待程序测试" bash -c \
   "cd '${REPO_DIR}/cv-engine' && '${PYTHON_BIN}' -m pytest -q voice-agent/tests"
@@ -101,7 +95,7 @@ fi
   echo ""
   echo "- 生成时间：$(date '+%Y-%m-%d %H:%M:%S')"
   echo "- 汇总：**PASS ${PASS_COUNT}** ｜ **FAIL ${FAIL_COUNT}** ｜ **SKIP ${SKIP_COUNT}**"
-  echo "- 说明：FR-016 完成前，内存与数据库两种后端分别记录；测试库未配置时数据库后端记 SKIP。"
+  echo "- 说明：数据库后端固定指向测试库（可用 MINNA_DATABASE_URL 覆盖）；测试库不可达时该步记 FAIL，脚本退出非 0。"
   echo ""
   echo "| 步骤 | 状态 | 通过 | 跳过 | 失败 | 耗时 | 说明 |"
   echo "| --- | --- | --- | --- | --- | --- | --- |"

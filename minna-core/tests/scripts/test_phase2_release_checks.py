@@ -93,17 +93,21 @@ def test_prod_verify_does_not_register_or_mutate_production():
 
 
 def test_run_domain_tests_brain_covers_all_brain_test_files():
-    source = RUN_DOMAIN_TESTS.read_text(encoding="utf-8")
-    expected = {
-        "test_brain_guardrails.py",
-        "test_brain_knowledge_deep.py",
-        "test_brain_leak_redline.py",
-        "test_brain_memory.py",
-        "test_brain_state_machine.py",
-        "test_brain_summary_channel.py",
-    }
+    """The `brain` target must reference every test_brain_*.py in tests/domains.
 
-    assert expected.issubset({name for name in expected if name in source})
+    The previous assertion compared a set against its own filtered copy and
+    could never fail; this one derives the expectation from the directory so a
+    newly added brain test file cannot silently miss the target."""
+    source = RUN_DOMAIN_TESTS.read_text(encoding="utf-8")
+    domains_dir = RUN_DOMAIN_TESTS.parent.parent / "tests" / "domains"
+    expected = {p.name for p in domains_dir.glob("test_brain_*.py")}
+    assert expected, "expected at least one test_brain_*.py in tests/domains"
+
+    in_target = {name for name in expected if name in source}
+
+    assert in_target == expected, (
+        f"brain target misses: {sorted(expected - in_target)}"
+    )
 
 
 def test_eval_score_writes_two_reports_with_comparison(tmp_path, monkeypatch):

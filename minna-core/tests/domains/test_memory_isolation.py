@@ -342,6 +342,11 @@ def test_cross_business_line_session_isolated(client, monkeypatch):
 def test_session_key_misuse_blocked_before_brain(client, monkeypatch):
     """A stolen key never reaches the brain; own and unknown keys pass."""
     monkeypatch.setenv("BRAIN_INTERNAL_TOKEN", "brain-token")
+    # Pin "no brain" explicitly: a real brain may be listening on :18100 when
+    # the stage verifier runs with the full stack up (same pattern as
+    # tests/security/test_injection_hardening.py).
+    from minna.api import app as api_app
+    monkeypatch.setattr(api_app, "BRAIN_BASE", "http://127.0.0.1:1")
     _user_a, headers_a = login_and_consent(client, phone="+8613900005001")
     session_a = _admit(client, headers_a)
     _user_b, headers_b = login_and_consent(client, phone="+8613900005002")

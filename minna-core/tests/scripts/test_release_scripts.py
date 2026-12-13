@@ -101,6 +101,37 @@ def test_run_domain_tests_brain_target_points_to_existing_test_file():
         assert (CORE_DIR / rel).is_file()
 
 
+def test_run_domain_tests_all_gate_covers_security_and_scripts():
+    """WP0.1 (A11): the `all` target must run security and script tests too,
+    not only domains + integration."""
+    source = RUN_DOMAIN_TESTS.read_text(encoding="utf-8")
+    all_block = source.split("  all)", 1)[1]
+    assert "tests/security" in all_block
+    assert "tests/scripts" in all_block
+
+
+def test_run_domain_tests_refuses_dev_database():
+    """Test fixtures wipe all business tables, so the script must never point
+    at minna_dev by default and must refuse an explicit minna_dev override."""
+    source = RUN_DOMAIN_TESTS.read_text(encoding="utf-8")
+    assert "postgres@127.0.0.1:5432/minna_test" in source  # default is the test db
+    assert "/minna_dev" in source and "exit 2" in source  # guard exists
+
+
+def test_verify_stage_defaults_to_test_database_and_refuses_dev():
+    """WP0.1 (G-24): verify_stage.sh used to run pytest with no database URL
+    (fixtures then hit minna_dev) and a redline scanning a deleted plugin file."""
+    source = (CORE_DIR / "scripts" / "verify_stage.sh").read_text(encoding="utf-8")
+    assert "MINNA_DATABASE_URL:-postgresql+psycopg://postgres@127.0.0.1:5432/minna_test" in source
+    assert "/minna_dev" in source and "exit 2" in source  # refuses minna_dev
+    assert "tests/security" in source  # security tests are part of L2
+    assert "voiceCloneCN" in source  # redline 7 scans the live constants
+    assert "minimax_tts.py" in source
+    assert "minimax_tts_plugin.py" not in source  # deleted file is gone from the script
+    assert "_log_deep_latency" in source  # zero-raw-text audit binds a real writer
+    assert "_log_latency({" not in source  # the always-true audit is gone
+
+
 def test_run_domain_tests_rejects_unknown_target_with_exit_code_two():
     result = subprocess.run(
         ["bash", str(RUN_DOMAIN_TESTS), "definitely-not-a-target"],

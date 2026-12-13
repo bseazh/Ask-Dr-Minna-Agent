@@ -23,6 +23,17 @@ if [[ ! -x "${PYTEST_BIN}" ]]; then
   PYTEST_BIN="pytest"
 fi
 
+# Test fixtures wipe every business table between cases, so this script must
+# never point at a dev database. Default to the dedicated test database and
+# refuse to run against minna_dev (redline: tests only touch minna_test).
+export MINNA_DATABASE_URL="${MINNA_DATABASE_URL:-postgresql+psycopg://postgres@127.0.0.1:5432/minna_test}"
+if [[ "${MINNA_DATABASE_URL}" == *"/minna_dev"* ]]; then
+  echo "Refusing to run stage verification against minna_dev: test fixtures wipe business tables." >&2
+  exit 2
+fi
+# Read-only psql probes below reuse the same database (strip the +psycopg driver).
+PGSQL_URL="$(printf '%s' "${MINNA_DATABASE_URL}" | sed 's|postgresql+psycopg://|postgresql://|')"
+
 PASS_COUNT=0
 WARN_COUNT=0
 FAIL_COUNT=0
@@ -68,22 +79,26 @@ fi
 
 # --- Layer 2: Isolated Domain Tests & Redline Audit ---
 export PYTHONPATH="${CORE_DIR}"
-if DOM_OUT=$("${PYTEST_BIN}" -q "${CORE_DIR}/tests/domains" 2>&1); then
+if DOM_OUT=$("${PYTEST_BIN}" -q "${CORE_DIR}/tests/domains" "${CORE_DIR}/tests/security" 2>&1); then
   SUMMARY=$(echo "${DOM_OUT}" | tail -n 1)
-  record "L2 分域+红线" "7 域独立单测 + 安全/脱敏/账本红线" "PASS" "${SUMMARY}"
+  record "L2 分域+红线" "7 域独立单测 + 安全回归 + 脱敏/账本红线" "PASS" "${SUMMARY}"
 else
-  record "L2 分域+红线" "7 域独立单测 + 安全/脱敏/账本红线" "FAIL" "存在失败用例，请运行 run_domain_tests.sh 排查"
+  record "L2 分域+红线" "7 域独立单测 + 安全回归 + 脱敏/账本红线" "FAIL" "存在失败用例，请运行 run_domain_tests.sh 排查"
 fi
 
-# Static redline scan: ensure _log_latency() in brain/app.py never logs raw query text
-if grep -A 8 "_log_latency({" "${CORE_DIR}/minna/brain/app.py" | grep -q "'query':"; then
-  record "L2 分域+红线" "Brain 日志零原文静态审计" "FAIL" "检测到 _log_latency 仍在记录原始 query"
+# Static redline scan: the brain knowledge latency log must keep recording
+# statistics only (sha256/lengths), never raw utterance text. Both halves are
+# load-bearing: the writer must exist (so removing it cannot fake a pass) and
+# its payload must carry no raw query/utterance field.
+LATENCY_WRITER="${CORE_DIR}/minna/brain/knowledge.py"
+if grep -q "_log_deep_latency" "${LATENCY_WRITER}" \
+  && ! grep -A 14 "_log_deep_latency({" "${LATENCY_WRITER}" | grep -qE "'(query|utterance|message|text)':"; then
+  record "L2 分域+红线" "Brain 日志零原文静态审计" "PASS" "延迟日志写入点存在，payload 仅统计字段（query_sha256/query_len 等）"
 else
-  record "L2 分域+红线" "Brain 日志零原文静态审计" "PASS" "已使用 query_sha256 脱敏"
+  record "L2 分域+红线" "Brain 日志零原文静态审计" "FAIL" "延迟日志写入点缺失，或 payload 出现原文键（query/utterance/message/text）"
 fi
 
 # --- Layer 2 (Wave 4 additions): specs/08 §四 上线红线可执行检查 ---
-PGSQL_URL="$(printf '%s' "${MINNA_DATABASE_URL:-postgresql://postgres@127.0.0.1:5432/minna_dev}" | sed 's|postgresql+psycopg://|postgresql://|')"
 LOG_DIR="${REPO_DIR}/cv-engine/private_runtime/logs"
 
 # 红线1: LLM 插件只指向 Brain(:18100)，voice-test 插件白名单不注册直连大模型通道。
@@ -113,12 +128,16 @@ else
   record "L2 红线2" "audit_logs 零原文实盘扫描（PG）" "WARN" "psql 不可达，跳过实盘扫描（pytest 断言兜底）"
 fi
 
-# 红线7 (Spec 17 更新): MiniMax 语速 1.0 / 克隆音色 minna_cn_clone03 定版锁定静态审计。
-if grep -qF 'voice: minna_cn_clone03' "${REPO_DIR}/cv-engine/config/cyberverse.yaml" \
-  && grep -qF 'speech_rate: 1.0' "${REPO_DIR}/cv-engine/config/cyberverse.yaml" \
-  && grep -qF 'DEFAULT_MINIMAX_VOICE = "minna_cn_clone03"' "${REPO_DIR}/cv-engine/inference/plugins/tts/minimax_tts_plugin.py" \
-  && grep -qF 'self.speech_rate = 1.0' "${REPO_DIR}/cv-engine/inference/plugins/tts/minimax_tts_plugin.py"; then
-  record "L2 红线7" "MiniMax 语速 1.0 / 克隆音色 minna_cn_clone03 锁定审计" "PASS" "cyberverse.yaml + minimax_tts_plugin.py 定版值未动"
+# 红线7 (Spec 17 更新，F-1 修订): MiniMax 语速 1.0 / 克隆音色 minna_cn_clone03 定版锁定静态审计。
+# 定版值的现役落点：引擎侧 handlers.go 的音色常量 + voice-agent/minimax_tts.py 的
+# 音色与语速基线（生产合成在 voice-agent；pytest 兜底见 test_phase3_cleanup_baseline.py）。
+HANDLERS_GO="${REPO_DIR}/cv-engine/server/internal/api/handlers.go"
+MINIMAX_TTS="${REPO_DIR}/cv-engine/voice-agent/minimax_tts.py"
+if grep -qF 'voiceCloneCN = "minna_cn_clone03"' "${HANDLERS_GO}" \
+  && grep -qF 'VOICE_CN = "minna_cn_clone03"' "${MINIMAX_TTS}" \
+  && grep -qF 'VOICE_YUE = "minna_yue_clone01"' "${MINIMAX_TTS}" \
+  && grep -qF 'os.getenv("MINIMAX_TTS_SPEED", "1.0")' "${MINIMAX_TTS}"; then
+  record "L2 红线7" "MiniMax 语速 1.0 / 克隆音色 minna_cn_clone03 锁定审计" "PASS" "handlers.go + voice-agent/minimax_tts.py 定版值未动"
 else
   record "L2 红线7" "MiniMax 语速 1.0 / 克隆音色 minna_cn_clone03 锁定审计" "FAIL" "定版值被改动，禁止上线"
 fi
@@ -131,8 +150,9 @@ else
 fi
 
 # 红线8: 生产凭据零入库——凭据形态文件名的内容扫描 + 全仓 AKID/LTAI 原始形态扫描。
-# 已核实的两处误报不参评：go.sum（模块校验串里碰巧含 LTAI 子串）、
-# frontend-prototype/*.html（内嵌 base64 字体/图片数据流里的 AKID/LTAI 子串）。
+# 已核实的误报不参评：go.sum/go.mod（模块校验串里碰巧含 LTAI 子串）、
+# frontend-prototype/*.html 与 docs/reports/*.html（内嵌 base64 字体/图片数据流
+# 偶然含 AKID/LTAI 子串，例如 wave14 报告里的 93 位图片数据，不是真实密钥形态）。
 CRED_BAD=0
 while IFS= read -r rel; do
   [[ -z "${rel}" ]] && continue
@@ -142,9 +162,9 @@ while IFS= read -r rel; do
 done <<EOF
 $(git -C "${REPO_DIR}" ls-files | grep -iE '\.env|private-workspace|\.pem$|\.key$|credential|secret' || true)
 EOF
-RAW_HITS="$(git -C "${REPO_DIR}" ls-files -z | xargs -0 grep -lIE 'AKID[0-9A-Za-z]{13,}|LTAI[0-9A-Za-z]{13,}' 2>/dev/null | grep -vE '(go\.sum|go\.mod)$|^frontend-prototype/' | tr '\n' ' ' || true)"
+RAW_HITS="$(git -C "${REPO_DIR}" ls-files -z | xargs -0 grep -lIE 'AKID[0-9A-Za-z]{13,}|LTAI[0-9A-Za-z]{13,}' 2>/dev/null | grep -vE '(go\.sum|go\.mod)$|^frontend-prototype/|^docs/reports/' | tr '\n' ' ' || true)"
 if [[ "${CRED_BAD}" == "0" && -z "${RAW_HITS// /}" ]]; then
-  record "L2 红线8" "生产凭据零入库（git ls-files 全仓扫描）" "PASS" "凭据形态文件内容干净；AKID/LTAI 仅 go.sum 校验串与 prototype 内嵌 base64 两类已核实误报（扫描中注明排除）"
+  record "L2 红线8" "生产凭据零入库（git ls-files 全仓扫描）" "PASS" "凭据形态文件内容干净；AKID/LTAI 仅 go.sum 校验串与内嵌 base64 图片数据两类已核实误报（扫描中注明排除）"
 else
   record "L2 红线8" "生产凭据零入库（git ls-files 全仓扫描）" "FAIL" "${CRED_BAD} 个凭据文件命中 / 原始形态命中: ${RAW_HITS}"
 fi
