@@ -152,8 +152,9 @@ test('w11: home aggregates exactly 8 category cards under the brand title', asyn
   await expect(cards.first()).toBeVisible({ timeout: 20_000 })
   await expect(cards).toHaveCount(8)
 
-  // Each card carries its own count line ("共 N 节微课").
-  await expect(cards.first()).toContainText(/共 \d+ 节微课/)
+  // WP4.2 rebuilt the cards on the customer mockup: colored brand icon +
+  // label; the Wave 11 per-category counter line ("共 N 节微课") is gone.
+  await expect(cards.first().locator('img.topic-icon')).toBeVisible()
 
   // Defensive guard: no img element may keep an empty src.
   expect(await page.locator("img[src='']").count()).toBe(0)

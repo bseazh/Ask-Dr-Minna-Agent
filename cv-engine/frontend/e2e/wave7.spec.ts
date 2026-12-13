@@ -84,14 +84,14 @@ test('eight category icons resolve and the talk button stays on one line', async
   await page.goto('/parent')
   await expect(page.locator('.topic-card').first()).toBeVisible({ timeout: 20_000 })
 
-  // Every backend category must be present with a real SVG icon (empty path
-  // arrays mean the CATEGORY_ICONS map drifted from the backend
-  // VIDEO_CATEGORY_ORDER). Extra uploaded items may pad the grid; the eight
-  // fixed categories are what must always be covered.
+  // Every backend category must be present with a real icon — the WP4.2
+  // brand PNG (img.topic-icon) or the SVG fallback (svg.topic-icon path) for
+  // categories the brand set does not list yet. Extra uploaded items may pad
+  // the grid; the eight fixed categories are what must always be covered.
   const cards = await page.locator('.topic-card').evaluateAll(elements =>
     elements.map(card => ({
       label: card.querySelector('.topic-label')?.textContent?.trim() ?? '',
-      iconPaths: card.querySelectorAll('svg.topic-icon path').length,
+      hasIcon: Boolean(card.querySelector('img.topic-icon, svg.topic-icon path')),
     })),
   )
   const labels = cards.map(card => card.label)
@@ -99,7 +99,7 @@ test('eight category icons resolve and the talk button stays on one line', async
     expect(labels, `category ${expected} rendered`).toContain(expected)
   }
   for (const card of cards) {
-    expect(card.iconPaths, `icon paths for ${card.label}`).toBeGreaterThan(0)
+    expect(card.hasIcon, `icon for ${card.label}`).toBe(true)
   }
 
   // The primary button must render as a single nowrap line at 375px.

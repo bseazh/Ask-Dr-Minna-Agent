@@ -1,9 +1,14 @@
 <script setup lang="ts">
-// Parent home (Spec 04, Wave 6 commercial polish): real portrait hero with
-// trust badges, the eight video categories as icon cards (2 cols mobile /
-// 4 cols desktop), the calm-audio card with a real photo, and the toolbox
-// with real tool images. Browsing is always free; the balance shown above the
-// talk button comes from GET /catalog/home and is never deducted here.
+// Parent home (WP4.2): rebuilt to follow the customer mockup
+// (docs/reports/milestone-1/reference/customer-web/mobile-home.png) — a
+// full-bleed portrait hero, one centered minutes card with a single talk CTA
+// ("My plan" below it), the eight video categories as colored brand-icon
+// cards in a four-column grid, the calm-audio card with its track list always
+// visible, the toolbox expanded inline, and a deep-green brand footer.
+// Voice and text-chat entries live in the bottom nav (WP4.1), so the hero
+// keeps exactly one primary action. Browsing is always free; the balance
+// shown above the talk button comes from GET /catalog/home and is never
+// deducted here.
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
@@ -16,6 +21,7 @@ import {
 } from '../../services/catalog'
 import type { ParentApiError } from '../../services/parentAuth'
 import ParentHeader from '../../components/parent/ParentHeader.vue'
+import portraitUrl from '../../assets/brand/dr-minna-portrait.jpg'
 
 type LoadState = 'loading' | 'ready' | 'error'
 
@@ -26,8 +32,6 @@ const zh = computed(() => locale.value.startsWith('zh'))
 const state = ref<LoadState>('loading')
 const catalog = ref<HomeCatalog | null>(null)
 const errorMessage = ref('')
-const toolboxOpen = ref(false)
-const audioOpen = ref(false)
 
 const remaining = computed(() => remainingMinutes(catalog.value?.remaining_seconds ?? 0))
 const ruleNote = computed(() =>
@@ -37,11 +41,10 @@ const ruleNote = computed(() =>
 // Wave 11: the seed ships every video twice (same category, two rows), so the
 // raw list painted eight duplicate-looking pairs. Aggregate by
 // video_category_order into exactly one entry card per category - icon +
-// label + "N micro-lessons" - mirroring the library rail logic.
+// label - mirroring the library rail logic.
 interface CategoryCard {
   code: string
   label: string
-  count: number
 }
 
 const videoCategories = computed<CategoryCard[]>(() => {
@@ -57,49 +60,38 @@ const videoCategories = computed<CategoryCard[]>(() => {
     cards.push({
       code,
       label: sample.category_label_zh || code,
-      count: items.filter(item => item.category_code === code).length,
     })
   }
   return cards
 })
 
-// Four linear trust micro-badges under the hero CTA.
-const TRUST_BADGES: { icon: string; labelKey: string }[] = [
-  { icon: 'shield', labelKey: 'parent.home.trustPro' },
-  { icon: 'bulb', labelKey: 'parent.home.trustPractical' },
-  { icon: 'heart', labelKey: 'parent.home.trustWarm' },
-  { icon: 'globe', labelKey: 'parent.home.trustBilingual' },
-]
+// Colored brand icons per video category code (WP4.2, copied from the
+// customer replica assets into public/images/). Keys mirror the backend
+// VIDEO_CATEGORY_ORDER exactly (minna/domains/catalog/service.py).
+const CATEGORY_IMAGES: Record<string, string> = {
+  emotion_behavior: '/images/icon-heart.png',
+  adhd_attention: '/images/icon-brain.png',
+  autism_spectrum: '/images/icon-puzzle.png',
+  learning_difficulty: '/images/icon-book.png',
+  screens_games: '/images/icon-monitor.png',
+  family_relation: '/images/icon-parents.png',
+  school_issues: '/images/icon-cap.png',
+  adolescence: '/images/icon-people.png',
+}
 
-// Linear icon paths per video category code. Keys mirror the backend
-// VIDEO_CATEGORY_ORDER exactly (minna/domains/catalog/service.py) so every
-// category gets its own semantic icon instead of the fallback circle.
+// Linear icon paths kept as the fallback for categories the brand set does
+// not cover (a new backend category must never render as an empty box).
 const CATEGORY_ICONS: Record<string, string[]> = {
-  // 情绪与行为 — heart
   emotion_behavior: ['M12 20.5 4.8 13a4.7 4.7 0 0 1 7.2-6l.5.5.5-.5a4.7 4.7 0 0 1 7.2 6Z'],
-  // ADHD 注意力问题 — target rings
   adhd_attention: ['M12 4a8 8 0 1 1 0 16 8 8 0 0 1 0-16Z', 'M12 8.6a3.4 3.4 0 1 1 0 6.8 3.4 3.4 0 0 1 0-6.8Z'],
-  // 自闭谱系 — spectrum arcs
   autism_spectrum: ['M4 18.5a8 8 0 0 1 16 0', 'M7.6 18.5a4.4 4.4 0 0 1 8.8 0', 'M11 18.5a1 1 0 0 1 2 0'],
-  // 学习困难 — open book
   learning_difficulty: ['M12 6.8C10.1 5.3 7.6 4.7 4.5 4.7v13c3.1 0 5.6.6 7.5 2.1 1.9-1.5 4.4-2.1 7.5-2.1v-13c-3.1 0-5.6.6-7.5 2.1Z', 'M12 6.8v13'],
-  // 电子产品与游戏 — screen with game D-pad
   screens_games: ['M4 5h16v11H4V5Z', 'M9 20h6M12 16v4', 'M8.5 10.5h3M10 9v3'],
-  // 亲子关系 — parent & child
   family_relation: ['M8.6 7.4a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0Z', 'M2.6 18.8c.5-3 2.7-4.7 6-4.7s5.5 1.7 6 4.7', 'M17.7 11.3a1.9 1.9 0 1 1-3.8 0 1.9 1.9 0 0 1 3.8 0Z', 'M14.6 18.8c.3-1.9 1.6-3 3.5-3 1.3 0 2.3.5 2.9 1.3'],
-  // 学校问题 — graduation cap
   school_issues: ['M12 5 2.5 9.3 12 13.6l9.5-4.3L12 5Z', 'M6.5 11.4v3.8c0 1.3 2.5 2.5 5.5 2.5s5.5-1.2 5.5-2.5v-3.8', 'M21.5 9.3v4.5'],
-  // 青春期 — growth arrow
   adolescence: ['M4 19l5.3-5.6 3.4 3.4L19 10.6', 'M14.8 10h4.4v4.5'],
 }
 const FALLBACK_ICON = ['M12 4a8 8 0 1 1 0 16 8 8 0 0 1 0-16Z']
-
-const TRUST_ICON_PATHS: Record<string, string[]> = {
-  shield: ['M12 3l7 2.5v5.7c0 4.3-2.9 7.4-7 9.3-4.1-1.9-7-5-7-9.3V5.5L12 3Z'],
-  bulb: ['M9.5 18h5M10 21h4M12 3a6 6 0 0 1 3.5 10.9c-.8.6-1 1.3-1 2.1h-5c0-.8-.2-1.5-1-2.1A6 6 0 0 1 12 3Z'],
-  heart: ['M12 20.5 4.8 13a4.7 4.7 0 0 1 7.2-6l.5.5.5-.5a4.7 4.7 0 0 1 7.2 6Z'],
-  globe: ['M12 4a8 8 0 1 1 0 16 8 8 0 0 1 0-16Z', 'M4 12h16M12 4c2.2 2.2 3.2 4.9 3.2 8S14.2 17.8 12 20c-2.2-2.2-3.2-4.9-3.2-8S9.8 6.2 12 4Z'],
-}
 
 // Real photos for the toolbox cards, matched by row order (the seed ships
 // exactly three tools in this order).
@@ -111,6 +103,10 @@ const TOOL_IMAGES = [
 
 function toolImage(index: number): string {
   return TOOL_IMAGES[index % TOOL_IMAGES.length]
+}
+
+function categoryImage(code: string): string | null {
+  return CATEGORY_IMAGES[code] ?? null
 }
 
 function categoryIconPaths(code: string): string[] {
@@ -148,14 +144,6 @@ function askNow(): void {
   if (!question) return
   quickAsk.value = ''
   void router.push({ path: '/parent/chat', query: { q: question } })
-}
-
-function openVoice(): void {
-  void router.push('/parent/voice')
-}
-
-function openTextChat(): void {
-  void router.push('/parent/chat')
 }
 
 function openBilling(): void {
@@ -196,8 +184,6 @@ onMounted(() => {
 <template>
   <ParentHeader />
   <main class="parent-page">
-    <p class="page-mark">Ask Dr Minna</p>
-
     <!-- State: loading -->
     <div v-if="state === 'loading'" class="state-block" aria-busy="true">
       <div class="skeleton avatar-skeleton"></div>
@@ -217,55 +203,38 @@ onMounted(() => {
     <!-- State: ready -->
     <template v-else-if="catalog">
       <section class="hero">
+        <h1 class="sr-only">Ask Dr Minna</h1>
         <figure class="avatar-figure">
           <img
             class="avatar-photo"
-            src="/images/dr-minna-chau.jpeg"
+            :src="portraitUrl"
             alt=""
             role="img"
             :aria-label="t('parent.home.avatarAlt')"
           >
-          <figcaption class="avatar-caption">Dr Minna Chau</figcaption>
         </figure>
-        <div class="hero-copy">
-          <h1 class="hero-title">Ask Dr Minna</h1>
-          <p class="hero-sub">{{ t('parent.home.heroSubtitle') }}</p>
-          <div class="talk-entry">
-            <p class="minute-note">
-              <strong>{{ t('parent.home.minuteNote', { n: remaining }) }}</strong>
-              <small v-if="ruleNote">{{ ruleNote }}</small>
-            </p>
-            <button type="button" class="talk-button" @click="openTalk">
-              {{ t('parent.home.talkButton') }}
-            </button>
-            <!-- Secondary entries so voice and text chat stay reachable even
-                 when the primary button targets the avatar call. -->
-            <div class="alt-chat-row">
-              <button type="button" class="alt-chat" @click="openVoice">
-                {{ t('parent.home.freeVoice') }}
-              </button>
-              <button type="button" class="alt-chat alt-chat--text" @click="openTextChat">
-                {{ t('parent.home.textChat') }}
-              </button>
-            </div>
-          </div>
-          <ul class="trust-row" :aria-label="t('parent.home.trustAria')">
-            <li v-for="badge in TRUST_BADGES" :key="badge.labelKey" class="trust-badge">
-              <svg class="trust-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <path v-for="(d, i) in TRUST_ICON_PATHS[badge.icon]" :key="i" :d="d" />
-              </svg>
-              <span>{{ t(badge.labelKey) }}</span>
-            </li>
-          </ul>
-          <button type="button" class="listen-chip plan-chip" @click="openPlan">
+        <div class="talk-entry">
+          <p class="minute-label">{{ t('parent.home.minutesHeading') }}</p>
+          <p class="minute-number">
+            {{ remaining }}<span class="minute-unit">{{ t('parent.home.minutesUnit') }}</span>
+          </p>
+          <p v-if="ruleNote" class="minute-rule">{{ ruleNote }}</p>
+          <button type="button" class="talk-button" @click="openTalk">
+            <svg class="talk-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 4.5c4.7 0 8 3 8 6.8 0 3.9-3.3 6.8-8 6.8-.8 0-1.6-.1-2.3-.3L6 19.5l.7-2.9c-1.6-1.2-2.7-3-2.7-5.3 0-3.8 3.3-6.8 8-6.8Z" />
+            </svg>
+            <span>{{ t('parent.home.talkButton') }}</span>
+          </button>
+          <button type="button" class="plan-link" @click="openPlan">
             {{ t('parent.home.myPlan') }}
+            <span class="plan-arrow" aria-hidden="true">→</span>
           </button>
         </div>
       </section>
 
       <!-- Block 1: video library, one entry card per category (Wave 11 dedup) -->
       <section class="block">
-        <h2 class="block-title library-title">{{ t('parent.home.videoLibTitle') }}</h2>
+        <h2 class="block-title">{{ t('parent.home.videoLibTitle') }}</h2>
         <p v-if="videoCategories.length === 0" class="empty-text">
           {{ t('parent.home.videoEmpty') }}
         </p>
@@ -278,11 +247,27 @@ onMounted(() => {
             data-testid="home-category-card"
             @click="openLibrary(category.code)"
           >
-            <svg class="topic-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <img
+              v-if="categoryImage(category.code)"
+              class="topic-icon topic-icon--img"
+              :src="categoryImage(category.code)!"
+              alt=""
+              aria-hidden="true"
+            >
+            <svg
+              v-else
+              class="topic-icon"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.5"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
               <path v-for="(d, i) in categoryIconPaths(category.code)" :key="i" :d="d" />
             </svg>
             <span class="topic-label">{{ category.label }}</span>
-            <span class="topic-duration">{{ t('parent.home.categoryCount', { n: category.count }) }}</span>
           </button>
         </nav>
       </section>
@@ -305,30 +290,20 @@ onMounted(() => {
         <p class="quick-ask-hint">{{ t('parent.home.quickAskHint') }}</p>
       </section>
 
-      <!-- Block 2: calm audio; real photo, big green play button, lengths beside titles -->
+      <!-- Block 2: calm audio; head row with the photo, track list always open -->
       <section class="block audio-block">
-        <img class="audio-photo" src="/images/calm-headphones.jpg" alt="" aria-hidden="true">
-        <h2 class="block-title">{{ t('parent.audio.title') }}</h2>
-        <p class="block-copy">{{ t('parent.audio.copy') }}</p>
+        <div class="audio-head">
+          <div class="audio-head-copy">
+            <h2 class="block-title">{{ t('parent.audio.title') }}</h2>
+            <p class="block-copy">{{ t('parent.audio.copy') }}</p>
+          </div>
+          <img class="audio-photo" src="/images/calm-headphones.jpg" alt="" aria-hidden="true">
+        </div>
         <p v-if="catalog.audio_calm.length === 0" class="empty-text">
           {{ t('parent.home.audioEmpty') }}
         </p>
         <template v-else>
-          <button type="button" class="audio-play" @click="openAudio(catalog.audio_calm[0]?.id)">
-            <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-              <path d="M8.5 5.5 18 12l-9.5 6.5Z" />
-            </svg>
-            <span>{{ t('parent.audio.listen') }}</span>
-          </button>
-          <button
-            v-if="!audioOpen"
-            type="button"
-            class="listen-chip"
-            @click="audioOpen = true"
-          >
-            {{ t('parent.home.audioListToggle') }}
-          </button>
-          <ul v-else class="audio-list">
+          <ul class="audio-list">
             <li v-for="item in catalog.audio_calm" :key="item.id">
               <button type="button" class="audio-row" @click="openAudio(item.id)">
                 <span class="audio-title">{{ itemTitle(item) }}</span>
@@ -336,55 +311,44 @@ onMounted(() => {
               </button>
             </li>
           </ul>
+          <button type="button" class="audio-play" @click="openAudio()">
+            <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <path d="M8.5 5.5 18 12l-9.5 6.5Z" />
+            </svg>
+            <span>{{ t('parent.audio.listen') }}</span>
+          </button>
         </template>
       </section>
 
-      <!-- Block 3: toolbox drawn as a case; opening the lid reveals the tools -->
+      <!-- Block 3: toolbox, always expanded (customer mockup) -->
       <section class="block toolbox-block">
-        <button
-          type="button"
-          class="toolbox-head"
-          :aria-expanded="toolboxOpen"
-          @click="toolboxOpen = !toolboxOpen"
-        >
-          <svg class="case-icon" viewBox="0 0 88 68" fill="none" aria-hidden="true">
-            <path d="M9 31h70v25a6 6 0 0 1-6 6H15a6 6 0 0 1-6-6Z" fill="#76957e"></path>
-            <path d="M32 16v-5a4 4 0 0 1 4-4h16a4 4 0 0 1 4 4v5" stroke="#41614c" stroke-width="5"></path>
-            <rect x="6" y="15" width="76" height="20" rx="5" fill="#aec4a9" stroke="#56745c" stroke-width="2"></rect>
-            <rect x="39" y="28" width="10" height="14" rx="3" fill="#eee1bb" stroke="#56745c" stroke-width="2"></rect>
-          </svg>
-          <h2 class="block-title">{{ t('parent.toolbox.title') }}</h2>
-        </button>
-        <template v-if="toolboxOpen">
-          <p v-if="catalog.toolbox.length === 0" class="empty-text">
-            {{ t('parent.toolbox.empty') }}
-          </p>
-          <ul v-else class="tool-list">
-            <li v-for="(item, index) in catalog.toolbox" :key="item.id">
-              <button type="button" class="tool-row" @click="openToolbox(item.id)">
-                <img v-if="toolImage(index)" class="tool-photo" :src="toolImage(index)" alt="" aria-hidden="true">
-                <span class="tool-body">
-                  <span class="tool-name">{{ itemTitle(item) }}</span>
-                  <span class="tool-meta">
-                    <span>{{ t('parent.toolbox.demoLabel') }}</span>
-                    <span class="topic-duration">{{ formatDuration(item.duration_sec) }}</span>
-                  </span>
-                </span>
-              </button>
-            </li>
-          </ul>
-        </template>
+        <h2 class="block-title">{{ t('parent.toolbox.title') }}</h2>
+        <p v-if="catalog.toolbox.length === 0" class="empty-text">
+          {{ t('parent.toolbox.empty') }}
+        </p>
+        <ul v-else class="tool-list">
+          <li v-for="(item, index) in catalog.toolbox" :key="item.id">
+            <button type="button" class="tool-row" @click="openToolbox(item.id)">
+              <img v-if="toolImage(index)" class="tool-photo" :src="toolImage(index)" alt="" aria-hidden="true">
+              <span class="tool-name">{{ itemTitle(item) }}</span>
+            </button>
+          </li>
+        </ul>
       </section>
 
-      <nav class="footer-nav">
-        <button type="button" class="nav-link" @click="openAudio()">{{ t('parent.home.navAudio') }}</button>
-        <button type="button" class="nav-link" @click="openToolbox()">{{ t('parent.home.navToolbox') }}</button>
-        <button type="button" class="nav-link" @click="openLibrary('')">{{ t('parent.home.navAllVideos') }}</button>
-        <!-- Spec 12: billing and emergency must be reachable from the home
-             page so no parent page is an orphan. -->
-        <button type="button" class="nav-link" @click="openBilling">{{ t('parent.home.navBilling') }}</button>
-        <button type="button" class="nav-link nav-link--sos" @click="openEmergency">{{ t('parent.home.navEmergency') }}</button>
-      </nav>
+      <footer class="home-footer">
+        <p class="footer-brand">Ask Dr Minna</p>
+        <nav class="footer-nav" aria-label="Ask Dr Minna">
+          <button type="button" class="nav-link" @click="openAudio()">{{ t('parent.home.navAudio') }}</button>
+          <button type="button" class="nav-link" @click="openToolbox()">{{ t('parent.home.navToolbox') }}</button>
+          <button type="button" class="nav-link" @click="openLibrary('')">{{ t('parent.home.navAllVideos') }}</button>
+          <!-- Spec 12: billing and emergency must be reachable from the home
+               page so no parent page is an orphan. -->
+          <button type="button" class="nav-link" @click="openBilling">{{ t('parent.home.navBilling') }}</button>
+          <button type="button" class="nav-link nav-link--sos" @click="openEmergency">{{ t('parent.home.navEmergency') }}</button>
+        </nav>
+        <p class="footer-emergency">{{ t('parent.home.footerEmergency') }}</p>
+      </footer>
     </template>
   </main>
 </template>
@@ -394,106 +358,97 @@ onMounted(() => {
   max-width: 480px;
   margin: 0 auto;
   min-height: 100dvh;
-  padding: 20px 16px calc(32px + env(safe-area-inset-bottom, 0px));
+  padding: 12px 16px calc(32px + env(safe-area-inset-bottom, 0px));
   background: var(--color-page);
   color: var(--color-body);
   font-family: 'Noto Serif SC', 'Songti SC', serif;
   box-sizing: border-box;
 }
 
-.page-mark {
-  margin: 0 0 12px;
-  font-family: 'Azeret Mono', ui-monospace, monospace;
-  font-size: 11px;
-  letter-spacing: 0.18em;
-  text-transform: uppercase;
-  color: var(--color-secondary);
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
 }
 
+/* Hero: full-bleed portrait above the centered minutes card. */
 .hero {
   display: grid;
-  grid-template-columns: 132px minmax(0, 1fr);
-  align-items: start;
   gap: 14px;
-  border-radius: 20px;
-  background: linear-gradient(115deg, #e4eddd, #f3eddf 74%, #eceee7);
-  padding: 16px 14px;
-}
-
-.hero-title {
-  margin: 0 0 6px;
-  font-size: 25px;
-  line-height: 1.05;
-  font-weight: 600;
-  color: var(--color-heading);
-}
-
-.hero-sub {
-  margin: 0 0 10px;
-  font-size: 12.5px;
-  line-height: 1.6;
-  color: var(--color-secondary);
 }
 
 .avatar-figure {
   margin: 0;
-  text-align: center;
 }
 
 .avatar-photo {
-  width: 124px;
-  height: 148px;
+  width: 100%;
+  aspect-ratio: 2 / 1;
   object-fit: cover;
-  border-radius: 18px;
-  box-shadow: 0 10px 24px rgba(43, 75, 58, 0.18);
+  border-radius: 20px;
+  box-shadow: 0 10px 24px rgba(43, 75, 58, 0.16);
   display: block;
-}
-
-.avatar-caption {
-  margin: 6px 0 0;
-  font-size: 10.5px;
-  letter-spacing: 0.1em;
-  color: var(--color-secondary);
 }
 
 .talk-entry {
   background: var(--color-card);
   border: 1px solid var(--color-border);
-  border-radius: 16px;
-  padding: 12px 12px 12px;
+  border-radius: 20px;
+  padding: 20px 16px 16px;
+  text-align: center;
 }
 
-.minute-note {
-  margin: 0 0 10px;
-  text-align: left;
+.minute-label {
+  margin: 0;
+  font-size: 13.5px;
+  color: var(--color-secondary);
 }
 
-.minute-note strong {
-  display: block;
-  font-size: 14px;
+.minute-number {
+  margin: 6px 0 10px;
+  font-size: 44px;
+  line-height: 1.1;
+  font-weight: 600;
+  color: var(--color-heading);
+}
+
+.minute-unit {
+  margin-left: 8px;
+  font-size: 17px;
+  font-weight: 600;
   color: var(--color-body);
 }
 
-.minute-note small {
-  display: block;
-  margin-top: 4px;
+.minute-rule {
+  margin: 0 auto 14px;
+  max-width: 300px;
   font-size: 11.5px;
-  line-height: 1.6;
+  line-height: 1.7;
   color: var(--color-secondary);
 }
 
 .talk-button {
   width: 100%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
   border: none;
   border-radius: 999px;
   padding: 13px 6px;
-  font-size: 13.5px;
+  font-size: 14px;
   font-family: inherit;
   color: var(--color-card);
   background: var(--color-primary);
   cursor: pointer;
-  /* 375px single line: the label never wraps (143px hero column fits the
-     zh label with headroom for wider serif fonts). */
+  /* 375px single line: the label never wraps (full-width card fits the zh
+     label with headroom for wider serif fonts). */
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -503,134 +458,58 @@ onMounted(() => {
   background: var(--color-primary-active);
 }
 
-.alt-chat-row {
-  display: grid;
-  /* minmax(0,1fr): keep nowrap en labels from stretching the track past 375px. */
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: 8px;
-  margin-top: 8px;
-}
-
-.alt-chat {
-  border: 1px solid var(--color-border);
-  border-radius: 999px;
-  background: transparent;
-  color: var(--color-secondary);
-  font-family: inherit;
-  font-size: 13px;
-  padding: 10px 8px;
-  cursor: pointer;
-  /* Wave 15 (Spec 19): wrap instead of ellipsis — on 390px phones the
-     six-character zh label used to clip to "免费话…". */
-  white-space: normal;
-  line-height: 1.45;
-  min-width: 0;
-  overflow: hidden;
-}
-
-.alt-chat:active {
-  background: rgba(61, 93, 73, 0.1);
-}
-
-.alt-chat--text {
-  border-color: var(--color-border);
-  color: var(--color-body);
-}
-
-.trust-row {
-  list-style: none;
-  margin: 12px 0 0;
-  padding: 0;
-  display: grid;
-  /* minmax(0,1fr): nowrap en badge labels must not stretch past 375px. */
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: 6px 10px;
-}
-
-.trust-badge {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 11.5px;
-  color: var(--color-body);
-  /* Wave 15 (Spec 19): wrap on narrow phones instead of clipping the en
-     labels ("Professional" used to shrink to "Professio…"). */
-  white-space: normal;
-  line-height: 1.4;
-  min-width: 0;
-}
-
-.trust-badge span {
-  min-width: 0;
-}
-
-.trust-icon {
-  width: 15px;
-  height: 15px;
+.talk-icon {
+  width: 17px;
+  height: 17px;
   flex: none;
-  color: var(--color-primary);
 }
 
-.plan-chip {
-  margin-top: 12px;
-  width: 100%;
-}
-
-.home-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-  margin-top: 16px;
-}
-
-.listen-chip {
-  display: inline-block;
+.plan-link {
+  margin-top: 14px;
   border: none;
-  border-radius: 999px;
-  padding: 11px 20px;
+  background: transparent;
   font-family: inherit;
   font-size: 13.5px;
   font-weight: 600;
-  color: var(--color-card);
-  background: var(--color-primary);
+  color: var(--color-body);
+  text-decoration: underline;
+  text-underline-offset: 4px;
   cursor: pointer;
 }
 
-.listen-chip:active {
-  background: var(--color-primary-active);
+.plan-arrow {
+  margin-left: 4px;
 }
 
 .block {
-  margin-top: 24px;
+  margin-top: 26px;
 }
 
 .block-title {
-  margin: 0 0 10px;
+  margin: 0 0 12px;
   font-size: 18px;
   color: var(--color-heading);
   font-weight: 600;
 }
 
-.library-title {
-  text-align: center;
-}
-
+/* Eight categories in a four-column grid, like the customer mockup. */
 .topic-grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
 }
 
 .topic-card {
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
-  gap: 7px;
-  text-align: left;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  text-align: center;
   border: 1px solid var(--color-border);
   border-radius: 16px;
   background: var(--color-card);
-  padding: 14px 12px 11px;
+  padding: 14px 6px 12px;
   font-family: inherit;
   cursor: pointer;
 }
@@ -640,24 +519,25 @@ onMounted(() => {
 }
 
 .topic-icon {
-  width: 26px;
-  height: 26px;
+  width: 30px;
+  height: 30px;
   color: var(--color-primary);
 }
 
-.topic-card .topic-label {
-  font-size: 13px;
-  line-height: 1.4;
-  color: var(--color-body);
-  font-weight: 600;
+.topic-icon--img {
+  object-fit: contain;
 }
 
-.topic-card .topic-duration {
-  font-size: 10.5px;
+.topic-card .topic-label {
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--color-body);
+  font-weight: 600;
+  min-width: 0;
 }
 
 .block-copy {
-  margin: 0 0 10px;
+  margin: 0;
   font-size: 13px;
   line-height: 1.6;
   color: var(--color-secondary);
@@ -672,9 +552,15 @@ onMounted(() => {
   gap: 8px;
 }
 
+.topic-duration {
+  font-family: 'Azeret Mono', ui-monospace, monospace;
+  font-size: 11px;
+  color: var(--color-secondary);
+}
+
 /* Quick ask (Spec 16 M-A2): warm input card under the eight categories. */
 .quick-ask {
-  margin-top: 18px;
+  margin-top: 20px;
 }
 
 .quick-ask-form {
@@ -723,68 +609,30 @@ onMounted(() => {
   color: var(--color-secondary);
 }
 
-.topic-duration {
-  font-family: 'Azeret Mono', ui-monospace, monospace;
-  font-size: 11px;
-  color: var(--color-secondary);
-}
-
 .audio-block {
   border-radius: 20px;
   background: linear-gradient(115deg, #e4eddd, #f3eddf 74%, #e9dfc9);
   padding: 16px;
 }
 
-.audio-block .block-title {
+.audio-head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.audio-head .block-title {
   margin-bottom: 4px;
 }
 
 .audio-photo {
-  width: 100%;
-  height: 132px;
+  width: 118px;
+  height: 84px;
   object-fit: cover;
-  border-radius: 16px;
+  border-radius: 14px;
   display: block;
-  margin-bottom: 12px;
-}
-
-/* Same pill height and radius as .listen-chip so the two actions of the
-   "for the tired you" block read as one family (Wave 11 polish). */
-.audio-play {
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-  border: none;
-  border-radius: 999px;
-  background: var(--color-primary);
-  color: var(--color-card);
-  font-family: inherit;
-  font-size: 13.5px;
-  font-weight: 600;
-  padding: 11px 20px 11px 16px;
-  cursor: pointer;
-}
-
-.audio-play:active {
-  background: var(--color-primary-active);
-}
-
-.audio-play svg {
-  width: 26px;
-  height: 26px;
-  display: block;
-  background: rgba(255, 253, 245, 0.18);
-  border-radius: 50%;
-  padding: 3px;
-  box-sizing: border-box;
-}
-
-.audio-play span {
-  white-space: nowrap;
-}
-
-.audio-block .listen-chip {
-  margin-top: 12px;
 }
 
 .audio-list li {
@@ -792,7 +640,7 @@ onMounted(() => {
 }
 
 .audio-list {
-  margin-top: 12px;
+  margin-bottom: 14px;
 }
 
 .audio-row {
@@ -814,6 +662,42 @@ onMounted(() => {
   font-size: 14px;
   color: var(--color-body);
   text-align: left;
+  min-width: 0;
+}
+
+/* Same centered pill family as the mockup's "listen" action. */
+.audio-play {
+  margin: 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border: none;
+  border-radius: 999px;
+  background: var(--color-primary);
+  color: var(--color-card);
+  font-family: inherit;
+  font-size: 13.5px;
+  font-weight: 600;
+  padding: 11px 24px 11px 18px;
+  cursor: pointer;
+}
+
+.audio-play:active {
+  background: var(--color-primary-active);
+}
+
+.audio-play svg {
+  width: 24px;
+  height: 24px;
+  display: block;
+  background: rgba(255, 253, 245, 0.18);
+  border-radius: 50%;
+  padding: 3px;
+  box-sizing: border-box;
+}
+
+.audio-play span {
+  white-space: nowrap;
 }
 
 .ghost-button {
@@ -835,42 +719,18 @@ onMounted(() => {
   border: 1px solid var(--color-border);
   border-radius: 20px;
   background: var(--color-card);
-  padding: 4px 16px 16px;
-}
-
-.toolbox-head {
-  width: 100%;
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  background: transparent;
-  border: none;
-  padding: 14px 0 0;
-  font-family: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-
-.toolbox-head .block-title {
-  margin: 0;
-  font-size: 22px;
-}
-
-.case-icon {
-  width: 56px;
-  height: 44px;
-  flex: none;
+  padding: 16px;
 }
 
 .tool-list li {
-  margin-top: 10px;
+  margin: 0;
 }
 
 .tool-row {
   width: 100%;
   display: flex;
-  align-items: stretch;
-  gap: 12px;
+  align-items: center;
+  gap: 14px;
   text-align: left;
   border: 1px solid var(--color-border);
   border-radius: 16px;
@@ -881,41 +741,44 @@ onMounted(() => {
 }
 
 .tool-photo {
-  width: 92px;
-  height: 68px;
+  width: 45%;
+  max-width: 150px;
+  aspect-ratio: 8 / 5;
   object-fit: cover;
   border-radius: 12px;
   flex: none;
   display: block;
 }
 
-.tool-body {
+.tool-name {
   flex: 1;
   min-width: 0;
-  display: block;
-}
-
-.tool-name {
-  display: block;
-  font-size: 14.5px;
+  font-size: 15px;
+  line-height: 1.5;
   color: var(--color-body);
   font-weight: 600;
 }
 
-.tool-meta {
-  display: flex;
-  justify-content: space-between;
-  gap: 8px;
-  margin-top: 6px;
-  font-size: 12px;
-  color: var(--color-secondary);
+/* Deep-green brand footer, like the customer mockup. */
+.home-footer {
+  margin: 28px -16px calc(-32px - env(safe-area-inset-bottom, 0px));
+  padding: 24px 20px calc(28px + env(safe-area-inset-bottom, 0px));
+  background: var(--color-primary);
+  color: rgba(255, 253, 245, 0.92);
+  text-align: center;
+}
+
+.footer-brand {
+  margin: 0 0 12px;
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
 }
 
 .footer-nav {
   display: flex;
   flex-wrap: wrap;
   gap: 10px 16px;
-  margin-top: 24px;
   justify-content: center;
 }
 
@@ -924,14 +787,22 @@ onMounted(() => {
   background: transparent;
   font-family: inherit;
   font-size: 13px;
-  color: var(--color-body);
+  color: rgba(255, 253, 245, 0.92);
   text-decoration: underline;
   text-underline-offset: 3px;
   cursor: pointer;
 }
 
 .nav-link--sos {
-  color: var(--color-urgent);
+  font-weight: 600;
+}
+
+.footer-emergency {
+  margin: 14px auto 0;
+  max-width: 340px;
+  font-size: 11px;
+  line-height: 1.7;
+  color: rgba(255, 253, 245, 0.75);
 }
 
 .state-block {
@@ -975,85 +846,102 @@ onMounted(() => {
   color: var(--color-secondary);
 }
 
-/* Desktop: widen the canvas and give the library four wide columns. */
+/* Desktop: wider canvas, portrait beside the minutes card, four wide
+   category columns. */
 @media (min-width: 900px) {
   .parent-page {
     max-width: 1080px;
-    padding: 32px 32px 48px;
+    padding: 24px 32px 48px;
   }
 
   .hero {
-    grid-template-columns: 220px minmax(0, 1fr);
-    gap: 26px;
-    padding: 24px 26px;
-    align-items: center;
+    grid-template-columns: minmax(0, 6fr) minmax(0, 5fr);
+    align-items: stretch;
+    gap: 24px;
   }
 
   .avatar-photo {
-    width: 200px;
-    height: 230px;
+    height: 100%;
+    aspect-ratio: auto;
+    min-height: 320px;
   }
 
-  .hero-title {
-    font-size: 34px;
+  .talk-entry {
+    display: grid;
+    align-content: center;
+    justify-items: center;
+    padding: 28px 26px;
   }
 
-  .hero-sub {
-    font-size: 14px;
-    max-width: 520px;
+  .minute-number {
+    font-size: 56px;
   }
 
-  .trust-row {
-    grid-template-columns: repeat(4, auto);
-    justify-content: start;
-    gap: 8px 22px;
-  }
-
-  .plan-chip {
-    width: auto;
+  .talk-button {
+    width: 100%;
+    max-width: 360px;
   }
 
   .topic-grid {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: 14px;
   }
 
   .topic-card {
-    padding: 18px 16px 14px;
-    gap: 9px;
+    padding: 18px 12px 14px;
+    gap: 10px;
   }
 
   .topic-icon {
-    width: 32px;
-    height: 32px;
+    width: 36px;
+    height: 36px;
+  }
+
+  .topic-card .topic-label {
+    font-size: 13px;
   }
 
   .audio-block {
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-    align-items: center;
+    align-items: start;
     gap: 8px 24px;
     padding: 22px 26px;
   }
 
-  .audio-photo {
-    grid-row: 1 / span 3;
-    height: 100%;
-    min-height: 200px;
+  .audio-head {
+    grid-column: 1;
+    grid-template-columns: 1fr;
     margin-bottom: 0;
   }
 
+  .audio-photo {
+    grid-column: 2;
+    grid-row: 1;
+    width: 100%;
+    height: 132px;
+  }
+
   .audio-list {
-    margin-top: 4px;
+    grid-column: 1;
+    margin-bottom: 0;
+  }
+
+  .audio-play {
+    grid-column: 1;
+    justify-self: start;
   }
 
   .tool-row {
-    align-items: center;
+    gap: 20px;
   }
 
   .tool-photo {
-    width: 132px;
-    height: 88px;
+    max-width: 180px;
+  }
+
+  .home-footer {
+    margin: 32px -32px -48px;
+    padding-bottom: 40px;
   }
 }
 
