@@ -30,6 +30,65 @@ def test_unconsented_parent_blocked_with_403(client):
     assert res.json()["detail"]["code"] == "CONSENT_REQUIRED"
 
 
+def test_wp7_wording_matches_actual_retrieval(client):
+    """WP7 (A12): the policy text must describe the real retrieval behaviour —
+    the avatar answers MAINLY from Dr Minna's library and falls back to general
+    parenting knowledge with a reminder to consult a professional — in both
+    languages, and never again claim it answers "only" from the library."""
+    res = client.get("/api/v1/consent/latest")
+    assert res.status_code == 200
+    payload = res.json()
+
+    # The rewording ships with a version bump (2026.11-v2 -> 2026.12-v1).
+    assert payload["policy_version"] == "2026.12-v1"
+
+    assert "只根据" not in payload["summary_zh"]
+    assert all("只根据" not in item for item in payload["body_zh"])
+    assert "主要根据" in payload["body_zh"][1]
+    assert "一般育儿常识" in payload["body_zh"][1]
+    assert "咨询专业人士" in payload["body_zh"][1]
+    assert "主要根据" in payload["summary_zh"]
+
+    assert "only from" not in payload["summary_en"]
+    assert all("only from" not in item for item in payload["body_en"])
+    assert "mainly from" in payload["body_en"][1]
+    assert "general parenting knowledge" in payload["body_en"][1]
+
+    # The rewording keeps the card opener prefixes, so grouping still works
+    # (otherwise the frontend would silently fall back to the flat list).
+    assert [g["key"] for g in payload["groups"]] == ["avatar", "data", "names"]
+
+
+def test_wp7_version_bump_forces_reconsent(client):
+    """WP7 (A12): bumping the policy version locks an existing parent out with
+    403 CONSENT_REQUIRED (naming the required version) until they accept the
+    new text once — then access is restored without re-registering."""
+    uid, headers = login_and_consent(
+        client, phone="+8617770077001", accept_consent=False
+    )
+    # Simulate a parent who accepted the previous policy version.
+    from sqlalchemy import select
+
+    from minna.db.models import User
+
+    with get_session_factory()() as db:
+        row = db.scalar(select(User).where(User.id == uid))
+        row.consent_version = "2026.11-v2"
+        db.commit()
+
+    res = client.get("/api/v1/catalog/home", headers=headers)
+    assert res.status_code == 403
+    detail = res.json()["detail"]
+    assert detail["code"] == "CONSENT_REQUIRED"
+    assert detail["required_version"] == "2026.12-v1"
+
+    # Accepting the new text (default = current version) restores access.
+    accepted = client.post("/api/v1/consent/accept", json={}, headers=headers)
+    assert accepted.status_code == 200
+    assert accepted.json()["policy_version"] == "2026.12-v1"
+    assert client.get("/api/v1/catalog/home", headers=headers).status_code == 200
+
+
 def test_consent_latest_groups_into_three_cards(client):
     """WP4.1 (G-23): the flat policy body is also returned as three explainer
     cards for the consent page; the flat fields stay for backwards compat."""

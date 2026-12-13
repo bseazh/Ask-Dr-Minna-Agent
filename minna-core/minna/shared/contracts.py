@@ -62,7 +62,11 @@ def hash_text(value: str) -> str:
     return hashlib.sha256(value.encode("utf-8")).hexdigest()[:16]
 
 
-CURRENT_CONSENT_VERSION = "2026.11-v2"
+# WP7 (A12, 2026-12-13): wording now matches the actual retrieval behaviour
+# ("answers mainly from the library, falls back to general parenting knowledge
+# and reminds to consult a professional"). Bumping the version forces every
+# existing parent through the consent page once (403 CONSENT_REQUIRED gate).
+CURRENT_CONSENT_VERSION = "2026.12-v1"
 MONTHLY_DEFAULT_SECONDS = 20 * 60
 TWO_MINUTE_WARNING_SECONDS = 120
 TWO_MINUTE_REMINDER_COPY = (

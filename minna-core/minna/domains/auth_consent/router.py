@@ -287,6 +287,57 @@ _CONSENT_GROUP_MARKERS = [
     ("names", "关于称呼", "About names"),
 ]
 
+# WP7 (A12, Q-2): the whole policy text lives here as one place, so the final
+# wording from Dr Minna's side only ever replaces these strings. Current
+# wording follows the accepted A12 direction: the avatar answers MAINLY from
+# the library and falls back to general parenting knowledge with a reminder
+# to consult a professional — the old "answers only from the library" claim
+# did not match the actual retrieval behaviour (M2 of the tuning spec).
+_CONSENT_TITLE_ZH = "开始之前，请先读一读"
+_CONSENT_TITLE_EN = "Before we start, please read this"
+_CONSENT_SUMMARY_ZH = (
+    "和你聊天的是 Dr Minna 的 AI 分身，不是 Dr Minna 本人。"
+    "它的回答由人工智能生成，主要根据 Dr Minna 的内容和资料库回答；"
+    "资料库没有覆盖时，会按一般育儿常识回答，并提醒你咨询专业人士。"
+)
+_CONSENT_SUMMARY_EN = (
+    "You are talking to the Dr Minna avatar, not Dr Minna herself. "
+    "Replies are AI-generated and drawn mainly from Dr Minna's own content and library; "
+    "when the library does not cover a topic, the avatar answers from general "
+    "parenting knowledge and reminds you to consult a professional."
+)
+_CONSENT_BODY_ZH = [
+    "关于 AI 分身：和你聊天的是 Dr Minna 的 AI 分身，不是 Dr Minna 本人。它的回答由人工智能生成。Dr Minna 会不时查看聊天记录。",
+    "AI 分身主要根据 Dr Minna 的内容和资料库回答；资料库没有覆盖时，会按一般育儿常识回答，并提醒你咨询专业人士。",
+    "AI 分身提供一般的育儿知识和支持，不能代替诊断、治疗或心理咨询。它的回答也可能出错，重要的决定请咨询专业人士。",
+    "遇到紧急情况，请马上拨打 999（香港、澳门），或 110、120（内地）。",
+    "关于你的资料：你的资料会加密保存，只有获得授权的工作人员才能查看。",
+    "你和 AI 分身的聊天记录会保存下来。我们会先删除里面的个人资料，例如名字、电话、地址和学校名称，再用这些记录来改进 Dr Minna 的 AI 分身。",
+    "如果聊天中出现紧急情况，AI 分身会标记这段对话，并马上通知 Dr Minna 或当值的工作人员。这段对话会保留下来，方便工作人员之后跟进你和孩子的情况。",
+    "你自己选择记下的计划，随时可以修改或删除。",
+    "学校只会看到所有家长合在一起的统计数据，用来了解这个平台对家长有没有帮助。学校看不到任何一位家长或孩子的资料，也看不到你们聊了什么。",
+    "关于称呼：请不要说出孩子的真实姓名。聊到孩子时，只需要说孩子的年龄和小名。你也不用用自己的真名，可以用一个昵称。",
+]
+_CONSENT_BODY_EN = [
+    "About the avatar: you are talking to the Dr Minna avatar, not Dr Minna herself. "
+    "Replies are AI-generated and Dr Minna reviews chats from time to time.",
+    "The avatar answers mainly from Dr Minna's own content and library; when the "
+    "library does not cover a topic, it answers from general parenting knowledge "
+    "and reminds you to consult a professional.",
+    "It offers general parenting knowledge and support; it cannot replace diagnosis, "
+    "treatment or counselling and it can be wrong. Consult a professional for important decisions.",
+    "In an emergency call 999 (Hong Kong, Macau) or 110 / 120 (mainland China) immediately.",
+    "About your data: your data is stored encrypted and only authorised staff can view it.",
+    "Chats are kept; personal details such as names, phone numbers, addresses and school names "
+    "are removed before the records are used to improve the avatar.",
+    "If a chat suggests an emergency, the avatar flags it and alerts Dr Minna or the staff member "
+    "on call; the conversation is kept so staff can follow up.",
+    "Plans you choose to save can be edited or deleted at any time.",
+    "The school sees only combined statistics; it cannot see any parent or child data or any chat.",
+    "About names: never share your child's real name — age and a nickname are enough. "
+    "You may use a nickname instead of your real name too.",
+]
+
 
 def _split_consent_groups(body_zh: list[str], body_en: list[str]) -> list[ConsentGroup]:
     if len(body_zh) != len(body_en):
@@ -331,50 +382,18 @@ def _split_consent_groups(body_zh: list[str], body_en: list[str]) -> list[Consen
 )
 @_api
 def get_latest_consent():
-    body_zh = [
-        "关于 AI 分身：和你聊天的是 Dr Minna 的 AI 分身，不是 Dr Minna 本人。它的回答由人工智能生成。Dr Minna 会不时查看聊天记录。",
-        "AI 分身只根据 Dr Minna 自己的内容和资料库回答。",
-        "AI 分身提供一般的育儿知识和支持，不能代替诊断、治疗或心理咨询。它的回答也可能出错，重要的决定请咨询专业人士。",
-        "遇到紧急情况，请马上拨打 999（香港、澳门），或 110、120（内地）。",
-        "关于你的资料：你的资料会加密保存，只有获得授权的工作人员才能查看。",
-        "你和 AI 分身的聊天记录会保存下来。我们会先删除里面的个人资料，例如名字、电话、地址和学校名称，再用这些记录来改进 Dr Minna 的 AI 分身。",
-        "如果聊天中出现紧急情况，AI 分身会标记这段对话，并马上通知 Dr Minna 或当值的工作人员。这段对话会保留下来，方便工作人员之后跟进你和孩子的情况。",
-        "你自己选择记下的计划，随时可以修改或删除。",
-        "学校只会看到所有家长合在一起的统计数据，用来了解这个平台对家长有没有帮助。学校看不到任何一位家长或孩子的资料，也看不到你们聊了什么。",
-        "关于称呼：请不要说出孩子的真实姓名。聊到孩子时，只需要说孩子的年龄和小名。你也不用用自己的真名，可以用一个昵称。",
-    ]
-    body_en = [
-        "About the avatar: you are talking to the Dr Minna avatar, not Dr Minna herself. "
-        "Replies are AI-generated and Dr Minna reviews chats from time to time.",
-        "The avatar answers only from Dr Minna's own content and library.",
-        "It offers general parenting knowledge and support; it cannot replace diagnosis, "
-        "treatment or counselling and it can be wrong. Consult a professional for important decisions.",
-        "In an emergency call 999 (Hong Kong, Macau) or 110 / 120 (mainland China) immediately.",
-        "About your data: your data is stored encrypted and only authorised staff can view it.",
-        "Chats are kept; personal details such as names, phone numbers, addresses and school names "
-        "are removed before the records are used to improve the avatar.",
-        "If a chat suggests an emergency, the avatar flags it and alerts Dr Minna or the staff member "
-        "on call; the conversation is kept so staff can follow up.",
-        "Plans you choose to save can be edited or deleted at any time.",
-        "The school sees only combined statistics; it cannot see any parent or child data or any chat.",
-        "About names: never share your child's real name — age and a nickname are enough. "
-        "You may use a nickname instead of your real name too.",
-    ]
     return {
         "policy_version": CURRENT_CONSENT_VERSION,
-        "title_zh": "开始之前，请先读一读",
-        "title_en": "Before we start, please read this",
-        "summary_zh": (
-            "和你聊天的是 Dr Minna 的 AI 分身，不是 Dr Minna 本人。"
-            "它的回答由人工智能生成，只根据 Dr Minna 自己的内容和资料库回答。"
-        ),
-        "summary_en": (
-            "You are talking to the Dr Minna avatar, not Dr Minna herself. "
-            "Replies are AI-generated and drawn only from Dr Minna's own content and library."
-        ),
-        "body_zh": body_zh,
-        "body_en": body_en,
-        "groups": [g.model_dump() for g in _split_consent_groups(body_zh, body_en)],
+        "title_zh": _CONSENT_TITLE_ZH,
+        "title_en": _CONSENT_TITLE_EN,
+        "summary_zh": _CONSENT_SUMMARY_ZH,
+        "summary_en": _CONSENT_SUMMARY_EN,
+        "body_zh": _CONSENT_BODY_ZH,
+        "body_en": _CONSENT_BODY_EN,
+        "groups": [
+            g.model_dump()
+            for g in _split_consent_groups(_CONSENT_BODY_ZH, _CONSENT_BODY_EN)
+        ],
     }
 
 
