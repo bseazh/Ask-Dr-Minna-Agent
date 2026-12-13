@@ -10,6 +10,7 @@
 // state breathes instead of blinking while duplicate submits stay locked.
 import { computed, nextTick, onMounted, ref } from 'vue'
 import ParentHeader from '../../components/parent/ParentHeader.vue'
+import AiIdentityBadge from '../../components/parent/AiIdentityBadge.vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import { streamChatText, type ParentApiError } from '../../services/parentAuth'
@@ -206,7 +207,11 @@ onMounted(() => {
   <main class="chat-page">
     <div class="chat-shell mx-auto flex h-full w-full max-w-3xl flex-col px-4 py-6">
     <header class="chat-header">
-      <h1 class="chat-title">{{ t('parent.textChat.title') }}</h1>
+      <div class="chat-title-row">
+        <h1 class="chat-title">{{ t('parent.textChat.title') }}</h1>
+        <!-- FR-RT-08 (F22): persistent AI identity badge on the session page. -->
+        <AiIdentityBadge />
+      </div>
       <p class="chat-sub">{{ t('parent.textChat.freeNote') }}</p>
     </header>
 
@@ -370,6 +375,13 @@ onMounted(() => {
 .chat-header {
   border-bottom: 1px solid #e2dbc9;
   padding-bottom: 12px;
+}
+
+.chat-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
 }
 
 .chat-title {

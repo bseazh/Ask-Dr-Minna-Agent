@@ -11,6 +11,7 @@
 // spoken by the agent from the server-side copy (FR-028).
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import ParentHeader from '../../components/parent/ParentHeader.vue'
+import AiIdentityBadge from '../../components/parent/AiIdentityBadge.vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import BaiduXilingPlayer from '../../components/BaiduXilingPlayer.vue'
@@ -693,6 +694,9 @@ onUnmounted(() => {
         <!-- Wave 12 (Spec 17 FE-2): the language was pinned BEFORE the call on
              the prep page; this chip is read-only proof of which voice speaks. -->
         <span class="call-lang-chip" data-testid="avatar-call-language">{{ languageLabel }}</span>
+        <!-- F22 (NFR-C-02): the avatar surface says who it is — AI, not the
+             human doctor. Read-only, always visible while the call page is. -->
+        <AiIdentityBadge note data-testid="avatar-call-ai-badge" />
         <!-- WP5: captions toggle, default off, lives in the top bar. -->
         <button
           type="button"
@@ -723,6 +727,11 @@ onUnmounted(() => {
                 @state-changed="handleBaiduStateChanged"
                 @render-error="handleBaiduRenderError"
               />
+              <!-- F22 (NFR-C-02): persistent "AI-generated" corner badge on
+                   the avatar picture itself. -->
+              <span class="stage-ai-tag" data-testid="avatar-call-ai-tag">{{
+                t('parent.aiBadge.generated')
+              }}</span>
               <div v-if="!baiduAvatarReady" class="stage-veil">
                 <template v-if="!baiduAvatarError">
                   <span class="veil-ring" aria-hidden="true"></span>
@@ -922,6 +931,22 @@ onUnmounted(() => {
   gap: 10px;
   flex-wrap: wrap;
   margin-bottom: 12px;
+}
+
+/* F22: corner badge on the avatar picture (NFR-C-02 「AI 生成」角标). */
+.stage-ai-tag {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 2;
+  border-radius: 999px;
+  background: rgba(47, 82, 67, 0.78);
+  color: #f4f1e6;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  padding: 3px 10px;
+  pointer-events: none;
 }
 
 /* Wave 12: read-only language chip (pinned on the prep page before minting). */

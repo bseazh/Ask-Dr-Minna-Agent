@@ -27,6 +27,7 @@
 //            copy / retry / re-chat. Nothing is persisted server-side.
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import ParentHeader from '../../components/parent/ParentHeader.vue'
+import AiIdentityBadge from '../../components/parent/AiIdentityBadge.vue'
 import { useI18n } from 'vue-i18n'
 import { useLiveKitVoice, type LiveKitTurn, type LiveKitVoiceFailure } from '../../composables/useLiveKitVoice'
 import {
@@ -761,6 +762,8 @@ onUnmounted(() => {
             </span>
           </div>
           <h1 class="voice-title">{{ t('parent.voice.title') }}</h1>
+          <!-- FR-RT-08 (F22): persistent AI identity badge on the session page. -->
+          <p class="voice-ai-badge-row"><AiIdentityBadge /></p>
           <p class="voice-sub">{{ t('parent.voice.freeSub') }}</p>
           <p class="voice-free-badge" data-testid="voice-free-badge">
             {{ t('parent.voice.rtFreeBadge') }}
@@ -1065,6 +1068,13 @@ onUnmounted(() => {
   font-weight: 700;
   color: #2f5243;
   margin: 6px 0 4px;
+}
+
+/* FR-RT-08 (F22): the persistent AI identity badge rides the entry header. */
+.voice-ai-badge-row {
+  margin: 0 0 6px;
+  display: flex;
+  justify-content: center;
 }
 
 .voice-sub {

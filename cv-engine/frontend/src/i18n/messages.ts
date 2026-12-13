@@ -303,6 +303,11 @@ export const baseMessages = {
         failedLine: '这次笔记没有生成成功。',
         balanceAbout: '本月剩余约 {n} 分钟。',
       },
+      aiBadge: {
+        label: 'AI 数字人',
+        generated: 'AI 生成',
+        note: '不是 Dr Minna 本人',
+      },
       textChat: {
         title: '文字问答',
         freeNote: '文字问答免费，不扣减面对面分钟。',
@@ -1446,6 +1451,11 @@ export const baseMessages = {
         failedLine: 'This recap could not be generated.',
         balanceAbout: 'About {n} minutes left this month.',
       },
+      aiBadge: {
+        label: 'AI digital human',
+        generated: 'AI-generated',
+        note: 'Not Dr Minna in person',
+      },
       textChat: {
         title: 'Text Q&A',
         freeNote: 'Text Q&A is free; it never uses face-to-face minutes.',
@@ -2587,6 +2597,11 @@ export const baseMessages = {
         pendingLine: '正在整理這次通話的筆記，幾分鐘後再來看。',
         failedLine: '這次筆記沒有產生成功。',
         balanceAbout: '本月剩餘約 {n} 分鐘。',
+      },
+      aiBadge: {
+        label: 'AI 數位人',
+        generated: 'AI 生成',
+        note: '不是 Dr Minna 本人',
       },
       textChat: {
         title: '文字問答',
