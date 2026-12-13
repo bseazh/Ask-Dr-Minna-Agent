@@ -49,20 +49,22 @@ def test_unconsented_parent_blocked_on_every_business_domain(client, method, pat
     assert res.json()["detail"]["code"] == "CONSENT_REQUIRED"
 
 
-def test_wechat_merges_into_phone_primary_account(client):
+def test_wechat_bypass_endpoints_are_gone(client):
+    """G-1 下线（WP2 第 3 步）：微信回调 + 合并手机号两条登录旁路返回 404。
+
+    ① 微信后端默认是假的，随便填 openid 就能建号拿令牌；② 配合①可接管任意
+    账号（含管理员）。两个接口整个删除，不留开关。
+    """
     phone_uid, _ = login_and_consent(client, phone="+8613900001111")
     wx = client.post("/api/v1/auth/wechat/callback", json={"openid": "wx_anon_001"})
-    assert wx.status_code == 200
-    assert wx.json()["needs_phone_bind"] is True
-    wx_headers = {"Authorization": f"Bearer {wx.json()['access_token']}"}
+    assert wx.status_code == 404, f"微信回调必须 404，实际 {wx.status_code}"
     merged = client.post(
         "/api/v1/auth/merge-phone",
         json={"phone_e164": "+8613900001111", "otp_code": "123456"},
-        headers=wx_headers,
+        headers={"Authorization": "Bearer whatever"},
     )
-    assert merged.status_code == 200
-    assert merged.json()["canonical_user_id"] == phone_uid
-    assert merged.json()["balance_seconds"] == 1200
+    assert merged.status_code == 404, f"合并手机号必须 404，实际 {merged.status_code}"
+    assert phone_uid  # 家长主账号不受影响，仍可正常登录使用
 
 
 def test_withdraw_consent_deletes_plans_and_revokes_token(client):
@@ -119,6 +121,12 @@ def test_auth_me_returns_masked_profile_for_phone_parent(client):
 
 
 def test_auth_me_pilot_account_resolves_username_alias(client):
+    from minna.domains.admin_users import service
+    from minna.shared.store import default_store
+
+    # WP2 step 7: login no longer seeds lazily — the pilot accounts are seeded
+    # explicitly here, exactly like production boot (lifespan) does.
+    service.ensure_default_accounts(default_store)
     login = client.post(
         "/api/v1/auth/password/login", json={"account": "parent", "password": "Minna2026!"}
     )
@@ -215,11 +223,9 @@ def test_sms_backend_tencent_without_env_is_unavailable(client, monkeypatch):
 
 
 def test_wechat_callback_exchanges_code_via_mock_adapter(client):
+    """G-1 下线：code 换 openid 的入口一并 404，mock adapter 不再暴露接口。"""
     res = client.post("/api/v1/auth/wechat/callback", json={"code": "wx_code_abc"})
-    assert res.status_code == 200
-    body = res.json()
-    assert body["openid"].startswith("wx_mock_")
-    assert body["needs_phone_bind"] is True
+    assert res.status_code == 404
 
 
 # ---------------------------------------------------------------------------
@@ -338,7 +344,8 @@ def test_pg_register_and_consent_persist_for_new_process(client, pg_users):
     assert again["balance_seconds"] == 1200
 
 
-def test_pg_wechat_merges_into_phone_primary_account(client, pg_users):
+def test_pg_wechat_bypass_endpoints_are_gone(client, pg_users):
+    """G-1 下线的 PG 变体：两条旁路接口 404，家长验证码登录不受影响。"""
     phone = _pg_phone()
     phone_body = client.post(
         "/api/v1/auth/sms/verify", json={"phone_e164": phone, "otp_code": "123456"}
@@ -349,27 +356,14 @@ def test_pg_wechat_merges_into_phone_primary_account(client, pg_users):
 
     wx = client.post(
         "/api/v1/auth/wechat/callback", json={"openid": f"wx_pg_{uuid.uuid4().hex[:8]}"}
-    ).json()
-    wx_uid = wx["user_id"]
-    pg_users.append(wx_uid)
-    assert wx["needs_phone_bind"] is True
-
+    )
+    assert wx.status_code == 404
     merged = client.post(
         "/api/v1/auth/merge-phone",
         json={"phone_e164": phone, "otp_code": "123456"},
-        headers={"Authorization": f"Bearer {wx['access_token']}"},
+        headers={"Authorization": "Bearer whatever"},
     )
-    assert merged.status_code == 200
-    assert merged.json()["canonical_user_id"] == phone_uid
-    # Balance and plans survive the merge (redline #1).
-    assert merged.json()["balance_seconds"] == 1200
-    assert lookup_user(wx_uid)["status"] == "merged"
-    with get_session_factory()() as session:
-        identities = session.execute(
-            text("SELECT provider FROM user_identities WHERE user_id = :uid"),
-            {"uid": phone_uid},
-        ).scalars().all()
-    assert sorted(identities) == ["phone", "wechat"]
+    assert merged.status_code == 404
 
 
 def test_pg_withdraw_purges_rows_and_revokes_jwt(client, pg_users):
@@ -717,13 +711,24 @@ def test_sms_endpoints_accept_bare_and_hkmo_numbers(client):
 
 
 def test_register_success_duplicate_and_upgrade_paths(client):
-    from minna.domains.admin_users import service
+    """WP2 step 6: registration is invite-driven and creates NEW accounts only.
+
+    成功路径要一个邀请码；重复注册 409；老账号（哪怕只有 OTP 身份）借注册
+    补设密码的旧路径已下线——同样是 409。
+    """
+    from minna.domains.admin_users import invites, service
     from minna.shared.store import default_store
 
     service.ensure_default_accounts(default_store)
+    invite = invites.create_invite(default_store, school_id="sz_pilot", max_uses=5)
     ok = client.post(
         "/api/v1/auth/register",
-        json={"phone": "13512345678", "password": "Parent123", "display_name": "小明的妈妈"},
+        json={
+            "phone": "13512345678",
+            "password": "Parent123",
+            "invite_code": invite["code"],
+            "display_name": "小明的妈妈",
+        },
     )
     assert ok.status_code == 200, ok.text
     body = ok.json()
@@ -740,55 +745,53 @@ def test_register_success_duplicate_and_upgrade_paths(client):
     assert again.status_code == 200
     assert again.json()["user_id"] == uid
 
-    # Registering the same number again is a 409, not a second account.
+    # Registering the same number again is a 409, not a second account —
+    # and the 409 fires BEFORE the invite redeem (the quota is untouched).
     dup = client.post(
-        "/api/v1/auth/register", json={"phone": "13512345678", "password": "Other668"}
+        "/api/v1/auth/register",
+        json={"phone": "13512345678", "password": "Other668", "invite_code": invite["code"]},
     )
     assert dup.status_code == 409
     assert dup.json()["detail"]["code"] == "PHONE_ALREADY_REGISTERED"
+    row = invites.list_invites("sz_pilot")[0]
+    assert row["code"] == invite["code"] and row["used_count"] == 1
 
-    # An OTP-only account gets password-enabled on the same user id.
+    # An OTP-only account can no longer be password-enabled via registration:
+    # that legacy upgrade path is gone (registration only creates accounts).
     otp_login = client.post(
         "/api/v1/auth/sms/verify", json={"phone_e164": "13599990000", "otp_code": "123456"}
     ).json()
     upgraded = client.post(
-        "/api/v1/auth/register", json={"phone": "13599990000", "password": "Parent123"}
+        "/api/v1/auth/register",
+        json={"phone": "13599990000", "password": "Parent123", "invite_code": invite["code"]},
     )
-    assert upgraded.status_code == 200
-    assert upgraded.json()["user_id"] == otp_login["user_id"]
-    assert upgraded.json()["balance_seconds"] == 1200  # grant stays idempotent
+    assert upgraded.status_code == 409
+    assert upgraded.json()["detail"]["code"] == "PHONE_ALREADY_REGISTERED"
 
 
-def test_register_rejects_invalid_phone_short_password_and_bad_otp(client):
+def test_register_rejects_invalid_phone_weak_password_and_bad_invite(client):
     from minna.domains.admin_users import service
     from minna.shared.store import default_store
 
     service.ensure_default_accounts(default_store)
     cases = (
-        ({"phone": "12345", "password": "Parent123"}, 400, "INVALID_PHONE_FORMAT"),
-        ({"phone": "12345678901", "password": "Parent123"}, 400, "INVALID_PHONE_FORMAT"),
-        ({"phone": "13512345679", "password": "123"}, 400, "PASSWORD_TOO_SHORT"),
-        (
-            {"phone": "13512345680", "password": "Parent123", "otp_code": "999999"},
-            400,
-            "INVALID_OTP",
-        ),
+        ({"phone": "12345", "password": "Parent123", "invite_code": "AAAA2222"},
+         400, "INVALID_PHONE_FORMAT"),
+        ({"phone": "12345678901", "password": "Parent123", "invite_code": "AAAA2222"},
+         400, "INVALID_PHONE_FORMAT"),
+        ({"phone": "13512345679", "password": "123", "invite_code": "AAAA2222"},
+         400, "PASSWORD_TOO_WEAK"),
+        ({"phone": "13512345680", "password": "Parent123", "invite_code": "ZZZZZZZZ"},
+         400, "INVALID_INVITE_CODE"),
     )
     for payload, status, code in cases:
         res = client.post("/api/v1/auth/register", json=payload)
         assert res.status_code == status, (payload, res.text)
         assert res.json()["detail"]["code"] == code
-    # Dev pilot accepts both fixed codes; omitting otp_code defaults to valid.
-    for otp in ("123456", "000000"):
-        res = client.post(
-            "/api/v1/auth/register",
-            json={"phone": "13577788000", "password": "Parent123", "otp_code": otp},
-        )
-        assert res.status_code in (200, 409)  # first call 200, second 409
 
 
 def test_pg_default_accounts_register_and_idempotency(client, pg_users):
-    from minna.domains.admin_users import service
+    from minna.domains.admin_users import invites, service
     from minna.domains.plans_reports import service as plans_service
     from minna.shared.store import default_store
 
@@ -811,8 +814,14 @@ def test_pg_default_accounts_register_and_idempotency(client, pg_users):
         assert plans_service.list_plans(vip_uid)
         assert len(plans_service.list_reports(vip_uid)) == 2
 
+        reg_invite = invites.create_invite(default_store, school_id="sz_pilot", max_uses=1)["code"]
         reg = client.post(
-            "/api/v1/auth/register", json={"phone": "13622223333", "password": "PgReg123456"}
+            "/api/v1/auth/register",
+            json={
+                "phone": "13622223333",
+                "password": "PgReg123456",
+                "invite_code": reg_invite,
+            },
         )
         assert reg.status_code == 200
         pg_users.append(reg.json()["user_id"])

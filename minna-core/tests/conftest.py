@@ -43,6 +43,7 @@ BUSINESS_TABLES = (
     "knowledge_assets",
     "deletion_requests",
     "consent_records",
+    "school_invites",
     "user_identities",
     "users",
     "job_queue",

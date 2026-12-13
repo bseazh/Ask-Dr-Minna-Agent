@@ -24,7 +24,7 @@ from typing import Any
 from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 
-from minna.db.adapters import get_otp_provider, get_wechat_adapter
+from minna.db.adapters import get_otp_provider
 from minna.db.models import (
     ActionPlan,
     ChatMessage,
@@ -46,7 +46,7 @@ from minna.shared.identity import (
     revoke_all_user_tokens,
     token_is_revoked,
 )
-from minna.shared.security import create_access_token, decode_access_token
+from minna.shared.security import create_access_token, decode_access_token, is_production_env
 from minna.shared.store import StateStore, new_id
 
 # Fixed dev OTPs produced by ``DevOtpProvider`` (Wave 4 wires Tencent SMS).
@@ -64,6 +64,11 @@ _HKMO_DIGITS_RE = re.compile(r"^\d{8}$")
 _REGION_CODES = ("+852", "+853", "+86")
 
 logger = logging.getLogger("minna.auth_consent")
+
+# WP2 step 3: a phone-created account always lands in the default pilot
+# school; the request can no longer pick one (school comes from the invite
+# code at registration instead).
+DEFAULT_PILOT_SCHOOL_ID = "sz_pilot"
 
 
 def normalize_phone_or_account(raw: str, country_code: str = "+86") -> str:
@@ -151,6 +156,14 @@ _FALSEY = frozenset({"0", "false", "off", "no"})
 
 
 def fixed_otp_enabled() -> bool:
+    """WP2 step 3 (A2): production never accepts the fixed dev codes.
+
+    The env switch still governs dev/test/staging, but a production
+    environment is forced off regardless of what the env says — the fixed
+    codes are guessable and would otherwise hand out parent tokens.
+    """
+    if is_production_env():
+        return False
     return os.environ.get(FIXED_OTP_ENABLED_ENV, "").strip().lower() not in _FALSEY
 
 
@@ -317,6 +330,18 @@ def _pg_user_by_phone(session, phone_e164: str) -> User | None:
     ).scalar_one_or_none()
 
 
+def resolve_user_id_by_phone(phone_e164: str) -> str | None:
+    """Existing account's user id for a phone, else ``None`` (WP2 step 4).
+
+    The login failure counter keys by user id whenever the phone resolves to
+    an account, so the OTP path and the password path share one bucket per
+    account even though they receive differently shaped payloads.
+    """
+    with get_session_factory()() as session:
+        row = _pg_user_by_phone(session, phone_e164)
+        return row.id if row is not None else None
+
+
 def login_with_phone(
     store: StateStore,
     phone_e164: str,
@@ -324,6 +349,13 @@ def login_with_phone(
     role: UserRole,
 ) -> dict[str, Any]:
     """Phone number is the canonical unique business primary key (M1).
+
+    WP2 step 3 closes the A9 bypass (spec A9-1/A9-2): the request no longer
+    picks the role or the school. A fresh phone always lands as a parent in
+    the default pilot school; an existing staff account cannot sign in via
+    OTP at all — password login is the only staff path. ``school_id`` /
+    ``role`` stay in the signature so router call sites keep compiling, but
+    they are ignored beyond the parent default.
 
     The number is validated *before* it reaches ``users.phone_e164``
     (VARCHAR(20)): a hostile or oversized string must be a 400, never a
@@ -334,8 +366,12 @@ def login_with_phone(
     factory = get_session_factory()
     with factory() as session:
         row = _pg_user_by_phone(session, phone_e164)
+        if row is not None and row.role != UserRole.PARENT.value:
+            raise ServiceError(403, "OTP_PARENT_ONLY")
         if row is None:
             uid = new_id("usr")
+            school_id = DEFAULT_PILOT_SCHOOL_ID
+            role = UserRole.PARENT
             row = User(
                 id=uid,
                 school_id=school_id,
@@ -364,127 +400,9 @@ def login_with_phone(
                 if row is None:
                     raise ServiceError(500, "USER_CREATE_FAILED") from None
                 return _user_dict(row)
-            if role == UserRole.PARENT:
-                _grant_initial_minutes_pg(session, uid, school_id)
+            _grant_initial_minutes_pg(session, uid, school_id)
             session.commit()
         return _user_dict(row)
-
-
-def login_with_wechat(
-    store: StateStore,
-    openid: str,
-    school_id: str,
-) -> dict[str, Any]:
-    """Anonymous WeChat sign-in; prompts phone binding for billing/recovery."""
-    factory = get_session_factory()
-    with factory() as session:
-        identity = session.execute(
-            select(UserIdentity).where(
-                UserIdentity.provider == "wechat",
-                UserIdentity.provider_uid == openid,
-            )
-        ).scalar_one_or_none()
-        if identity is not None:
-            row = session.get(User, identity.user_id)
-            if row is not None:
-                return _user_dict(row)
-        uid = new_id("usr")
-        session.add(
-            User(
-                id=uid,
-                school_id=school_id,
-                phone_e164=None,
-                role=UserRole.PARENT.value,
-                consent_version=None,
-                status="active",
-            )
-        )
-        session.add(
-            UserIdentity(
-                id=new_id("ide"),
-                school_id=school_id,
-                user_id=uid,
-                provider="wechat",
-                provider_uid=openid,
-            )
-        )
-        session.commit()
-        return _user_dict(session.get(User, uid))
-
-
-def exchange_wechat_openid(code: str) -> str:
-    """Resolve the anonymous openid through WECHAT_BACKEND=mock|oauth."""
-    backend = os.environ.get("WECHAT_BACKEND", "mock").strip().lower() or "mock"
-    try:
-        return get_wechat_adapter().exchange(code)
-    except (RuntimeError, NotImplementedError) as exc:
-        raise ServiceError(503, "WECHAT_BACKEND_UNAVAILABLE", reason=str(exc)) from exc
-
-
-def merge_phone_identity(
-    store: StateStore,
-    actor_user_id: str,
-    actor_school_id: str,
-    phone_e164: str,
-) -> dict[str, Any]:
-    """Merge current anonymous/WeChat account into the phone-primary account (M1)."""
-    factory = get_session_factory()
-    with factory() as session:
-        current = session.get(User, actor_user_id)
-        if current is None or current.status != "active":
-            raise ServiceError(401, "INVALID_TOKEN")
-        canonical = _pg_user_by_phone(session, phone_e164)
-        if canonical is not None and canonical.id != current.id:
-            # Move every identity of the anonymous account onto the canonical
-            # user; a colliding (provider, provider_uid) row is dropped first so
-            # the unique constraint never blocks the merge.
-            for ide in session.execute(
-                select(UserIdentity).where(UserIdentity.user_id == current.id)
-            ).scalars():
-                duplicate = session.execute(
-                    select(UserIdentity.id).where(
-                        UserIdentity.provider == ide.provider,
-                        UserIdentity.provider_uid == ide.provider_uid,
-                        UserIdentity.user_id == canonical.id,
-                    )
-                ).scalar_one_or_none()
-                if duplicate is not None:
-                    session.delete(ide)
-                else:
-                    ide.user_id = canonical.id
-            current.status = "merged"
-            target_uid = canonical.id
-            session.commit()
-            # The merged account is inactive from now on: kill its tokens.
-            revoke_all_user_tokens(current.id)
-        else:
-            current.phone_e164 = phone_e164
-            has_phone_identity = session.execute(
-                select(UserIdentity.id).where(
-                    UserIdentity.user_id == current.id,
-                    UserIdentity.provider == "phone",
-                    UserIdentity.provider_uid == phone_e164,
-                )
-            ).scalar_one_or_none()
-            if has_phone_identity is None:
-                session.add(
-                    UserIdentity(
-                        id=new_id("ide"),
-                        school_id=current.school_id,
-                        user_id=current.id,
-                        provider="phone",
-                        provider_uid=phone_e164,
-                    )
-                )
-            _grant_initial_minutes_pg(session, current.id, current.school_id)
-            target_uid = current.id
-            session.commit()
-        balance = get_balance_seconds(target_uid)
-    return {
-        "canonical_user_id": target_uid,
-        "phone_e164": phone_e164,
-        "balance_seconds": balance,
-    }
 
 
 # ---------------------------------------------------------------------------

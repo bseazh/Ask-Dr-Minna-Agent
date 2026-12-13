@@ -438,13 +438,12 @@ def pg_rows(pg_backend):
 
 
 def _register_pg_user(client, pg_rows: dict[str, list[str]], phone: str, role: str = "parent") -> dict:
-    res = client.post(
-        "/api/v1/auth/sms/verify", json={"phone_e164": phone, "otp_code": "123456", "role": role}
-    )
-    assert res.status_code == 200
-    body = res.json()
-    pg_rows["users"].append(body["user_id"])
-    return {"user_id": body["user_id"], "headers": {"Authorization": f"Bearer {body['access_token']}"}}
+    """WP2 第 3 步后验证码接口只建家长：员工号由夹具直写库造出再自签令牌。"""
+    from tests.conftest import login_and_consent
+
+    uid, headers = login_and_consent(client, phone=phone, role=role)
+    pg_rows["users"].append(uid)
+    return {"user_id": uid, "headers": headers}
 
 
 def test_pg_emergency_claim_loop_persists(client, pg_rows):

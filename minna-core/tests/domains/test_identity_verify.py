@@ -155,6 +155,25 @@ class TestFixedOtpSwitch:
             auth_service.verify_otp_code("123456")
         assert exc.value.status_code == 403
 
+    def test_production_forces_fixed_codes_off(self, monkeypatch):
+        """WP2 第 3 步（A2）：生产环境固定验证码强制关闭，开关开也不行。"""
+        monkeypatch.setenv("MINNA_ENV", "production")
+        monkeypatch.delenv("MINNA_FIXED_OTP_ENABLED", raising=False)
+        assert auth_service.fixed_otp_enabled() is False
+        monkeypatch.setenv("MINNA_FIXED_OTP_ENABLED", "true")
+        assert auth_service.fixed_otp_enabled() is False
+
+    def test_production_rejects_username_login(self, client, monkeypatch):
+        """WP2 第 3 步（G-2）：正式环境用户名登录关闭，只收手机号。"""
+        monkeypatch.setenv("MINNA_ENV", "production")
+        admin_users_service.ensure_default_accounts(default_store)
+        res = client.post(
+            "/api/v1/auth/password/login",
+            json={"account": "admin", "password": "MinnaAdmin2026!"},
+        )
+        assert res.status_code == 400
+        assert res.json()["detail"]["code"] == "USERNAME_LOGIN_DISABLED"
+
 
 class TestDefaultAccountsSwitch:
     def test_switch_off_seeds_nothing_and_admin_cannot_login(self, client, monkeypatch):
@@ -172,6 +191,27 @@ class TestDefaultAccountsSwitch:
         monkeypatch.delenv("MINNA_DEFAULT_ACCOUNTS_ENABLED", raising=False)
         seeded = admin_users_service.ensure_default_accounts(default_store)
         assert len(seeded) == 4
+
+    def test_production_never_seeds_default_accounts(self, monkeypatch):
+        """WP2 第 7 步（A10）：生产环境播种恒关，开关开也不行。"""
+        monkeypatch.setenv("MINNA_ENV", "production")
+        monkeypatch.delenv("MINNA_DEFAULT_ACCOUNTS_ENABLED", raising=False)
+        assert admin_users_service.default_accounts_enabled() is False
+        monkeypatch.setenv("MINNA_DEFAULT_ACCOUNTS_ENABLED", "true")
+        assert admin_users_service.default_accounts_enabled() is False, "生产恒假"
+
+    def test_login_and_user_list_no_longer_seed_lazily(self):
+        """WP2 第 7 步：登录与用户列表不再顺手播种——查询后库不得多出账号。"""
+        from tests.db_helpers import db_rows
+
+        with pytest.raises(auth_service.ServiceError) as exc:
+            admin_users_service.authenticate_password(
+                default_store, "+8613800139001", "NoSuchAccount1"
+            )
+        assert exc.value.status_code == 401
+        assert db_rows("users") == [], "登录失败后不得顺手播种默认账号"
+        assert admin_users_service.list_users(default_store) == []
+        assert db_rows("users") == [], "用户列表查询不得顺手播种默认账号"
 
 
 class TestJwtSecretGuard:

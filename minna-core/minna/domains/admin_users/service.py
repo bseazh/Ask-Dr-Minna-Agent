@@ -9,14 +9,18 @@ from __future__ import annotations
 import hashlib
 import hmac
 import os
+import re
 import secrets
 from typing import Any
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 
 from minna.db.models import ConsentRecord, MinuteLedger, User, UserIdentity
 from minna.db.session import get_session_factory
+from minna.domains.admin_users import invites
 from minna.domains.auth_consent import service as auth_service
+from minna.shared import login_throttle
 from minna.shared.contracts import CURRENT_CONSENT_VERSION, UserRole
 from minna.shared.ledger import resolve_balance_seconds
 from minna.shared.store import StateStore, new_id, utc_now_iso
@@ -34,6 +38,15 @@ _FALSEY = frozenset({"0", "false", "off", "no"})
 
 
 def default_accounts_enabled() -> bool:
+    """WP2 step 7 (A10): production never seeds the pilot accounts.
+
+    The env switch only governs dev/test/staging; in production the first ops
+    and reviewer accounts come from ``scripts/bootstrap_staff.py`` instead.
+    Accounts that already exist in the database are untouched either way —
+    retiring the seeded accounts is the go-live switch (G-10), not this.
+    """
+    if auth_service.is_production_env():
+        return False
     return os.environ.get(DEFAULT_ACCOUNTS_ENABLED_ENV, "").strip().lower() not in _FALSEY
 
 # Spec 14 T1.1: the four open-the-box pilot accounts. Passwords are PBKDF2
@@ -102,21 +115,44 @@ def _default_admin_password() -> str:
     return os.environ.get("MINNA_DEFAULT_ADMIN_PASSWORD", "MinnaAdmin2026!").strip()
 
 
+def _pbkdf2(raw_password: str, salt: str) -> str:
+    dk = hashlib.pbkdf2_hmac("sha256", raw_password.encode("utf-8"), salt.encode("utf-8"), 120_000)
+    return f"pbkdf2_sha256${salt}${dk.hex()}"
+
+
+def validate_password_strength(raw_password: str) -> None:
+    """WP2 step 5: new passwords need >= 8 chars with a letter and a digit.
+
+    Applies only where a password is *set* (registration, admin reset,
+    self-service change). Verification never re-runs this — accounts whose
+    legacy password predates the rule keep working (plan 第 7 节).
+    """
+    if (
+        len(raw_password) < 8
+        or not re.search(r"[A-Za-z]", raw_password)
+        or not re.search(r"\d", raw_password)
+    ):
+        raise auth_service.ServiceError(400, "PASSWORD_TOO_WEAK", min_length=8)
+
+
 def hash_password(raw_password: str, salt: str | None = None) -> str:
-    """Return ``pbkdf2_sha256$<salt>$<hex>`` salted password digest."""
-    if len(raw_password) < 6:
-        raise auth_service.ServiceError(400, "PASSWORD_TOO_SHORT", min_length=6)
-    s = salt or secrets.token_hex(16)
-    dk = hashlib.pbkdf2_hmac("sha256", raw_password.encode("utf-8"), s.encode("utf-8"), 120_000)
-    return f"pbkdf2_sha256${s}${dk.hex()}"
+    """Return ``pbkdf2_sha256$<salt>$<hex>`` salted password digest.
+
+    Policy (WP2 step 5 / G-3 boundary): *setting* a password enforces the
+    strength rule; *verifying* one never does — see ``verify_password``.
+    """
+    validate_password_strength(raw_password)
+    return _pbkdf2(raw_password, salt or secrets.token_hex(16))
 
 
 def verify_password(raw_password: str, stored_hash: str) -> bool:
     parts = stored_hash.split("$")
     if len(parts) != 3 or parts[0] != "pbkdf2_sha256":
         return False
-    expected = hash_password(raw_password, salt=parts[1])
-    return hmac.compare_digest(expected, stored_hash)
+    # G-3: verification applies no length policy, so a short *wrong* guess is
+    # just a failed comparison (the caller counts it as an auth failure)
+    # instead of a 400 that leaks the policy and skips the counter.
+    return hmac.compare_digest(_pbkdf2(raw_password, parts[1]), stored_hash)
 
 
 def ensure_default_accounts(store: StateStore) -> list[dict[str, Any]]:
@@ -159,13 +195,91 @@ def _pg_account_summary(user_id: str, school_id: str, spec: dict[str, str]) -> d
     }
 
 
-def ensure_default_admin(store: StateStore) -> dict[str, Any]:
-    """Legacy seam kept for Wave 8 callers: now seeds all four pilot accounts."""
-    accounts = ensure_default_accounts(store)
-    for account in accounts:
-        if account.get("role") == UserRole.OPS.value:
-            return account
-    return {}
+def bootstrap_staff_from_env() -> list[dict[str, str]]:
+    """Create the first ops and first reviewer accounts from env (WP2 step 7).
+
+    ``MINNA_BOOTSTRAP_OPS_PHONE`` / ``MINNA_BOOTSTRAP_OPS_PASSWORD`` and
+    ``MINNA_BOOTSTRAP_REVIEWER_PHONE`` / ``MINNA_BOOTSTRAP_REVIEWER_PASSWORD``;
+    a missing variable is prompted for interactively. Idempotent: an existing
+    phone keeps its role and school untouched and only gets (re-)pinned to the
+    submitted password. Output prints ids and roles only — never a password.
+    """
+    import getpass
+
+    specs = (
+        ("ops", "MINNA_BOOTSTRAP_OPS_PHONE", "MINNA_BOOTSTRAP_OPS_PASSWORD", UserRole.OPS),
+        ("reviewer", "MINNA_BOOTSTRAP_REVIEWER_PHONE", "MINNA_BOOTSTRAP_REVIEWER_PASSWORD", UserRole.REVIEWER),
+    )
+    out: list[dict[str, str]] = []
+    for label, phone_env, password_env, role in specs:
+        phone = os.environ.get(phone_env, "").strip()
+        password = os.environ.get(password_env, "")
+        if not phone:
+            phone = input(f"[bootstrap] {label} 手机号 (E.164, 例如 +8613800000000): ").strip()
+        if not password:
+            password = getpass.getpass(f"[bootstrap] {label} 密码 (≥8 位，含字母和数字): ")
+        validate_password_strength(password)
+        uid = _bootstrap_account(phone, password, role)
+        out.append({"id": uid, "role": role.value, "phone_e164": phone})
+        print(f"[bootstrap] {label}: {uid} ({role.value})")
+    return out
+
+
+def _bootstrap_account(phone: str, password: str, role: UserRole) -> str:
+    """Idempotently point the phone's account at ``role`` with the given password."""
+    normalized = auth_service.normalize_phone_or_account(phone)
+    if not auth_service.is_valid_e164(normalized):
+        raise auth_service.ServiceError(400, "INVALID_PHONE_FORMAT", phone=normalized)
+    with get_session_factory()() as db:
+        u = db.scalar(select(User).where(User.phone_e164 == normalized))
+        if u is None:
+            uid = new_id("usr")
+            school_id = DEFAULT_SCHOOL_ID
+            db.add(
+                User(
+                    id=uid,
+                    school_id=school_id,
+                    phone_e164=normalized,
+                    role=role.value,
+                    consent_version=None,
+                    status="active",
+                )
+            )
+            db.add(
+                UserIdentity(
+                    id=new_id("ide"),
+                    school_id=school_id,
+                    user_id=uid,
+                    provider="phone",
+                    provider_uid=normalized,
+                )
+            )
+        else:
+            uid = u.id
+            school_id = u.school_id
+            if u.role not in (role.value,):
+                u.role = role.value
+        ident = db.scalar(
+            select(UserIdentity).where(
+                UserIdentity.user_id == uid,
+                UserIdentity.provider == "password_hash",
+            )
+        )
+        pw_hash = hash_password(password)
+        if ident:
+            ident.provider_uid = f"{uid}:{pw_hash}"
+        else:
+            db.add(
+                UserIdentity(
+                    id=new_id("idn"),
+                    school_id=school_id,
+                    user_id=uid,
+                    provider="password_hash",
+                    provider_uid=f"{uid}:{pw_hash}",
+                )
+            )
+        db.commit()
+    return uid
 
 
 def _ensure_account_pg(
@@ -390,6 +504,9 @@ def set_user_password(store: StateStore, user_id: str, new_password: str) -> Non
                 )
             )
         db.commit()
+    # G-4: a password reset (ops reset or parent self-service) releases a
+    # locked-out counter so the account holder can sign in immediately.
+    login_throttle.reset_attempts(user_id)
 
 
 def authenticate_password(store: StateStore, account: str, password: str) -> dict[str, Any]:
@@ -398,9 +515,22 @@ def authenticate_password(store: StateStore, account: str, password: str) -> dic
     The account string is normalised first so bare ``13800138000``, ``91234567``
     with ``+852`` selected, spaces/dashes and plain usernames all resolve to the
     same canonical identity as their ``+``-prefixed form.
+
+    WP2 step 3 (G-2): production signs in by phone + password only — a
+    non-E.164 account string (a username) is rejected there. Dev and test
+    environments keep the username alias for the pilot accounts.
+
+    WP2 step 4 (A9-3): a shared failure counter guards the entry. When the
+    submitted account resolves to a user the counter keys by user id (so the
+    phone and the username alias hit the same bucket), otherwise by the
+    normalised account string. The 5th failure inside the 10-minute window
+    locks the account; from the 6th attempt on the answer is ``429
+    TOO_MANY_ATTEMPTS`` before the password is even compared. A successful
+    login clears the counter.
     """
-    ensure_default_admin(store)
     acct = auth_service.normalize_phone_or_account(account)
+    if auth_service.is_production_env() and not auth_service.is_valid_e164(acct):
+        raise auth_service.ServiceError(400, "USERNAME_LOGIN_DISABLED")
     with get_session_factory()() as db:
         u = db.scalar(select(User).where(User.phone_e164 == acct))
         if not u:
@@ -412,7 +542,11 @@ def authenticate_password(store: StateStore, account: str, password: str) -> dic
             )
             if ident:
                 u = db.get(User, ident.user_id)
+        throttle_key = u.id if u is not None else acct
+        if login_throttle.is_locked(throttle_key):
+            raise auth_service.ServiceError(429, "TOO_MANY_ATTEMPTS")
         if not u:
+            login_throttle.record_failure(throttle_key)
             raise auth_service.ServiceError(401, "INVALID_CREDENTIALS")
         if u.status != "active":
             raise auth_service.ServiceError(403, "ACCOUNT_SUSPENDED")
@@ -423,10 +557,13 @@ def authenticate_password(store: StateStore, account: str, password: str) -> dic
             )
         )
         if not pw_row or ":" not in pw_row.provider_uid:
+            login_throttle.record_failure(throttle_key)
             raise auth_service.ServiceError(401, "INVALID_CREDENTIALS")
         stored_hash = pw_row.provider_uid.split(":", 1)[1]
         if not verify_password(password, stored_hash):
+            login_throttle.record_failure(throttle_key)
             raise auth_service.ServiceError(401, "INVALID_CREDENTIALS")
+        login_throttle.reset_attempts(throttle_key)
         return _user_to_dict(u)
 
 
@@ -437,8 +574,13 @@ def list_users(
     role: str = "",
     school_id: str = "",
     status: str = "",
+    reveal: bool = False,
 ) -> list[dict[str, Any]]:
-    ensure_default_admin(store)
+    """Backoffice user list (S1): masked phones by default.
+
+    ``reveal=True`` adds the full E.164 next to the mask — the router only
+    passes it for ops accounts, so reviewers always read masked numbers.
+    """
     q_low = q.strip().lower()
     with get_session_factory()() as db:
         rows = [_user_to_dict(u) for u in db.scalars(select(User)).all()]
@@ -453,17 +595,18 @@ def list_users(
             continue
         if q_low and q_low not in (u.get("phone_e164") or "").lower() and q_low not in u["id"].lower():
             continue
-        out.append(
-            {
-                "id": u["id"],
-                "phone_e164": u.get("phone_e164"),
-                "school_id": u["school_id"],
-                "role": u["role"],
-                "status": u["status"],
-                "balance_seconds": resolve_balance_seconds(u["id"], store),
-                "created_at": u.get("created_at", ""),
-            }
-        )
+        item = {
+            "id": u["id"],
+            "phone_masked": auth_service.mask_phone_e164(u.get("phone_e164")),
+            "school_id": u["school_id"],
+            "role": u["role"],
+            "status": u["status"],
+            "balance_seconds": resolve_balance_seconds(u["id"], store),
+            "created_at": u.get("created_at", ""),
+        }
+        if reveal:
+            item["phone_e164"] = u.get("phone_e164")
+        out.append(item)
     return out
 
 
@@ -557,7 +700,7 @@ def adjust_user_minutes(
 
 
 # ---------------------------------------------------------------------------
-# Phone registration (Spec 14 T1.2)
+# Phone registration (WP2 step 6: invite-code registration)
 # ---------------------------------------------------------------------------
 
 def register_phone_account(
@@ -566,50 +709,85 @@ def register_phone_account(
     phone: str,
     country_code: str = "+86",
     password: str,
-    otp_code: str = "123456",
-    school_id: str = DEFAULT_SCHOOL_ID,
-    display_name: str = "",
+    invite_code: str,
 ) -> dict[str, Any]:
-    """Register (or password-enable) a parent account by phone (Spec 14 T1.2).
+    """Register a NEW parent through a school invite (WP2 step 6 / A9-4).
 
-    - malformed number -> 400 ``INVALID_PHONE_FORMAT``; password < 6 -> 400
-      ``PASSWORD_TOO_SHORT``; wrong dev OTP -> 400 ``INVALID_OTP``;
-    - already registered with a password -> 409 ``PHONE_ALREADY_REGISTERED``;
-    - OTP-only account -> the password is set on the existing account and the
-      same user id is returned (no balance or history is ever duplicated);
-    - success -> new parent user, PBKDF2 password identity, the idempotent
-      1200s welcome grant and an immediate access token.
+    - malformed number -> 400 ``INVALID_PHONE_FORMAT``; weak password (< 8
+      chars or missing a letter/digit) -> 400 ``PASSWORD_TOO_WEAK``;
+    - already registered -> 409 ``PHONE_ALREADY_REGISTERED``. Registration
+      only ever creates accounts: the old password-backfill-on-existing-phone
+      path is gone (plan 第 7 节).
+    - unknown / expired / exhausted or disabled invite -> 400
+      ``INVALID_INVITE_CODE`` / ``INVITE_EXPIRED`` / ``INVITE_EXHAUSTED``;
+    - success -> a parent in the INVITE's school (the code carries the
+      school, the request no longer does), PBKDF2 password identity,
+      ``users.invite_id``, the idempotent 1200s welcome grant.
 
-    ``display_name`` is accepted for the FE contract but stays out of the
-    schema: the users table has no display-name column (Spec 02 redline).
+    The invite redeem and the user creation share one transaction: a
+    registration that fails for any reason never burns a quota slot.
     """
     normalized = auth_service.normalize_phone_or_account(phone, country_code)
     if not auth_service.is_valid_e164(normalized):
         raise auth_service.ServiceError(400, "INVALID_PHONE_FORMAT", phone=normalized)
-    # Length gate only: set_user_password derives the stored digest itself.
-    hash_password(password)
-    auth_service.verify_otp_code(otp_code)
-
-    user = _find_user_by_phone(store, normalized)
-    if user is None:
-        user = auth_service.login_with_phone(
-            store, normalized, school_id, UserRole.PARENT
+    validate_password_strength(password)
+    if _find_user_by_phone(store, normalized) is not None:
+        raise auth_service.ServiceError(
+            409,
+            "PHONE_ALREADY_REGISTERED",
+            hint="already registered, sign in with your password",
         )
-        created = True
-    else:
-        created = False
-        if _user_has_password(store, user["id"]):
-            raise auth_service.ServiceError(
-                409,
-                "PHONE_ALREADY_REGISTERED",
-                hint="already registered, sign in with your password",
-            )
 
-    set_user_password(store, user["id"], password)
+    with get_session_factory()() as db:
+        try:
+            invite = invites.redeem_invite(db, invite_code)
+            uid = new_id("usr")
+            db.add(
+                User(
+                    id=uid,
+                    school_id=invite.school_id,
+                    phone_e164=normalized,
+                    role=UserRole.PARENT.value,
+                    consent_version=None,
+                    status="active",
+                    invite_id=invite.id,
+                )
+            )
+            db.add(
+                UserIdentity(
+                    id=new_id("ide"),
+                    school_id=invite.school_id,
+                    user_id=uid,
+                    provider="phone",
+                    provider_uid=normalized,
+                )
+            )
+            db.add(
+                UserIdentity(
+                    id=new_id("idn"),
+                    school_id=invite.school_id,
+                    user_id=uid,
+                    provider="password_hash",
+                    provider_uid=f"{uid}:{hash_password(password)}",
+                )
+            )
+            db.flush()
+        except IntegrityError:
+            # A concurrent registration won the unique phone_e164 key.
+            db.rollback()
+            raise auth_service.ServiceError(
+                409, "PHONE_ALREADY_REGISTERED"
+            ) from None
+        # Same 1200s welcome grant the OTP path uses, same idempotency key —
+        # never a second implementation of the grant.
+        auth_service._grant_initial_minutes_pg(db, uid, invite.school_id)
+        db.commit()
+        user = _user_to_dict(db.get(User, uid))
+
     balance_seconds = resolve_balance_seconds(user["id"], store)
     return {
         "user": user,
-        "created": created,
+        "created": True,
         "balance_seconds": balance_seconds,
     }
 
@@ -619,18 +797,6 @@ def _find_user_by_phone(store: StateStore, phone_e164: str) -> dict[str, Any] | 
     with get_session_factory()() as db:
         u = db.scalar(select(User).where(User.phone_e164 == phone_e164))
         return _user_to_dict(u) if u else None
-
-
-def _user_has_password(store: StateStore, user_id: str) -> bool:
-    """True when the user already holds a password identity."""
-    with get_session_factory()() as db:
-        row = db.scalar(
-            select(UserIdentity).where(
-                UserIdentity.user_id == user_id,
-                UserIdentity.provider == "password_hash",
-            )
-        )
-        return row is not None
 
 
 def get_display_account(store: StateStore, user_id: str, fallback_label: str = "") -> str:

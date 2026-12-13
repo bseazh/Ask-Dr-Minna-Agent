@@ -49,7 +49,35 @@ class User(Base):
     role: Mapped[str] = mapped_column(String(20), default="parent")
     consent_version: Mapped[str | None] = mapped_column(String(40))
     status: Mapped[str] = mapped_column(String(20), default="active")
+    # WP2 step 6: the invite that admitted this account (NULL for accounts
+    # created before invite-code registration existed).
+    invite_id: Mapped[str | None] = mapped_column(
+        String(40), ForeignKey("school_invites.id")
+    )
     token_invalid_before: Mapped[object | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[object] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class SchoolInvite(Base):
+    """One school's invite code (WP2 step 6): quota + validity + status.
+
+    Redeem is an atomic conditional UPDATE (``used_count < max_uses``, active,
+    not expired); disabled/superseded codes stay as records — nothing here is
+    ever deleted.
+    """
+
+    __tablename__ = "school_invites"
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    school_id: Mapped[str] = mapped_column(
+        String(40), ForeignKey("schools.id")
+    )
+    code: Mapped[str] = mapped_column(String(16), unique=True)
+    max_uses: Mapped[int] = mapped_column(Integer)
+    used_count: Mapped[int] = mapped_column(Integer, default=0)
+    expires_at: Mapped[object | None] = mapped_column(DateTime(timezone=True))
+    status: Mapped[str] = mapped_column(String(20), default="active")  # active / disabled
+    created_by: Mapped[str | None] = mapped_column(String(40))
     created_at: Mapped[object] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 

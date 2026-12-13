@@ -9,12 +9,12 @@ from __future__ import annotations
 from minna.domains.catalog.signing import resolve_local_media_path
 from tests.conftest import login_and_consent
 
-ADMIN_LOGIN = {"account": "admin", "password": "MinnaAdmin2026!"}
-
 
 def _ops_headers(client) -> dict[str, str]:
-    login = client.post("/api/v1/auth/password/login", json=ADMIN_LOGIN).json()
-    return {"Authorization": f"Bearer {login['access_token']}"}
+    # WP2 step 7: login no longer seeds the default admin lazily; the ops
+    # account is seeded explicitly like every other fixture account.
+    _, headers = login_and_consent(client, phone="+8613911110000", role="ops")
+    return headers
 
 
 def _uploader_headers(client, phone: str) -> dict[str, str]:

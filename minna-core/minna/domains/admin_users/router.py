@@ -7,6 +7,7 @@ from typing import Any, Callable
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
+from minna.domains.admin_users import invites as invites_service
 from minna.domains.admin_users import service
 from minna.domains.auth_consent import service as auth_service
 from minna.shared.contracts import CURRENT_CONSENT_VERSION, ActorContext, UserRole
@@ -88,7 +89,7 @@ def set_own_password(
 
 @router.get(
     "/api/v1/admin/users",
-    summary="管理后台：用户列表查询（支持按关键字/角色/学校/状态筛选）",
+    summary="管理后台：用户列表查询（默认脱敏手机号；仅运营可 reveal 展开完整号码）",
 )
 @_api
 def admin_list_users(
@@ -96,11 +97,79 @@ def admin_list_users(
     role: str = "",
     school_id: str = "",
     status: str = "",
+    reveal: bool = False,
     actor: ActorContext = Depends(require_roles(UserRole.OPS, UserRole.REVIEWER)),
     store: StateStore = Depends(get_store),
 ):
-    users = service.list_users(store, q=q, role=role, school_id=school_id, status=status)
+    """S1 (WP2 step 8): the list carries ``phone_masked`` by default; the full
+    E.164 only leaves the API for ops accounts that explicitly ask (``?reveal=
+    true``). Reviewers always read masked numbers, no matter what they send."""
+    if reveal and actor.role != UserRole.OPS:
+        raise auth_service.ServiceError(403, "REVEAL_OPS_ONLY")
+    users = service.list_users(
+        store, q=q, role=role, school_id=school_id, status=status, reveal=reveal
+    )
     return {"total": len(users), "users": users}
+
+
+# ---------------------------------------------------------------------------
+# Invite management (WP2 step 8, ops only)
+# ---------------------------------------------------------------------------
+
+
+class AdminCreateInviteRequest(BaseModel):
+    school_id: str = "sz_pilot"
+    max_uses: int = 5
+    ttl_days: int = 30
+
+
+@router.post(
+    "/api/v1/admin/invites",
+    summary="管理后台：为学校生成新的在用邀请码（旧码自动停用）",
+)
+@_api
+def admin_create_invite(
+    req: AdminCreateInviteRequest,
+    actor: ActorContext = Depends(require_roles(UserRole.OPS)),
+    store: StateStore = Depends(get_store),
+):
+    return invites_service.create_invite(
+        store,
+        school_id=req.school_id,
+        max_uses=req.max_uses,
+        ttl_days=req.ttl_days,
+        created_by=actor.user_id,
+    )
+
+
+@router.get(
+    "/api/v1/admin/invites",
+    summary="管理后台：邀请码列表（剩余/已用名额与核销账号，手机号脱敏）",
+)
+@_api
+def admin_list_invites(
+    school_id: str = "",
+    actor: ActorContext = Depends(require_roles(UserRole.OPS)),
+    store: StateStore = Depends(get_store),
+):
+    rows = invites_service.list_invites(school_id or None)
+    for row in rows:
+        row["remaining"] = row["max_uses"] - row["used_count"]
+        row["redeemed_by"] = invites_service.list_redeemed_users(row["id"])
+    return {"total": len(rows), "invites": rows}
+
+
+@router.post(
+    "/api/v1/admin/invites/{code}/disable",
+    summary="管理后台：停用邀请码（留作记录，不可恢复）",
+)
+@_api
+def admin_disable_invite(
+    code: str,
+    actor: ActorContext = Depends(require_roles(UserRole.OPS)),
+    store: StateStore = Depends(get_store),
+):
+    return invites_service.disable_invite(store, code)
 
 
 @router.patch(

@@ -112,9 +112,12 @@ async def lifespan(app: FastAPI):
     """Seed the four pilot accounts once per process (Spec 14 T1.1).
 
     Seeding is idempotent: accounts that already exist with a working password
-    are left untouched, so restarts never reset an admin-changed password. A
-    failure here must not kill the API — ``authenticate_password`` retries the
-    same idempotent seeding lazily on the first login attempt.
+    are left untouched, so restarts never reset an admin-changed password.
+    WP2 step 7: this boot-time pass is the ONLY seeding left — the login and
+    user-list handlers no longer seed lazily, and production never seeds at
+    all (``default_accounts_enabled`` is forced off there; first staff
+    accounts come from ``scripts/bootstrap_staff.py``). A failure here must
+    not kill the API.
     """
     try:
         from minna.domains.admin_users import service as admin_users_service

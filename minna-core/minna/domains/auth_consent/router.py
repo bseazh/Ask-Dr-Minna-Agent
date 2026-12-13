@@ -13,6 +13,7 @@ from pydantic import BaseModel
 
 from minna.domains.admin_users import service as admin_users_service
 from minna.domains.auth_consent import service
+from minna.shared import login_throttle
 from minna.shared.contracts import CURRENT_CONSENT_VERSION, ActorContext, UserRole
 from minna.shared.deps import get_current_actor, get_store
 from minna.domains.sessions_ledger.router import require_internal_token
@@ -27,21 +28,31 @@ class SmsSendRequest(BaseModel):
 
 
 class PhoneLoginRequest(BaseModel):
+    """WP2 step 3 (A9): no ``role`` / ``school_id`` here any more.
+
+    Both were the self-service privilege escalation (a request picked its own
+    role and school); OTP login now creates parents only, in the default
+    pilot school. Extra fields from legacy clients are ignored by the
+    default Pydantic config instead of erroring.
+    """
+
     phone_e164: str
     otp_code: str = "000000"
-    school_id: str = "sz_pilot"
-    role: UserRole = UserRole.PARENT
 
 
 class RegisterRequest(BaseModel):
-    """Spec 14 T1.2 mobile registration (pilot dev OTP defaults to 123456)."""
+    """WP2 step 6 (A9): invite-code registration.
+
+    The school comes from the invite, never from the request; the fixed dev
+    OTP is gone from registration (it remains only on the parent OTP login).
+    Legacy extra fields (``otp_code`` / ``school_id`` / ``display_name``)
+    are ignored by the default Pydantic config instead of erroring.
+    """
 
     phone: str
     country_code: str = "+86"
     password: str
-    otp_code: str = "123456"
-    school_id: str = "sz_pilot"
-    display_name: str = ""
+    invite_code: str
 
 
 class RegisterResponse(BaseModel):
@@ -51,18 +62,6 @@ class RegisterResponse(BaseModel):
     school_id: str
     needs_consent: bool
     balance_seconds: int
-
-
-class WeChatLoginRequest(BaseModel):
-    # Legacy clients post an already-anonymous openid; OAuth clients post a code.
-    openid: str = ""
-    code: str = ""
-    school_id: str = "sz_pilot"
-
-
-class MergePhoneRequest(BaseModel):
-    phone_e164: str
-    otp_code: str = "000000"
 
 
 class InternalIdentityVerifyRequest(BaseModel):
@@ -89,20 +88,6 @@ class PhoneLoginResponse(BaseModel):
     role: str
     school_id: str
     needs_consent: bool
-    balance_seconds: int
-
-
-class WeChatLoginResponse(BaseModel):
-    access_token: str
-    user_id: str
-    openid: str
-    needs_phone_bind: bool
-    needs_consent: bool
-
-
-class MergePhoneResponse(BaseModel):
-    canonical_user_id: str
-    phone_e164: str
     balance_seconds: int
 
 
@@ -200,18 +185,42 @@ def send_sms_code(req: SmsSendRequest):
 
 @router.post(
     "/api/v1/auth/sms/verify",
-    summary="手机号验证码登录：签发 JWT 并返回会话额度",
+    summary="手机号验证码登录：仅家长；签发 JWT 并返回会话额度",
     response_model=PhoneLoginResponse,
 )
 @_api
 def login_with_phone(req: PhoneLoginRequest, store: StateStore = Depends(get_store)):
-    """Phone number is the canonical unique business primary key (M1)."""
-    if len(req.otp_code) < 4:
-        raise HTTPException(status_code=400, detail={"code": "INVALID_OTP"})
-    service.verify_otp_code(req.otp_code)
+    """Phone number is the canonical unique business primary key (M1).
+
+    WP2 step 3 (A9): parents only, role/school are never taken from the
+    request. Staff accounts must use password login.
+
+    WP2 step 4 (A9-3): OTP guesses share the same failure counter as the
+    password path — keyed by the user id when the phone already has an
+    account, else by the phone string. A wrong code counts, the 6th attempt
+    on a locked bucket answers 429 before the code is checked, and a
+    successful login clears the counter.
+    """
     phone_e164 = service.normalize_phone_or_account(req.phone_e164)
-    user = service.login_with_phone(store, phone_e164, req.school_id, req.role)
+    throttle_key = service.resolve_user_id_by_phone(phone_e164) or phone_e164
+    if login_throttle.is_locked(throttle_key):
+        raise HTTPException(status_code=429, detail={"code": "TOO_MANY_ATTEMPTS"})
+    invalid_otp = len(req.otp_code) < 4
+    if not invalid_otp:
+        try:
+            service.verify_otp_code(req.otp_code)
+        except service.ServiceError as exc:
+            if exc.payload.get("code") != "INVALID_OTP":
+                raise
+            invalid_otp = True
+    if invalid_otp:
+        login_throttle.record_failure(throttle_key)
+        raise HTTPException(status_code=400, detail={"code": "INVALID_OTP"})
+    user = service.login_with_phone(
+        store, phone_e164, service.DEFAULT_PILOT_SCHOOL_ID, UserRole.PARENT
+    )
     token = service.issue_access_token(store, user)
+    login_throttle.reset_attempts(throttle_key)
     return {
         "access_token": token,
         "user_id": user["id"],
@@ -225,21 +234,21 @@ def login_with_phone(req: PhoneLoginRequest, store: StateStore = Depends(get_sto
 
 @router.post(
     "/api/v1/auth/register",
-    summary="手机号注册家长账号：设登录密码并领取 20 分钟面对面额度（试点 dev 验证码 123456）",
+    summary="邀请码注册家长账号：设登录密码并领取 20 分钟面对面额度",
     response_model=RegisterResponse,
 )
 @_api
 def register_phone_account(req: RegisterRequest, store: StateStore = Depends(get_store)):
-    """Mobile registration per Spec 14 T1.2: create the parent, set the PBKDF2
-    password, grant the idempotent 1200s welcome balance and return a JWT."""
+    """Invite-code registration per WP2 step 6 (A9): create the parent in the
+    invite's school, set the PBKDF2 password, grant the idempotent 1200s
+    welcome balance and return a JWT. Existing phones are a 409 — registration
+    never back-fills passwords onto old accounts any more."""
     result = admin_users_service.register_phone_account(
         store,
         phone=req.phone,
         country_code=req.country_code,
         password=req.password,
-        otp_code=req.otp_code,
-        school_id=req.school_id,
-        display_name=req.display_name,
+        invite_code=req.invite_code,
     )
     user = result["user"]
     token = service.issue_access_token(store, user)
@@ -252,51 +261,6 @@ def register_phone_account(req: RegisterRequest, store: StateStore = Depends(get
         and user.get("consent_version") != CURRENT_CONSENT_VERSION,
         "balance_seconds": result["balance_seconds"],
     }
-
-
-@router.post(
-    "/api/v1/auth/wechat/callback",
-    summary="微信匿名登录：openid 直传或 OAuth code 换取",
-    response_model=WeChatLoginResponse,
-)
-@_api
-def login_with_wechat(req: WeChatLoginRequest, store: StateStore = Depends(get_store)):
-    """Anonymous WeChat sign-in; prompts phone binding for billing/recovery."""
-    openid = req.openid
-    if req.code:
-        openid = service.exchange_wechat_openid(req.code)
-    if not openid:
-        raise HTTPException(status_code=400, detail={"code": "INVALID_WECHAT_CODE"})
-    user = service.login_with_wechat(store, openid, req.school_id)
-    token = service.issue_access_token(store, user)
-    return {
-        "access_token": token,
-        "user_id": user["id"],
-        "openid": openid,
-        "needs_phone_bind": user.get("phone_e164") is None,
-        "needs_consent": user.get("consent_version") != CURRENT_CONSENT_VERSION,
-    }
-
-
-@router.post(
-    "/api/v1/auth/merge-phone",
-    summary="合并匿名/微信账号到既有手机主账号（保留额度）",
-    response_model=MergePhoneResponse,
-)
-@_api
-def merge_phone_identity(
-    req: MergePhoneRequest,
-    actor: ActorContext = Depends(get_current_actor),
-    store: StateStore = Depends(get_store),
-):
-    """Merge current anonymous/WeChat account into existing phone-primary account."""
-    service.verify_otp_code(req.otp_code)
-    return service.merge_phone_identity(
-        store,
-        actor.user_id,
-        actor.school_id,
-        service.normalize_phone_or_account(req.phone_e164),
-    )
 
 
 @router.get(

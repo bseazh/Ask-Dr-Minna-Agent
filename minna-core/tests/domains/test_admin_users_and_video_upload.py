@@ -69,6 +69,36 @@ def test_admin_password_login_and_user_management(client):
     )
 
 
+def test_user_list_masked_by_default_and_reveal_is_ops_only(client):
+    """S1 (WP2 step 8)：用户列表默认脱敏，仅运营可展开完整号码。"""
+    seed_account(OPS_PHONE, role="ops")
+    parent_uid, parent_h = login_and_consent(client, phone="+8613912345678")
+    _, ops_h = login_and_consent(client, phone=OPS_PHONE, role="ops")
+    _, reviewer_h = login_and_consent(client, phone="+8613911110033", role="reviewer")
+
+    # 运营默认视图：只有掩码，完整号码一个字都不出现。
+    listing = client.get("/api/v1/admin/users", headers=ops_h)
+    assert listing.status_code == 200
+    body = listing.json()
+    row = next(u for u in body["users"] if u["id"] == parent_uid)
+    assert row["phone_masked"] == "+86****5678"
+    assert "phone_e164" not in row
+    assert "+8613912345678" not in listing.text
+
+    # 审核员默认视图同样脱敏。
+    rv = client.get("/api/v1/admin/users", headers=reviewer_h).json()
+    row = next(u for u in rv["users"] if u["id"] == parent_uid)
+    assert "phone_e164" not in row
+
+    # 审核员不能 reveal（403 REVEAL_OPS_ONLY），运营可以。
+    denied = client.get("/api/v1/admin/users?reveal=true", headers=reviewer_h)
+    assert denied.status_code == 403
+    assert denied.json()["detail"]["code"] == "REVEAL_OPS_ONLY"
+    revealed = client.get("/api/v1/admin/users?reveal=true", headers=ops_h).json()
+    row = next(u for u in revealed["users"] if u["id"] == parent_uid)
+    assert row["phone_e164"] == "+8613912345678"
+
+
 def test_admin_video_upload_and_http_206_range_streaming(client, tmp_path, monkeypatch):
     monkeypatch.setenv("MINNA_STORAGE_LOCAL_DIR", str(tmp_path))
     _, ops_h = login_and_consent(client, phone=OPS_PHONE, role="ops")
