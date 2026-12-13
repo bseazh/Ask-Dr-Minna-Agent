@@ -23,6 +23,28 @@ test('accepting the consent unlocks business endpoints', async ({ page, request 
   await cleanupParent(request, token)
 })
 
+test('consent page renders the three grouped explainer cards', async ({ page, request }) => {
+  // WP4.1 (customer mockup): the backend groups the flat policy body into
+  // three cards (avatar / data / names); the page must render them grouped,
+  // never the flat list, while grouping data is available.
+  const { token } = await registerParentOnly(request)
+  await setParentToken(page, token)
+
+  await page.goto('/consent')
+  const groups = page.locator('.consent-group')
+  await expect(groups).toHaveCount(3)
+  const titles = ['关于 AI 分身', '关于你的资料', '关于称呼']
+  for (let i = 0; i < 3; i += 1) {
+    await expect(groups.nth(i).locator('.group-title')).toHaveText(titles[i])
+    // The opener prefix ("关于 X：") must be stripped from the card lines.
+    const firstItem = groups.nth(i).locator('.group-item').first()
+    await expect(firstItem).not.toContainText('关于')
+    await expect(groups.nth(i).locator('.group-icon svg')).toBeVisible()
+  }
+
+  await cleanupParent(request, token)
+})
+
 test('consent accept API also works headless without the UI', async ({ request }) => {
   const phone = randomPhone()
   const { token } = await registerParentOnly(request, phone)

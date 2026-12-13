@@ -33,6 +33,15 @@ export interface SmsVerifyResponse {
   balance_seconds: number
 }
 
+/** One explainer card on the consent page (WP4.1, G-23 grouping). */
+export interface ConsentGroup {
+  key: string
+  title_zh: string
+  title_en: string
+  items_zh: string[]
+  items_en: string[]
+}
+
 export interface ConsentLatest {
   policy_version: string
   title_zh: string
@@ -41,6 +50,8 @@ export interface ConsentLatest {
   summary_en: string
   body_zh?: string[]
   body_en?: string[]
+  /** Grouped explainer cards; empty when the backend could not group safely. */
+  groups?: ConsentGroup[]
 }
 
 export interface ConsentAcceptResponse {

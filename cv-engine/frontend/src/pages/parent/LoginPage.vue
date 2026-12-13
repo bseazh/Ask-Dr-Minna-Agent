@@ -374,8 +374,8 @@ function friendlyRegisterError(error: unknown): string {
   display: flex;
   justify-content: center;
   padding: 24px 16px;
-  background: #f7f6ee;
-  color: #2b4b3a;
+  background: var(--color-page);
+  color: var(--color-body);
   font-family: 'Noto Serif SC', 'Songti SC', serif;
   box-sizing: border-box;
 }
@@ -396,7 +396,7 @@ function friendlyRegisterError(error: unknown): string {
   font-size: 30px;
   font-weight: 700;
   letter-spacing: 0.01em;
-  color: #2d6a4f;
+  color: var(--color-primary);
 }
 
 .brand-portrait {
@@ -407,8 +407,8 @@ function friendlyRegisterError(error: unknown): string {
 }
 
 .login-card {
-  background: #fffdf5;
-  border: 1px solid #dfe5d9;
+  background: var(--color-card);
+  border: 1px solid var(--color-border);
   border-radius: 22px;
   padding: 22px 18px 20px;
   margin-top: 16px;
@@ -417,7 +417,7 @@ function friendlyRegisterError(error: unknown): string {
 .login-title {
   margin: 0 0 6px;
   font-size: 22px;
-  color: #294d39;
+  color: var(--color-heading);
   font-weight: 600;
 }
 
@@ -425,16 +425,16 @@ function friendlyRegisterError(error: unknown): string {
   margin: 0 0 16px;
   font-size: 13px;
   line-height: 1.6;
-  color: #6b7a6f;
+  color: var(--color-secondary);
 }
 
 .mode-tabs {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 4px;
-  border: 1px solid #dfe5d9;
+  border: 1px solid var(--color-border);
   border-radius: 999px;
-  background: #f4f6ec;
+  background: var(--color-panel);
   padding: 4px;
   margin-bottom: 16px;
 }
@@ -446,14 +446,14 @@ function friendlyRegisterError(error: unknown): string {
   padding: 8px 6px;
   font-family: inherit;
   font-size: 12.5px;
-  color: #6b7a6f;
+  color: var(--color-secondary);
   cursor: pointer;
   white-space: nowrap;
 }
 
 .mode-tab--active {
-  background: #2d6a4f;
-  color: #fffdf5;
+  background: var(--color-primary);
+  color: var(--color-card);
   font-weight: 600;
 }
 
@@ -470,24 +470,24 @@ function friendlyRegisterError(error: unknown): string {
   display: block;
   margin-bottom: 5px;
   font-size: 12px;
-  color: #6b7a6f;
+  color: var(--color-secondary);
 }
 
 .field-input {
   width: 100%;
-  border: 1px solid #dfe5d9;
+  border: 1px solid var(--color-border);
   border-radius: 12px;
-  background: #fafbf6;
+  background: var(--color-card);
   padding: 10px 12px;
   font-family: inherit;
   font-size: 14px;
-  color: #294d39;
+  color: var(--color-heading);
   box-sizing: border-box;
   outline: none;
 }
 
 .field-input:focus {
-  border-color: #3d5d49;
+  border-color: var(--color-primary);
 }
 
 .invite-input {
@@ -500,11 +500,11 @@ function friendlyRegisterError(error: unknown): string {
   display: block;
   margin-top: 5px;
   font-size: 11px;
-  color: #7d8b80;
+  color: var(--color-secondary);
 }
 
 .field-hint--warn {
-  color: #a8743f;
+  color: var(--color-warn);
 }
 
 .phone-combo {
@@ -515,18 +515,18 @@ function friendlyRegisterError(error: unknown): string {
 .cc-select {
   flex: none;
   width: 132px;
-  border: 1px solid #dfe5d9;
+  border: 1px solid var(--color-border);
   border-radius: 12px;
-  background: #fafbf6;
+  background: var(--color-card);
   padding: 10px 8px;
   font-family: inherit;
   font-size: 13px;
-  color: #294d39;
+  color: var(--color-heading);
   outline: none;
 }
 
 .cc-select:focus {
-  border-color: #3d5d49;
+  border-color: var(--color-primary);
 }
 
 .otp-row {
@@ -536,10 +536,10 @@ function friendlyRegisterError(error: unknown): string {
 
 .send-code {
   flex: none;
-  border: 1px solid #3d5d49;
+  border: 1px solid var(--color-primary);
   border-radius: 12px;
   background: transparent;
-  color: #3d5d49;
+  color: var(--color-primary);
   font-family: inherit;
   font-size: 13px;
   padding: 10px 12px;
@@ -550,13 +550,13 @@ function friendlyRegisterError(error: unknown): string {
 .info-line {
   margin: 0;
   font-size: 12px;
-  color: #2e594a;
+  color: var(--color-body);
 }
 
 .error-line {
   margin: 0;
   font-size: 12px;
-  color: #a8433f;
+  color: var(--color-urgent);
 }
 
 .submit-button {
@@ -566,8 +566,8 @@ function friendlyRegisterError(error: unknown): string {
   padding: 12px 16px;
   font-size: 15px;
   font-family: inherit;
-  color: #fffdf5;
-  background: #3d5d49;
+  color: var(--color-card);
+  background: var(--color-primary);
   cursor: pointer;
 }
 
@@ -576,7 +576,7 @@ function friendlyRegisterError(error: unknown): string {
 }
 
 .submit-button:active {
-  background: #2f4d3a;
+  background: var(--color-primary-active);
 }
 
 .register-invite {
@@ -584,7 +584,7 @@ function friendlyRegisterError(error: unknown): string {
   background: transparent;
   font-family: inherit;
   font-size: 12.5px;
-  color: #445c4e;
+  color: var(--color-body);
   text-decoration: underline;
   text-underline-offset: 3px;
   padding: 0;
@@ -596,7 +596,7 @@ function friendlyRegisterError(error: unknown): string {
   margin: 14px 0 0;
   font-size: 11px;
   line-height: 1.6;
-  color: #7d8b80;
+  color: var(--color-secondary);
 }
 
 .disclaimer-trigger {
@@ -605,14 +605,14 @@ function friendlyRegisterError(error: unknown): string {
   padding: 0;
   font-family: inherit;
   font-size: 11px;
-  color: #7d8b80;
+  color: var(--color-secondary);
   text-decoration: underline;
   text-underline-offset: 3px;
   cursor: pointer;
 }
 
 .disclaimer-trigger:hover {
-  color: #3d5d49;
+  color: var(--color-primary);
 }
 
 .sheet-backdrop {
@@ -628,9 +628,9 @@ function friendlyRegisterError(error: unknown): string {
 .disclaimer-sheet {
   width: 100%;
   max-width: 380px;
-  border: 1px solid #dfe5d9;
+  border: 1px solid var(--color-border);
   border-radius: 18px;
-  background: #fffdf5;
+  background: var(--color-card);
   padding: 20px 18px;
   box-shadow: 0 24px 60px rgba(27, 67, 50, 0.24);
   box-sizing: border-box;
@@ -640,13 +640,13 @@ function friendlyRegisterError(error: unknown): string {
   margin: 0 0 10px;
   font-size: 15px;
   font-weight: 700;
-  color: #294d39;
+  color: var(--color-heading);
 }
 
 .disclaimer-sheet-body {
   margin: 0 0 14px;
   font-size: 12.5px;
   line-height: 1.8;
-  color: #445c4e;
+  color: var(--color-body);
 }
 </style>

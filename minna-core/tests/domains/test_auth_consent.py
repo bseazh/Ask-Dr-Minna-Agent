@@ -30,6 +30,55 @@ def test_unconsented_parent_blocked_with_403(client):
     assert res.json()["detail"]["code"] == "CONSENT_REQUIRED"
 
 
+def test_consent_latest_groups_into_three_cards(client):
+    """WP4.1 (G-23): the flat policy body is also returned as three explainer
+    cards for the consent page; the flat fields stay for backwards compat."""
+    res = client.get("/api/v1/consent/latest")
+    assert res.status_code == 200
+    payload = res.json()
+
+    # Flat fields survive untouched — older clients keep working.
+    assert payload["body_zh"], "flat zh list must stay"
+    assert len(payload["body_zh"]) == len(payload["body_en"])
+
+    groups = payload["groups"]
+    assert [g["key"] for g in groups] == ["avatar", "data", "names"]
+    assert [g["title_zh"] for g in groups] == ["关于 AI 分身", "关于你的资料", "关于称呼"]
+
+    # Bilingual parity: every card has the same number of zh/en items, and the
+    # flat lists are exactly the concatenation of the card items.
+    for g in groups:
+        assert len(g["items_zh"]) == len(g["items_en"])
+        assert g["items_zh"] and g["items_en"]
+        assert not any(item.startswith("关于") for item in g["items_zh"]), (
+            "opener prefix must be stripped from card items"
+        )
+    # No line lost or reordered: re-attaching each card's opener to its first
+    # item reproduces the flat zh list exactly (prefix-stripped round trip).
+    rebuilt = []
+    for g in groups:
+        items = list(g["items_zh"])
+        items[0] = f"{g['title_zh']}：{items[0]}"
+        rebuilt.extend(items)
+    assert rebuilt == payload["body_zh"]
+
+
+def test_consent_latest_falls_back_when_openers_break(client, monkeypatch):
+    """If a rewording drops the group opener prefix, groups come back empty
+    (frontend falls back to the flat list) instead of misplacing lines."""
+    from minna.domains import auth_consent
+
+    monkeypatch.setattr(
+        auth_consent.router,
+        "_CONSENT_GROUP_MARKERS",
+        [("avatar", "不存在的标题", "Nonexistent heading")],
+    )
+    groups = auth_consent.router._split_consent_groups(
+        ["关于 AI 分身：第一条", "第二条"], ["About the avatar: first", "second"]
+    )
+    assert groups == []
+
+
 @pytest.mark.parametrize(
     ("method", "path", "payload"),
     [

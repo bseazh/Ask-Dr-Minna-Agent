@@ -91,6 +91,16 @@ class PhoneLoginResponse(BaseModel):
     balance_seconds: int
 
 
+class ConsentGroup(BaseModel):
+    """One explainer card on the consent page (G-23: three grouped cards)."""
+
+    key: str
+    title_zh: str
+    title_en: str
+    items_zh: list[str]
+    items_en: list[str]
+
+
 class ConsentLatestResponse(BaseModel):
     policy_version: str
     title_zh: str
@@ -99,6 +109,7 @@ class ConsentLatestResponse(BaseModel):
     summary_en: str
     body_zh: list[str]
     body_en: list[str]
+    groups: list[ConsentGroup] = []
 
 
 class ConsentAcceptResponse(BaseModel):
@@ -263,6 +274,56 @@ def register_phone_account(req: RegisterRequest, store: StateStore = Depends(get
     }
 
 
+# G-23: the customer mockup shows three explainer cards ("About the avatar" /
+# "About your data" / "About names"), while the policy body is a flat list of
+# sentences whose group openers carry a "关于 X：" / "About X:" prefix. Group
+# markers below cut the flat list into cards at those openers; the prefix is
+# stripped from the item so the card heading does not repeat it. If any item
+# fails to match (WP7 rewording drops a prefix), groups come back empty and
+# the frontend falls back to the flat list — grouping never misplaces a line.
+_CONSENT_GROUP_MARKERS = [
+    ("avatar", "关于 AI 分身", "About the avatar"),
+    ("data", "关于你的资料", "About your data"),
+    ("names", "关于称呼", "About names"),
+]
+
+
+def _split_consent_groups(body_zh: list[str], body_en: list[str]) -> list[ConsentGroup]:
+    if len(body_zh) != len(body_en):
+        return []
+    groups: list[ConsentGroup] = []
+    for zh_item, en_item in zip(body_zh, body_en):
+        matched = next(
+            (
+                (key, title_zh, title_en)
+                for key, title_zh, title_en in _CONSENT_GROUP_MARKERS
+                if zh_item.startswith(f"{title_zh}：") or en_item.startswith(f"{title_en}:")
+            ),
+            None,
+        )
+        if matched is None:
+            # A non-opener line belongs to the current card; before any opener
+            # there is no card to hold it, so grouping is unsafe -> fall back.
+            if not groups:
+                return []
+        else:
+            key, title_zh, title_en = matched
+            groups.append(
+                ConsentGroup(key=key, title_zh=title_zh, title_en=title_en,
+                             items_zh=[], items_en=[])
+            )
+            # Strip the opener prefix so the card heading does not repeat it.
+            zh_item = zh_item[len(f"{title_zh}：") :]
+            en_item = en_item[len(f"{title_en}:") :].lstrip()
+        target = groups[-1]
+        target.items_zh.append(zh_item)
+        target.items_en.append(en_item)
+    # All three cards must have been opened, in marker order, exactly once.
+    if [g.key for g in groups] != [key for key, _, _ in _CONSENT_GROUP_MARKERS]:
+        return []
+    return groups
+
+
 @router.get(
     "/api/v1/consent/latest",
     summary="获取当前版本知情同意书文案（中英双语）",
@@ -270,6 +331,35 @@ def register_phone_account(req: RegisterRequest, store: StateStore = Depends(get
 )
 @_api
 def get_latest_consent():
+    body_zh = [
+        "关于 AI 分身：和你聊天的是 Dr Minna 的 AI 分身，不是 Dr Minna 本人。它的回答由人工智能生成。Dr Minna 会不时查看聊天记录。",
+        "AI 分身只根据 Dr Minna 自己的内容和资料库回答。",
+        "AI 分身提供一般的育儿知识和支持，不能代替诊断、治疗或心理咨询。它的回答也可能出错，重要的决定请咨询专业人士。",
+        "遇到紧急情况，请马上拨打 999（香港、澳门），或 110、120（内地）。",
+        "关于你的资料：你的资料会加密保存，只有获得授权的工作人员才能查看。",
+        "你和 AI 分身的聊天记录会保存下来。我们会先删除里面的个人资料，例如名字、电话、地址和学校名称，再用这些记录来改进 Dr Minna 的 AI 分身。",
+        "如果聊天中出现紧急情况，AI 分身会标记这段对话，并马上通知 Dr Minna 或当值的工作人员。这段对话会保留下来，方便工作人员之后跟进你和孩子的情况。",
+        "你自己选择记下的计划，随时可以修改或删除。",
+        "学校只会看到所有家长合在一起的统计数据，用来了解这个平台对家长有没有帮助。学校看不到任何一位家长或孩子的资料，也看不到你们聊了什么。",
+        "关于称呼：请不要说出孩子的真实姓名。聊到孩子时，只需要说孩子的年龄和小名。你也不用用自己的真名，可以用一个昵称。",
+    ]
+    body_en = [
+        "About the avatar: you are talking to the Dr Minna avatar, not Dr Minna herself. "
+        "Replies are AI-generated and Dr Minna reviews chats from time to time.",
+        "The avatar answers only from Dr Minna's own content and library.",
+        "It offers general parenting knowledge and support; it cannot replace diagnosis, "
+        "treatment or counselling and it can be wrong. Consult a professional for important decisions.",
+        "In an emergency call 999 (Hong Kong, Macau) or 110 / 120 (mainland China) immediately.",
+        "About your data: your data is stored encrypted and only authorised staff can view it.",
+        "Chats are kept; personal details such as names, phone numbers, addresses and school names "
+        "are removed before the records are used to improve the avatar.",
+        "If a chat suggests an emergency, the avatar flags it and alerts Dr Minna or the staff member "
+        "on call; the conversation is kept so staff can follow up.",
+        "Plans you choose to save can be edited or deleted at any time.",
+        "The school sees only combined statistics; it cannot see any parent or child data or any chat.",
+        "About names: never share your child's real name — age and a nickname are enough. "
+        "You may use a nickname instead of your real name too.",
+    ]
     return {
         "policy_version": CURRENT_CONSENT_VERSION,
         "title_zh": "开始之前，请先读一读",
@@ -282,35 +372,9 @@ def get_latest_consent():
             "You are talking to the Dr Minna avatar, not Dr Minna herself. "
             "Replies are AI-generated and drawn only from Dr Minna's own content and library."
         ),
-        "body_zh": [
-            "关于 AI 分身：和你聊天的是 Dr Minna 的 AI 分身，不是 Dr Minna 本人。它的回答由人工智能生成。Dr Minna 会不时查看聊天记录。",
-            "AI 分身只根据 Dr Minna 自己的内容和资料库回答。",
-            "AI 分身提供一般的育儿知识和支持，不能代替诊断、治疗或心理咨询。它的回答也可能出错，重要的决定请咨询专业人士。",
-            "遇到紧急情况，请马上拨打 999（香港、澳门），或 110、120（内地）。",
-            "关于你的资料：你的资料会加密保存，只有获得授权的工作人员才能查看。",
-            "你和 AI 分身的聊天记录会保存下来。我们会先删除里面的个人资料，例如名字、电话、地址和学校名称，再用这些记录来改进 Dr Minna 的 AI 分身。",
-            "如果聊天中出现紧急情况，AI 分身会标记这段对话，并马上通知 Dr Minna 或当值的工作人员。这段对话会保留下来，方便工作人员之后跟进你和孩子的情况。",
-            "你自己选择记下的计划，随时可以修改或删除。",
-            "学校只会看到所有家长合在一起的统计数据，用来了解这个平台对家长有没有帮助。学校看不到任何一位家长或孩子的资料，也看不到你们聊了什么。",
-            "关于称呼：请不要说出孩子的真实姓名。聊到孩子时，只需要说孩子的年龄和小名。你也不用用自己的真名，可以用一个昵称。",
-        ],
-        "body_en": [
-            "About the avatar: you are talking to the Dr Minna avatar, not Dr Minna herself. "
-            "Replies are AI-generated and Dr Minna reviews chats from time to time.",
-            "The avatar answers only from Dr Minna's own content and library.",
-            "It offers general parenting knowledge and support; it cannot replace diagnosis, "
-            "treatment or counselling and it can be wrong. Consult a professional for important decisions.",
-            "In an emergency call 999 (Hong Kong, Macau) or 110 / 120 (mainland China) immediately.",
-            "About your data: your data is stored encrypted and only authorised staff can view it.",
-            "Chats are kept; personal details such as names, phone numbers, addresses and school names "
-            "are removed before the records are used to improve the avatar.",
-            "If a chat suggests an emergency, the avatar flags it and alerts Dr Minna or the staff member "
-            "on call; the conversation is kept so staff can follow up.",
-            "Plans you choose to save can be edited or deleted at any time.",
-            "The school sees only combined statistics; it cannot see any parent or child data or any chat.",
-            "About names: never share your child's real name — age and a nickname are enough. "
-            "You may use a nickname instead of your real name too.",
-        ],
+        "body_zh": body_zh,
+        "body_en": body_en,
+        "groups": [g.model_dump() for g in _split_consent_groups(body_zh, body_en)],
     }
 
 
