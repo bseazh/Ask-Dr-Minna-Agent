@@ -535,7 +535,8 @@ pytest 231/7、type-check 0 错误、build 成功；go test 7 包 ok，livekit/m
   > **实际做法（已落地 2026-12-13，编号注：验收表的 WP4.1=同意页、WP4.2=首页、WP4.3=通话前+通话页；功能记录里先落地的底部导航编号 wp4.0 以免撞名）**：
   > - **底部导航（G-5/Q-10，记录 wp4.0，提交 `84e97d6`）**：新组件 `ParentBottomNav` 固定底部四项（首页 `/parent`、语音 `/parent/voice`、文字 `/parent/chat`、我的计划 `/parent/plan`），<900px 显示、safe-area 适配、当前页高亮；`ParentHeader` 加 `immersive` prop——文字聊天/语音会话/数字人通话三页不挂底栏（输入区在页面底部），汉堡按钮与折叠面板整体删除，桌面 ≥900px 顶栏四项导航原样保留（「只留品牌和账号菜单」在桌面端暂缓：语音/文字/计划在桌面还没有替代入口，全删会让桌面用户无路可走，桌面导航精简等通话前页落地后一并处理）；`style.css` 全局给滚动型家长页预留底栏高度；三语加 `parent.bottomNav` 段。E2E 74 过（wave10 mobile 加底栏断言），变异（禁用底栏→wave10 红）→还原复绿。记录：`features/wp4.0-底部导航与顶栏精简/report.md`。
   > - **首页（WP4.2，提交 `0ce22ba`）**：按客户稿 `reference/customer-web/mobile-home.png` 单列改版——全宽照片（`assets/brand/dr-minna-portrait.jpg`，与登录页同源）+ 居中分钟卡（「本月面对面聊天还剩」大数字 + 计费规则 + 主按钮「和 Dr Minna 聊聊」带零分钟降级原逻辑 + 「我的计划 →」）；「免费语音聊聊/文字聊聊」双副按钮与四枚信任徽章删除（入口已在底栏/文字页）；8 分类卡改移动端即 4 列彩色品牌 PNG（复刻素材复制到 `public/images/icon-*.png`，8 类一一映射，未覆盖类目回落线形 SVG 不出现空盒子），「共 N 节微课」计数删除；音频块曲目行直接平铺 +「听一听」进音频页（折叠 chip 删除）；工具箱抽屉删除直接平铺；页脚改深绿品牌 footer（原 5 个链接全保留——无孤儿页面约定不变，加紧急提示行 999/110/120；客户稿的电话/WhatsApp 无确认来源，不编造）。三语加 `minutesHeading/minutesUnit/footerEmergency` 删 11 个退役键。E2E 74 过：wave7 图标断言改 img/svg 双兼容、wave11 计数断言随版式改品牌 PNG、capture_gallery 去抽屉点击；变异 M1（删 `nav-link--sos`→wave7 红）/M2（清 `CATEGORY_IMAGES`→wave11 红）均还原复绿。改前改后截图入库。记录：`features/wp4.2-首页改版/report.md`。
-  > - **剩余**：同意页（WP4.1）、登录页配色 tokens（WP2.7 收尾）、通话前说明与通话页（WP4.3）未动。
+  > - **内容库单列化（WP4.3，提交 `9cea7b9`）**：LibraryPage/ArticlePage 删 ≥560px 双列与 ≥900px 三列断点，课程卡与文章卡全程单列（375px 本就单列，改动消除的是 ≥560px 的多列）；桌面保留 1080px 加宽画布与 720px 阅读栏。E2E 全量 74 过 0 失败（`.course-card` 断言与列数无关，零改动通过）、vue-tsc 0 错误、900px 改前改后截图入库。工具库（F05）对照客户稿核对后不改码：本就单列、功能等价（wave8 覆盖），行内缩略图/描述依赖后台字段登记为后续增强，见 `features/wp4.4-工具库核对/`。记录：`features/wp4.3-内容库单列化/report.md`。
+  > - **剩余**：同意页（WP4.1）、登录页配色 tokens（WP2.7 收尾）、通话前说明与通话页（WP4.3 验收表的通话部分）未动。
 
 ### WP5 设备检查、字幕开关、引用
 
