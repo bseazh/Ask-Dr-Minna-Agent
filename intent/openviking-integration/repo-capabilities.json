@@ -47,72 +47,13 @@
       "scope": ".",
       "sources": [
         {
-          "path": "cv-engine/frontend/src/components/AppHeader.vue",
-          "sha256": "e43a133246145980ca5b57df4b4264a329e0c6b40eb4d8678d9371a351d9d524",
-          "role": "implementation"
-        },
-        {
-          "path": "cv-engine/frontend/src/components/AvatarUpload.vue",
-          "sha256": "f98bddfec1a41222a4cb80459ba127cf7fe97b246c80b20ab7eb951251a3b070",
-          "role": "implementation"
-        },
-        {
           "path": "cv-engine/frontend/src/components/BaiduXilingPlayer.vue",
           "sha256": "d88ac3413621a78041359e0a3f505c94b4731e3015594b85bacd2917950eab79",
           "role": "implementation"
-        },
-        {
-          "path": "cv-engine/frontend/src/components/CharacterCard.vue",
-          "sha256": "13f327ed105a4c273011778d7fbb8ab5b3914dddcb83792c3f155494a5cfffdb",
-          "role": "implementation"
-        },
-        {
-          "path": "cv-engine/frontend/src/components/ChatPanel.vue",
-          "sha256": "369e05e9287a212896df8d69fe6e6e9fc7e548db8034cecb2fb527b71538b091",
-          "role": "implementation"
-        },
-        {
-          "path": "cv-engine/frontend/src/components/ControlBar.vue",
-          "sha256": "25383377584146a871237e542f6af21528cca7e04ed0578ed5433f97bc53b4e4",
-          "role": "implementation"
-        },
-        {
-          "path": "cv-engine/frontend/src/components/CvSelect.vue",
-          "sha256": "f34592e3b4e62f530bf83cba7fe1d012897a817cab5e218254d216ffe7a0ba42",
-          "role": "implementation"
-        },
-        {
-          "path": "cv-engine/frontend/src/components/KnowledgeSourceManager.vue",
-          "sha256": "556167d3f1ae6738444d3855c2b7230dce58bdfd1b654b182e4b6736baa646c5",
-          "role": "implementation"
-        },
-        {
-          "path": "cv-engine/frontend/src/components/LanguageSwitcher.vue",
-          "sha256": "f90723e3c00676b018a021a5ef4bb91fa1efae4ed6b78d71f9e76d0153557093",
-          "role": "implementation"
-        },
-        {
-          "path": "cv-engine/frontend/src/components/SetupBanner.vue",
-          "sha256": "604546f757481ab18c367a767170ed9b0dff365fd0822e5b6b3f912686851dc6",
-          "role": "implementation"
-        },
-        {
-          "path": "cv-engine/frontend/src/components/TaskProgressCard.vue",
-          "sha256": "072607209eb8ddaa5405510d2613931ab89e4f8791c5bf88b12fa08ec4327c42",
-          "role": "implementation"
-        },
-        {
-          "path": "cv-engine/frontend/src/components/VideoPlayer.vue",
-          "sha256": "b8426ee31855e3d2a332c07239e60f92aff26f6596af1e4f5597d0aa99d16c0e",
-          "role": "implementation"
-        },
-        {
-          "path": "cv-engine/frontend/src/components/VoiceWaveform.vue",
-          "sha256": "f62c63dd494b91fdca6ee1fec1f660c26b6c42a5c59f55beae4f7b6501868b46",
-          "role": "implementation"
         }
       ],
-      "recommended_action": "Reuse established components and patterns before proposing new primitives."
+      "recommended_action": "Reuse established components and patterns before proposing new primitives.",
+      "note": "2026-12-13 WP0.5 剪掉 12 个已删除组件的条目（引用图证实不可达，git 历史可找回）；快照原始盘点基于 revision 75756b9。"
     },
     {
       "id": "CAP-05",
