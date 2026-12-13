@@ -216,6 +216,9 @@ def create_app() -> FastAPI:
                 "Authorization": f"Bearer {internal_token}",
                 "X-Parent-User-Id": actor.user_id,
                 "X-Minna-Channel": "text",
+                # G-16 (P7): the school id rides along so a guardrail alert
+                # reported by the brain lands on the right school.
+                "X-School-Id": actor.school_id,
             }
             if session_key:
                 headers["X-Minna-Session-ID"] = session_key

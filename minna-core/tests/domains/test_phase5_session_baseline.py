@@ -149,6 +149,9 @@ def test_text_proxy_forwards_parent_identity(monkeypatch):
         assert seen.get('X-Parent-User-Id')
         assert seen.get('X-Minna-Channel') == 'text'
         assert seen.get('X-Minna-Session-ID') == 'baseline-key'
+        # G-16 (WP6.2b): the school id rides along so a guardrail alert the
+        # brain files for this turn lands on the right school.
+        assert seen.get('X-School-Id')
     finally:
         server.shutdown()
         thread.join(timeout=5)

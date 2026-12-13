@@ -180,6 +180,13 @@ const router = createRouter({
           component: () => import('../pages/admin/AlertsPage.vue'),
           meta: { workbenchKicker: 'admin.alerts.kicker', workbenchTitle: 'admin.alerts.title' },
         },
+        // ---- WP6.2b (P6): per-school pilot window / member cap / pause. ----
+        {
+          path: 'pilot',
+          name: 'admin-pilot',
+          component: () => import('../pages/admin/PilotConfigPage.vue'),
+          meta: { workbenchKicker: 'admin.pilot.kicker', workbenchTitle: 'admin.pilot.title' },
+        },
         {
           path: 'billing',
           name: 'admin-billing',

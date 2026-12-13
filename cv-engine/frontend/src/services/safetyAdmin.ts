@@ -47,6 +47,10 @@ export interface EmergencyTriggerResult {
 
 export type AlertStatusValue = 'open' | 'acknowledged' | 'resolved'
 
+// WP6.2b (P7/Q-6): triage tier — the desk sorts urgent on top and filters by
+// this. ``watch`` is reserved for future light-signal rules.
+export type AlertTierValue = 'watch' | 'followup' | 'urgent'
+
 export interface SafetyAlert {
   id: string
   user_id: string
@@ -59,6 +63,7 @@ export interface SafetyAlert {
   delivery_confirmed: boolean
   handled_by: string | null
   handled_note: string
+  tier: AlertTierValue
   created_at: string
   acknowledged_at: string | null
   resolved_at: string | null
@@ -286,4 +291,43 @@ export async function fetchSchoolsSummaryCsv(): Promise<string> {
   })
   if (!res.ok) throw await parseError(res)
   return res.text()
+}
+
+// ---------------------------------------------------------------------------
+// WP6.2b (P6/Q-5): per-school pilot configuration — window, member cap, pause
+// ---------------------------------------------------------------------------
+
+/** One school's pilot config + current parent headcount (ops desk only). */
+export interface SchoolPilotConfig {
+  school_id: string
+  school_name: string
+  /** ISO date `YYYY-MM-DD`, or null while the window is unconfigured. */
+  pilot_started_at: string | null
+  pilot_ends_at: string | null
+  /** Parent-account cap; null = unlimited. */
+  member_cap: number | null
+  /** Ops pause switch — gates new admits and queue promotion, not live calls. */
+  paused: boolean
+  parent_count: number
+}
+
+export function fetchSchoolPilot(schoolId: string): Promise<SchoolPilotConfig> {
+  return request('admin', `/admin/schools/${encodeURIComponent(schoolId)}/pilot`)
+}
+
+/** Whole-document PUT: dates must travel together (both set or both null). */
+export function updateSchoolPilot(
+  schoolId: string,
+  payload: {
+    pilot_started_at: string | null
+    pilot_ends_at: string | null
+    member_cap: number | null
+    paused: boolean
+  },
+): Promise<SchoolPilotConfig> {
+  return request('admin', `/admin/schools/${encodeURIComponent(schoolId)}/pilot`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
 }

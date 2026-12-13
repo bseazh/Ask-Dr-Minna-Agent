@@ -88,6 +88,7 @@ from minna.brain import memory as session_memory
 from minna.brain import state_machine as sm
 from minna.log_setup import configure_minna_logging
 from minna.ov_gateway import config as ov_gateway_config
+from minna.shared.contracts import hash_text
 from minna.brain.knowledge import (
     RetrievalResult,
     SEARCHING_LABEL,
@@ -476,11 +477,15 @@ async def _fetch_return_block(parent_user_id: str) -> str:
         return ''
 
 
-async def _report_internal_alert(parent_user_id: str, session_id: str) -> None:
+async def _report_internal_alert(parent_user_id: str, session_id: str, school_id: str = '') -> None:
     """M14 linkage: best-effort safety alert to the duty desk (reason codes only).
 
     No utterance text ever leaves this process; the token-gated endpoint in
-    minna-core turns the code into a ``safety_alerts`` row.
+    minna-core turns the code into a ``safety_alerts`` row. G-16: a failed
+    report is logged (status/ids only, never content) — a silently dropped
+    emergency line used to be undetectable; the school id rides the
+    ``X-School-Id`` header set by the minna-core relays (empty for callers
+    that do not send it, e.g. the engine channels).
     """
     token = os.environ.get('MINNA_CORE_INTERNAL_TOKEN', '')
     if not token:
@@ -493,12 +498,14 @@ async def _report_internal_alert(parent_user_id: str, session_id: str) -> None:
                 json={
                     'user_id': parent_user_id,
                     'session_id': session_id,
-                    'school_id': '',
+                    'school_id': school_id,
                     'reason_code': 'self_harm_or_abuse',
                 },
             )
-    except Exception:
-        pass
+    except Exception as exc:
+        # G-16: never silent. Log the failure shape only — no utterance text.
+        logger.error('safety alert report failed session_hash=%s error_type=%s',
+                     hash_text(session_id) if session_id else '', type(exc).__name__)
 
 
 # ---------------------------------------------------------------------------
@@ -761,11 +768,14 @@ async def chat(request: Request):
     parent_user_id=request.headers.get('x-parent-user-id','')
     # Spec 19 contract: one stable session key across all channels.
     session_id=_resolve_session_id(request, body, parent_user_id, messages)
+    # G-16 (P7): the parent's school id rides the relay header so the duty
+    # desk alert carries the school instead of an empty string.
+    parent_school_id=request.headers.get('x-school-id','')
     if re.search(r'自杀|自傷|自伤|杀死|正在受虐|想死|suicide|kill myself',user,re.I):
         answer=EMERGENCIES[language]
         # M14 linkage: report the high-risk turn to the duty desk. Fire-and-forget —
         # never blocks the emergency spoken line, and logs nothing but ids/codes.
-        asyncio.ensure_future(_report_internal_alert(parent_user_id, session_id))
+        asyncio.ensure_future(_report_internal_alert(parent_user_id, session_id, parent_school_id))
         return _sse_answer_stream(answer, language)
 
     # Spec 18: multi-turn query rewrite (short/anaphora turns fuse prior user

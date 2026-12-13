@@ -20,6 +20,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException
 from pydantic import BaseModel
 
 from minna.domains.memory_commit import service as memory_commit_service
+from minna.domains.safety_admin import persistence as safety_persistence
 from minna.domains.session_center import service as center
 from minna.domains.sessions_ledger import persistence as pg
 from minna.shared.contracts import (
@@ -174,12 +175,22 @@ def _max_concurrent_avatar() -> int:
 
 
 def _maybe_promote_next_queued_pg() -> str | None:
-    """Advance the FIFO queue head after an L3 hangup frees a slot (PR #20 increment)."""
+    """Advance the FIFO queue head after an L3 hangup frees a slot (PR #20 increment).
+
+    G-19 (P6): promotion re-runs the pilot admission gate — a paused or
+    expired school's queued parent stays queued instead of sneaking into a
+    live session through this back door (they never re-hit ``admit_session``).
+    """
     if pg.count_active_avatar_sessions() >= _max_concurrent_avatar():
         return None
     head = pg.oldest_queued_avatar_session_id()
     if head is None:
         return None
+    owner = center.fetch_session_owner(head)
+    if owner is not None:
+        gate = safety_persistence.pilot_admission_error(str(owner["school_id"]))
+        if gate is not None:
+            return None
     return head if pg.promote_queued_to_ready(head) else None
 
 
@@ -209,6 +220,12 @@ def admit_session(
     store: StateStore = Depends(get_store),
 ):
     """Admit L1 text / L2 voice / L3 digital human session with real queue & balance check."""
+    # P6 (Q-5): a paused or out-of-window school cannot start NEW
+    # conversations; anything already in flight is untouched (this gate only
+    # runs at admit time — message sending on live sessions never re-checks).
+    pilot_block = safety_persistence.pilot_admission_error(actor.school_id)
+    if pilot_block is not None:
+        raise HTTPException(status_code=403, detail={"code": pilot_block})
     balance = resolve_balance_seconds(actor.user_id, store)
     if req.mode == InteractionStage.L3_DIGITAL_HUMAN:
         if balance <= 0:

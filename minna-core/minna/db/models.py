@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from sqlalchemy import (
     Boolean,
+    Date,
     DateTime,
     ForeignKey,
     Index,
@@ -38,6 +39,15 @@ class School(Base):
     # WP6.1 (P11): open-alert threshold for the per-school summary; NULL means
     # the ops default (3). Purely a display/worklist knob — no engine gates on it.
     alert_threshold: Mapped[int | None] = mapped_column(Integer)
+    # WP6.2b (P6/Q-5): pilot window and capacity. Dates stay nullable — an
+    # unconfigured school is not gated; the ops pilot-config endpoint enforces
+    # "both required" at save time instead. ``member_cap`` counts parent
+    # accounts (NULL = unlimited); ``paused`` is the ops-only kill switch that
+    # blocks NEW admits (and queue promotion, G-19), never live sessions.
+    pilot_started_at: Mapped[object | None] = mapped_column(Date)
+    pilot_ends_at: Mapped[object | None] = mapped_column(Date)
+    member_cap: Mapped[int | None] = mapped_column(Integer)
+    paused: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[object] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
@@ -360,6 +370,10 @@ class SafetyAlert(Base):
     source: Mapped[str | None] = mapped_column(String(30))
     acknowledged_by: Mapped[str | None] = mapped_column(String(40))
     handled_note: Mapped[str | None] = mapped_column(String(300))
+    # WP6.2b (P7/Q-6): triage tier — watch / followup / urgent. Written by
+    # ``tier_for`` at insert time; the column default (followup) is only a
+    # safety net for inserts that bypass it.
+    tier: Mapped[str] = mapped_column(String(20), default="followup")
 
 
 class AuditLog(Base):

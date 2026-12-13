@@ -385,6 +385,7 @@ async def generate_session_report(
                 language=req.language,
                 session_id=session_id,
                 duration_seconds=req.duration_seconds,
+                school_id=actor.school_id,
             )
         except VoiceServiceError as exc:
             if str(exc) == "BRAIN_NOT_CONFIGURED":

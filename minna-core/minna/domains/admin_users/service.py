@@ -13,7 +13,7 @@ import re
 import secrets
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError
 
 from minna.db.models import ConsentRecord, MinuteLedger, User, UserIdentity
@@ -741,6 +741,28 @@ def register_phone_account(
     with get_session_factory()() as db:
         try:
             invite = invites.redeem_invite(db, invite_code)
+            # WP6.2b (P6/Q-5): the pilot member cap counts parent accounts per
+            # school; registration is the only door that creates them. Checked
+            # inside the redeem transaction so a full school never burns a
+            # quota slot on a rejected signup.
+            cap_row = db.execute(
+                text("SELECT member_cap FROM schools WHERE id = :sid"),
+                {"sid": invite.school_id},
+            ).first()
+            if cap_row is not None and cap_row[0] is not None:
+                parents = db.execute(
+                    text(
+                        "SELECT count(*) FROM users "
+                        "WHERE school_id = :sid AND role = 'parent'"
+                    ),
+                    {"sid": invite.school_id},
+                ).scalar_one()
+                if int(parents) >= int(cap_row[0]):
+                    raise auth_service.ServiceError(
+                        403,
+                        "PILOT_MEMBER_CAP_REACHED",
+                        hint="school pilot member cap reached",
+                    )
             uid = new_id("usr")
             db.add(
                 User(

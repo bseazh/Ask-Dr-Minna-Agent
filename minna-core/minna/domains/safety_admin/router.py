@@ -15,6 +15,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import os
+import re
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -103,6 +104,9 @@ class AlertEntry(BaseModel):
     delivery_status: str
     handled_by: str | None = None
     handled_note: str
+    # WP6.2b (P7/Q-6): watch / followup / urgent — the desk sorts and filters
+    # on this; urgent rows arrive pre-sorted to the top.
+    tier: str = "followup"
     created_at: str
     acknowledged_at: str | None = None
     resolved_at: str | None = None
@@ -525,6 +529,91 @@ def set_school_alert_threshold(
         if payload.alert_threshold is not None
         else DEFAULT_ALERT_THRESHOLD,
     }
+
+
+# ---------------------------------------------------------------------------
+# WP6.2b (P6/Q-5): pilot configuration — window, member cap, pause switch
+# ---------------------------------------------------------------------------
+
+_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
+def _validate_pilot_dates(started: str | None, ends: str | None) -> None:
+    """Q-5: start and end are required TOGETHER as real ISO dates, end after
+    start. Unconfigured schools (both null) are allowed — the gate simply
+    stays off until ops saves a window."""
+    for name, value in (("pilot_started_at", started), ("pilot_ends_at", ends)):
+        if value is not None and not _DATE_RE.match(value):
+            raise HTTPException(
+                status_code=422,
+                detail={"code": "INVALID_PILOT_DATE", "message": f"{name} 必须是 YYYY-MM-DD。"},
+            )
+    if (started is None) != (ends is None):
+        raise HTTPException(
+            status_code=422,
+            detail={"code": "PILOT_WINDOW_REQUIRED", "message": "起止日期必须一起填写。"},
+        )
+    if started is not None and ends <= started:
+        raise HTTPException(
+            status_code=422,
+            detail={"code": "INVALID_PILOT_WINDOW", "message": "结束日期必须晚于开始日期。"},
+        )
+
+
+class PilotConfigUpdate(BaseModel):
+    pilot_started_at: str | None = None
+    pilot_ends_at: str | None = None
+    member_cap: int | None = None
+    paused: bool = False
+
+
+@router.get(
+    "/api/v1/admin/schools/{school_id}/pilot",
+    summary="读取学校的试点配置与当前家长数（仅运营）",
+)
+def get_school_pilot(
+    school_id: str,
+    actor: ActorContext = Depends(require_roles(UserRole.OPS)),
+):
+    config = service.persistence.fetch_school_pilot(school_id)
+    if config is None:
+        raise HTTPException(
+            status_code=404,
+            detail={"code": "SCHOOL_NOT_FOUND", "message": "学校不存在。"},
+        )
+    return config
+
+
+@router.put(
+    "/api/v1/admin/schools/{school_id}/pilot",
+    summary="整份保存学校的试点配置（起止日期/人数上限/暂停开关；仅运营）",
+)
+def update_school_pilot(
+    school_id: str,
+    payload: PilotConfigUpdate,
+    actor: ActorContext = Depends(require_roles(UserRole.OPS)),
+):
+    """Q-5: 起止日期必填、人数上限可空(不限)、暂停只有运营能拨。
+    Pausing/expiry gates NEW admits and queue promotion (G-19); live
+    sessions are never touched by this switch."""
+    _validate_pilot_dates(payload.pilot_started_at, payload.pilot_ends_at)
+    if payload.member_cap is not None and payload.member_cap < 1:
+        raise HTTPException(
+            status_code=422,
+            detail={"code": "INVALID_MEMBER_CAP", "message": "人数上限必须是不小于 1 的整数。"},
+        )
+    if not service.persistence.update_school_pilot(
+        school_id,
+        pilot_started_at=payload.pilot_started_at,
+        pilot_ends_at=payload.pilot_ends_at,
+        member_cap=payload.member_cap,
+        paused=payload.paused,
+    ):
+        raise HTTPException(
+            status_code=404,
+            detail={"code": "SCHOOL_NOT_FOUND", "message": "学校不存在。"},
+        )
+    return service.persistence.fetch_school_pilot(school_id)
 
 
 @router.get(

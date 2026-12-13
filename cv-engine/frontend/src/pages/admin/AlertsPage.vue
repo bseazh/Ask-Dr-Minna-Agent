@@ -1,9 +1,9 @@
 <script setup lang="ts">
 // On-call safety alert desk (Spec 07 M14) in the Wave 6 full-width workbench
-// shell. Newest alerts first, open incidents highlighted, claim / archive
-// actions, 10s polling. An alert only leaves the open state here — the
-// parent-facing badge stays honest until someone really presses the claim
-// button.
+// shell. Urgent tier first (WP6.2b Q-6 — the backend pre-sorts), then newest;
+// open incidents highlighted, claim / archive actions, tier filter chips,
+// 10s polling. An alert only leaves the open state here — the parent-facing
+// badge stays honest until someone really presses the claim button.
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { getAdminToken } from '../../services/adminKnowledge'
@@ -12,6 +12,7 @@ import {
   updateAlert,
   type AlertList,
   type AlertStatusValue,
+  type AlertTierValue,
   type SafetyAlert,
   type SafetyApiError,
 } from '../../services/safetyAdmin'
@@ -28,6 +29,8 @@ const actingId = ref('')
 const noteDrafts = ref<Record<string, string>>({})
 const actionMessage = ref('')
 const actionError = ref('')
+// '' = all tiers; otherwise one of AlertTierValue (WP6.2b tier filter).
+const tierFilter = ref<'' | AlertTierValue>('')
 let pollTimer: ReturnType<typeof setInterval> | null = null
 
 const counts = computed(() => {
@@ -36,6 +39,27 @@ const counts = computed(() => {
   const resolved = alerts.value.filter(alert => alert.status === 'resolved').length
   return { open, acknowledged, resolved }
 })
+
+// Urgent rows arrive pre-sorted from the backend; the filter narrows client-side.
+const visibleAlerts = computed(() =>
+  tierFilter.value === ''
+    ? alerts.value
+    : alerts.value.filter(alert => alert.tier === tierFilter.value),
+)
+
+const tierLabel = (tier: string): string =>
+  ({
+    urgent: t('admin.alerts.tierUrgent'),
+    followup: t('admin.alerts.tierFollowup'),
+    watch: t('admin.alerts.tierWatch'),
+  })[tier] ?? tier
+
+const TIER_FILTERS: Array<{ value: '' | AlertTierValue; key: string }> = [
+  { value: '', key: 'admin.alerts.tierAll' },
+  { value: 'urgent', key: 'admin.alerts.tierUrgent' },
+  { value: 'followup', key: 'admin.alerts.tierFollowup' },
+  { value: 'watch', key: 'admin.alerts.tierWatch' },
+]
 
 const statusLabel = (status: AlertStatusValue): string =>
   ({
@@ -164,24 +188,43 @@ function timeLabel(alert: SafetyAlert): string {
       </p>
 
       <div v-else class="table-wrap">
+        <div class="tier-chips" role="group" :aria-label="t('admin.alerts.filterLabel')">
+          <button
+            v-for="chip in TIER_FILTERS"
+            :key="chip.key"
+            type="button"
+            class="tier-chip"
+            :class="{ 'tier-chip--active': tierFilter === chip.value }"
+            @click="tierFilter = chip.value"
+          >
+            {{ t(chip.key) }}
+          </button>
+        </div>
         <table class="alerts-table">
           <thead>
             <tr>
               <th scope="col">{{ t('admin.alerts.colTime') }}</th>
               <th scope="col">{{ t('admin.alerts.colSource') }}</th>
               <th scope="col">{{ t('admin.alerts.colReason') }}</th>
+              <th scope="col">{{ t('admin.alerts.colTier') }}</th>
               <th scope="col">{{ t('admin.alerts.colSchool') }}</th>
               <th scope="col">{{ t('admin.alerts.colStatus') }}</th>
               <th scope="col">{{ t('admin.alerts.colHandle') }}</th>
             </tr>
           </thead>
           <tbody>
-            <tr v-for="alert in alerts" :key="alert.id" :class="{ 'row-open': alert.status === 'open' }">
+            <tr v-if="alerts.length > 0 && visibleAlerts.length === 0">
+              <td colspan="7" class="muted-line">{{ t('admin.alerts.tierEmpty') }}</td>
+            </tr>
+            <tr v-for="alert in visibleAlerts" :key="alert.id" :class="{ 'row-open': alert.status === 'open' }">
               <td class="time-cell">{{ timeLabel(alert) }}</td>
               <td>{{ sourceLabel(alert.source) }}</td>
               <td class="reason-cell">
                 <span class="reason-main">{{ reasonLabel(alert.trigger_category) }}</span>
                 <span class="ref-cell time-cell">{{ t('admin.alerts.ref') }} {{ alert.id }}</span>
+              </td>
+              <td>
+                <span class="tier-pill" :class="`tier-pill--${alert.tier}`">{{ tierLabel(alert.tier) }}</span>
               </td>
               <td>{{ alert.school_id }}</td>
               <td>
@@ -315,6 +358,54 @@ function timeLabel(alert: SafetyAlert): string {
   color: #7d8b80;
 }
 
+.tier-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 4px 0 12px;
+}
+
+.tier-chip {
+  border: 1px solid #dfe5d9;
+  border-radius: 999px;
+  background: #fffdf5;
+  padding: 6px 14px;
+  font-size: 12px;
+  font-family: inherit;
+  color: #3d5d49;
+  cursor: pointer;
+}
+
+.tier-chip--active {
+  border-color: #2d6a4f;
+  background: #2d6a4f;
+  color: #fffdf5;
+  font-weight: 600;
+}
+
+.tier-pill {
+  display: inline-block;
+  border-radius: 999px;
+  padding: 3px 10px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.tier-pill--urgent {
+  background: #f5e7e0;
+  color: #a4553f;
+}
+
+.tier-pill--followup {
+  background: #f7ecd9;
+  color: #8a6420;
+}
+
+.tier-pill--watch {
+  background: #eef0e6;
+  color: #6b7a6f;
+}
+
 .table-wrap {
   margin-top: 10px;
   border: 1px solid #e2e8dd;
@@ -326,7 +417,7 @@ function timeLabel(alert: SafetyAlert): string {
   width: 100%;
   border-collapse: collapse;
   font-size: 13px;
-  min-width: 860px;
+  min-width: 940px;
 }
 
 .alerts-table th,

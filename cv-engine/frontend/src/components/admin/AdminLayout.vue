@@ -15,7 +15,7 @@ const router = useRouter()
 interface NavItem {
   path: string
   labelKey: string
-  icon: 'upload' | 'knowledge' | 'videos' | 'review' | 'articles' | 'users' | 'invites' | 'alerts' | 'billing'
+  icon: 'upload' | 'knowledge' | 'videos' | 'review' | 'articles' | 'users' | 'invites' | 'alerts' | 'pilot' | 'billing'
 }
 
 const NAV_ITEMS: NavItem[] = [
@@ -27,6 +27,7 @@ const NAV_ITEMS: NavItem[] = [
   { path: '/admin/users', labelKey: 'admin.workbench.navUsers', icon: 'users' },
   { path: '/admin/invites', labelKey: 'admin.workbench.navInvites', icon: 'invites' },
   { path: '/admin/alerts', labelKey: 'admin.workbench.navAlerts', icon: 'alerts' },
+  { path: '/admin/pilot', labelKey: 'admin.workbench.navPilot', icon: 'pilot' },
   { path: '/admin/billing', labelKey: 'admin.workbench.navBilling', icon: 'billing' },
 ]
 
@@ -109,6 +110,11 @@ function signOut(): void {
           <svg v-else-if="item.icon === 'alerts'" class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6">
             <path d="M12 4a5.5 5.5 0 0 1 5.5 5.5c0 4 1.2 5.4 1.9 6.1H4.6c.7-.7 1.9-2.1 1.9-6.1A5.5 5.5 0 0 1 12 4Z" stroke-linejoin="round" />
             <path d="M10 19.5a2.2 2.2 0 0 0 4 0" stroke-linecap="round" />
+          </svg>
+          <svg v-else-if="item.icon === 'pilot'" class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6">
+            <rect x="4" y="5" width="16" height="15" rx="2" />
+            <path d="M8 3v4M16 3v4M4 10h16" stroke-linecap="round" />
+            <path d="M8.5 14.5h3M8.5 17h6" stroke-linecap="round" />
           </svg>
           <svg v-else class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6">
             <circle cx="12" cy="12" r="8" />

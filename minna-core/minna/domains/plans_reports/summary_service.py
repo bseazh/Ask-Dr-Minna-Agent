@@ -98,8 +98,14 @@ async def summarize_session_report(
     language: str = "",
     session_id: str = "",
     duration_seconds: int = 0,
+    school_id: str = "",
 ) -> str:
-    """把内存中的通话记录转写成三段式小结; 必经 Brain, 失败抛 VoiceServiceError。"""
+    """把内存中的通话记录转写成三段式小结; 必经 Brain, 失败抛 VoiceServiceError。
+
+    G-16 (P7): the school id rides ``X-School-Id`` — the summary leg's text
+    can trip the brain's emergency gate too, and its alert should carry the
+    school instead of an empty string.
+    """
     internal_token = os.environ.get("BRAIN_INTERNAL_TOKEN", "").strip()
     if not internal_token:
         raise VoiceServiceError("BRAIN_NOT_CONFIGURED")
@@ -109,6 +115,8 @@ async def summarize_session_report(
         "Authorization": f"Bearer {internal_token}",
         "X-Minna-Channel": "summary",
     }
+    if school_id.strip():
+        headers["X-School-Id"] = school_id.strip()
     if language.strip():
         headers["X-Minna-Language"] = language.strip()
     lines = [line[:2000] for line in transcript_lines[:200] if line.strip()]

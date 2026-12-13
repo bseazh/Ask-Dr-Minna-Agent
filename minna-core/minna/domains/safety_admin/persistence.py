@@ -52,8 +52,38 @@ DEFAULT_ALERT_THRESHOLD = 3
 
 _ALERT_COLUMNS = (
     "id, school_id, user_id, session_id, alert_type, status, delivery_status, "
-    "source, acknowledged_by, handled_note, created_at, acknowledged_at, resolved_at"
+    "source, acknowledged_by, handled_note, tier, created_at, acknowledged_at, resolved_at"
 )
+
+# WP6.2b (P7/Q-6): the three triage tiers. ``watch`` is reserved for future
+# light-signal rules — the current system never emits it, and the on-call
+# manual says "when unsure, treat as the higher band".
+TIER_WATCH = "watch"
+TIER_FOLLOWUP = "followup"
+TIER_URGENT = "urgent"
+TIERS = (TIER_WATCH, TIER_FOLLOWUP, TIER_URGENT)
+
+# Reason codes that mean bodily safety → ``urgent`` regardless of source.
+# Everything else reported by the guardrail is still ``urgent`` (the
+# guardrail only opens for self-harm lines today); manual ``other`` is the
+# one path that lands at ``followup``.
+_URGENT_REASON_CODES = frozenset(
+    {"self_harm_or_abuse", "child_at_risk", "medical_emergency", "weapons_or_violence"}
+)
+
+
+def tier_for(source: str, alert_type: str) -> str:
+    """Q-6 triage: which band an alert lands in at creation time.
+
+    Guardrail reports are always ``urgent`` (the brain only reports
+    self-harm lines). Manual registrations take ``urgent`` for the four
+    bodily-safety codes and ``followup`` for ``other``. ``watch`` is never
+    auto-assigned today. This rule mirrors the backfill CASE in migration
+    ``0008_alert_tiers_pilot_config`` — keep the pair in sync.
+    """
+    if source == "guardrail" or alert_type in _URGENT_REASON_CODES:
+        return TIER_URGENT
+    return TIER_FOLLOWUP
 
 
 def utcnow() -> datetime:
@@ -86,6 +116,9 @@ def alert_from_row(row: Any) -> dict[str, Any]:
         "delivery_status": row["delivery_status"],
         "handled_by": row["acknowledged_by"],
         "handled_note": row["handled_note"] or "",
+        # WP6.2b (P7): triage tier; legacy rows were backfilled by migration
+        # 0008, so the value is always one of TIERS.
+        "tier": row["tier"] or TIER_FOLLOWUP,
         "created_at": _iso(row["created_at"]),
         "acknowledged_at": _iso(row["acknowledged_at"]),
         "resolved_at": _iso(row["resolved_at"]),
@@ -105,15 +138,21 @@ def insert_alert(
     source: str,
     actor_note: str = "",
 ) -> dict[str, Any]:
-    """Create an open alert; delivery stays unconfirmed by construction."""
+    """Create an open alert; delivery stays unconfirmed by construction.
+
+    The triage tier (P7/Q-6) is decided here from ``source`` + ``alert_type``
+    so every writer (guardrail endpoint, manual trigger) lands in the right
+    band without having to know the rule.
+    """
+    tier = tier_for(source, alert_type)
     with get_session_factory()() as session:
         session.execute(
             text(
                 "INSERT INTO safety_alerts "
                 "(id, school_id, user_id, session_id, alert_type, status, delivery_status, "
-                "notified_channels, source, handled_note) "
+                "notified_channels, source, handled_note, tier) "
                 "VALUES (:id, :school_id, :user_id, :session_id, :alert_type, 'open', 'pending', "
-                "'{}'::jsonb, :source, :note)"
+                "'{}'::jsonb, :source, :note, :tier)"
             ),
             {
                 "id": alert_id,
@@ -123,6 +162,7 @@ def insert_alert(
                 "alert_type": alert_type,
                 "source": source,
                 "note": actor_note,
+                "tier": tier,
             },
         )
         session.add(
@@ -147,12 +187,13 @@ def fetch_alert(alert_id: str) -> dict[str, Any] | None:
 
 
 def list_alerts() -> list[dict[str, Any]]:
-    """Newest alerts first so the on-call desk sees fresh incidents on top."""
+    """Urgent tier on top (Q-6), newest first within each band."""
     stmt = text(
-        f"SELECT {_ALERT_COLUMNS} FROM safety_alerts ORDER BY created_at DESC, id DESC LIMIT 500"
+        f"SELECT {_ALERT_COLUMNS} FROM safety_alerts "
+        "ORDER BY (tier = :urgent) DESC, created_at DESC, id DESC LIMIT 500"
     )
     with get_engine().connect() as conn:
-        rows = conn.execute(stmt).mappings().all()
+        rows = conn.execute(stmt, {"urgent": TIER_URGENT}).mappings().all()
     return [alert_from_row(row) for row in rows]
 
 
@@ -517,6 +558,116 @@ def set_school_alert_threshold(school_id: str, threshold: int | None) -> bool:
         ).rowcount
         session.commit()
     return bool(updated)
+
+
+# ---------------------------------------------------------------------------
+# pilot configuration (WP6.2b / P6, Q-5)
+# ---------------------------------------------------------------------------
+
+_PILOT_COLUMNS = (
+    "id, name, pilot_started_at, pilot_ends_at, member_cap, paused"
+)
+
+
+def _pilot_from_row(row: Any, parent_count: int) -> dict[str, Any]:
+    return {
+        "school_id": str(row["id"]),
+        "school_name": str(row["name"] or ""),
+        "pilot_started_at": row["pilot_started_at"].isoformat() if row["pilot_started_at"] else None,
+        "pilot_ends_at": row["pilot_ends_at"].isoformat() if row["pilot_ends_at"] else None,
+        "member_cap": int(row["member_cap"]) if row["member_cap"] is not None else None,
+        "paused": bool(row["paused"]),
+        "parent_count": parent_count,
+    }
+
+
+def fetch_school_pilot(school_id: str) -> dict[str, Any] | None:
+    """One school's pilot config + current parent headcount; None if unknown."""
+    with get_engine().connect() as conn:
+        row = conn.execute(
+            text(f"SELECT {_PILOT_COLUMNS} FROM schools WHERE id = :sid"),
+            {"sid": school_id},
+        ).mappings().first()
+        if row is None:
+            return None
+        parents = int(
+            conn.execute(
+                text("SELECT count(*) FROM users WHERE school_id = :sid AND role = 'parent'"),
+                {"sid": school_id},
+            ).scalar_one()
+        )
+    return _pilot_from_row(row, parents)
+
+
+def update_school_pilot(
+    school_id: str,
+    *,
+    pilot_started_at: str | None,
+    pilot_ends_at: str | None,
+    member_cap: int | None,
+    paused: bool,
+) -> bool:
+    """Full PUT of the pilot config. Date strings arrive pre-validated
+    (ISO ``YYYY-MM-DD``) from the router; the router also enforces Q-5's
+    "start and end required" at save time. Returns False if school unknown."""
+    with get_session_factory()() as session:
+        updated = session.execute(
+            text(
+                "UPDATE schools SET pilot_started_at = :started, pilot_ends_at = :ends, "
+                "member_cap = :cap, paused = :paused WHERE id = :sid"
+            ),
+            {
+                "started": pilot_started_at,
+                "ends": pilot_ends_at,
+                "cap": member_cap,
+                "paused": paused,
+                "sid": school_id,
+            },
+        ).rowcount
+        session.commit()
+    return bool(updated)
+
+
+def school_parent_count(school_id: str) -> int:
+    """Live parent-account headcount for the P6 member cap."""
+    with get_engine().connect() as conn:
+        return int(
+            conn.execute(
+                text("SELECT count(*) FROM users WHERE school_id = :sid AND role = 'parent'"),
+                {"sid": school_id},
+            ).scalar_one()
+        )
+
+
+def pilot_admission_error(school_id: str, *, today: Any = None) -> str | None:
+    """P6 gate: why a NEW session may not start, or None when admitted.
+
+    Q-5: paused or past-the-end schools cannot start NEW conversations;
+    anything already in flight is untouched (this gate only runs at admit /
+    queue-promotion time). An unconfigured school (NULL dates, not paused)
+    is never gated — backwards compatible with every school that existed
+    before the pilot config UI. Date-level granularity: ``today`` defaults
+    to the UTC date.
+    """
+    if today is None:
+        today = utcnow().date()
+    with get_engine().connect() as conn:
+        row = conn.execute(
+            text(
+                "SELECT paused, pilot_started_at, pilot_ends_at FROM schools WHERE id = :sid"
+            ),
+            {"sid": school_id},
+        ).first()
+    if row is None:
+        return None  # unknown school rows keep the legacy open behaviour
+    paused, started, ends = row[0], row[1], row[2]
+    if bool(paused):
+        return "PILOT_PAUSED"
+    if ends is not None and today > ends:
+        return "PILOT_ENDED"
+    if started is not None and today < started:
+        return "PILOT_NOT_STARTED"
+    return None
 
 
 # ---------------------------------------------------------------------------
