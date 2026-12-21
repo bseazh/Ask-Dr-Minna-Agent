@@ -128,13 +128,12 @@ class TestConfirmedWelcomeCopy:
 
 
 class TestGreetingDeliveryContract:
-    """The greeting still rides the first client_media_ready event exactly
-    once (greeting_sent latch in minna_voice), BEFORE any user turn, and it
-    comes from ``greeting_for`` — the server copy with the legacy fallback."""
+    """Proactive welcome greeting is disabled: on client_media_ready the agent
+    stays silent (idle) and only speaks in response to user turns."""
 
-    def test_greeting_is_sourced_from_greeting_for_not_the_brain(self):
+    def test_client_media_ready_stays_silent_until_user_asks(self):
         import inspect
 
         source = inspect.getsource(agent)
-        assert "greeting = await greeting_for(language)" in source
-        assert "session.say(greeting" in source
+        assert "session.say(greeting" not in source
+        assert 'bridge.send_avatar_status("idle")' in source

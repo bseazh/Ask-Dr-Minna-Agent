@@ -632,28 +632,9 @@ async def minna_voice(ctx: JobContext) -> None:
             if greeting_sent:
                 return
             greeting_sent = True
-
-            async def _speak_greeting() -> None:
-                try:
-                    # FR-028 (D-20): the confirmed welcome copy from the business API,
-                    # verbatim; legacy per-language lines only on fetch failure.
-                    greeting = await greeting_for(language)
-                    bridge.send_avatar_status("speaking")
-                    bridge.send_transcript("assistant", greeting, True)
-                    await session.say(greeting, allow_interruptions=True)
-                except asyncio.CancelledError:
-                    raise
-                except Exception as exc:
-                    logger.warning(
-                        "greeting playback failed session=%s: %s",
-                        session_id,
-                        type(exc).__name__,
-                    )
-                    bridge.send_avatar_status("idle")
-
-            # Run asynchronously so ws_bridge can immediately process
-            # text_input / interrupt even if TTS is slow or rate-limited.
-            asyncio.create_task(_speak_greeting())
+            # Proactive welcome greeting disabled per product requirement:
+            # stay silent on entry and only respond when the user asks.
+            bridge.send_avatar_status("idle")
         elif evt_type == "ledger_pause":
             # FR-027 hook ③: the parent is inside a toolbox/PDF moment; the
             # billing clock pauses server-side and locally. Never auto-resumes.

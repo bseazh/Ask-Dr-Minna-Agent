@@ -155,7 +155,6 @@ const statusPill = computed<'connecting' | 'welcome' | 'listening' | 'replying' 
   if (baiduAvatarError.value) return 'error'
   if (toolboxOpen.value) return 'toolbox'
   if (!baiduAvatarReady.value) return 'connecting'
-  if (!greetingSeen.value) return 'welcome'
   if (avatarStatus.value === 'speaking' || avatarStatus.value === 'processing') return 'replying'
   return 'listening'
 })
