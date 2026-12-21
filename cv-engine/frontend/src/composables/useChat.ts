@@ -510,7 +510,11 @@ export function useChat(sessionId: () => string, audioHandler?: (event: MinnaAud
             const responseId = turnSeq ? `voice-${turnSeq}` : (activeResponseId.value || `voice-${Date.now()}`)
 
             if (data.is_final) {
-              const finalText = data.text || voiceDrafts.get(responseId) || (activeResponseId.value === responseId ? currentVoiceResponse.value : '')
+              const draft = voiceDrafts.get(responseId) || (activeResponseId.value === responseId ? currentVoiceResponse.value : '')
+              const incoming = data.text || ''
+              const finalText = draft && incoming && !incoming.startsWith(draft)
+                ? (draft + incoming)
+                : (incoming || draft)
               if (finalText) {
                 upsertMessage({
                   id: responseId,

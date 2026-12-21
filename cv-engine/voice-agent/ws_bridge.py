@@ -108,7 +108,7 @@ class ServerWSBridge:
 
     def send_transcript(self, speaker: str, text: str, is_final: bool) -> None:
         cleaned = (text or "").strip()
-        if not cleaned:
+        if not cleaned and not (is_final and speaker == "assistant"):
             return
         self.send_nowait(format_transcript_event(speaker, cleaned, is_final))
 

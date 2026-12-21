@@ -434,6 +434,7 @@ class MinnaVoiceAssistant(Agent):
 
     async def llm_node(self, chat_ctx, tools, model_settings):
         buf = ""
+        emitted_any = False
         async for chunk in Agent.default.llm_node(self, self._trim_chat_ctx(chat_ctx), tools, model_settings):
             text = ""
             if isinstance(chunk, str):
@@ -446,10 +447,14 @@ class MinnaVoiceAssistant(Agent):
                 buf += text
                 if any(ch in buf for ch in ("。", "！", "？", "!", "?", chr(10))) or len(buf) >= 24:
                     self._on_assistant_chunk(buf, False)
+                    emitted_any = True
                     buf = ""
             yield chunk
-        if buf and self._on_assistant_chunk is not None:
-            self._on_assistant_chunk(buf, True)
+        if self._on_assistant_chunk is not None:
+            if buf:
+                self._on_assistant_chunk(buf, True)
+            elif emitted_any:
+                self._on_assistant_chunk("", True)
 
 
 def _load_silero_vad(silence_s: float = DEFAULT_VAD_SILENCE_S):
