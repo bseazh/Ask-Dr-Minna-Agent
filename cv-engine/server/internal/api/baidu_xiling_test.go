@@ -337,14 +337,26 @@ func TestBaiduXilingBasicVideoSubmitAndQuery(t *testing.T) {
 	if !ok {
 		t.Fatalf("expected ttsParams, got %#v", submitBody)
 	}
-	if ttsParams["person"] != "person-1" || ttsParams["lan"] != "Chinese" || ttsParams["speed"] != "6" || ttsParams["volume"] != "7" || ttsParams["pitch"] != "4" {
+	if ttsParams["person"] != "person-1" || ttsParams["lan"] != "Chinese" || ttsParams["speed"] != float64(6) || ttsParams["volume"] != float64(7) || ttsParams["pitch"] != float64(4) {
 		t.Fatalf("unexpected ttsParams: %#v", ttsParams)
 	}
 	if submitBody["backgroundImageUrl"] != "https://public.example.com/background.png" || submitBody["autoAnimoji"] != true {
 		t.Fatalf("unexpected background/animoji fields: %#v", submitBody)
 	}
-	if _, ok := submitBody["dhParams"]; ok {
-		t.Fatalf("basic submit must not send dhParams: %#v", submitBody)
+	dhParams, ok := submitBody["dhParams"].(map[string]any)
+	if !ok {
+		t.Fatalf("expected dhParams in basic submit: %#v", submitBody)
+	}
+	pos, ok := dhParams["positionV2"].(map[string]any)
+	if !ok {
+		t.Fatalf("expected positionV2 in dhParams: %#v", dhParams)
+	}
+	loc, ok := pos["location"].(map[string]any)
+	if !ok || loc["top"] != float64(0) || loc["left"] != float64(0) || loc["width"] != float64(1920) || loc["height"] != float64(1080) {
+		t.Fatalf("unexpected dhParams.positionV2.location: %#v", pos)
+	}
+	if _, ok := submitBody["callbackUrl"]; !ok {
+		t.Fatalf("expected callbackUrl in basic submit: %#v", submitBody)
 	}
 
 	task, err := api.queryTask(context.Background(), submission.TaskID, submission.Advanced)

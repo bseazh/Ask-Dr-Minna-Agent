@@ -151,6 +151,33 @@ func TestBaiduXilingOfflineVideoOptionsUseBaiduTTSParams(t *testing.T) {
 	}
 }
 
+func TestBaiduXilingOfflineVideoOptionsDefaults(t *testing.T) {
+	t.Setenv("BAIDU_XILING_OFFLINE_TTS_PERSON", "")
+	t.Setenv("BAIDU_XILING_OFFLINE_TTS_LAN", "")
+	t.Setenv("BAIDU_XILING_OFFLINE_TTS_SPEED", "")
+	t.Setenv("BAIDU_XILING_OFFLINE_TTS_VOLUME", "")
+	t.Setenv("BAIDU_XILING_OFFLINE_TTS_PITCH", "")
+	t.Setenv("BAIDU_XILING_OFFLINE_TRANSPARENT", "")
+	t.Setenv("BAIDU_XILING_OFFLINE_BACKGROUND_IMAGE_URL", "")
+	t.Setenv("BAIDU_XILING_OFFLINE_CALLBACK_URL", "")
+
+	req := newOfflineVideoMultipartRequest(t, "character-id", map[string]string{
+		"text": "hello",
+	})
+	options := baiduXilingOfflineVideoOptionsFromRequest(req, &character.Character{
+		BaiduXiling: &character.BaiduXiling{FigureID: "4016640", Width: 1080, Height: 1920},
+	})
+	if options.Width != 1080 || options.Height != 1920 || !options.Transparent {
+		t.Fatalf("unexpected video options defaults: %+v", options)
+	}
+	if options.TTSPerson != "LMV_10578" || options.TTSSpeed != "5" || options.TTSVolume != "5" || options.TTSPitch != "5" {
+		t.Fatalf("unexpected TTS defaults: %+v", options)
+	}
+	if options.BackgroundImageURL != defaultBaiduXilingOfflineBackgroundImageURL {
+		t.Fatalf("unexpected backgroundImageUrl default: %q", options.BackgroundImageURL)
+	}
+}
+
 func addOfflineVideoAvatarImage(t *testing.T, store *character.Store, characterID string) {
 	t.Helper()
 	image := character.ImageInfo{

@@ -25,7 +25,11 @@ import (
 	"github.com/cyberverse/server/internal/orchestrator"
 )
 
-const offlineVideoRootName = "offline_videos"
+const (
+	offlineVideoRootName                        = "offline_videos"
+	defaultBaiduXilingOfflineTTSPerson          = "LMV_10578"
+	defaultBaiduXilingOfflineBackgroundImageURL = "https://meta-human-editor-test.cdn.bcebos.com/17f8e526-1530-48ab-b02a-1c6138e1da1e/ffda0bfd-a0f5-49cc-bff4-1501ac1aa155/defaultBg.png"
+)
 
 var offlineVideoMu sync.Mutex
 
@@ -102,6 +106,7 @@ type baiduXilingOfflineVideoOptions struct {
 	TTSPitch           string
 	BackgroundImageURL string
 	AutoAnimoji        bool
+	CallbackURL        string
 }
 
 func (r *Router) handleListOfflineVideos(w http.ResponseWriter, req *http.Request) {
@@ -319,6 +324,7 @@ func (r *Router) handleCreateBaiduXilingOfflineVideo(w http.ResponseWriter, req 
 			Transparent:        videoOptions.Transparent,
 			BackgroundImageURL: videoOptions.BackgroundImageURL,
 			AutoAnimoji:        videoOptions.AutoAnimoji,
+			CallbackURL:        videoOptions.CallbackURL,
 		},
 	}
 	go r.runBaiduXilingOfflineVideoJob(runInput)
@@ -643,21 +649,22 @@ func baiduXilingOfflineVideoOptionsFromRequest(req *http.Request, ch *character.
 	defaultWidth, defaultHeight := baiduXilingOfflineResolution(ch)
 	width := parsePositiveInt(strings.TrimSpace(req.FormValue("width")), defaultWidth, 3840)
 	height := parsePositiveInt(strings.TrimSpace(req.FormValue("height")), defaultHeight, 3840)
-	transparentDefault := parseOfflineVideoBool(os.Getenv("BAIDU_XILING_OFFLINE_TRANSPARENT"), false)
+	transparentDefault := parseOfflineVideoBool(os.Getenv("BAIDU_XILING_OFFLINE_TRANSPARENT"), true)
 	options := baiduXilingOfflineVideoOptions{
 		Width:              width,
 		Height:             height,
 		Transparent:        parseOfflineVideoBool(req.FormValue("transparent"), transparentDefault),
-		TTSPerson:          defaultString(req.FormValue("tts_person"), os.Getenv("BAIDU_XILING_OFFLINE_TTS_PERSON")),
-		TTSLan:             defaultString(defaultString(req.FormValue("tts_lan"), os.Getenv("BAIDU_XILING_OFFLINE_TTS_LAN")), "auto"),
+		TTSPerson:          defaultString(defaultString(req.FormValue("tts_person"), os.Getenv("BAIDU_XILING_OFFLINE_TTS_PERSON")), defaultBaiduXilingOfflineTTSPerson),
+		TTSLan:             defaultString(req.FormValue("tts_lan"), os.Getenv("BAIDU_XILING_OFFLINE_TTS_LAN")),
 		TTSSpeed:           offlineVideoTTSNumber(req.FormValue("tts_speed"), os.Getenv("BAIDU_XILING_OFFLINE_TTS_SPEED")),
 		TTSVolume:          offlineVideoTTSNumber(req.FormValue("tts_volume"), os.Getenv("BAIDU_XILING_OFFLINE_TTS_VOLUME")),
 		TTSPitch:           offlineVideoTTSNumber(req.FormValue("tts_pitch"), os.Getenv("BAIDU_XILING_OFFLINE_TTS_PITCH")),
-		BackgroundImageURL: defaultString(req.FormValue("background_image_url"), os.Getenv("BAIDU_XILING_OFFLINE_BACKGROUND_IMAGE_URL")),
+		BackgroundImageURL: defaultString(defaultString(req.FormValue("background_image_url"), os.Getenv("BAIDU_XILING_OFFLINE_BACKGROUND_IMAGE_URL")), defaultBaiduXilingOfflineBackgroundImageURL),
 		AutoAnimoji: parseOfflineVideoBool(
 			req.FormValue("auto_animoji"),
 			parseOfflineVideoBool(os.Getenv("BAIDU_XILING_OFFLINE_AUTO_ANIMOJI"), false),
 		),
+		CallbackURL: defaultString(req.FormValue("callback_url"), os.Getenv("BAIDU_XILING_OFFLINE_CALLBACK_URL")),
 	}
 	return options
 }

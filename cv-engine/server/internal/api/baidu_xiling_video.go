@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -45,6 +46,7 @@ type baiduXilingAdvancedVideoSubmitInput struct {
 	Transparent        bool
 	BackgroundImageURL string
 	AutoAnimoji        bool
+	CallbackURL        string
 }
 
 type baiduXilingAdvancedVideoTask struct {
@@ -134,13 +136,11 @@ func (c baiduXilingAdvancedVideoClient) submit(ctx context.Context, in baiduXili
 		text = "Offline video"
 	}
 
-	ttsParams := map[string]string{
-		"speed":  defaultString(in.TTSSpeed, "5"),
-		"volume": defaultString(in.TTSVolume, "5"),
-		"pitch":  defaultString(in.TTSPitch, "5"),
-	}
-	if person := strings.TrimSpace(in.TTSPerson); person != "" {
-		ttsParams["person"] = person
+	ttsParams := map[string]any{
+		"person": defaultString(in.TTSPerson, "LMV_10578"),
+		"speed":  parseOfflineTTSNumber(in.TTSSpeed, 5),
+		"volume": parseOfflineTTSNumber(in.TTSVolume, 5),
+		"pitch":  parseOfflineTTSNumber(in.TTSPitch, 5),
 	}
 	if lan := strings.TrimSpace(in.TTSLan); lan != "" {
 		ttsParams["lan"] = lan
@@ -174,6 +174,18 @@ func (c baiduXilingAdvancedVideoClient) submit(ctx context.Context, in baiduXili
 		payload["templateId"] = templateID
 		submitPath = baiduXilingAdvancedVideoSubmitPath
 		advanced = true
+	} else {
+		payload["dhParams"] = map[string]any{
+			"positionV2": map[string]any{
+				"location": map[string]any{
+					"top":    0,
+					"left":   0,
+					"width":  width,
+					"height": height,
+				},
+			},
+		}
+		payload["callbackUrl"] = strings.TrimSpace(in.CallbackURL)
 	}
 	if title := truncateRunes(strings.TrimSpace(in.Title), 30); title != "" {
 		payload["title"] = title
@@ -279,6 +291,20 @@ func defaultString(value, fallback string) string {
 		return strings.TrimSpace(value)
 	}
 	return fallback
+}
+
+func parseOfflineTTSNumber(raw string, fallback int) int {
+	n, err := strconv.Atoi(strings.TrimSpace(raw))
+	if err != nil {
+		return fallback
+	}
+	if n < 0 {
+		return 0
+	}
+	if n > 15 {
+		return 15
+	}
+	return n
 }
 
 func truncateRunes(value string, max int) string {
