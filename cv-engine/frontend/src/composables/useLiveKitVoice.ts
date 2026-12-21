@@ -164,10 +164,17 @@ export function useLiveKitVoice(options: LiveKitVoiceOptions = {}) {
       // playsinline keeps iOS Safari from hijacking the page into fullscreen.
       remoteAudioEl.setAttribute('playsinline', '')
     }
+    const keepSilent = remoteAudioEl.dataset.silent === '1'
     // attach() wires srcObject and starts playback; Safari / iOS allow it
     // because the call itself started from a tap (sticky user activation).
+    // livekit-client's track.attach() may reset muted/volume on the element,
+    // so re-assert silence whenever the avatar stage owns audible playback.
     playbackBlocked.value = false
     track.attach(remoteAudioEl)
+    if (keepSilent) {
+      remoteAudioEl.muted = true
+      remoteAudioEl.volume = 0
+    }
     remoteAudioEl.play().catch(() => {
       // Autoplay policy refused: surface the tap-to-resume hint, the call
       // itself stays alive.

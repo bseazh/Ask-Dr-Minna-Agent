@@ -296,6 +296,8 @@ function ensureMutedRemoteElement(): HTMLAudioElement {
   const el = document.createElement('audio')
   el.autoplay = true
   el.muted = true
+  el.volume = 0
+  el.dataset.silent = '1'
   el.setAttribute('playsinline', '')
   return el
 }
@@ -469,7 +471,7 @@ watch(baiduAvatarReady, (ready) => {
 
 // --- conversation panel -----------------------------------------------------
 const chatDraft = ref('')
-const chatExpanded = ref(false)
+const chatExpanded = ref(true)
 
 const logTurns = computed(() => {
   const list: { key: string; role: 'parent' | 'doctor'; content: string; citations?: ChatKnowledgeCitation[] }[] = []
@@ -487,10 +489,8 @@ const logTurns = computed(() => {
 
 const doctorThinking = computed(() => avatarStatus.value === 'processing' && !currentLLMResponse.value.trim())
 
-// WP5: captions (the conversation text) default OFF on the call page — the
-// parent is here to talk, not to read. The topbar toggle reveals both sides'
-// bubbles plus the thinking line; nothing renders while it is off.
-const captionsOn = ref(false)
+// Default captions ON so parents can follow both voice and text simultaneously.
+const captionsOn = ref(true)
 
 function sendChatText() {
   const text = chatDraft.value.trim()
