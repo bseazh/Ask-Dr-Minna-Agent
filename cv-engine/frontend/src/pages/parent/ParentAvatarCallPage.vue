@@ -484,7 +484,6 @@ async function endCall() {
   if (ended) return
   ended = true
   lk.stop()
-  stopAudioTap()
   chatDisconnect()
   stopLedgerWatchers()
   const durationSeconds = callStartedAt.value
