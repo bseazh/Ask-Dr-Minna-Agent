@@ -698,6 +698,9 @@ func (r *Router) handleDeleteSession(w http.ResponseWriter, req *http.Request) {
 		}
 	}
 
+	if r.agentHub != nil {
+		r.agentHub.ClearPending(id)
+	}
 	r.sessionMgr.Delete(id)
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -787,9 +790,10 @@ func (r *Router) handleWebSocket(w http.ResponseWriter, req *http.Request) {
 					}
 				}
 			case "client_media_ready":
-				if r.agentHub != nil && r.agentHub.HasAgent(sessionID) {
-					r.agentHub.SendJSON(sessionID, msg)
-				} else if r.orch != nil {
+				if r.agentHub != nil && r.agentHub.EnqueueOrSend(sessionID, msg) {
+					return
+				}
+				if r.orch != nil {
 					go func() {
 						log.Printf("client_media_ready received for session %s", sessionID)
 						if err := r.orch.HandleClientMediaReady(context.Background(), sessionID); err != nil {

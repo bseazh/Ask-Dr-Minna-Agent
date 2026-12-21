@@ -15,17 +15,21 @@ type agentConn struct {
 	send      chan []byte
 }
 
+const maxPendingAgentMessages = 16
+
 // AgentHub manages WebSocket connections from the Python livekit-agents
 // voice-agent worker, relaying browser events to the agent and agent events
 // (transcript, avatar_status, error) to the browser Hub.
 type AgentHub struct {
-	mu     sync.RWMutex
-	agents map[string]*agentConn
+	mu      sync.RWMutex
+	agents  map[string]*agentConn
+	pending map[string][][]byte
 }
 
 func NewAgentHub() *AgentHub {
 	return &AgentHub{
-		agents: make(map[string]*agentConn),
+		agents:  make(map[string]*agentConn),
+		pending: make(map[string][][]byte),
 	}
 }
 
@@ -56,6 +60,41 @@ func (ah *AgentHub) SendJSON(sessionID string, payload any) bool {
 	}
 }
 
+// EnqueueOrSend delivers payload immediately if the voice-agent for sessionID
+// is already connected, or buffers it so it is replayed as soon as the agent
+// connects via ServeAgentWS. Returns true when delivered immediately.
+func (ah *AgentHub) EnqueueOrSend(sessionID string, payload any) bool {
+	data, err := json.Marshal(payload)
+	if err != nil {
+		return false
+	}
+	ah.mu.Lock()
+	if ag, ok := ah.agents[sessionID]; ok {
+		ah.mu.Unlock()
+		select {
+		case ag.send <- data:
+			return true
+		default:
+			log.Printf("agent_hub: dropping message for slow voice-agent session %s", sessionID)
+			return false
+		}
+	}
+	queue := ah.pending[sessionID]
+	if len(queue) < maxPendingAgentMessages {
+		ah.pending[sessionID] = append(queue, data)
+	}
+	ah.mu.Unlock()
+	log.Printf("agent_hub: queued early event for session %s pending voice-agent ws_bridge", sessionID)
+	return false
+}
+
+// ClearPending drops any buffered pre-connect events for a closed session.
+func (ah *AgentHub) ClearPending(sessionID string) {
+	ah.mu.Lock()
+	delete(ah.pending, sessionID)
+	ah.mu.Unlock()
+}
+
 func (ah *AgentHub) register(ag *agentConn) {
 	ah.mu.Lock()
 	if old, ok := ah.agents[ag.sessionID]; ok {
@@ -63,7 +102,19 @@ func (ah *AgentHub) register(ag *agentConn) {
 		_ = old.conn.Close()
 	}
 	ah.agents[ag.sessionID] = ag
+	queued := ah.pending[ag.sessionID]
+	delete(ah.pending, ag.sessionID)
+	for _, data := range queued {
+		select {
+		case ag.send <- data:
+		default:
+			log.Printf("agent_hub: dropping queued message for session %s", ag.sessionID)
+		}
+	}
 	ah.mu.Unlock()
+	if len(queued) > 0 {
+		log.Printf("agent_hub: replayed %d queued event(s) to voice-agent session %s", len(queued), ag.sessionID)
+	}
 }
 
 func (ah *AgentHub) unregister(ag *agentConn) {
