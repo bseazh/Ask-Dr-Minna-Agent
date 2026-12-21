@@ -133,7 +133,25 @@ def _rate_limit() -> float:
     return max(0.5, min(2.0, value))
 
 
-_BAIDU_PCM_CHUNK_MAX_BYTES = 16000  # 0.5s @ 16kHz PCM16, well under Baidu's 48000B limit
+_BAIDU_PCM_CHUNK_TARGET_BYTES = 24000  # 0.75s @ 16kHz PCM16 (even, <= 48000B Baidu limit)
+_BAIDU_PCM_CHUNK_MAX_BYTES = 48000
+
+
+def _apply_tail_fadeout(pcm: bytes, fade_samples: int = 320) -> bytes:
+    """Apply a 20ms linear fade-out at the end of PCM16 to prevent end-of-turn pops."""
+    total_samples = len(pcm) // 2
+    if total_samples == 0:
+        return pcm
+    n = min(fade_samples, total_samples)
+    buf = bytearray(pcm[: total_samples * 2])
+    start = total_samples - n
+    for i in range(n):
+        idx = (start + i) * 2
+        sample = int.from_bytes(buf[idx : idx + 2], "little", signed=True)
+        scale = (n - 1 - i) / max(1, n)
+        faded = max(-32768, min(32767, int(sample * scale)))
+        buf[idx : idx + 2] = faded.to_bytes(2, "little", signed=True)
+    return bytes(buf)
 
 
 class _CountingEmitter:
@@ -142,6 +160,7 @@ class _CountingEmitter:
         self._request_id = request_id
         self._on_pcm_chunk = on_pcm_chunk
         self._sent_first = False
+        self._pcm_buf = bytearray()
         self.pushed = 0
         self.bytes = 0
 
@@ -156,15 +175,35 @@ class _CountingEmitter:
         self.bytes += len(frame)
         self._inner.push(frame)
         if self._on_pcm_chunk is not None and frame:
-            for offset in range(0, len(frame), _BAIDU_PCM_CHUNK_MAX_BYTES):
-                chunk = frame[offset : offset + _BAIDU_PCM_CHUNK_MAX_BYTES]
-                if not chunk:
-                    continue
+            self._pcm_buf.extend(frame)
+            # Keep at least one non-empty even chunk in _pcm_buf so finish()
+            # always sends the final chunk with last=True and real PCM bytes
+            # (matching Go orchestrator.runRelaySpeechAudio).
+            while len(self._pcm_buf) >= _BAIDU_PCM_CHUNK_TARGET_BYTES + 2:
+                chunk = bytes(self._pcm_buf[:_BAIDU_PCM_CHUNK_TARGET_BYTES])
+                del self._pcm_buf[:_BAIDU_PCM_CHUNK_TARGET_BYTES]
                 self._on_pcm_chunk(self._request_id, chunk, not self._sent_first, False)
                 self._sent_first = True
 
     def finish(self) -> None:
-        if self._on_pcm_chunk is not None and self._sent_first:
+        if self._on_pcm_chunk is None:
+            return
+        even_len = len(self._pcm_buf) - (len(self._pcm_buf) % 2)
+        if even_len > 0:
+            tail = bytes(self._pcm_buf[:even_len])
+            self._pcm_buf.clear()
+            offset = 0
+            while offset < len(tail):
+                end = min(offset + _BAIDU_PCM_CHUNK_MAX_BYTES, len(tail))
+                is_last = end >= len(tail)
+                part = tail[offset:end]
+                if is_last:
+                    part = _apply_tail_fadeout(part)
+                self._on_pcm_chunk(self._request_id, part, not self._sent_first, is_last)
+                self._sent_first = True
+                offset = end
+            self._sent_first = False
+        elif self._sent_first:
             self._on_pcm_chunk(self._request_id, b"", False, True)
             self._sent_first = False
 
