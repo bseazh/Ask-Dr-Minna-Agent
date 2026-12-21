@@ -69,6 +69,7 @@ const {
   connect: chatConnect,
   disconnect: chatDisconnect,
   loadHistory,
+  registerBaiduXilingAudioHandler,
   sendWSMessage,
   interrupt: interruptDoctor,
 } = useChat(() => sessionId.value)
@@ -273,58 +274,10 @@ async function flushBaiduVoiceFallbackAudio() {
   }
 }
 
-// --- LiveKit audio tap (FR-026: 声音由浏览器喂给百度数字人) -----------------
-// The voice-agent publishes the synthesized reply into the room. The browser
-// taps that remote track through WebAudio, decimates it to the Baidu render
-// rate, and streams PCM16 frames to the player as AUDIO_STREAM_RENDER events
-// — the avatar renders picture + lip-sync from exactly the audio the parent
-// hears. A muted <audio> keeps the raw playback silent so nothing double-plays.
-const METERED_ELEMENT_FALLBACK_RATE = 16000
-const TAP_FRAME_SAMPLES = 1600 // 100 ms of PCM16 @16k per Baidu event
-
-let tapCtx: AudioContext | null = null
-let tapSource: MediaStreamAudioSourceNode | null = null
-let tapProcessor: ScriptProcessorNode | null = null
-let tapSilentGain: GainNode | null = null
-let tapSampleRate = METERED_ELEMENT_FALLBACK_RATE
-let tapPending: number[] = []
-let replyRequestId = ''
-let replyFirstChunkPending = false
-let replyTurnSeq = 0
-
-function ensureMutedRemoteElement(): HTMLAudioElement {
-  const el = document.createElement('audio')
-  el.autoplay = true
-  el.muted = true
-  el.volume = 0
-  el.dataset.silent = '1'
-  el.setAttribute('playsinline', '')
-  return el
-}
-
-function downsampleToInt16(input: Float32Array, ratio: number): number[] {
-  const out: number[] = []
-  for (let i = 0; i < input.length; i += ratio) {
-    const s = Math.max(-1, Math.min(1, input[i]))
-    out.push(Math.round(s * 32767))
-  }
-  return out
-}
-
-function pcm16ToBase64(samples: number[]): string {
-  const bytes = new Uint8Array(samples.length * 2)
-  const view = new DataView(bytes.buffer)
-  for (let i = 0; i < samples.length; i++) {
-    view.setInt16(i * 2, samples[i], true)
-  }
-  let binary = ''
-  const CHUNK = 0x8000
-  for (let i = 0; i < bytes.length; i += CHUNK) {
-    binary += String.fromCharCode(...bytes.subarray(i, i + CHUNK))
-  }
-  return window.btoa(binary)
-}
-
+// --- Direct lossless 16kHz PCM relay (restored from pre-LiveKit architecture) ---
+// voice-agent relays native 16000Hz mono PCM16 directly from MiniMax TTS over
+// /ws/chat/:id as `baidu_xiling_audio` events — zero WebAudio decimation or
+// Opus resampling distortion, keeping lip-sync and audio silky smooth.
 function feedReplyAudioEvent(event: BaiduXilingAudioEvent) {
   if (baiduVoiceFallbackActive.value) {
     void playBaiduVoiceFallbackEvent(event)
@@ -339,83 +292,23 @@ function feedReplyAudioEvent(event: BaiduXilingAudioEvent) {
   player.sendAudioEvent(event)
 }
 
-function startReplyUtterance() {
-  replyTurnSeq += 1
-  replyRequestId = globalThis.crypto?.randomUUID?.() || `reply-${Date.now()}`
-  replyFirstChunkPending = true
-}
+registerBaiduXilingAudioHandler(feedReplyAudioEvent)
 
-function finishReplyUtterance() {
-  if (!replyRequestId) return
-  feedReplyAudioEvent({ requestId: replyRequestId, audio: '', first: false, last: true, turnSeq: replyTurnSeq })
-  replyRequestId = ''
-  replyFirstChunkPending = false
+// Keep the LiveKit remote <audio> element silent so only Baidu Xiling plays
+// audible lip-synced speech (LiveKit still carries the parent mic for ASR).
+function ensureMutedRemoteElement(): HTMLAudioElement {
+  const el = document.createElement('audio')
+  el.autoplay = true
+  el.muted = true
+  el.volume = 0
+  el.dataset.silent = '1'
+  el.setAttribute('playsinline', '')
+  return el
 }
-
-function handleTappedAudio(input: Float32Array) {
-  if (!replyRequestId) return
-  const ratio = Math.max(1, Math.round(tapSampleRate / METERED_ELEMENT_FALLBACK_RATE))
-  tapPending.push(...downsampleToInt16(input, ratio))
-  while (tapPending.length >= TAP_FRAME_SAMPLES) {
-    const frame = tapPending.splice(0, TAP_FRAME_SAMPLES)
-    feedReplyAudioEvent({
-      requestId: replyRequestId,
-      audio: pcm16ToBase64(frame),
-      first: replyFirstChunkPending,
-      last: false,
-      turnSeq: replyTurnSeq,
-    })
-    replyFirstChunkPending = false
-  }
-}
-
-function stopAudioTap() {
-  try {
-    tapProcessor?.disconnect()
-    tapSource?.disconnect()
-    tapSilentGain?.disconnect()
-  } catch {}
-  tapProcessor = null
-  tapSource = null
-  tapSilentGain = null
-  if (tapCtx && tapCtx.state !== 'closed') void tapCtx.close().catch(() => {})
-  tapCtx = null
-  tapPending = []
-}
-
-watch(lk.remoteAudioTrack, (track) => {
-  if (!track) return
-  stopAudioTap()
-  const AudioContextCtor = window.AudioContext
-    || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
-  if (!AudioContextCtor) return
-  const ctx = new AudioContextCtor()
-  tapCtx = ctx
-  tapSampleRate = ctx.sampleRate
-  tapSource = ctx.createMediaStreamSource(new MediaStream([track]))
-  tapProcessor = ctx.createScriptProcessor(2048, 1, 1)
-  tapProcessor.onaudioprocess = (ev) => {
-    handleTappedAudio(new Float32Array(ev.inputBuffer.getChannelData(0)))
-  }
-  // A zero-gain tail keeps the processing graph pulling (muted output).
-  tapSilentGain = ctx.createGain()
-  tapSilentGain.gain.value = 0
-  tapSource.connect(tapProcessor)
-  tapProcessor.connect(tapSilentGain)
-  tapSilentGain.connect(ctx.destination)
-}, { immediate: true })
 
 lk.setRemoteAudioElement(ensureMutedRemoteElement())
 
-// Utterance boundaries ride the agent state the engine relays: speaking starts
-// a fresh Baidu render request, leaving speaking closes it (last=true).
-watch(avatarStatus, (status, prev) => {
-  if (status === 'speaking' && prev !== 'speaking') {
-    greetingSeen.value = true
-    startReplyUtterance()
-  } else if (prev === 'speaking' && status !== 'speaking') {
-    finishReplyUtterance()
-  }
+watch(avatarStatus, (status) => {
   if (status === 'speaking') {
     greetingSeen.value = true
   }
@@ -672,7 +565,6 @@ onUnmounted(() => {
   clearBaiduAvatarReadyTimer()
   resetBaiduVoiceFallbackPlayback(true)
   stopLedgerWatchers()
-  stopAudioTap()
   lk.stop()
   chatDisconnect()
 })

@@ -133,9 +133,15 @@ def _rate_limit() -> float:
     return max(0.5, min(2.0, value))
 
 
+_BAIDU_PCM_CHUNK_MAX_BYTES = 16000  # 0.5s @ 16kHz PCM16, well under Baidu's 48000B limit
+
+
 class _CountingEmitter:
-    def __init__(self, inner) -> None:
+    def __init__(self, inner, *, request_id: str = "", on_pcm_chunk=None) -> None:
         self._inner = inner
+        self._request_id = request_id
+        self._on_pcm_chunk = on_pcm_chunk
+        self._sent_first = False
         self.pushed = 0
         self.bytes = 0
 
@@ -149,8 +155,21 @@ class _CountingEmitter:
         self.pushed += 1
         self.bytes += len(frame)
         self._inner.push(frame)
+        if self._on_pcm_chunk is not None and frame:
+            for offset in range(0, len(frame), _BAIDU_PCM_CHUNK_MAX_BYTES):
+                chunk = frame[offset : offset + _BAIDU_PCM_CHUNK_MAX_BYTES]
+                if not chunk:
+                    continue
+                self._on_pcm_chunk(self._request_id, chunk, not self._sent_first, False)
+                self._sent_first = True
+
+    def finish(self) -> None:
+        if self._on_pcm_chunk is not None and self._sent_first:
+            self._on_pcm_chunk(self._request_id, b"", False, True)
+            self._sent_first = False
 
     def end_segment(self) -> None:
+        self.finish()
         self._inner.end_segment()
 
 
@@ -352,6 +371,7 @@ class MinimaxTTS(tts.TTS):
         voice_id: str | None = None,
         audit=None,
         key: str | None = None,
+        on_pcm_chunk=None,
     ) -> None:
         super().__init__(
             capabilities=tts.TTSCapabilities(streaming=True),
@@ -359,6 +379,7 @@ class MinimaxTTS(tts.TTS):
             num_channels=1,
         )
         self.audit = audit
+        self.on_pcm_chunk = on_pcm_chunk
         self.language = normalize_language(language)
         self.api_key = key or os.getenv("MINIMAX_API_KEY", "")
         self.ws_url = os.getenv("MINIMAX_TTS_WS_URL", DEFAULT_BIDI_WS_URL)
@@ -459,8 +480,9 @@ class MinimaxDuplex(tts.SynthesizeStream):
     async def _run(self, output_emitter) -> None:
         engine = self._tts
         started = time.monotonic()
+        request_id = uuid.uuid4().hex
         output_emitter.initialize(
-            request_id=uuid.uuid4().hex,
+            request_id=request_id,
             sample_rate=engine.pcm_sample_rate,
             num_channels=1,
             mime_type="audio/pcm",
@@ -469,7 +491,11 @@ class MinimaxDuplex(tts.SynthesizeStream):
         )
         output_emitter.start_segment(segment_id=uuid.uuid4().hex)
 
-        counting = _CountingEmitter(output_emitter)
+        counting = _CountingEmitter(
+            output_emitter,
+            request_id=request_id,
+            on_pcm_chunk=engine.on_pcm_chunk,
+        )
         try:
             session = engine._session
             await session.ensure()
@@ -544,9 +570,10 @@ class MinimaxDuplex(tts.SynthesizeStream):
                 await session.flush(resend_text=last_chunk)
             self._mark_started()
             await asyncio.sleep(0.4)
-            output_emitter.end_segment()
+            counting.end_segment()
             engine._emit("tts_stream_done", frames=counting.pushed, bytes=counting.bytes)
         except asyncio.CancelledError:
+            counting.finish()
             with _SuppressTimeout():
                 await asyncio.wait_for(asyncio.shield(engine._session.cancel()), timeout=1.5)
             engine._emit(
@@ -568,14 +595,19 @@ class MinimaxChunked(tts.ChunkedStream):
 
     async def _run(self, output_emitter) -> None:
         engine = self._tts
+        request_id = uuid.uuid4().hex
         output_emitter.initialize(
-            request_id=uuid.uuid4().hex,
+            request_id=request_id,
             sample_rate=engine.pcm_sample_rate,
             num_channels=1,
             mime_type="audio/pcm",
             frame_size_ms=20,
         )
-        counting = _CountingEmitter(output_emitter)
+        counting = _CountingEmitter(
+            output_emitter,
+            request_id=request_id,
+            on_pcm_chunk=engine.on_pcm_chunk,
+        )
         session = engine._session
         try:
             await session.ensure()
@@ -583,7 +615,9 @@ class MinimaxChunked(tts.ChunkedStream):
             await session.continue_text(self._input_text)
             await session.flush()
             await asyncio.sleep(0.4)
+            counting.finish()
         except asyncio.CancelledError:
+            counting.finish()
             raise
         except APIConnectionError:
             raise

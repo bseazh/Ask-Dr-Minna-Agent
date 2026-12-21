@@ -10,6 +10,7 @@ Go server relays:
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import logging
 import os
@@ -77,7 +78,7 @@ class ServerWSBridge:
         self.on_client_event = on_client_event
         self._ws = None
         self._closed = False
-        self._send_queue: asyncio.Queue[dict] = asyncio.Queue(maxsize=256)
+        self._send_queue: asyncio.Queue[dict] = asyncio.Queue(maxsize=1024)
         self._runner_task: asyncio.Task | None = None
 
     async def start(self) -> None:
@@ -116,6 +117,26 @@ class ServerWSBridge:
 
     def send_error(self, message: str) -> None:
         self.send_nowait({"type": "error", "message": message})
+
+    def send_baidu_xiling_audio(
+        self,
+        request_id: str,
+        pcm_bytes: bytes,
+        first: bool,
+        last: bool,
+        turn_seq: int = 0,
+    ) -> None:
+        """Relay lossless native 16kHz PCM16 directly to Baidu Xiling iframe."""
+        self.send_nowait(
+            {
+                "type": "baidu_xiling_audio",
+                "request_id": request_id,
+                "audio": base64.b64encode(pcm_bytes).decode("ascii") if pcm_bytes else "",
+                "first": bool(first),
+                "last": bool(last),
+                "turn_seq": int(turn_seq),
+            }
+        )
 
     async def _run_loop(self) -> None:
         headers = {}

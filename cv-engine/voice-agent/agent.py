@@ -645,6 +645,12 @@ async def minna_voice(ctx: JobContext) -> None:
                 await ledger.resume()
 
     bridge = ServerWSBridge(session_id, on_client_event=handle_client_event)
+    # Relay native 16kHz PCM16 directly from MiniMax TTS to the browser's
+    # Baidu Xiling iframe (same lossless path used before LiveKit migration),
+    # eliminating browser-side WebAudio decimation stutter and lip-sync drift.
+    synthesis.on_pcm_chunk = lambda req_id, pcm, first, last: bridge.send_baidu_xiling_audio(
+        req_id, pcm, first, last
+    )
     await bridge.start()
     ctx.add_shutdown_callback(bridge.aclose)
 
