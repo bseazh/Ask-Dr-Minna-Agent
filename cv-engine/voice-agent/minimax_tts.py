@@ -32,9 +32,9 @@ VOICE_YUE = "minna_yue_clone01"
 
 _BACKPRESSURE_STATUS = 2205
 _RATE_LIMIT_STATUS = 1002
-_SEND_RETRY_MAX = 6
-_SEND_RETRY_BACKOFF_S = 2.0
-_START_RETRY_MAX = 4
+_SEND_RETRY_MAX = 3
+_SEND_RETRY_BACKOFF_S = 1.0
+_START_RETRY_MAX = 2
 
 _SEND_MODES = ("sentence", "debounce", "throttle")
 _DEFAULT_DEBOUNCE_MS = 700
@@ -238,7 +238,7 @@ class SharedSession:
                 if status not in (0, None):
                     self._dead = RuntimeError(
                         f"minimax tts error {status}: "
-                        f"{(event.get(base_resp) or {}).get(status_msg)}"
+                        f"{(event.get('base_resp') or {}).get('status_msg')}"
                     )
                     return
                 name = event.get("event", "")

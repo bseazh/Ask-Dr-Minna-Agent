@@ -645,12 +645,24 @@ onMounted(async () => {
   // mounted sequence: the stage still shows the connecting veil + controls.
   await chatConnect().catch(() => {})
   if (characterId.value) loadHistory(characterId.value)
-  // Phase 6 (FR-026): join the LiveKit room with the session-center
-  // conversation id — the voice-agent serves ASR/brain/TTS and the ledger.
+  // Phase 6 (FR-026): join the LiveKit room already minted by startEngineL3Call
+  // (reusing the same engine_session_id so no duplicate room or voice-agent is
+  // spawned, and keeping chat WS owned by useChat on this page).
   const language = storedVoiceLanguage()
   callStartedAt.value = Date.now()
   try {
-    await lk.start(language, state.conversation_id)
+    await lk.start(
+      language,
+      state.conversation_id,
+      state.livekit_url && state.livekit_token
+        ? {
+            sessionId: sessionId.value,
+            livekitUrl: state.livekit_url,
+            livekitToken: state.livekit_token,
+            skipWs: true,
+          }
+        : undefined,
+    )
   } catch {
     micReady.value = false
   }

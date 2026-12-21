@@ -25,6 +25,12 @@ import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { getParentToken } from '../../services/parentAuth'
 import {
+  VOICE_LANGUAGES,
+  saveVoiceLanguage,
+  storedVoiceLanguage,
+  type VoiceLanguage,
+} from '../../constants/voiceLanguages'
+import {
   admitL3Call,
   finishL3Call,
   getMyLedger,
@@ -37,7 +43,13 @@ const { locale, t } = useI18n()
 const zh = computed(() => locale.value.startsWith('zh'))
 
 const preparing = ref(false)
+const selectedLanguage = ref<VoiceLanguage>(storedVoiceLanguage())
 const remainingSeconds = ref<number | null>(null)
+
+function selectLanguage(code: VoiceLanguage) {
+  selectedLanguage.value = code
+  saveVoiceLanguage(code)
+}
 const duplicateCall = ref(false)
 const degraded = ref(false)
 const degradedCopy = ref('')
@@ -123,6 +135,7 @@ async function startCall() {
     // land on the cream parent call stage (the dark /session/:id page
     // stays reserved for the /minna/baidu vendor smoke).
     await finishL3Call(admitted.session_id, 0, 'prep_gate').catch(() => {})
+    saveVoiceLanguage(selectedLanguage.value)
     const call = await startEngineL3Call('/parent')
     router.push(`/parent/avatar-call/${call.engine_session_id}`)
   } catch (error) {
@@ -207,6 +220,26 @@ onUnmounted(() => {
         <div class="rule">
           <span class="rule-index">3</span>
           <p class="rule-text">{{ t('parent.prep.rule3') }}</p>
+        </div>
+      </section>
+
+      <section class="prep-lang" aria-label="通话语言">
+        <p class="prep-lang-label">{{ zh ? '选择本次通话语言' : 'Call language' }}</p>
+        <div class="prep-lang-group" role="radiogroup" :aria-label="zh ? '选择本次通话语言' : 'Call language'">
+          <button
+            v-for="opt in VOICE_LANGUAGES"
+            :key="opt.code"
+            type="button"
+            role="radio"
+            class="prep-lang-btn"
+            :class="{ 'is-active': selectedLanguage === opt.code }"
+            :aria-checked="selectedLanguage === opt.code"
+            :aria-label="opt.aria"
+            :data-testid="`prep-lang-${opt.code}`"
+            @click="selectLanguage(opt.code)"
+          >
+            {{ opt.label }}
+          </button>
         </div>
       </section>
 
@@ -442,5 +475,42 @@ onUnmounted(() => {
   font-size: 11px;
   color: var(--color-secondary);
   text-align: center;
+}
+
+.prep-lang {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.prep-lang-label {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-secondary);
+}
+
+.prep-lang-group {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+
+.prep-lang-btn {
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1.5px solid var(--color-border);
+  background: var(--color-surface, #ffffff);
+  color: var(--color-body);
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.prep-lang-btn.is-active {
+  background: var(--color-primary, #2f6f4e);
+  border-color: var(--color-primary, #2f6f4e);
+  color: #ffffff;
 }
 </style>

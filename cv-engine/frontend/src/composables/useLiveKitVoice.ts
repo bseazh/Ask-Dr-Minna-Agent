@@ -105,6 +105,7 @@ export function useLiveKitVoice(options: LiveKitVoiceOptions = {}) {
   let remoteAudioEl: HTMLAudioElement | null = null
   let connectTimer: ReturnType<typeof setTimeout> | null = null
   let disposed = false
+  let ownsEngineSession = true
   /** Deliberate stop: a room disconnect is then expected, not a network loss. */
   let stopping = false
   /** The current spoken reply accumulates into ONE bubble until silence. */
@@ -410,7 +411,11 @@ export function useLiveKitVoice(options: LiveKitVoiceOptions = {}) {
    * established; `failure` then says which retry card to render. There is no
    * fallback engine by design (Spec 17: never a silent downgrade).
    */
-  async function start(language: VoiceLanguage, conversationId?: string): Promise<boolean> {
+  async function start(
+    language: VoiceLanguage,
+    conversationId?: string,
+    existing?: { sessionId: string; livekitUrl: string; livekitToken: string; skipWs?: boolean },
+  ): Promise<boolean> {
     if (disposed) rearm()
     if (phase.value !== 'idle' && phase.value !== 'error') return true
     disposed = false
@@ -444,27 +449,35 @@ export function useLiveKitVoice(options: LiveKitVoiceOptions = {}) {
     }
     startMeter(localStream)
 
-    const characterId = await findPureVoiceCharacterId()
     let livekitUrl = ''
     let livekitToken = ''
-    try {
-      // Pure-audio LiveKit session, no parent identity on purpose: the
-      // minna-core minute-ledger hooks stay silent and the call stays free.
-      const session = await createSession(
-        characterId,
-        'standard',
-        language,
-        undefined,
-        undefined,
-        undefined,
-        { audioOnly: true, streamingMode: 'livekit', conversationId },
-      )
-      engineSessionId = session.session_id
-      livekitUrl = session.livekit_url ?? ''
-      livekitToken = session.livekit_token ?? ''
-    } catch {
-      failWith('session_unavailable')
-      return false
+    if (existing?.sessionId && existing.livekitUrl && existing.livekitToken) {
+      ownsEngineSession = false
+      engineSessionId = existing.sessionId
+      livekitUrl = existing.livekitUrl
+      livekitToken = existing.livekitToken
+    } else {
+      ownsEngineSession = true
+      const characterId = await findPureVoiceCharacterId()
+      try {
+        // Pure-audio LiveKit session, no parent identity on purpose: the
+        // minna-core minute-ledger hooks stay silent and the call stays free.
+        const session = await createSession(
+          characterId,
+          'standard',
+          language,
+          undefined,
+          undefined,
+          undefined,
+          { audioOnly: true, streamingMode: 'livekit', conversationId },
+        )
+        engineSessionId = session.session_id
+        livekitUrl = session.livekit_url ?? ''
+        livekitToken = session.livekit_token ?? ''
+      } catch {
+        failWith('session_unavailable')
+        return false
+      }
     }
     if (!livekitUrl || !livekitToken) {
       // The engine answered without a room: treat it as "LiveKit not ready".
@@ -504,9 +517,11 @@ export function useLiveKitVoice(options: LiveKitVoiceOptions = {}) {
 
     clearConnectTimer()
     setStatus('listening')
-    await connectWs(engineSessionId)
-    // Ask the engine to start the proactive greeting now that audio is up.
-    wsSend({ type: 'client_media_ready' })
+    if (!existing?.skipWs) {
+      await connectWs(engineSessionId)
+      // Ask the engine to start the proactive greeting now that audio is up.
+      wsSend({ type: 'client_media_ready' })
+    }
     return true
   }
 
@@ -573,7 +588,10 @@ export function useLiveKitVoice(options: LiveKitVoiceOptions = {}) {
     if (engineSessionId) {
       const stale = engineSessionId
       engineSessionId = ''
-      void deleteSession(stale).catch(() => {})
+      if (ownsEngineSession) {
+        void deleteSession(stale).catch(() => {})
+      }
+      ownsEngineSession = true
     }
   }
 
