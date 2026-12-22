@@ -27,11 +27,11 @@ def test_frontend_calls_are_registered_engine_routes(repo_root):
 
 
 def test_openapi_snapshot_matches_the_business_api(repo_root):
-    """export_openapi.py IS the freshness gate: it diffs the committed
+    """export_openapi.py --check IS the freshness gate: it diffs the committed
     docs/api/openapi.json against the live minna.api.app and exits non-zero
-    on drift. Pin its exit status and its OK verdict."""
+    on drift (read-only: without --check it REWRITES the snapshot)."""
     result = subprocess.run(
-        [sys.executable, "scripts/export_openapi.py"],
+        [sys.executable, "scripts/export_openapi.py", "--check"],
         capture_output=True,
         text=True,
         cwd=repo_root / "minna-core",
