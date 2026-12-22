@@ -1,59 +1,21 @@
+// Chat WebSocket composable for the Baidu Xiling call page.
+//
+// Since the 2026-12 cleanup every conversation turn runs on the voice-agent;
+// the engine's WebSocket only relays transcripts, knowledge metadata, avatar
+// status and the Baidu Xiling PCM audio stream to this page. The task
+// timeline, dialog-context history, idle-video pushes, visual input and the
+// Direct WebRTC signaling relay are gone with the retired engine pipelines.
+
 import { ref, computed } from 'vue'
-import {
-  getConversationMessages,
-  getTaskArtifactUrl,
-  getTaskEvents,
-  listSessionTasks,
-  sendMessage,
-  type AgentTask,
-  type AgentTaskEvent,
-} from '../services/api'
+import { sendMessage } from '../services/api'
 import { translate } from '../i18n'
 import type { ChatKnowledgeCitation } from '../services/knowledge'
 
-export type TaskStatus = 'queued' | 'running' | 'waiting_user' | 'completed' | 'failed' | 'cancelled'
-
-export interface ChatTaskTimelineItem {
-  seq: number
-  eventType: string
-  title: string
-  description: string
-  status: TaskStatus
-  progress: number
-  createdAt?: string
-}
-
-export interface ChatTaskArtifact {
-  id: string
-  title: string
-  type: string
-  url: string
-  mimeType?: string
-}
-
-export interface ChatTaskState {
-  id: string
-  agentName: string
-  title: string
-  status: TaskStatus
-  progress: number
-  eventCount: number
-  currentStep: string
-  events: ChatTaskTimelineItem[]
-  artifacts: ChatTaskArtifact[]
-}
-
 export interface ChatMessage {
-  id?: string  // Optional ID for deduplication
-  kind?: 'text' | 'task'
+  id?: string
   role: 'user' | 'assistant' | 'system'
   content: string
   timestamp: number
-  isHistory?: boolean
-  sessionId?: string
-  artifactUrl?: string
-  task?: ChatTaskState
-  /** WP5 (O7): knowledge references behind this reply; nothing renders when absent. */
   citations?: ChatKnowledgeCitation[]
 }
 
@@ -67,409 +29,66 @@ export interface BaiduXilingAudioEvent {
   turnSeq: number
 }
 
-
-export interface MinnaAudioEvent {
-  pcm: string; sample_rate: number; turn_seq: number; chunk_seq: number; final: boolean; cancelled: boolean
+function readString(value: unknown): string {
+  return typeof value === 'string' ? value : ''
 }
 
-export function useChat(sessionId: () => string, audioHandler?: (event: MinnaAudioEvent) => void, userSpeechHandler?: () => void) {
+export function useChat(sessionId: () => string) {
   const ws = ref<WebSocket | null>(null)
   const messages = ref<ChatMessage[]>([])
   const currentTranscript = ref('')
+  const currentVoiceResponse = ref('')   // partial transcript draft (voice pipeline)
+  const currentTextResponse = ref('')    // accumulated llm tokens (text fallback)
+  const activeResponseId = ref<string>('')
+  const voiceDraft = ref('')
 
-  // New state variables for separate pipeline tracking
-  const currentVoiceResponse = ref('')      // For transcript events (voice pipeline)
-  const currentTextResponse = ref('')        // For llm_token events (text pipeline)
-  const activeResponseId = ref<string>('')   // Track active response to prevent duplicates
-  const pipelineMode = ref<'text' | 'voice' | null>(null)  // Track active pipeline
-
-  const latestTurnSeq = ref(0)
-  const voiceDrafts = new Map<string, string>()
-  const lastTaskSeqByTaskId = new Map<string, number>()
-
-  // WP5 (O7): knowledge citation channel. The engine relays the brain's
-  // minna_meta as `kb_status` (searching) and `citations` WS events, both
-  // BEFORE the first reply token. Citations park here and land on the reply
-  // message the moment it is finalized; with no citations nothing renders.
   const kbSearching = ref(false)
   let pendingCitations: ChatKnowledgeCitation[] | null = null
+
+  const currentLLMResponse = computed(() => currentTextResponse.value || currentVoiceResponse.value)
+  const avatarStatus = ref<AvatarStatus>('idle')
+  const isConnected = ref(false)
 
   function takePendingCitations(): ChatKnowledgeCitation[] | undefined {
     const parked = pendingCitations
     pendingCitations = null
-    return parked && parked.length ? parked : undefined
+    return parked ?? undefined
   }
 
-  // Computed property to show the appropriate response based on active pipeline
-  const currentLLMResponse = computed(() => {
-    // Show whichever has content, prioritizing the active pipeline
-    if (pipelineMode.value === 'voice') {
-      return currentVoiceResponse.value || currentTextResponse.value
-    }
-    return currentTextResponse.value || currentVoiceResponse.value
-  })
-
-  const avatarStatus = ref<AvatarStatus>('idle')
-  const idleVideoUrls = ref<string[]>([])
-  const idleVideoUrl = computed(() => idleVideoUrls.value.length > 0 ? idleVideoUrls.value[0] : '')
-  const isConnected = ref(false)
-
-  // Signaling handler for Direct WebRTC mode
-  let signalingHandler: ((data: any) => void) | null = null
-  let baiduXilingAudioHandler: ((event: BaiduXilingAudioEvent) => void) | null = null
-
   function resetTransientState() {
-    pipelineMode.value = null
-    activeResponseId.value = ''
+    currentTranscript.value = ''
     currentVoiceResponse.value = ''
     currentTextResponse.value = ''
-    currentTranscript.value = ''
+    activeResponseId.value = ''
+    voiceDraft.value = ''
+    pendingCitations = null
     kbSearching.value = false
   }
 
-  function parseTurnSeq(data: any): number {
-    const turnSeq = Number(data?.turn_seq ?? 0)
-    return Number.isFinite(turnSeq) && turnSeq > 0 ? turnSeq : 0
-  }
-
-  function beginTurnSeq(turnSeq: number) {
-    if (!turnSeq) return
-    if (turnSeq > latestTurnSeq.value) {
-      latestTurnSeq.value = turnSeq
-      resetTransientState()
-    }
-  }
-
-  function isOlderTurn(turnSeq: number): boolean {
-    return turnSeq > 0 && turnSeq < latestTurnSeq.value
-  }
-
-  function upsertMessage(message: ChatMessage, afterId?: string) {
+  function upsertMessage(message: ChatMessage) {
     if (message.id) {
       const existingIndex = messages.value.findIndex(m => m.id === message.id)
       if (existingIndex >= 0) {
-        messages.value[existingIndex] = { ...messages.value[existingIndex], ...message }
+        messages.value.splice(existingIndex, 1, message)
         return
       }
     }
-
-    if (afterId) {
-      const anchorIndex = messages.value.findIndex(m => m.id === afterId)
-      if (anchorIndex >= 0) {
-        messages.value.splice(anchorIndex + 1, 0, message)
-        return
-      }
-    }
-
     messages.value.push(message)
   }
 
   function clearActiveResponse(responseId: string) {
     if (activeResponseId.value === responseId) {
-      resetTransientState()
+      activeResponseId.value = ''
     }
   }
 
-  function registerSignalingHandler(fn: (data: any) => void) {
-    signalingHandler = fn
-  }
+  let baiduXilingAudioHandler: ((event: BaiduXilingAudioEvent) => void) | null = null
 
   function registerBaiduXilingAudioHandler(fn: (event: BaiduXilingAudioEvent) => void) {
     baiduXilingAudioHandler = fn
   }
 
-
-
-  function asRecord(value: unknown): Record<string, unknown> {
-    return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
-  }
-
-  function readString(value: unknown): string {
-    return typeof value === 'string' ? value.trim() : ''
-  }
-
-  function readTaskStatus(value: unknown, fallback: TaskStatus = 'running'): TaskStatus {
-    switch (value) {
-      case 'queued':
-      case 'running':
-      case 'waiting_user':
-      case 'completed':
-      case 'failed':
-      case 'cancelled':
-        return value
-      default:
-        return fallback
-    }
-  }
-
-  function normalizeProgress(value: unknown, fallback = 0): number {
-    const progress = Number(value ?? fallback)
-    if (!Number.isFinite(progress)) return fallback
-    return Math.min(100, Math.max(0, Math.round(progress)))
-  }
-
-  function normalizeSeq(value: unknown): number {
-    const seq = Number(value ?? 0)
-    if (!Number.isFinite(seq) || seq <= 0) return 0
-    return Math.trunc(seq)
-  }
-
-  function readTimestamp(value: unknown): number {
-    if (typeof value !== 'string' || !value.trim()) return 0
-    const timestamp = new Date(value).getTime()
-    return Number.isFinite(timestamp) ? timestamp : 0
-  }
-
-  function agentNameForKind(kind: string): string {
-    if (kind === 'research') return translate('chat.task.agentResearch')
-    if (!kind) return translate('chat.task.agentDefault')
-    return translate('chat.task.agentNamed', { kind: `${kind.charAt(0).toUpperCase()}${kind.slice(1)}` })
-  }
-
-  function taskCardTitle(task: Record<string, unknown>, fallbackTitle: string): string {
-    return readString(task.user_request) || readString(task.title) || fallbackTitle || translate('chat.task.defaultTitle')
-  }
-
-  function eventTitle(eventType: string, message: string): string {
-    switch (eventType) {
-      case 'task.queued':
-        return translate('chat.task.events.queued')
-      case 'task.started':
-        return translate('chat.task.events.started')
-      case 'plan.created':
-        return translate('chat.task.events.planCreated')
-      case 'research.blocked':
-        return translate('chat.task.events.researchBlocked')
-      case 'subagent.progress':
-        return translate('chat.task.events.subagentProgress')
-      case 'artifact.created':
-        return translate('chat.task.events.artifactCreated')
-      case 'task.completed':
-        return translate('chat.task.events.completed')
-      case 'task.failed':
-        return translate('chat.task.events.failed')
-      case 'task.cancelled':
-        return translate('chat.task.events.cancelled')
-      default:
-        return message || eventType || translate('chat.task.events.statusUpdate')
-    }
-  }
-
-  function artifactTypeLabel(type: string): string {
-    const normalized = type.toLowerCase()
-    if (normalized.includes('html')) return 'HTML'
-    if (normalized.includes('markdown') || normalized === 'md') return 'MD'
-    return (type || 'HTML').toUpperCase()
-  }
-
-  function normalizeArtifactMimeType(mimeType: string, type: string): string {
-    const normalizedType = type.toLowerCase().trim()
-    const fallback = normalizedType.includes('html')
-      ? 'text/html'
-      : normalizedType === 'text' || normalizedType === 'txt' || normalizedType.includes('plain')
-        ? 'text/plain'
-        : 'text/markdown'
-    const trimmed = (mimeType || fallback).trim()
-    const lower = trimmed.toLowerCase()
-    if (lower.includes('charset=')) return trimmed
-    const mediaType = lower.split(';', 1)[0].trim()
-    const textLike = mediaType.startsWith('text/')
-      || mediaType === 'application/json'
-      || mediaType.endsWith('+json')
-      || mediaType === 'application/xml'
-      || mediaType.endsWith('+xml')
-      || mediaType === 'application/javascript'
-      || mediaType === 'application/x-javascript'
-      || normalizedType === 'markdown'
-      || normalizedType === 'md'
-      || normalizedType.includes('text')
-      || normalizedType.includes('html')
-    return textLike ? `${trimmed}; charset=utf-8` : trimmed
-  }
-
-  function eventDescription(eventType: string, message: string, payload: Record<string, unknown>): string {
-    if (eventType === 'plan.created') {
-      const steps = Array.isArray(payload.steps) ? payload.steps.map(readString).filter(Boolean) : []
-      if (steps.length > 0) {
-        return translate('chat.task.descriptions.planCreated', {
-          steps: steps.join(translate('chat.task.stepSeparator')),
-        })
-      }
-    }
-    if (eventType === 'artifact.created') {
-      return translate('chat.task.descriptions.artifactCreated', { type: artifactTypeLabel(readString(payload.type) || 'html') })
-    }
-    if (eventType === 'task.completed') {
-      return message || translate('chat.task.descriptions.completed')
-    }
-    return message || eventTitle(eventType, message)
-  }
-
-  function upsertArtifact(
-    artifacts: ChatTaskArtifact[],
-    taskId: string,
-    payload: Record<string, unknown>,
-    fallbackTitle: string,
-  ): ChatTaskArtifact[] {
-    const artifactId = readString(payload.artifact_id)
-    if (!taskId || !artifactId) return artifacts
-
-    const existing = artifacts.find((artifact) => artifact.id === artifactId)
-    const type = readString(payload.type) || existing?.type || 'html'
-    const mimeType = normalizeArtifactMimeType(readString(payload.mime_type) || existing?.mimeType || '', type)
-    const title = readString(payload.title) || existing?.title || fallbackTitle || translate('chat.task.artifactLabel')
-    const content = readString(payload.content)
-    const projectedUrl = readString(payload.url)
-    const nextArtifact: ChatTaskArtifact = {
-      id: artifactId,
-      title,
-      type,
-      mimeType,
-      url: projectedUrl
-        || (content
-          ? URL.createObjectURL(new Blob([content], { type: mimeType }))
-          : existing?.url || getTaskArtifactUrl(taskId, artifactId)),
-    }
-
-    if (existing) {
-      return artifacts.map((artifact) => artifact.id === artifactId ? { ...artifact, ...nextArtifact } : artifact)
-    }
-    return [...artifacts, nextArtifact]
-  }
-
-  function buildTaskMessage(
-    data: any,
-    fallbackTask?: Partial<AgentTask>,
-    options: { isHistory?: boolean; sessionId?: string } = {},
-  ): ChatMessage | null {
-    const task = {
-      ...asRecord(fallbackTask),
-      ...asRecord(data.task),
-    }
-    const taskId = readString(data.task_id) || readString(task.id)
-    if (!taskId) return null
-
-    const previousMessage = messages.value.find(m => m.id === `task-${taskId}`)
-    const previous = previousMessage?.task
-    const payload = asRecord(data.payload)
-    const eventType = readString(data.event_type)
-    const message = readString(data.message) || translate('chat.task.events.statusUpdate')
-    const status = readTaskStatus(data.status || task.status, previous?.status || 'running')
-    const progress = normalizeProgress(data.progress ?? task.progress, previous?.progress || 0)
-    const kind = readString(task.kind) || 'research'
-    const title = taskCardTitle(task, previous?.title || translate('chat.task.defaultTitle'))
-    const seq = normalizeSeq(data.seq)
-
-    const nextEvent: ChatTaskTimelineItem | null = eventType
-      ? {
-          seq,
-          eventType,
-          title: eventTitle(eventType, message),
-          description: eventDescription(eventType, message, payload),
-          status,
-          progress,
-          createdAt: readString(data.created_at),
-        }
-      : null
-
-    let events = previous?.events ? [...previous.events] : []
-    if (nextEvent) {
-      const existingIndex = nextEvent.seq > 0 ? events.findIndex(event => event.seq === nextEvent.seq) : -1
-      if (existingIndex >= 0) {
-        events[existingIndex] = nextEvent
-      } else {
-        events.push(nextEvent)
-      }
-      events = events.sort((a, b) => a.seq - b.seq)
-    }
-
-    let artifacts = previous?.artifacts ? [...previous.artifacts] : []
-    if (payload.artifact_id) {
-      artifacts = upsertArtifact(artifacts, taskId, payload, readString(task.title) || title)
-    }
-
-    const latestEvent = events[events.length - 1]
-    const currentStep = status === 'completed' && artifacts.length > 0
-      ? translate('chat.task.current.completedWithArtifact')
-      : status === 'failed'
-        ? message || translate('chat.task.current.failed')
-        : status === 'cancelled'
-          ? translate('chat.task.current.cancelled')
-          : latestEvent?.title || message
-
-    return {
-      id: `task-${taskId}`,
-      kind: 'task',
-      role: 'system',
-      content: title,
-      timestamp: readTimestamp(data.created_at) || readTimestamp(task.updated_at) || previousMessage?.timestamp || Date.now(),
-      isHistory: options.isHistory ?? previousMessage?.isHistory,
-      sessionId: options.sessionId || readString(data.session_id) || readString(task.session_id) || previousMessage?.sessionId,
-      task: {
-        id: taskId,
-        agentName: agentNameForKind(kind),
-        title,
-        status,
-        progress,
-        eventCount: Math.max(events.length, previous?.eventCount || 0),
-        currentStep,
-        events,
-        artifacts,
-      },
-    }
-  }
-
-  function handleTaskEvent(
-    data: AgentTaskEvent | any,
-    fallbackTask?: Partial<AgentTask>,
-    options: { isHistory?: boolean; orderByTimestamp?: boolean; sessionId?: string } = {},
-  ) {
-    const task = data.task || fallbackTask || {}
-    const taskId = data.task_id || task.id || ''
-    const seq = Number(data.seq ?? 0)
-    if (taskId && Number.isFinite(seq) && seq > 0) {
-      const previousSeq = lastTaskSeqByTaskId.get(taskId) || 0
-      if (seq <= previousSeq) return
-      lastTaskSeqByTaskId.set(taskId, seq)
-    }
-    const taskMessage = buildTaskMessage(data, fallbackTask, options)
-    if (taskMessage) {
-      upsertMessage(taskMessage)
-      if (options.orderByTimestamp) {
-        messages.value = [...messages.value].sort((a, b) => a.timestamp - b.timestamp)
-      }
-    }
-  }
-
-  async function recoverTaskEventsForSession(
-    sid: string,
-    options: { isHistory?: boolean; orderByTimestamp?: boolean } = {},
-  ) {
-    if (!sid) return
-    try {
-      const resp = await listSessionTasks(sid)
-      await Promise.all((resp.tasks || []).map(async (task) => {
-        const afterSeq = lastTaskSeqByTaskId.get(task.id) || 0
-        const eventsResp = await getTaskEvents(task.id, afterSeq)
-        for (const event of eventsResp.events || []) {
-          handleTaskEvent(event, task, { ...options, sessionId: task.session_id || sid })
-        }
-      }))
-    } catch (err) {
-      console.warn(`[useChat] Failed to recover task events for session ${sid}:`, err)
-    }
-  }
-
-  async function recoverTaskEvents() {
-    await recoverTaskEventsForSession(sessionId())
-  }
-
-  function sendSignaling(msg: any) {
-    if (!ws.value || ws.value.readyState !== WebSocket.OPEN) return
-    ws.value.send(JSON.stringify(msg))
-  }
-
-  function sendWSMessage(msg: any): boolean {
+  function sendWSMessage(msg: Record<string, unknown>): boolean {
     if (!ws.value || ws.value.readyState !== WebSocket.OPEN) return false
     ws.value.send(JSON.stringify(msg))
     return true
@@ -483,7 +102,6 @@ export function useChat(sessionId: () => string, audioHandler?: (event: MinnaAud
 
       ws.value.onopen = () => {
         isConnected.value = true
-        void recoverTaskEvents()
         resolve()
       }
 
@@ -495,224 +113,140 @@ export function useChat(sessionId: () => string, audioHandler?: (event: MinnaAud
         reject(e)
       }
 
-    ws.value.onmessage = (event: MessageEvent) => {
-      const data = JSON.parse(event.data)
+      ws.value.onmessage = (event: MessageEvent) => {
+        const data = JSON.parse(event.data)
 
-      switch (data.type) {
-        case 'transcript': {
-          const turnSeq = parseTurnSeq(data)
-          const olderTurn = isOlderTurn(turnSeq)
-          if (!olderTurn) beginTurnSeq(turnSeq)
-          const role: ChatMessage['role'] = data.speaker === 'assistant' ? 'assistant' : 'user'
-          if (role === 'user' && !olderTurn) userSpeechHandler?.()
-
-          if (role === 'assistant') {
-            const responseId = turnSeq ? `voice-${turnSeq}` : (activeResponseId.value || `voice-${Date.now()}`)
-
-            if (data.is_final) {
-              const draft = voiceDrafts.get(responseId) || (activeResponseId.value === responseId ? currentVoiceResponse.value : '')
-              const incoming = data.text || ''
-              const finalText = draft && incoming && !incoming.startsWith(draft)
-                ? (draft + incoming)
-                : (incoming || draft)
-              if (finalText) {
-                upsertMessage({
-                  id: responseId,
-                  role,
-                  content: finalText,
-                  timestamp: Date.now(),
-                  citations: takePendingCitations(),
-                }, turnSeq ? `user-${turnSeq}` : undefined)
-              }
-
-              voiceDrafts.delete(responseId)
-              clearActiveResponse(responseId)
-            } else {
-              if (olderTurn) break
-              const nextText = (voiceDrafts.get(responseId) || '') + (data.text || '')
-              voiceDrafts.set(responseId, nextText)
-              activeResponseId.value = responseId
-              pipelineMode.value = 'voice'
-              currentVoiceResponse.value = nextText
-            }
-          } else {
-            if (!olderTurn) {
-              currentTranscript.value = data.text
-            }
-            if (data.is_final) {
-              const messageId = turnSeq ? `user-${turnSeq}` : undefined
-              upsertMessage({
-                id: messageId,
-                role,
-                content: data.text,
-                timestamp: Date.now(),
-              })
-              if (!olderTurn) {
+        switch (data.type) {
+          case 'transcript': {
+            const role: ChatMessage['role'] = data.speaker === 'assistant' ? 'assistant' : 'user'
+            if (role === 'user') {
+              // Live caption of the parent's speech until the turn finalizes.
+              currentTranscript.value = data.text || ''
+              if (data.is_final) {
+                if (data.text) {
+                  upsertMessage({
+                    id: `user-${Date.now()}`,
+                    role,
+                    content: data.text,
+                    timestamp: Date.now(),
+                  })
+                }
                 currentTranscript.value = ''
               }
-            }
-          }
-          break
-        }
-
-        case 'llm_token': {
-          const turnSeq = parseTurnSeq(data)
-          const olderTurn = isOlderTurn(turnSeq)
-          if (!olderTurn) beginTurnSeq(turnSeq)
-          const responseId = turnSeq ? `text-${turnSeq}` : (activeResponseId.value || `text-${Date.now()}`)
-
-          if (olderTurn) {
-            if (data.is_final && data.accumulated) {
-              upsertMessage({
-                id: responseId,
-                role: 'assistant',
-                content: data.accumulated,
-                timestamp: Date.now(),
-              }, turnSeq ? `user-${turnSeq}` : undefined)
+            } else {
+              // The voice-agent streams partial captions; the finalized text
+              // lands as a normal assistant message.
+              if (data.is_final) {
+                const draft = voiceDraft.value
+                const incoming = data.text || ''
+                const finalText = draft && incoming && !incoming.startsWith(draft)
+                  ? draft + incoming
+                  : (incoming || draft)
+                if (finalText) {
+                  upsertMessage({
+                    id: activeResponseId.value || `voice-${Date.now()}`,
+                    role,
+                    content: finalText,
+                    timestamp: Date.now(),
+                    citations: takePendingCitations(),
+                  })
+                }
+                voiceDraft.value = ''
+                clearActiveResponse(activeResponseId.value)
+              } else {
+                voiceDraft.value = (voiceDraft.value || '') + (data.text || '')
+                activeResponseId.value = activeResponseId.value || `voice-${Date.now()}`
+                currentVoiceResponse.value = voiceDraft.value
+              }
             }
             break
           }
 
-          if (!pipelineMode.value) {
-            pipelineMode.value = 'text'
+          case 'llm_token': {
+            // Text fallback (HTTP-relayed turns) accumulates tokens instead.
+            const responseId = activeResponseId.value || `text-${Date.now()}`
             activeResponseId.value = responseId
-          }
-          if (pipelineMode.value !== 'text') {
-            resetTransientState()
-            pipelineMode.value = 'text'
-          }
-          activeResponseId.value = responseId
-
-          currentTextResponse.value = data.accumulated
-
-          if (data.is_final) {
-            if (responseId) {
+            currentTextResponse.value = data.accumulated
+            if (data.is_final) {
               upsertMessage({
                 id: responseId,
                 role: 'assistant',
                 content: data.accumulated,
                 timestamp: Date.now(),
                 citations: takePendingCitations(),
-              }, turnSeq ? `user-${turnSeq}` : undefined)
+              })
+              currentTextResponse.value = ''
+              clearActiveResponse(responseId)
             }
-
-            currentTextResponse.value = ''
-            clearActiveResponse(responseId)
-          }
-          break
-        }
-
-        case 'assistant_message': {
-          const turnSeq = parseTurnSeq(data)
-          if (!isOlderTurn(turnSeq)) beginTurnSeq(turnSeq)
-          const responseId = turnSeq ? `assistant-message-${turnSeq}` : `assistant-message-${Date.now()}`
-          upsertMessage({
-            id: responseId,
-            role: 'assistant',
-            content: data.text || data.message || '',
-            timestamp: Date.now(),
-          })
-          break
-        }
-
-        case 'task_event': {
-          handleTaskEvent(data)
-          break
-        }
-
-        // WP5 (O7): engine-relayed brain knowledge metadata. Both events
-        // arrive before the first reply token; citations stay parked until
-        // the reply message is finalized.
-        case 'kb_status': {
-          kbSearching.value = data.stage === 'searching'
-          break
-        }
-
-        case 'citations': {
-          kbSearching.value = false
-          const list = Array.isArray(data.citations) ? (data.citations as ChatKnowledgeCitation[]) : []
-          pendingCitations = list.length ? list : null
-          break
-        }
-
-        case 'idle_video_ready':
-          if (data.urls && data.urls.length > 0) {
-            idleVideoUrls.value = data.urls
-          } else if (data.url) {
-            idleVideoUrls.value = [data.url]
-          }
-          break
-
-        case 'avatar_warning':
-          console.warn('[CyberVerse]', data.message || data)
-          break
-
-        case 'error': {
-          const message = readString(data.message) || translate('chat.serverErrorFallback')
-          messages.value.push({
-            role: 'system',
-            content: translate('chat.serverError', { message }),
-            timestamp: Date.now(),
-          })
-          resetTransientState()
-          avatarStatus.value = 'idle'
-          break
-        }
-
-        // Frontend-relay avatar backends stream TTS PCM over these events;
-        // baidu_xiling_audio = Baidu iframe relay, anam_audio = Anam browser SDK.
-        case 'baidu_xiling_audio':
-        case 'anam_audio': {
-          const turnSeq = parseTurnSeq(data)
-          if (isOlderTurn(turnSeq)) break
-          beginTurnSeq(turnSeq)
-          baiduXilingAudioHandler?.({
-            requestId: readString(data.request_id),
-            audio: typeof data.audio === 'string' ? data.audio : '',
-            first: !!data.first,
-            last: !!data.last,
-            turnSeq,
-          })
-          break
-        }
-
-        case 'visual_input_error':
-        case 'visual_input_unsupported':
-          console.warn('[CyberVerse]', data.message || data)
-          break
-
-        case 'avatar_status': {
-          const turnSeq = parseTurnSeq(data)
-          if (isOlderTurn(turnSeq)) {
             break
           }
-          beginTurnSeq(turnSeq)
-          avatarStatus.value = data.status
-          if (data.status === 'idle') {
+
+          case 'assistant_message': {
+            upsertMessage({
+              id: `assistant-message-${Date.now()}`,
+              role: 'assistant',
+              content: data.text || data.message || '',
+              timestamp: Date.now(),
+            })
+            break
+          }
+
+          // WP5 (O7): engine-relayed brain knowledge metadata. Both events
+          // arrive before the first reply token; citations stay parked until
+          // the reply message is finalized.
+          case 'kb_status': {
+            kbSearching.value = data.stage === 'searching'
+            break
+          }
+
+          case 'citations': {
+            kbSearching.value = false
+            const list = Array.isArray(data.citations) ? (data.citations as ChatKnowledgeCitation[]) : []
+            pendingCitations = list.length ? list : null
+            break
+          }
+
+          case 'avatar_warning':
+            console.warn('[CyberVerse]', data.message || data)
+            break
+
+          case 'error': {
+            const message = readString(data.message) || translate('chat.serverErrorFallback')
+            messages.value.push({
+              role: 'system',
+              content: translate('chat.serverError', { message }),
+              timestamp: Date.now(),
+            })
             resetTransientState()
+            avatarStatus.value = 'idle'
+            break
           }
-          break
+
+          // The engine relays the Baidu H5's synthesized PCM16 chunks so the
+          // page can feed them back into the iframe's audio input.
+          case 'baidu_xiling_audio': {
+            baiduXilingAudioHandler?.({
+              requestId: readString(data.request_id),
+              audio: typeof data.audio === 'string' ? data.audio : '',
+              first: !!data.first,
+              last: !!data.last,
+              turnSeq: Number(data.turn_seq ?? 0),
+            })
+            break
+          }
+
+          case 'avatar_status': {
+            avatarStatus.value = data.status
+            if (data.status === 'idle') {
+              resetTransientState()
+            }
+            break
+          }
+
+          default:
+            console.warn('Unknown message type:', data.type)
         }
-
-        case 'webrtc_config':
-        case 'webrtc_offer':
-        case 'ice_candidate':
-        case 'av_segment_diagnostic':
-          if (signalingHandler) {
-            signalingHandler(data)
-          }
-          break
-
-        case 'minna_tts_audio':
-          // The optional Alibaba output consumes only server-generated standard TTS.
-          if ((typeof data.pcm === 'string' || (data.pcm == null && data.final === true)) && Number.isSafeInteger(data.turn_seq)
-              && Number.isSafeInteger(data.chunk_seq) && data.chunk_seq >= 0) audioHandler?.({ ...data, pcm: data.pcm ?? '' })
-          break
-
-        default:
-          console.warn('Unknown message type:', data.type)
       }
-    }
     })
   }
 
@@ -765,75 +299,25 @@ export function useChat(sessionId: () => string, audioHandler?: (event: MinnaAud
     ws.value.send(JSON.stringify({ type: 'interrupt' }))
   }
 
-  // ── History loading ──
-  const historyLoading = ref(false)
-  const historyHasMore = ref(false)
-  const historyNextCursor = ref('')
-
-  async function loadHistory(characterId: string) {
-    if (!characterId || historyLoading.value) return
-    historyLoading.value = true
-    try {
-      const resp = await getConversationMessages(
-        characterId,
-        50,
-        historyNextCursor.value || undefined,
-      )
-      const historyMessages: ChatMessage[] = resp.messages.map((m) => ({
-        role: m.role as ChatMessage['role'],
-        content: m.content,
-        timestamp: new Date(m.timestamp).getTime() || 0,
-        isHistory: true,
-        sessionId: m.session_id,
-      }))
-      const historySessionIds = Array.from(new Set(
-        historyMessages
-          .map(message => message.sessionId || '')
-          .filter(Boolean),
-      ))
-      // Prepend history before current messages
-      messages.value = [...historyMessages, ...messages.value]
-      historyNextCursor.value = resp.next_cursor
-      historyHasMore.value = resp.has_more
-      await Promise.all(historySessionIds.map(sid =>
-        recoverTaskEventsForSession(sid, { isHistory: true, orderByTimestamp: true }),
-      ))
-    } catch (e) {
-      console.error('[useChat] Failed to load history:', e)
-    } finally {
-      historyLoading.value = false
-    }
-  }
-
   function disconnect() {
     ws.value?.close()
     ws.value = null
     isConnected.value = false
-    latestTurnSeq.value = 0
-    voiceDrafts.clear()
-    lastTaskSeqByTaskId.clear()
     resetTransientState()
   }
 
   return {
     messages,
     currentTranscript,
-    currentLLMResponse,  // Now a computed property
+    currentLLMResponse,
     kbSearching,
     avatarStatus,
-    idleVideoUrl,
-    idleVideoUrls,
     isConnected,
-    historyLoading,
-    historyHasMore,
     connect,
     sendText,
     interrupt,
     disconnect,
-    loadHistory,
-    registerSignalingHandler,
     registerBaiduXilingAudioHandler,
-    sendSignaling,
     sendWSMessage,
   }
 }

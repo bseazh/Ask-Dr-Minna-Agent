@@ -3,12 +3,13 @@
 // with the Baidu Xiling real-time avatar in a large rounded card, a cream
 // conversation panel beside it, and the full commercial loop. The call rides
 // the LiveKit room (Phase 6 / FR-026): the parent mic publishes into the room,
-// the voice-agent does ASR / brain / TTS, and the browser taps the agent's
-// audio track (WebAudio) to feed the Baidu player — picture + lip-sync render
-// locally while the ledger lifecycle (first utterance / pause / tick / finish)
-// is reported by the voice-agent against the session-center conversation
-// (FR-027). The browser never reports duration; the two-minute reminder is
-// spoken by the agent from the server-side copy (FR-028).
+// the voice-agent does ASR / brain / TTS, and its lossless 16kHz mono PCM16
+// stream is relayed over /ws/chat as baidu_xiling_audio events to feed the
+// Baidu player — picture + lip-sync render locally while the ledger lifecycle
+// (first utterance / pause / tick / finish) is reported by the voice-agent
+// against the session-center conversation (FR-027). The browser never reports
+// duration; the two-minute reminder is spoken by the agent from the
+// server-side copy (FR-028).
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import ParentHeader from '../../components/parent/ParentHeader.vue'
 import AiIdentityBadge from '../../components/parent/AiIdentityBadge.vue'
@@ -50,7 +51,6 @@ const baiduPlayerRef = ref<InstanceType<typeof BaiduXilingPlayer> | null>(null)
 const pendingBaiduAudioEvents: BaiduXilingAudioEvent[] = []
 
 const baiduConfig = computed<BaiduXilingSessionConfig | null>(() => launchState.value?.baidu_xiling ?? null)
-const characterId = computed(() => launchState.value?.character_id || '')
 
 // --- engine wiring ----------------------------------------------------------
 // Phase 6 (FR-026): the parent mic publishes into the LiveKit room and the
@@ -68,15 +68,10 @@ const {
   sendText,
   connect: chatConnect,
   disconnect: chatDisconnect,
-  loadHistory,
   registerBaiduXilingAudioHandler,
   sendWSMessage,
   interrupt: interruptDoctor,
 } = useChat(() => sessionId.value)
-
-// The parent mic is captured through the direct WebRTC peer; on a Baidu
-// session the engine ASR listens to that track.
-const micReady = ref(false)
 
 type BaiduXilingConnectionState = { rtcReady: boolean; wsReady: boolean; wsReadyState?: number }
 const baiduConnectionState = ref<BaiduXilingConnectionState>({ rtcReady: false, wsReady: false })
@@ -101,9 +96,6 @@ const baiduAvatarReady = computed(() =>
 )
 const baiduVoiceFallbackActive = computed(() => !!baiduConfig.value && !!baiduAvatarError.value)
 
-// --- greeting stage (FR-028: the agent speaks the server-side welcome copy
-// into the room; the browser only tracks whether it already started) ----------
-const greetingSeen = ref(false)
 const callStartedAt = ref(0)
 
 // --- ledger mirror (Phase 6 / FR-027: read-only) ----------------------------
@@ -152,7 +144,7 @@ function stopLedgerWatchers() {
 }
 
 // --- status capsule ---------------------------------------------------------
-const statusPill = computed<'connecting' | 'welcome' | 'listening' | 'replying' | 'toolbox' | 'error'>(() => {
+const statusPill = computed<'connecting' | 'listening' | 'replying' | 'toolbox' | 'error'>(() => {
   if (baiduAvatarError.value) return 'error'
   if (toolboxOpen.value) return 'toolbox'
   if (!baiduAvatarReady.value) return 'connecting'
@@ -162,7 +154,6 @@ const statusPill = computed<'connecting' | 'welcome' | 'listening' | 'replying' 
 
 const STATUS_KEY: Record<string, string> = {
   connecting: 'parent.avatarCall.statusConnecting',
-  welcome: 'parent.avatarCall.statusWelcome',
   listening: 'parent.avatarCall.statusListening',
   replying: 'parent.avatarCall.statusReplying',
   toolbox: 'parent.avatarCall.statusToolbox',
@@ -308,12 +299,6 @@ function ensureMutedRemoteElement(): HTMLAudioElement {
 
 lk.setRemoteAudioElement(ensureMutedRemoteElement())
 
-watch(avatarStatus, (status) => {
-  if (status === 'speaking') {
-    greetingSeen.value = true
-  }
-})
-
 watch(baiduPlayerRef, (player) => {
   if (!player || baiduAvatarError.value || pendingBaiduAudioEvents.length === 0) return
   const events = pendingBaiduAudioEvents.splice(0)
@@ -342,10 +327,10 @@ function handleBaiduStateChanged(state: BaiduXilingConnectionState) {
     clearBaiduVoiceFallbackBuffer()
     resetBaiduVoiceFallbackPlayback(true)
     clearBaiduAvatarReadyTimer()
-    // FR-003: the avatar media path is up — tell the engine to start the
-    // one-time server-side welcome greeting. The engine speaks the confirmed
-    // copy verbatim (no Brain, no billing); a duplicate signal is harmless
-    // because the engine keeps a one-shot guard per session.
+    // FR-003: the avatar media path is up — tell the voice-agent (via the
+    // engine relay queue) that media is ready so it can start its session
+    // greeting. A duplicate signal is harmless: the agent keeps a one-shot
+    // guard per session.
     void sendWSMessage({ type: 'client_media_ready' })
     return
   }
@@ -535,7 +520,6 @@ onMounted(async () => {
   // A rejected WS handshake (engine briefly down) must not break the
   // mounted sequence: the stage still shows the connecting veil + controls.
   await chatConnect().catch(() => {})
-  if (characterId.value) loadHistory(characterId.value)
   // Phase 6 (FR-026): join the LiveKit room already minted by startEngineL3Call
   // (reusing the same engine_session_id so no duplicate room or voice-agent is
   // spawned, and keeping chat WS owned by useChat on this page).
@@ -555,7 +539,7 @@ onMounted(async () => {
         : undefined,
     )
   } catch {
-    micReady.value = false
+    // Mic capture failures surface through LiveKit's own UI state.
   }
 })
 
@@ -592,7 +576,6 @@ onUnmounted(() => {
           <span class="status-dot" aria-hidden="true"></span>
           {{ t(STATUS_KEY[statusPill]) }}
         </span>
-        <span v-if="statusPill === 'welcome'" class="welcome-note">{{ t('parent.avatarCall.welcomeNote') }}</span>
         <!-- Wave 12 (Spec 17 FE-2): the language was pinned BEFORE the call on
              the prep page; this chip is read-only proof of which voice speaks. -->
         <span class="call-lang-chip" data-testid="avatar-call-language">{{ languageLabel }}</span>
@@ -958,11 +941,6 @@ onUnmounted(() => {
     transform: scale(1.35);
     opacity: 0.55;
   }
-}
-
-.welcome-note {
-  font-size: 11.5px;
-  color: var(--color-secondary);
 }
 
 .minutes-badge {

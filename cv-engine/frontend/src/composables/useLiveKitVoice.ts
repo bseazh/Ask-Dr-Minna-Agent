@@ -83,7 +83,6 @@ export function useLiveKitVoice(options: LiveKitVoiceOptions = {}) {
    * it (WebAudio) and feed the digital-human renderer instead of — or on top
    * of — plain playback (FR-026: 声音由浏览器喂给百度数字人).
    */
-  const remoteAudioTrack = ref<MediaStreamTrack | null>(null)
   /** True while the room is reconnecting after a network hiccup. */
   const reconnecting = ref(false)
   /** Autoplay policy blocked the remote audio; one tap resumes playback. */
@@ -157,7 +156,6 @@ export function useLiveKitVoice(options: LiveKitVoiceOptions = {}) {
   }
 
   function attachRemoteTrack(track: RemoteAudioTrack): void {
-    remoteAudioTrack.value = track.mediaStreamTrack
     if (!remoteAudioEl) {
       remoteAudioEl = document.createElement('audio')
       remoteAudioEl.autoplay = true
@@ -404,7 +402,7 @@ export function useLiveKitVoice(options: LiveKitVoiceOptions = {}) {
       const characters = await getCharacters()
       const pureVoice =
         characters.find(c => c.avatar_backend === 'local_image') ??
-        characters.find(c => c.avatar_backend !== 'baidu_xiling' && c.avatar_backend !== 'anam')
+        characters.find(c => c.avatar_backend !== 'baidu_xiling')
       return pureVoice?.id ?? ''
     } catch {
       return ''
@@ -645,9 +643,7 @@ export function useLiveKitVoice(options: LiveKitVoiceOptions = {}) {
     bargeIn,
     sendTextInput,
     clearTranscript,
-    setRemoteAudioElement,
-    remoteAudioTrack,
-    micMuted,
+    setRemoteAudioElement,    micMuted,
     toggleMicMuted,
     resumePlayback,
   }

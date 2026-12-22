@@ -1,11 +1,15 @@
+// Session launch state: the create-session response fields the call pages
+// need, persisted per session id so a reload restores the same call.
+// The visual-input, Anam and idle-video fields retired with the engine
+// pipelines that produced them (2026-12 cleanup).
+
 import type { CreateSessionResponse } from '../services/api'
 import type { PipelineMode } from '../types'
 
-export type SessionVisualInputConfig = NonNullable<CreateSessionResponse['visual_input']>
 export type SessionAudioInputConfig = NonNullable<CreateSessionResponse['audio_input']>
 export type AvatarIdleStrategy = NonNullable<CreateSessionResponse['idle_strategy']>
 export type BaiduXilingSessionConfig = NonNullable<CreateSessionResponse['baidu_xiling']>
-export type AnamSessionConfig = NonNullable<CreateSessionResponse['anam']>
+
 export interface SessionLaunchState {
   session_id: string
   character_id: string
@@ -19,13 +23,8 @@ export interface SessionLaunchState {
   idle_strategy?: AvatarIdleStrategy
   audio_input?: SessionAudioInputConfig
   baidu_xiling?: BaiduXilingSessionConfig
-  anam?: AnamSessionConfig
   livekit_url?: string
   livekit_token?: string
-  idle_video_url?: string
-  idle_video_urls?: string[]
-  idle_image_url?: string
-  visual_input?: SessionVisualInputConfig
 }
 
 const STORAGE_PREFIX = 'cyberverse.session.launch.'
@@ -42,13 +41,6 @@ function getSessionStorage(): Storage | null {
   }
 }
 
-function firstQueryValue(value: unknown): string {
-  if (Array.isArray(value)) {
-    return typeof value[0] === 'string' ? value[0] : ''
-  }
-  return typeof value === 'string' ? value : ''
-}
-
 function parseJSON<T>(raw: string): T | undefined {
   if (!raw) return undefined
   try {
@@ -59,7 +51,7 @@ function parseJSON<T>(raw: string): T | undefined {
 }
 
 function normalizeMode(mode: string, fallback: PipelineMode): PipelineMode {
-  return mode === 'omni' || mode === 'standard' ? mode : fallback
+  return mode === 'standard' ? mode : fallback
 }
 
 function normalizeReturnPath(path: string): string | undefined {
@@ -85,20 +77,15 @@ export function buildSessionLaunchState(
     session_id: response.session_id,
     character_id: characterId,
     mode: normalizeMode(response.mode, fallbackMode),
-    streaming_mode: response.streaming_mode || 'direct',
+    streaming_mode: response.streaming_mode || 'livekit',
     return_path: returnPath ? normalizeReturnPath(returnPath) : undefined,
     avatar_enabled: response.avatar_enabled,
     conversation_id: conversationId?.trim() || undefined,
     idle_strategy: normalizeIdleStrategy(response.idle_strategy || ''),
     audio_input: response.audio_input,
     baidu_xiling: response.baidu_xiling,
-    anam: response.anam,
     livekit_url: response.livekit_url,
     livekit_token: response.livekit_token,
-    idle_video_url: response.idle_video_url,
-    idle_video_urls: response.idle_video_urls,
-    idle_image_url: response.idle_image_url,
-    visual_input: response.visual_input,
   }
 }
 
@@ -121,9 +108,8 @@ export function loadSessionLaunchState(sessionId: string): SessionLaunchState | 
     session_id: sessionId,
     character_id: parsed.character_id || '',
     mode: normalizeMode(parsed.mode || '', 'standard'),
-    streaming_mode: parsed.streaming_mode || 'direct',
+    streaming_mode: parsed.streaming_mode || 'livekit',
     return_path: normalizeReturnPath(parsed.return_path || ''),
-    avatar_enabled: parsed.avatar_enabled,
     // Phase 6 (FR-019): the page-admitted conversation id must survive the
     // storage round-trip — dropping it here left every LiveKit room without
     // the brain dialogue key, so voice turns never reached long-term memory.
@@ -131,13 +117,8 @@ export function loadSessionLaunchState(sessionId: string): SessionLaunchState | 
     idle_strategy: normalizeIdleStrategy(parsed.idle_strategy || ''),
     audio_input: parsed.audio_input,
     baidu_xiling: parsed.baidu_xiling,
-    anam: parsed.anam,
     livekit_url: parsed.livekit_url,
     livekit_token: parsed.livekit_token,
-    idle_video_url: parsed.idle_video_url,
-    idle_video_urls: Array.isArray(parsed.idle_video_urls) ? parsed.idle_video_urls : undefined,
-    idle_image_url: parsed.idle_image_url,
-    visual_input: parsed.visual_input,
   }
 }
 
@@ -145,48 +126,4 @@ export function clearSessionLaunchState(sessionId: string): void {
   const storage = getSessionStorage()
   if (!storage || !sessionId) return
   storage.removeItem(storageKey(sessionId))
-}
-
-export function sessionLaunchStateFromQuery(
-  sessionId: string,
-  query: Record<string, unknown>,
-): SessionLaunchState | null {
-  const streamingMode = firstQueryValue(query.streaming_mode)
-  const mode = firstQueryValue(query.mode)
-  const avatarEnabled = firstQueryValue(query.avatar_enabled)
-  const idleStrategy = firstQueryValue(query.idle_strategy)
-  const characterId = firstQueryValue(query.character_id)
-  const livekitUrl = firstQueryValue(query.livekit_url)
-  const livekitToken = firstQueryValue(query.livekit_token)
-  const idleVideoUrl = firstQueryValue(query.idle_video_url)
-  const idleVideoUrls = parseJSON<string[]>(firstQueryValue(query.idle_video_urls))
-  const idleImageUrl = firstQueryValue(query.idle_image_url)
-  const audioInput = parseJSON<SessionAudioInputConfig>(firstQueryValue(query.audio_input))
-  const baiduXiling = parseJSON<BaiduXilingSessionConfig>(firstQueryValue(query.baidu_xiling))
-  const anam = parseJSON<AnamSessionConfig>(firstQueryValue(query.anam))
-  const visualInput = parseJSON<SessionVisualInputConfig>(firstQueryValue(query.visual_input))
-  const returnPath = normalizeReturnPath(firstQueryValue(query.return_path))
-
-  if (!streamingMode && !mode && !avatarEnabled && !idleStrategy && !characterId && !livekitUrl && !livekitToken && !idleVideoUrl && !idleVideoUrls && !idleImageUrl && !audioInput && !baiduXiling && !anam && !visualInput && !returnPath) {
-    return null
-  }
-
-  return {
-    session_id: sessionId,
-    character_id: characterId,
-    mode: normalizeMode(mode, 'standard'),
-    streaming_mode: streamingMode || 'direct',
-    return_path: returnPath,
-    avatar_enabled: avatarEnabled ? avatarEnabled === 'true' : undefined,
-    idle_strategy: normalizeIdleStrategy(idleStrategy),
-    baidu_xiling: baiduXiling,
-    anam,
-    livekit_url: livekitUrl || undefined,
-    livekit_token: livekitToken || undefined,
-    idle_video_url: idleVideoUrl || undefined,
-    idle_video_urls: Array.isArray(idleVideoUrls) ? idleVideoUrls : undefined,
-    idle_image_url: idleImageUrl || undefined,
-    audio_input: audioInput,
-    visual_input: visualInput,
-  }
 }
