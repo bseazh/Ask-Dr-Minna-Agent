@@ -1,0 +1,823 @@
+package character
+
+import (
+	"encoding/json"
+	"fmt"
+	"log"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/google/uuid"
+)
+
+// ImageInfo describes one image file inside a character's images/ directory.
+type ImageInfo struct {
+	Filename string `json:"filename"`
+	OrigName string `json:"orig_name"`
+	AddedAt  string `json:"added_at"`
+}
+
+type Character struct {
+	ID              string           `json:"id"`
+	Name            string           `json:"name"`
+	Description     string           `json:"description"`
+	AvatarImage     string           `json:"avatar_image"`
+	AvatarBackend   string           `json:"avatar_backend"`
+	BaiduXiling     *BaiduXiling     `json:"baidu_xiling,omitempty"`
+	Anam            *Anam            `json:"anam,omitempty"`
+	OfflineVideoTTS *OfflineVideoTTS `json:"offline_video_tts,omitempty"`
+	UseFaceCrop     bool             `json:"use_face_crop"`
+	Mode            string           `json:"mode"`
+	VoiceProvider   string           `json:"voice_provider"`
+	VoiceType       string           `json:"voice_type"`
+	Components      Components       `json:"components"`
+	SpeakingStyle   string           `json:"speaking_style"`
+	Personality     string           `json:"personality"`
+	WelcomeMessage  string           `json:"welcome_message"`
+	SystemPrompt    string           `json:"system_prompt"`
+	Tags            []string         `json:"tags"`
+	Images          []ImageInfo      `json:"images"`
+	AgentExtensions []AgentExtension `json:"agent_extensions,omitempty"`
+	ActiveImage     string           `json:"active_image"`
+	ImageMode       string           `json:"image_mode"`
+	CreatedAt       string           `json:"created_at"`
+	UpdatedAt       string           `json:"updated_at"`
+}
+
+type AgentExtension struct {
+	Name    string `json:"name,omitempty"`
+	URL     string `json:"url"`
+	Enabled bool   `json:"enabled"`
+}
+
+type Components struct {
+	LLM      string `json:"llm"`
+	ASR      string `json:"asr"`
+	TTS      string `json:"tts"`
+	TTSModel string `json:"tts_model,omitempty"`
+}
+
+type OfflineVideoTTS struct {
+	Provider string `json:"provider"`
+	Model    string `json:"model,omitempty"`
+	Voice    string `json:"voice"`
+}
+
+type BaiduXiling struct {
+	FigureID        string `json:"figure_id"`
+	FigureName      string `json:"figure_name"`
+	CameraID        string `json:"camera_id,omitempty"`
+	ThumbnailURL    string `json:"thumbnail_url"`
+	PreviewVideoURL string `json:"preview_video_url"`
+	SourceImageURL  string `json:"source_image_url"`
+	Status          string `json:"status"`
+	Width           int    `json:"width"`
+	Height          int    `json:"height"`
+}
+
+// Anam configures the Anam audio-passthrough avatar (browser WebRTC render).
+// The engine relays synthesized PCM to the browser, which feeds the Anam JS
+// SDK for lip-sync rendering; no server-side vendor runtime is involved.
+type Anam struct {
+	AvatarID    string `json:"avatar_id"`
+	AvatarModel string `json:"avatar_model,omitempty"`
+}
+
+const DefaultIdleVideoProfile = "breathing10s_v1"
+const AvatarBackendLocalImage = "local_image"
+const AvatarBackendBaiduXiling = "baidu_xiling"
+const AvatarBackendAnam = "anam"
+
+func DefaultComponents() Components {
+	return Components{LLM: "qwen", ASR: "qwen", TTS: "qwen"}
+}
+
+func normalizeMode(mode string, fallback string) string {
+	switch strings.TrimSpace(mode) {
+	case "omni", "voice_llm":
+		return "omni"
+	case "standard":
+		return "standard"
+	default:
+		if fallback != "" {
+			return fallback
+		}
+		return "standard"
+	}
+}
+
+func NormalizeComponents(components Components, defaults Components) Components {
+	if defaults.LLM == "" {
+		defaults.LLM = "qwen"
+	}
+	if defaults.ASR == "" {
+		defaults.ASR = "qwen"
+	}
+	if defaults.TTS == "" {
+		defaults.TTS = "qwen"
+	}
+	if components.LLM == "" {
+		components.LLM = defaults.LLM
+	}
+	if components.ASR == "" {
+		components.ASR = defaults.ASR
+	}
+	if components.TTS == "" {
+		components.TTS = defaults.TTS
+	}
+	components.TTSModel = strings.TrimSpace(components.TTSModel)
+	if components.TTSModel == "" && components.TTS == defaults.TTS {
+		components.TTSModel = strings.TrimSpace(defaults.TTSModel)
+	}
+	return components
+}
+
+func normalizeAvatarBackend(backend string) string {
+	switch strings.TrimSpace(backend) {
+	case AvatarBackendBaiduXiling:
+		return AvatarBackendBaiduXiling
+	case AvatarBackendAnam:
+		return AvatarBackendAnam
+	default:
+		return AvatarBackendLocalImage
+	}
+}
+
+func normalizeBaiduXilingConfig(cfg *BaiduXiling) *BaiduXiling {
+	if cfg == nil {
+		return nil
+	}
+	out := *cfg
+	out.FigureID = strings.TrimSpace(out.FigureID)
+	out.FigureName = strings.TrimSpace(out.FigureName)
+	out.CameraID = strings.TrimSpace(out.CameraID)
+	out.ThumbnailURL = strings.TrimSpace(out.ThumbnailURL)
+	out.PreviewVideoURL = strings.TrimSpace(out.PreviewVideoURL)
+	out.SourceImageURL = strings.TrimSpace(out.SourceImageURL)
+	out.Status = strings.TrimSpace(out.Status)
+	if out.Width < 0 {
+		out.Width = 0
+	}
+	if out.Height < 0 {
+		out.Height = 0
+	}
+	return &out
+}
+
+func NormalizeOfflineVideoTTS(cfg *OfflineVideoTTS) *OfflineVideoTTS {
+	if cfg == nil {
+		return nil
+	}
+	out := *cfg
+	out.Provider = strings.TrimSpace(out.Provider)
+	out.Model = strings.TrimSpace(out.Model)
+	out.Voice = strings.TrimSpace(out.Voice)
+	if out.Provider == "" && out.Model == "" && out.Voice == "" {
+		return nil
+	}
+	return &out
+}
+
+func NormalizeAgentExtensions(extensions []AgentExtension) []AgentExtension {
+	if extensions == nil {
+		return nil
+	}
+	out := make([]AgentExtension, 0, len(extensions))
+	for _, ext := range extensions {
+		normalized := AgentExtension{
+			Name:    strings.TrimSpace(ext.Name),
+			URL:     strings.TrimSpace(ext.URL),
+			Enabled: ext.Enabled,
+		}
+		if normalized.URL == "" {
+			continue
+		}
+		out = append(out, normalized)
+	}
+	if out == nil {
+		return []AgentExtension{}
+	}
+	return out
+}
+
+func defaultVoiceTypeForComponents(components Components) string {
+	if components.TTS == "doubao" {
+		return "zh_female_xiaohe_uranus_bigtts"
+	}
+	if components.TTS != "qwen" {
+		return ""
+	}
+	model := strings.ToLower(strings.TrimSpace(components.TTSModel))
+	switch {
+	case strings.HasPrefix(model, "cosyvoice-v3.5-"):
+		return ""
+	case strings.HasPrefix(model, "cosyvoice-v3-"):
+		return "longanyang"
+	default:
+		// Maia ("四月"): official Qwen3-TTS realtime voice, matches
+		// deploy/tencent-voice.yaml. Momo is also valid but too playful
+		// for the Dr Minna persona.
+		return "Maia"
+	}
+}
+
+// qwenPresetVoices are the designed Qwen3-TTS voices that
+// defaultVoiceTypeForComponents assigned automatically to qwen-era cards.
+var qwenPresetVoices = map[string]bool{
+	"Maia":       true,
+	"Momo":       true,
+	"Cherry":     true,
+	"Serena":     true,
+	"Ethan":      true,
+	"Dylan":      true,
+	"Jada":       true,
+	"longanyang": true,
+}
+
+// migrateLegacyQwenTTS clears the components.tts=qwen value that
+// DefaultComponents hardcoded into character cards before the minimax
+// convergence (session 2a1bf6fb follow-up: such cards ignored the configured
+// tts.default=minimax and kept routing voice sessions to qwen). Explicit
+// cosyvoice clone models and MiniMax voice ids are kept; everything else is
+// re-filled from the injected runtime defaults by the NormalizeComponents
+// call right after this. VoiceProvider is left untouched: it selects the
+// omni speech LLM, not TTS. Idempotent by construction (TTS is empty on the
+// second pass).
+func migrateLegacyQwenTTS(c *Character) {
+	if c.Components.TTS != "qwen" {
+		return
+	}
+	model := strings.ToLower(strings.TrimSpace(c.Components.TTSModel))
+	if strings.Contains(model, "cosyvoice") {
+		return
+	}
+	c.Components.TTS = ""
+	c.Components.TTSModel = ""
+	voice := strings.TrimSpace(c.VoiceType)
+	if voice == "" || qwenPresetVoices[voice] {
+		c.VoiceType = ""
+		return
+	}
+	if !strings.HasPrefix(voice, "minna_") && !strings.Contains(voice, "clone") {
+		// A qwen-designed voice would be rejected by MiniMax with a
+		// base_resp error, so it cannot survive the provider switch.
+		c.VoiceType = ""
+	}
+}
+
+// migrateLegacyClone01Voice remaps cloned voices from the retired MiniMax
+// accounts/eras (clone01: rotated out 2026-11-18, base_resp 2042; clone02:
+// superseded by the Spec 17 re-clone on the new-key account) to the
+// product-final minna_cn_clone03. Same clone persona, idempotent migration.
+func migrateLegacyClone01Voice(c *Character) {
+	switch strings.TrimSpace(c.VoiceType) {
+	case "minna_cn_clone01", "minna_cn_clone02":
+		c.VoiceType = "minna_cn_clone03"
+	}
+}
+
+func normalizeAnamConfig(cfg *Anam) *Anam {
+	if cfg == nil {
+		return nil
+	}
+	out := *cfg
+	out.AvatarID = strings.TrimSpace(out.AvatarID)
+	out.AvatarModel = strings.TrimSpace(out.AvatarModel)
+	if out.AvatarModel == "" {
+		out.AvatarModel = "cara-4"
+	}
+	return &out
+}
+
+func normalizeAvatarFields(c *Character, fallback *Character) {
+	c.AvatarBackend = normalizeAvatarBackend(c.AvatarBackend)
+	if c.AvatarBackend == AvatarBackendBaiduXiling {
+		c.BaiduXiling = normalizeBaiduXilingConfig(c.BaiduXiling)
+		if c.BaiduXiling == nil && fallback != nil && fallback.AvatarBackend == AvatarBackendBaiduXiling {
+			c.BaiduXiling = normalizeBaiduXilingConfig(fallback.BaiduXiling)
+		}
+		c.Anam = nil
+		return
+	}
+	if c.AvatarBackend == AvatarBackendAnam {
+		c.Anam = normalizeAnamConfig(c.Anam)
+		if c.Anam == nil && fallback != nil && fallback.AvatarBackend == AvatarBackendAnam {
+			c.Anam = normalizeAnamConfig(fallback.Anam)
+		}
+		c.BaiduXiling = nil
+		return
+	}
+	c.BaiduXiling = nil
+	c.Anam = nil
+}
+
+type Store struct {
+	mu      sync.RWMutex
+	baseDir string
+	chars   map[string]*Character
+	// dirNames caches id to directory name, for example "char_8981e0a1".
+	dirNames map[string]string
+	// defaults fill in character cards that omit components; injected from the
+	// runtime config so cards follow deploy yaml instead of a compiled-in value.
+	defaults Components
+}
+
+// NewStore creates a store backed by per-character directories under baseDir.
+// The optional defaults override the qwen-era hard-coded component defaults;
+// production injects the resolved pipeline defaults (tts.default in deploy yaml).
+func NewStore(baseDir string, defaults ...Components) (*Store, error) {
+	s := &Store{
+		baseDir:  baseDir,
+		chars:    make(map[string]*Character),
+		dirNames: make(map[string]string),
+		defaults: DefaultComponents(),
+	}
+	if len(defaults) > 0 {
+		s.defaults = defaults[0]
+	}
+	if err := os.MkdirAll(baseDir, 0755); err != nil {
+		return nil, fmt.Errorf("create characters dir: %w", err)
+	}
+	if err := s.load(); err != nil {
+		return nil, fmt.Errorf("load characters: %w", err)
+	}
+	return s, nil
+}
+
+func (s *Store) BaseDir() string {
+	return s.baseDir
+}
+
+func (s *Store) List() []*Character {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	result := make([]*Character, 0, len(s.chars))
+	for _, c := range s.chars {
+		result = append(result, c)
+	}
+	sort.Slice(result, func(i, j int) bool {
+		return result[i].CreatedAt < result[j].CreatedAt
+	})
+	return result
+}
+
+func (s *Store) Get(id string) (*Character, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	c, ok := s.chars[id]
+	if !ok {
+		return nil, fmt.Errorf("character not found: %s", id)
+	}
+	return c, nil
+}
+
+func (s *Store) Create(c *Character) (*Character, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	c.ID = uuid.New().String()
+	now := time.Now().UTC().Format(time.RFC3339)
+	c.CreatedAt = now
+	c.UpdatedAt = now
+	if c.Tags == nil {
+		c.Tags = []string{}
+	}
+	if c.Images == nil {
+		c.Images = []ImageInfo{}
+	}
+	c.AgentExtensions = NormalizeAgentExtensions(c.AgentExtensions)
+	c.Mode = normalizeMode(c.Mode, "standard")
+	c.Components = NormalizeComponents(c.Components, s.defaults)
+	c.OfflineVideoTTS = NormalizeOfflineVideoTTS(c.OfflineVideoTTS)
+	normalizeAvatarFields(c, nil)
+	if c.VoiceProvider == "" {
+		c.VoiceProvider = c.Components.TTS
+	}
+	if c.VoiceType == "" {
+		c.VoiceType = defaultVoiceTypeForComponents(c.Components)
+	}
+
+	dirName := charDirName(c.Name, c.ID)
+	charDir := filepath.Join(s.baseDir, dirName)
+
+	// Create directory structure
+	for _, sub := range []string{"", "images", "sessions"} {
+		if err := os.MkdirAll(filepath.Join(charDir, sub), 0755); err != nil {
+			return nil, fmt.Errorf("create character dir: %w", err)
+		}
+	}
+
+	s.chars[c.ID] = c
+	s.dirNames[c.ID] = dirName
+
+	if err := s.saveOne(c); err != nil {
+		// Cleanup on failure
+		os.RemoveAll(charDir)
+		delete(s.chars, c.ID)
+		delete(s.dirNames, c.ID)
+		return nil, err
+	}
+	return c, nil
+}
+
+func (s *Store) Update(id string, c *Character) (*Character, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	existing, ok := s.chars[id]
+	if !ok {
+		return nil, fmt.Errorf("character not found: %s", id)
+	}
+
+	oldDirName := s.dirNames[id]
+
+	c.ID = id
+	c.CreatedAt = existing.CreatedAt
+	c.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
+	if c.Tags == nil {
+		c.Tags = []string{}
+	}
+	// Preserve images/active_image from existing if not provided
+	if c.Images == nil {
+		c.Images = existing.Images
+	}
+	if c.ActiveImage == "" {
+		c.ActiveImage = existing.ActiveImage
+	}
+	if c.ImageMode == "" {
+		c.ImageMode = existing.ImageMode
+	}
+	if c.AgentExtensions == nil {
+		c.AgentExtensions = NormalizeAgentExtensions(existing.AgentExtensions)
+	} else {
+		c.AgentExtensions = NormalizeAgentExtensions(c.AgentExtensions)
+	}
+	// Preserve the avatar backend when the caller omits it: partial updates
+	// (e.g. a voice-only change) must not silently reset the configured
+	// digital-human provider. Must run BEFORE normalizeAvatarFields, which
+	// would normalize the empty backend into local_image.
+	partialBackend := strings.TrimSpace(c.AvatarBackend) == ""
+	wasBaiduXiling := existing.AvatarBackend == AvatarBackendBaiduXiling
+	if partialBackend && wasBaiduXiling {
+		c.AvatarBackend = AvatarBackendBaiduXiling
+		if c.BaiduXiling == nil {
+			c.BaiduXiling = existing.BaiduXiling
+		}
+	}
+	// Same preservation semantics for the Anam backend: a partial PUT without
+	// avatar_backend must not reset an Anam character to local_image.
+	wasAnam := existing.AvatarBackend == AvatarBackendAnam
+	if partialBackend && wasAnam {
+		c.AvatarBackend = AvatarBackendAnam
+		if c.Anam == nil {
+			c.Anam = existing.Anam
+		}
+	}
+	normalizeAvatarFields(c, existing)
+	if c.OfflineVideoTTS == nil {
+		c.OfflineVideoTTS = NormalizeOfflineVideoTTS(existing.OfflineVideoTTS)
+	} else {
+		c.OfflineVideoTTS = NormalizeOfflineVideoTTS(c.OfflineVideoTTS)
+	}
+	c.Mode = normalizeMode(c.Mode, normalizeMode(existing.Mode, "standard"))
+	c.Components = NormalizeComponents(c.Components, existing.Components)
+	if c.VoiceProvider == "" {
+		c.VoiceProvider = c.Components.TTS
+	}
+	// Preserve voice fields on partial updates: an empty voice_type/speaking_style
+	// means "not provided" (same semantics as the backend preserve block above),
+	// so a style-only PUT cannot wipe the configured clone voice. Clearing a
+	// speaking_style is done explicitly with "none" (see MiniMax plugin).
+	if c.VoiceType == "" {
+		c.VoiceType = existing.VoiceType
+	}
+	if c.VoiceType == "" {
+		c.VoiceType = defaultVoiceTypeForComponents(c.Components)
+	}
+	if c.SpeakingStyle == "" {
+		c.SpeakingStyle = existing.SpeakingStyle
+	}
+	// Preserve avatar_image if caller sent empty (e.g. frontend strips blob: URLs)
+	if c.AvatarImage == "" && existing.AvatarImage != "" {
+		c.AvatarImage = existing.AvatarImage
+	}
+
+	newDirName := charDirName(c.Name, c.ID)
+
+	// Rename directory if name changed
+	if oldDirName != newDirName {
+		oldPath := filepath.Join(s.baseDir, oldDirName)
+		newPath := filepath.Join(s.baseDir, newDirName)
+		if err := os.Rename(oldPath, newPath); err != nil {
+			return nil, fmt.Errorf("rename character dir: %w", err)
+		}
+		s.dirNames[id] = newDirName
+	}
+
+	s.chars[id] = c
+	if err := s.saveOne(c); err != nil {
+		return nil, err
+	}
+	return c, nil
+}
+
+func (s *Store) UpdateOfflineVideoTTS(id string, cfg *OfflineVideoTTS) (*Character, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	c, ok := s.chars[id]
+	if !ok {
+		return nil, fmt.Errorf("character not found: %s", id)
+	}
+	c.OfflineVideoTTS = NormalizeOfflineVideoTTS(cfg)
+	c.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
+	if err := s.saveOne(c); err != nil {
+		return nil, err
+	}
+	return c, nil
+}
+
+func (s *Store) Delete(id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if _, ok := s.chars[id]; !ok {
+		return fmt.Errorf("character not found: %s", id)
+	}
+
+	dirName := s.dirNames[id]
+	if dirName != "" {
+		os.RemoveAll(filepath.Join(s.baseDir, dirName))
+	}
+
+	delete(s.chars, id)
+	delete(s.dirNames, id)
+	return nil
+}
+
+// CharDir returns the full path to a character's directory.
+func (s *Store) CharDir(id string) string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	dirName, ok := s.dirNames[id]
+	if !ok {
+		return ""
+	}
+	return filepath.Join(s.baseDir, dirName)
+}
+
+// ImagesDir returns the full path to a character's images directory.
+func (s *Store) ImagesDir(id string) string {
+	d := s.CharDir(id)
+	if d == "" {
+		return ""
+	}
+	return filepath.Join(d, "images")
+}
+
+// NextImageFilename scans the images/ directory and returns the next sequential filename
+// (without extension), e.g. "img_003".
+func (s *Store) NextImageFilename(id string) string {
+	imgDir := s.ImagesDir(id)
+	if imgDir == "" {
+		return "img_001"
+	}
+
+	entries, err := os.ReadDir(imgDir)
+	if err != nil {
+		return "img_001"
+	}
+
+	maxNum := 0
+	re := regexp.MustCompile(`^img_(\d+)`)
+	for _, e := range entries {
+		if m := re.FindStringSubmatch(e.Name()); m != nil {
+			if n, err := strconv.Atoi(m[1]); err == nil && n > maxNum {
+				maxNum = n
+			}
+		}
+	}
+	return fmt.Sprintf("img_%03d", maxNum+1)
+}
+
+// ── internal helpers ──
+
+func (s *Store) load() error {
+	entries, err := os.ReadDir(s.baseDir)
+	if err != nil {
+		return err
+	}
+
+	for _, e := range entries {
+		if !e.IsDir() {
+			continue
+		}
+		jsonPath := filepath.Join(s.baseDir, e.Name(), "character.json")
+		data, err := os.ReadFile(jsonPath)
+		if err != nil {
+			log.Printf("skip character dir %s: %v", e.Name(), err)
+			continue
+		}
+		var c Character
+		if err := json.Unmarshal(data, &c); err != nil {
+			log.Printf("skip character dir %s: bad JSON: %v", e.Name(), err)
+			continue
+		}
+		if c.ID == "" {
+			log.Printf("skip character dir %s: no id", e.Name())
+			continue
+		}
+		if c.Tags == nil {
+			c.Tags = []string{}
+		}
+		if c.Images == nil {
+			c.Images = []ImageInfo{}
+		}
+		c.AgentExtensions = NormalizeAgentExtensions(c.AgentExtensions)
+		if c.ImageMode == "" {
+			c.ImageMode = "fixed"
+		}
+		normalizeAvatarFields(&c, nil)
+		c.OfflineVideoTTS = NormalizeOfflineVideoTTS(c.OfflineVideoTTS)
+		// Legacy character.json files had no mode field; default to omni (prior voice_llm behavior).
+		c.Mode = normalizeMode(c.Mode, "omni")
+		migrateLegacyQwenTTS(&c)
+		migrateLegacyClone01Voice(&c)
+		c.Components = NormalizeComponents(c.Components, s.defaults)
+		if c.VoiceProvider == "" {
+			c.VoiceProvider = c.Components.TTS
+		}
+		if c.VoiceType == "" {
+			c.VoiceType = defaultVoiceTypeForComponents(c.Components)
+		}
+		s.chars[c.ID] = &c
+		s.dirNames[c.ID] = e.Name()
+	}
+	return nil
+}
+
+func (s *Store) saveOne(c *Character) error {
+	dirName, ok := s.dirNames[c.ID]
+	if !ok {
+		return fmt.Errorf("no directory mapping for character %s", c.ID)
+	}
+	jsonPath := filepath.Join(s.baseDir, dirName, "character.json")
+	data, err := json.MarshalIndent(c, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(jsonPath, data, 0644)
+}
+
+// sanitizeName replaces filesystem-unsafe characters and truncates to 50 chars.
+func sanitizeName(name string) string {
+	unsafe := regexp.MustCompile(`[/\\:*?"<>|]`)
+	s := unsafe.ReplaceAllString(name, "_")
+	s = strings.TrimSpace(s)
+	// Truncate by rune to avoid breaking multi-byte chars
+	runes := []rune(s)
+	if len(runes) > 50 {
+		runes = runes[:50]
+	}
+	s = string(runes)
+	if s == "" {
+		s = "unnamed"
+	}
+	return s
+}
+
+// charDirName returns the directory name for a character: "{sanitizedName}_{id[:8]}"
+func charDirName(name, id string) string {
+	return sanitizeName(name) + "_" + shortID(id)
+}
+
+func shortID(id string) string {
+	clean := strings.ReplaceAll(id, "-", "")
+	if len(clean) > 8 {
+		clean = clean[:8]
+	}
+	return clean
+}
+
+// ListImages returns images with the active image first, then by filename.
+func (s *Store) ListImages(id string) ([]ImageInfo, error) {
+	s.mu.RLock()
+	c, ok := s.chars[id]
+	s.mu.RUnlock()
+	if !ok {
+		return nil, fmt.Errorf("character not found: %s", id)
+	}
+	imgs := make([]ImageInfo, len(c.Images))
+	copy(imgs, c.Images)
+	sort.Slice(imgs, func(i, j int) bool {
+		if imgs[i].Filename == c.ActiveImage {
+			return true
+		}
+		if imgs[j].Filename == c.ActiveImage {
+			return false
+		}
+		return imgs[i].Filename < imgs[j].Filename
+	})
+	return imgs, nil
+}
+
+// AddImage adds an image entry to the character and persists.
+func (s *Store) AddImage(id string, info ImageInfo) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	c, ok := s.chars[id]
+	if !ok {
+		return fmt.Errorf("character not found: %s", id)
+	}
+
+	c.Images = append(c.Images, info)
+
+	// Auto-activate first image
+	if c.ActiveImage == "" {
+		c.ActiveImage = info.Filename
+		c.AvatarImage = fmt.Sprintf("/api/v1/characters/%s/images/%s", id, info.Filename)
+	}
+
+	c.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
+	return s.saveOne(c)
+}
+
+// RemoveImage removes an image entry. If it was active, switches to the first remaining.
+func (s *Store) RemoveImage(id, filename string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	c, ok := s.chars[id]
+	if !ok {
+		return fmt.Errorf("character not found: %s", id)
+	}
+
+	found := false
+	newImages := make([]ImageInfo, 0, len(c.Images))
+	for _, img := range c.Images {
+		if img.Filename == filename {
+			found = true
+			continue
+		}
+		newImages = append(newImages, img)
+	}
+	if !found {
+		return fmt.Errorf("image not found: %s", filename)
+	}
+
+	c.Images = newImages
+
+	if c.ActiveImage == filename {
+		if len(c.Images) > 0 {
+			c.ActiveImage = c.Images[0].Filename
+			c.AvatarImage = fmt.Sprintf("/api/v1/characters/%s/images/%s", id, c.ActiveImage)
+		} else {
+			c.ActiveImage = ""
+			c.AvatarImage = ""
+		}
+	}
+
+	c.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
+	return s.saveOne(c)
+}
+
+// ActivateImage sets a specific image as the active avatar.
+func (s *Store) ActivateImage(id, filename string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	c, ok := s.chars[id]
+	if !ok {
+		return fmt.Errorf("character not found: %s", id)
+	}
+
+	found := false
+	activeIndex := -1
+	for i, img := range c.Images {
+		if img.Filename == filename {
+			found = true
+			activeIndex = i
+			break
+		}
+	}
+	if !found {
+		return fmt.Errorf("image not found: %s", filename)
+	}
+
+	if activeIndex > 0 {
+		active := c.Images[activeIndex]
+		copy(c.Images[1:activeIndex+1], c.Images[0:activeIndex])
+		c.Images[0] = active
+	}
+	c.ActiveImage = filename
+	c.AvatarImage = fmt.Sprintf("/api/v1/characters/%s/images/%s", id, filename)
+	c.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
+	return s.saveOne(c)
+}

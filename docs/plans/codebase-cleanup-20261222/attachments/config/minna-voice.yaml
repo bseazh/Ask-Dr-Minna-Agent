@@ -1,0 +1,9 @@
+# Local-only overrides for the engine runtime config.
+# Every production value lives in deploy/tencent-voice.yaml. scripts/minna_run.py
+# layers this file on top of that single source before starting local services.
+# Keep only local deltas here.
+server:
+  cors_origins:
+  - http://127.0.0.1:15173
+session:
+  max_concurrent: 4

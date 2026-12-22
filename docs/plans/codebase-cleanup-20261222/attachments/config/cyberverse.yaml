@@ -1,0 +1,41 @@
+# cv-engine example configuration.
+# Copy the template directory to a local editable config:
+#   cp -r infra/config config
+#
+# Production values live in deploy/tencent-voice.yaml; scripts/minna_run.py
+# layers infra/config/minna-voice.yaml on top of it. Since the 2026-12 cleanup
+# the engine drives no inference plugin itself — every voice turn runs on the
+# voice-agent (brain + MiniMax TTS) — so this template only carries the gRPC
+# health-check shell plus the llm.openai plugin the deploy config keeps
+# registered. ${VAR} values are expanded from infra/config/env / the environment.
+
+server:
+    host: "0.0.0.0"
+    http_port: 8080
+    grpc_port: 50051
+    # Allowed cross-origin API/WebSocket clients. Local development origins
+    # (localhost / 127.0.0.1) are always allowed. Add your production frontend
+    # origin here; an explicit "*" entry restores the legacy wildcard behavior.
+    cors_origins: ["https://www.cyberverse.cc"]
+
+livekit:
+    url: "${LIVEKIT_URL}"
+    api_key: "${LIVEKIT_API_KEY}"
+    api_secret: "${LIVEKIT_API_SECRET}"
+
+inference:
+    avatar:
+        # The realtime avatar runtime is retired. Baidu Xiling sessions are
+        # configured per character and driven from the browser.
+        enabled: false
+    # LLM provider definitions are loaded from infra/config/llm_models/*.yaml.
+    llm:
+        default: openai
+
+session:
+    max_concurrent: 4
+    idle_timeout_s: 300
+    max_duration_s: 3600
+
+inference_grpc:
+    addr: "localhost:50051"

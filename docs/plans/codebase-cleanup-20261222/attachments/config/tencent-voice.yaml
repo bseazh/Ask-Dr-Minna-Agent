@@ -1,0 +1,37 @@
+server:
+  host: 127.0.0.1
+  http_port: 18080
+  grpc_port: 15051
+  cors_origins:
+  - http://127.0.0.1:25173
+  - https://call-minna.hehaizhao.site
+livekit:
+  url: ${LIVEKIT_URL}
+  # Browser-facing SFU entry via Caddy (wss://.../livekit); the RoomManager and
+  # Bot still dial url (ws://127.0.0.1:7880) inside the host.
+  public_url: ${LIVEKIT_PUBLIC_URL}
+  api_key: ${LIVEKIT_API_KEY}
+  api_secret: ${LIVEKIT_API_SECRET}
+inference:
+  avatar:
+    enabled: false
+  # Phase 6 (6.5) + the 2026-12 cleanup: the engine drives no inference plugin
+  # any more — every voice turn runs on the voice-agent (brain + MiniMax TTS).
+  # The inference process stays up as a health-check shell; llm.openai is the
+  # only plugin it still registers. Engine-side ASR (whisper / qwen) and TTS
+  # (qwen) blocks, the direct-pipeline keys (rag / visual_input / turn_* /
+  # ice_* / recording) and the avatar warmup block are gone with that pipeline.
+  llm:
+    default: openai
+    openai:
+      plugin_class: inference.plugins.llm.openai_plugin.OpenAILLMPlugin
+      api_key: ${BRAIN_INTERNAL_TOKEN}
+      base_url: http://127.0.0.1:18100/v1
+      model: minna-test
+session:
+  # Wave 12: 8 concurrent sessions (matches the live 4C4G tuning, ac11cea).
+  max_concurrent: 8
+  idle_timeout_s: 300
+  max_duration_s: 3600
+inference_grpc:
+  addr: 127.0.0.1:15051

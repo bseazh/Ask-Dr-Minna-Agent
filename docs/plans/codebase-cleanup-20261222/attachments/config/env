@@ -1,0 +1,23 @@
+# Model providers
+
+# OpenAI-compatible LLM (infra/config/llm_models/openai.yaml).
+OPENAI_API_KEY=your_openai_api_key
+OPENAI_BASE_URL=https://api.openai.com/v1
+
+# DashScope / Qwen LLM (infra/config/llm_models/qwen.yaml).
+DASHSCOPE_API_KEY=your_dashscope_api_key
+
+# Digital human providers
+
+# Baidu Xiling live avatar and offline video synthesis (read by the Go engine).
+BAIDU_XILING_APP_ID=your_baidu_xiling_app_id
+BAIDU_XILING_APP_KEY=your_baidu_xiling_app_key
+# Optional advanced/offline video synthesis template.
+BAIDU_XILING_OFFLINE_TEMPLATE_ID=your_baidu_xiling_advanced_video_template_id
+
+# Infrastructure services
+
+# LiveKit SFU credentials for livekit streaming mode.
+LIVEKIT_URL=wss://your-livekit-url.livekit.cloud
+LIVEKIT_API_KEY=your_livekit_api_key
+LIVEKIT_API_SECRET=your_livekit_api_secret
