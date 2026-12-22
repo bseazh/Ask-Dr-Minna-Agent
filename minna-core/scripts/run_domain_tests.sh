@@ -2,7 +2,9 @@
 # Run isolated domain tests or full L1->L2->L3 assembled integration tests.
 # Usage:
 #   ./scripts/run_domain_tests.sh all
-#   ./scripts/run_domain_tests.sh auth_consent | catalog | knowledge | sessions_ledger | plans_reports | safety_admin | brain | integration
+#   ./scripts/run_domain_tests.sh auth_consent | catalog | knowledge | sessions_ledger | plans_reports |
+#       safety_admin | brain | integration | admin_users | memory_commit | parent_requests |
+#       session_center | survey_eval
 #   ./scripts/run_domain_tests.sh accounts   # 账号包回归（WP2 落地后自动生效）
 # `all` covers domains + integration + security + scripts: the full gate.
 set -euo pipefail
@@ -40,6 +42,11 @@ case "$TARGET" in
   sessions_ledger) "$PYTEST_BIN" -v "${ROOT_DIR}/tests/domains/test_sessions_ledger.py" ;;
   plans_reports)   "$PYTEST_BIN" -v "${ROOT_DIR}/tests/domains/test_plans_reports.py" ;;
   safety_admin)    "$PYTEST_BIN" -v "${ROOT_DIR}/tests/domains/test_safety_admin.py" ;;
+  admin_users)     "$PYTEST_BIN" -v "${ROOT_DIR}/tests/domains/test_admin_users_and_video_upload.py" ;;
+  memory_commit)   "$PYTEST_BIN" -v "${ROOT_DIR}/tests/domains/test_memory_commit.py" ;;
+  parent_requests) "$PYTEST_BIN" -v "${ROOT_DIR}/tests/domains/test_parent_requests.py" ;;
+  session_center)  "$PYTEST_BIN" -v "${ROOT_DIR}/tests/domains/test_session_center.py" ;;
+  survey_eval)     "$PYTEST_BIN" -v "${ROOT_DIR}/tests/domains/test_survey_eval.py" ;;
   integration)     "$PYTEST_BIN" -v "${ROOT_DIR}/tests/integration/test_e2e_ladder.py" ;;
   accounts)
     # Account-package regression (WP2). Files land with the work; only existing

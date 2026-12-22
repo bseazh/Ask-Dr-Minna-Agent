@@ -19,6 +19,8 @@ python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt
 ```
 
+> pip ≥24 的默认解析器在这套依赖上会报 `dependency-resolution-too-deep`；加 `--use-deprecated=legacy-resolver` 安装（2026-12-22 实测）。
+
 ## Required Environment Variables
 
 | Variable | Description | Default |

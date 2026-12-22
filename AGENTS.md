@@ -37,7 +37,7 @@
 - `cv-engine/server/internal/`：Go 实时媒体引擎，端口 18080。建连接、管会话、转发音视频。
 - `cv-engine/voice-agent/`：语音接待程序，端口 8082。生产用的识别（qwen streaming STT）和合成（MiniMax bidi 克隆音色）在这里；`cv-engine/inference/` 是健康检查壳（15051）。
 - `minna-core/minna/brain/`：大脑，端口 18100。决定每一轮怎么回。
-- `minna-core/minna/domains/`：业务规则，按 8 个域分目录。
+- `minna-core/minna/domains/`：业务规则，按 11 个域分目录（admin_users / auth_consent / catalog / knowledge / memory_commit / parent_requests / plans_reports / safety_admin / session_center / sessions_ledger / survey_eval）。
 - `minna-core/minna/api/`：业务 API，端口 18110。`minna-core/minna/worker/`：后台任务。`minna-core/alembic/`：数据库迁移。
 - `deploy/`：网关配置、部署脚本、后台进程配置。
 - `cv-engine/server/internal/pb/` 和 `cv-engine/inference/generated/` 是协议生成物，不要手改，改 `cv-engine/proto/` 后运行 `make proto`。`cv-engine/server/internal/pb/` 为协议生成物，不要手改。
