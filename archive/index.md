@@ -2,6 +2,8 @@
 
 2026-11-18 项目定版（数字人 = 百度曦灵，TTS = MiniMax 克隆音色）时，把历史调研/调试用的测试页与脚本移到这里**原样保留**——它们不再参与编译与生产部署，但记录了每条厂商链路是怎么跑通的。定版依据见 `docs/01`~`docs/07`；仍在使用的核心链路全部在 `cv-engine/` 原位。
 
+2026-12-22 全库清理（Phase 2）又归档了一批退役文档：过时的 Wave 施工 Spec、Leader 实施包、cv-engine 上游文档与多语言 README、前端重构规格（见第五~九节）。退役的**代码**不在 archive/，用 git 标签 `pre-cleanup-20261222` 找回。
+
 > 归档文件已脱离各自的编译上下文（前端 tsconfig、Go module），**不可直接运行**；如需复活某条链路，把对应文件移回原位（index 内已标注原始路径）即可。
 
 ---
@@ -25,7 +27,7 @@
 
 ## 二、go-smoke/ —— 已移出定版的厂商 smoke 命令
 
-原始位置：`cv-engine/server/cmd/`。保留在 `cmd/` 的只有 `baidu_xiling_smoke`（定版链路一键验证）与上游自带命令。
+原始位置：`cv-engine/server/cmd/`。`baidu_xiling_smoke` 与 `livekit_silence_user` 已随 2026-12-22 清理**删除**（tag `pre-cleanup-20261222` 可找回）；语音链路验收改走 `cv-engine/scripts/e2e_livekit_voice_verify.py`。
 
 | 文件 | 曾经的作用 |
 | --- | --- |
@@ -52,7 +54,7 @@
 | `minna_pacing.py` / `test_minna_pacing.py` | 音频播放节奏（AudioRechunker 分块 pacing）调试 |
 | `minna_test_record.py` | 测试录音生成（供 ASR 链路回放） |
 
-**保留未动**：`minna_run.py`（生产启动器）、`minna_log.py` + `test_minna_log.py`（脱敏日志监督器，**生产组件**——minna_run.py 以 supervisor 方式随服务启动，红线「日志无对话正文」靠它把关）、`chain_connectivity_quick_test.py`、`voice_chain_connectivity_quick.py`、`voice_chain_connectivity_silence_sim.py`（厂商无关的标准链路连通性测试，仍有用）及上游自带脚本。
+**保留未动**：`minna_run.py`（生产启动器）、`minna_log.py` + `test_minna_log.py`（脱敏日志监督器，**生产组件**——minna_run.py 以 supervisor 方式随服务启动，红线「日志无对话正文」靠它把关）及上游自带脚本。`chain_connectivity_quick_test.py`、`voice_chain_connectivity_quick.py`、`voice_chain_connectivity_silence_sim.py` 三个连通性脚本已随 2026-12-22 清理删除。
 
 ## 四、vendors/ —— 已移出定版的厂商客户端
 
@@ -62,3 +64,23 @@
 | `test_flowact.py` | `minna-core/minna/vendors/test_flowact.py` | 上述客户端的单元测试 |
 
 `minna-core/minna/brain/app.py` 不依赖这些文件，移出安全。
+
+## 五、specs/ —— 已过时的 Wave 施工记录（2026-12-22 归档）
+
+原始位置：`specs/`（10–16 共七份，Wave5–Wave10）。内容描述的代码已随历次清理退役，行为规格以 `specs/01–09` 与 `docs/diagrams/arch-20261209/` 为准。
+
+## 六、devpack/ —— 给 Leader 的历史实施包（2026-12-22 归档）
+
+原始位置：仓库根 `devpack/`。现状描述停在 2026-11-19；踩坑与术语表仍可参考，现状以 `docs/00` 为准。
+
+## 七、cv-engine-docs/ —— cv-engine 上游文档（2026-12-22 归档）
+
+原始位置：`cv-engine/docs/`（en/ja/ko/zh-CN 四语言上游文档与 assets）。描述的是上游通用功能，与本仓库裁剪后的引擎不一致。
+
+## 八、cv-engine-readmes/ —— cv-engine 上游 README（2026-12-22 归档）
+
+原始位置：`cv-engine/`（README.md、README.zh-CN.md、README.ja.md、README.ko.md）。同上，是上游四语言 README；本仓库入口用根 `README.md` 与 `cv-engine/AGENTS.md`。
+
+## 九、docs/ —— 前端重构规格与计划（2026-12-22 归档）
+
+原始位置：`docs/`（refactor-plan.md、refactor-spec.md）。Wave10 前端重塑期间使用，重塑完成后退役。

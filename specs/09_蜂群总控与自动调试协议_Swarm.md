@@ -1,5 +1,5 @@
 # Spec 09：无头服务器蜂群总控、端到端自调试与 GitHub 同步协议（Swarm Playbook）
-
+> **状态：已过时（2026-12-22 清理后）。现行架构见 docs/diagrams/arch-20261209/ 与本文件结尾的实际做法回填。**
 > 适用对象：运行在无头服务器 `ssh haizhao`（路径 `~/project/Ask-Dr-Minna-Agent`）`tmux` 会话 `minna-swarm` 中的 **Claude Code CLI (`cc-d`) Main 主控 Agent** 及全部子 Agent。
 
 ---

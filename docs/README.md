@@ -31,8 +31,8 @@
 | [13_项目目录与文件功能地图](13_项目目录与文件功能地图.md) | 目录树与「想改什么找哪个文件」速查 |
 | [14_前端原型接入指引](14_前端原型接入指引.md) | 原型每屏对应哪个模块、现有前端差距 |
 | [19_全阶段落地与AI自检作战手册](19_全阶段落地与AI自检作战手册.md) | 本地全栈跑通路线、四层体检（`verify_stage.sh`）、故障速查 |
-| [refactor-plan](refactor-plan.md) / [refactor-spec](refactor-spec.md) | 前端重构的规格与计划（Wave10 重塑期间使用） |
-| [specs/](../specs/) | 分域施工 Spec（01–09）与 Wave 记录（10–19）；已完成 Wave 已加下线标记 |
+| [archive/docs/refactor-plan](../archive/docs/refactor-plan.md) / [archive/docs/refactor-spec](../archive/docs/refactor-spec.md) | 前端重构的规格与计划（Wave10 重塑期间使用；2026-12-22 归档） |
+| [specs/](../specs/) | 分域施工 Spec（01–09）与 Wave 12/14/15 记录（17–19）；Wave 5–10 记录（10–16）已归档到 [archive/specs/](../archive/specs/) |
 | [intent/](../intent/) 与 [docs/plans/](plans/) | 里程碑与 OpenViking 集成的 Intent / Spec / Plan（三段式治理文档） |
 
 ## 四、验收与运维
@@ -63,5 +63,5 @@
 ## 六、编号说明
 
 - 04 已删除（内容并入 06、03），编号保留；22 起未启用。
-- `devpack/`（仓库根）是给 Leader 对齐用的历史实施包，现状描述停在 2026-11-19，**冲突时以本目录为准**。
+- 2026-12-22 归档：specs 10–16（Wave5–10 施工记录）→ `archive/specs/`；`devpack/`（Leader 实施包，现状停在 2026-11-19）→ `archive/devpack/`；`docs/refactor-plan.md`、`docs/refactor-spec.md` → `archive/docs/`；cv-engine 旧 README 四语言版 → `archive/cv-engine-readmes/`；`cv-engine/docs/` → `archive/cv-engine-docs/`。编号 10–17 里仍在用的只有 13（文件地图）与 17（总体架构）。
 - 厂商调研完整存档在仓库外的 `000-Assets/research/`。

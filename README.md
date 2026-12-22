@@ -2,7 +2,7 @@
 
 面向港澳国际学校普通话家长的育儿陪伴产品：家长在网页上和「周博士」数字人语音/文字对话，回答以育儿资料为依据，视频通话有分钟额度，授权后跨次记住。辅导与支持定位，不替代医疗诊断。
 
-定版（2026-12）：数字人 = 百度曦灵（怡宁形象）；TTS = MiniMax 克隆音色（语速 1.0，`minna_cn_clone03` 不改）；ASR/LLM = 百炼 qwen；知识库 = OpenViking；引擎 = cv-engine（Go）+ Python 推理插件；业务层 = minna-core + PostgreSQL；前端 = Vue 3。
+定版（2026-12）：数字人 = 百度曦灵（Minna 形象 figure 4016640）；TTS = MiniMax 克隆音色（语速 1.0，`minna_cn_clone03` 不改）；ASR/LLM = 百炼 qwen（跑在 voice-agent 内）；知识库 = OpenViking；引擎 = cv-engine（Go，房间 + WS 中继）+ voice-agent（Python，语音回合）；业务层 = minna-core + PostgreSQL；前端 = Vue 3。
 
 ## 入口
 

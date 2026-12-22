@@ -21,12 +21,12 @@
 - 问答必经大脑（`minna-core/minna/brain/`）。任何通道都不得绕过大脑直接调用大模型。
 - 日志不落对话正文。日志里只能有问题指纹、原因码和耗时。
 - 引擎（`cv-engine/server/`）里不写业务逻辑。业务规则放在 `minna-core/minna/domains/`。
-- 生产环境必须设置 `MINNA_PERSISTENCE_DISABLED=true`，引擎不得读写角色对话历史。
+- 引擎（`cv-engine/server/`）不得读写角色对话历史（2026-12 清理后连读都没有了）；对话与记忆只在 minna-core。
 - 网关（`deploy/call-minna.caddy`）不得把内部服务直接开放到公网。
 - 凭据不入库。配置里用环境变量占位。
 - 所有业务表都带 `school_id`。
 - MiniMax 合成的语速固定 1.0，音色固定 `minna_cn_clone03`，不得改动。
-- 推理服务在 `cv-engine/inference/`，不在 `cv-engine/server/` 下面。改到语音相关的约定时要同时检查这里。
+- 语音回合全部在 `cv-engine/voice-agent/`（livekit-agents）。`cv-engine/inference/` 只剩 gRPC 健康检查壳；不要再往里加插件。
 - 替换一条路径时，合并说明里必须写明这次下线什么，并在合并前删掉旧入口。
 - 跨服务的约定，每条通道都要配一条测试。
 - 每个波次合并时，要回填规格里的实际做法和测试入口。
@@ -35,14 +35,14 @@
 ## Architecture
 - `cv-engine/frontend/src/`：家长端页面在 `pages/parent/`，后台页面在 `pages/admin/`。
 - `cv-engine/server/internal/`：Go 实时媒体引擎，端口 18080。建连接、管会话、转发音视频。
-- `cv-engine/inference/`：推理服务，端口 15051。大模型、识别、合成的对接插件。`cv-engine/voice-agent/`：语音接待程序，端口 8082。在 LiveKit 房间里收音、问大脑、放音；生产用的识别和合成在这里。
+- `cv-engine/voice-agent/`：语音接待程序，端口 8082。生产用的识别（qwen streaming STT）和合成（MiniMax bidi 克隆音色）在这里；`cv-engine/inference/` 是健康检查壳（15051）。
 - `minna-core/minna/brain/`：大脑，端口 18100。决定每一轮怎么回。
 - `minna-core/minna/domains/`：业务规则，按 8 个域分目录。
 - `minna-core/minna/api/`：业务 API，端口 18110。`minna-core/minna/worker/`：后台任务。`minna-core/alembic/`：数据库迁移。
 - `deploy/`：网关配置、部署脚本、后台进程配置。
-- `cv-engine/server/internal/pb/` 和 `cv-engine/inference/generated/` 是协议生成物，不要手改，改 `cv-engine/proto/` 后运行 `make proto`。
+- `cv-engine/server/internal/pb/` 和 `cv-engine/inference/generated/` 是协议生成物，不要手改，改 `cv-engine/proto/` 后运行 `make proto`。`cv-engine/server/internal/pb/` 为协议生成物，不要手改。
 - 外部服务：百度曦灵数字人、阿里百炼识别、MiniMax 合成、LiveKit、OpenViking 知识库（端口 1933）、PostgreSQL。
-- 不在产品主路径上、等待清理的代码：`cv-engine/models/`、`cv-engine/inference/plugins/voice_llm/`、`cv-engine/inference/plugins/avatar/`、`cv-engine/server/internal/agenttask/`、`cv-engine/server/internal/rag/`、`cv-engine/server/internal/recording/`。新代码不要引用它们。
+- 退役代码已随 2026-12 清理删除；历史实现找回用 git tag pre-cleanup-20261222。
 
 ## Things agents get wrong
 这些错误都在这个仓库里真实发生过。
@@ -55,7 +55,6 @@
 - 网关配置直接用仓库文件覆盖线上文件。仓库里的文件曾经比线上少一条路由。部署前先对比差异。
 - 线上自检往生产库写数据。自检脚本只能做只读操作。
 - 引用文档里的数字和行号时没有重新核对，结果写错。写之前打开文件核对。
-- `cv-engine/claude.md` 曾是 `AGENTS.md` 的手工同步副本并出现不一致，2026-12-13 起改为指向 `cv-engine/AGENTS.md` 的软链，只改 AGENTS.md 一处。
 
 ## Verifying your work
 提交前逐项确认：
