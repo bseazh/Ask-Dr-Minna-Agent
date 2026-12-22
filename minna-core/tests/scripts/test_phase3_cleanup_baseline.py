@@ -32,8 +32,11 @@ def test_engine_session_routes_remain_registered_after_cleanup():
         "POST /api/v1/sessions",
         "DELETE /api/v1/sessions/{id}",
         "POST /api/v1/sessions/{id}/message",
-        "GET /api/v1/sessions/{id}/tasks",
         "GET /api/v1/sessions",
+        # The voice trunk's two WebSocket legs: browser <-> engine and
+        # voice-agent <-> engine (pinned by the 2026-12 cleanup).
+        "GET /ws/chat/{id}",
+        "GET /ws/agent/{id}",
     ):
         assert f'HandleFunc("{route}"' in source
 
@@ -62,8 +65,18 @@ def test_deployed_voice_defaults_are_not_changed_by_config_cleanup():
     deploy = VOICE_YAML.read_text(encoding="utf-8")
     assert "inference.plugins.tts.minimax_tts_plugin" not in deploy
     assert "inference.plugins.asr.qwen_asr_plugin" not in deploy
-    assert "default: whisper" in deploy  # legacy direct-pipeline ASR fallback
-    assert "default: qwen" in deploy  # TTS default
+    # 2026-12 cleanup: the engine-side direct pipeline (whisper ASR, Qwen TTS,
+    # RAG, visual input, TURN, recording) is gone too, and nothing may add its
+    # keys back to the deployed config. The engine ignores pipeline.* now.
+    for retired in (
+        "inference.plugins.asr.whisper_plugin",
+        "inference.plugins.tts.qwen_tts_plugin",
+        "default: whisper",
+        "default: qwen",
+        "turn_password",
+        "recording:",
+    ):
+        assert retired not in deploy, retired
 
     voice_agent = (
         REPO_ROOT / "cv-engine" / "voice-agent" / "minimax_tts.py"
