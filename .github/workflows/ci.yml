@@ -91,15 +91,26 @@ jobs:
         run: pip install -r requirements.txt
       # test_seed_rich_media.py generates real H264 media with Chinese covers:
       # the runner needs ffmpeg and a CJK font (the seed script exits without one).
-      - name: install media toolchain (ffmpeg + Noto CJK + fontconfig)
+      - name: install media toolchain (ffmpeg + TrueType CJK fonts)
         run: |
           sudo apt-get update
-          sudo apt-get install -y ffmpeg fonts-noto-cjk fontconfig
-      - name: locate a CJK-capable font dynamically
+          # Noto Sans CJK is CFF-outlined: reportlab's TTFontFile cannot embed
+          # it, and the seed script refuses to emit a PDF without a parseable
+          # CJK font. WenQuanYi Zen Hei is TrueType, so reportlab can use it.
+          sudo apt-get install -y ffmpeg fonts-wqy-zenhei fontconfig
+      - name: pick a reportlab-parseable CJK font (same probe as the seed script)
+        working-directory: minna-core
         run: |
-          font="$(fc-list :lang=zh -f '%{file}' | grep -E '\.(ttf|ttc|otf)$' | head -n1)"
-          test -n "$font" || { echo "no zh-capable font found"; exit 1; }
-          echo "MINNA_CJK_FONT=$font" >> "$GITHUB_ENV"
+          PYTHONPATH=$PWD python - <<'PY'
+          import os, sys
+          sys.path.insert(0, "scripts")
+          from seed_rich_media import find_cjk_font
+
+          path, idx = find_cjk_font()
+          with open(os.environ["GITHUB_ENV"], "a") as env:
+              env.write(f"MINNA_CJK_FONT={path}\n")
+          print(f"seed font: {path} (subfont {idx})")
+          PY
       - name: migrate test database
         working-directory: minna-core
         run: PYTHONPATH=$PWD python -m alembic upgrade head
