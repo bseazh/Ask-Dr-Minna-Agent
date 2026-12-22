@@ -44,6 +44,16 @@
 - 外部服务：百度曦灵数字人、阿里百炼识别、MiniMax 合成、LiveKit、OpenViking 知识库（端口 1933）、PostgreSQL。
 - 退役代码已随 2026-12 清理删除；历史实现找回用 git tag pre-cleanup-20261222。
 
+## TDD 强制流程（RED → GREEN → REFACTOR）
+
+铁律：**没有先看到失败的测试，不写任何生产代码**（包括 Bug 修复——先写复现测试）。例外只有原型/生成代码，且要在提交说明里写明。
+
+1. **新功能**：先在 `specs/<feature>/` 更新 spec 与 acceptance-criteria（AC 编号），再写测试（RED，跑一遍确认失败原因正确）→ 最小实现（GREEN，跑全量套件不只是新测试）→ 重构（保持全绿）。最后把测试回填 `test-matrix.md`。
+2. **Bug 修复**：先写复现失败的测试；修到绿；该测试从此防回归。规格与代码冲突时登记 `docs/reports/sdd-tdd/known-issues.md`，**不许悄悄改测试预期让红的变绿**。
+3. **测试放哪**（分层表见 `docs/architecture/testing-architecture.md`）：纯逻辑→组件单测（前端 vitest / pytest / go test）；跨服务→`tests/contract/`；真库→minna-core 域测试；端到端→Playwright。每条测试要能回答「生产代码哪一行改了它就会挂」。
+4. **提交前**：跑 `./scripts/ci.sh`（快闸 <1 分钟，pre-push 钩子也会跑）；动 minna-core 或要发版再跑 `--full`。任何红都要在报告里点名，不允许静默跳过。
+5. **验证会红**：写完关键测试，故意改坏一行生产代码确认它真的会失败，再复原（过程记入该模块 test-plan）。
+
 ## Things agents get wrong
 这些错误都在这个仓库里真实发生过。
 - 换了新的实现，旧的不删。比如免费语音换成 LiveKit 之后，旧的浏览器语音回合还留着，线上自检还在检查它。替换时同时写下线清单。
