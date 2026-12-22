@@ -68,9 +68,6 @@ if livekit_file.exists():
             key,value=line.split('=',1);env[key]=value
 env['OV_LATENCY_LOG']=str(RUN/'logs'/'ov_knowledge_latency.log')
 env['MINNA_VOICE_TEST']='true'
-# Legacy name: despite "FLOWACT", this gates the voice-only audio tap in
-# orchestrator/minna_audio.go. It must stay 'true' or voice-only calls are silent.
-env['MINNA_FLOWACT_TAP']='true'
 env['OPENAI_BASE_URL']='http://127.0.0.1:18100/v1'
 env['NO_PROXY']=env['no_proxy']='localhost,127.0.0.1,::1'
 commands={

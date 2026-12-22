@@ -1,3 +1,0 @@
-qwen:
-    api_key: "${DASHSCOPE_API_KEY}"
-    model: "text-embedding-v4"

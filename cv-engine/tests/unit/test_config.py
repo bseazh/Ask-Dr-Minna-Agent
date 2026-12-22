@@ -11,56 +11,20 @@ from inference.core.config import load_config
 def test_load_config_basic():
     config = load_config("infra/config/cyberverse.yaml")
     assert config["server"]["http_port"] == 8080
-    assert config["inference"]["avatar"]["enabled"] is True
-    assert config["inference"]["avatar"]["default"] in {"flash_head", "live_act", "baidu_xiling"}
-    assert set(config["inference"]["avatar"]["runtime"].keys()) == {
-        "cuda_visible_devices",
-        "world_size",
-    }
-    assert set(config["warmup"].keys()) == {"enabled", "distributed"}
-    flash_head = config["inference"]["avatar"]["flash_head"]
-    assert flash_head["compile_model"] is True
-    assert flash_head["compile_vae"] is True
-    assert flash_head["dist_worker_main_thread"] is True
-    infer_params = config["inference"]["avatar"]["flash_head"]["infer_params"]
-    assert set(infer_params.keys()) == {
-        "frame_num",
-        "motion_frames_latent_num",
-        "tgt_fps",
-        "sample_rate",
-        "sample_shift",
-        "color_correction_strength",
-        "cached_audio_duration",
-        "num_heads",
-        "height",
-        "width",
-    }
-    live_act_infer_params = config["inference"]["avatar"]["live_act"]["infer_params"]
-    live_act = config["inference"]["avatar"]["live_act"]
-    assert live_act["dist_worker_main_thread"] is True
-    assert live_act["fp8_gemm"] is True
-    assert live_act["fp4_gemm"] is False
-    assert set(live_act_infer_params.keys()) == {
-        "size",
-        "fps",
-        "audio_cfg",
-    }
-    assert "ws_url" not in config["inference"]["omni"]["doubao"]
-    assert "base_url" not in config["inference"]["llm"]["qwen"]
-    assert "system_prompt" not in config["inference"]["llm"]["qwen"]
-    assert "system_prompt" not in config["inference"]["llm"]["openai"]
-    atlas = config["inference"]["llm"]["atlas"]
-    assert atlas["plugin_class"] == "inference.plugins.llm.openai_plugin.OpenAILLMPlugin"
-    assert atlas["base_url"] == "https://api.atlascloud.ai/v1"
-    assert atlas["model"] == "deepseek-ai/deepseek-v4-flash"
-    cheaperinference = config["inference"]["llm"]["cheaperinference"]
-    assert cheaperinference["plugin_class"] == "inference.plugins.llm.openai_plugin.OpenAILLMPlugin"
-    assert cheaperinference["base_url"] == "https://api.cheaperinference.com/v1"
-    assert cheaperinference["model"] == "gpt-5.4-mini"
-    assert "ws_url" not in config["inference"]["tts"]["qwen"]
-    # Phase 6 (6.5): qwen_asr_plugin is retired; the surviving asr model is
-    # whisper — the manifest-shape guard (no ws_url on asr models) follows it.
-    assert "ws_url" not in config["inference"]["asr"]["whisper"]
+    # The realtime avatar runtime is retired; the template keeps it disabled.
+    assert config["inference"]["avatar"]["enabled"] is False
+    # Provider definitions come from infra/config/llm_models/*.yaml.
+    llm = config["inference"]["llm"]
+    assert llm["default"] == "openai"
+    assert llm["openai"]["plugin_class"] == "inference.plugins.llm.openai_plugin.OpenAILLMPlugin"
+    assert llm["qwen"]["plugin_class"] == "inference.plugins.llm.qwen_plugin.QwenLLMPlugin"
+    assert "system_prompt" not in llm["qwen"]
+    assert "system_prompt" not in llm["openai"]
+    # Retired pipeline sections must not come back with the template.
+    for retired in ("warmup", "pipeline", "recording", "rag"):
+        assert retired not in config
+    for retired in ("persona", "asr", "tts", "omni"):
+        assert not config["inference"].get(retired)
 
 
 def test_env_var_substitution():

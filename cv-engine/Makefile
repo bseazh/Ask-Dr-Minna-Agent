@@ -1,15 +1,10 @@
-.PHONY: proto setup setup-agent test test-py test-go test-integration build build-go frontend-build inference server frontend docker-up docker-down lint clean
+.PHONY: proto setup setup-agent test test-py test-go build build-go frontend-build server frontend lint clean
 
 # Locate Go 1.25: system package, user SDK install, or PATH fallback
 GO ?= $(shell \
   if [ -x /usr/lib/go-1.25/bin/go ]; then echo /usr/lib/go-1.25/bin/go; \
   elif [ -x $(HOME)/sdk/go1.25.9/bin/go ]; then echo $(HOME)/sdk/go1.25.9/bin/go; \
   else echo go; fi)
-
-# C library paths from conda env (opus, soxr, etc. required by livekit media-sdk)
-CONDA_ENV     ?= $(HOME)/miniconda3/envs/cyberverse
-CONDA_LIB      = $(CONDA_ENV)/lib
-CONDA_PKG_CFG  = $(CONDA_LIB)/pkgconfig
 
 # Locate Node 22+ via nvm or PATH fallback
 NVM_NODE      := $(HOME)/.nvm/versions/node
@@ -43,25 +38,13 @@ test-py:
 test-go:
 	cd server && $(GO) test ./... -v
 
-# 真实 FlashHead 出视频（需 CUDA + 本地 checkpoints，见 tests/integration）
-test-integration:
-	python -m pytest tests/integration/ -m integration -v -s
-
 # Development servers
-#   Reads avatar runtime GPU settings from config/cyberverse.yaml; auto-selects python vs torchrun.
-#   Override with env vars for ad-hoc testing:
-#     WORLD_SIZE=2 CUDA_VISIBLE_DEVICES=0,1 make inference
-inference:
-	@bash ./scripts/inference.sh
-
+#   The project stack is started by scripts/minna_run.py instead; these targets
+#   are the upstream single-service entry points.
 server:
 	# Load env files and start livekit-enabled server.
-	@PKG_CONFIG_PATH=$(CONDA_PKG_CFG):$$PKG_CONFIG_PATH \
-	  LD_LIBRARY_PATH=$(CONDA_LIB):$$LD_LIBRARY_PATH \
-	  set -a; [ -f ./.env ] && . ./.env; [ -f ./config/env ] && . ./config/env; set +a; \
-	  cd server && PKG_CONFIG_PATH=$(CONDA_PKG_CFG):$$PKG_CONFIG_PATH \
-	    LD_LIBRARY_PATH=$(CONDA_LIB):$$LD_LIBRARY_PATH \
-	    $(GO) run -tags livekit ./cmd/cyberverse-server/ --config ../config/cyberverse.yaml
+	@set -a; [ -f ./.env ] && . ./.env; [ -f ./config/env ] && . ./config/env; set +a; \
+	  cd server && $(GO) run -tags livekit ./cmd/cyberverse-server/ --config ../config/cyberverse.yaml
 
 frontend:
 	@if [ -n "$(NODE_BIN)" ]; then export PATH=$(NODE_BIN):$$PATH; fi; cd frontend && CHOKIDAR_USEPOLLING=true npm run dev
@@ -71,19 +54,11 @@ build: build-go frontend-build
 
 build-go:
 	# Build with the "livekit" tag so LiveKit functionality is enabled in production too.
-	PKG_CONFIG_PATH=$(CONDA_PKG_CFG):$$PKG_CONFIG_PATH \
-	  LD_LIBRARY_PATH=$(CONDA_LIB):$$LD_LIBRARY_PATH \
-	  cd server && $(GO) build -tags livekit -o ../bin/cyberverse-server ./cmd/cyberverse-server/
+	# Pure Go since the 2026-12 cleanup: no opus/soxr C libraries are needed.
+	cd server && $(GO) build -tags livekit -o ../bin/cyberverse-server ./cmd/cyberverse-server/
 
 frontend-build:
 	@if [ -n "$(NODE_BIN)" ]; then export PATH=$(NODE_BIN):$$PATH; fi; cd frontend && VITE_WS_BASE=$(FRONTEND_WS_BASE) npm run build
-
-# Docker
-docker-up:
-	cd infra && docker compose up --build
-
-docker-down:
-	cd infra && docker compose down
 
 # Clean generated files
 clean:
