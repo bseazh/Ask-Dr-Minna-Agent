@@ -1,0 +1,16 @@
+{
+  "date": "2026-12-22",
+  "branch": "chore/sdd-tdd-baseline",
+  "commit": "see docs/reports/sdd-tdd/baseline-20261222.md for the full narrative",
+  "suites": {
+    "go-engine": { "command": "go test -race ./internal/... ./cmd/...", "passed": 103, "failed": 0, "skipped": 0, "seconds": 9, "coverage_total": "37.7%" },
+    "inference": { "command": "pytest tests/unit --cov=inference", "passed": 95, "failed": 0, "skipped": 2, "seconds": 1.16, "coverage_total": "70%" },
+    "voice-agent": { "command": "pytest tests --cov (voice-agent/.venv)", "passed": 72, "failed": 0, "skipped": 0, "seconds": 3.05, "coverage_total": "54%" },
+    "minna-core": { "command": "./scripts/run_domain_tests.sh all", "passed": 830, "failed": 0, "skipped": 5, "seconds": 318 },
+    "frontend-typecheck-build": { "command": "npm run type-check && npm run build", "passed": 1, "failed": 0, "skipped": 0, "seconds": 3 },
+    "frontend-unit": { "command": "npx vitest run", "passed": 78, "failed": 0, "skipped": 0, "seconds": 0.8 },
+    "contract": { "command": "pytest tests/contract", "passed": 9, "failed": 0, "skipped": 0, "seconds": 0.79 },
+    "e2e-playwright": { "command": "npx playwright test (brain+api+minna_e2e stack)", "passed": 83, "failed": 2, "skipped": 0, "seconds": 420, "note": "2 failures are engine-dependent specs (wave10/wave16), see known-issues KI-2; media specs need scripts/seed_rich_media.py first" }
+  },
+  "known_issues": "docs/reports/sdd-tdd/known-issues.md"
+}
