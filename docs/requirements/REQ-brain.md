@@ -1,0 +1,12 @@
+# REQ：大脑问答（brain）
+
+来源：specs/17（人设）、19（状态机）、18（知识检索）、`Confirmed-decisions-exact.md`。
+
+| # | 需求 | 出处 |
+|---|---|---|
+| BR-1 | 问答必经大脑；任何通道不得绕过 brain 直接调大模型 | AGENTS.md 红线 |
+| BR-2 | 四阶段状态机（降噪）：噪声先澄清、澄清不污染后续有效轮、共情一次后进挖掘 | specs/19 `[测试:test_noise_returns_clarify_and_never_reaches_llm 等 47 条]` |
+| BR-3 | 知识检索两段式 meta：`searching` → `citations`（引用卡脱敏：无 viking://、无 .md、无英文 slug、无 emoji） | specs/18 |
+| BR-4 | 多轮改写带最近 ≤4 轮历史窗（每条截 500 字） | specs/18 `[测试:前端 buildHistoryWindow]` |
+| BR-5 | 跨通道会话键：`X-Minna-Session-ID`（文字）与 LiveKit participant metadata（语音）同一 conversation id | FR-019 |
+| BR-6 | 边界清单里的 4 条口径裁决（F12 按注册日重置 / F18 先语义判定 / F14 硬删+二次确认 / F19 含结束日）**已裁决待实现**——实现走 RED 队列 | sources/milestone-1-boundary-checklist.md |

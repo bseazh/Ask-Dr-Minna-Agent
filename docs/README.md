@@ -57,6 +57,9 @@
 | [eval/](eval/) | 知识库 22 问验收清单与评测产物 |
 | [history/](history/) | 被取代的历史文档（HANDOFF、Spec 00 总纲），每份开头写明被谁取代 |
 | [plans/](plans/) | milestone-1-alignment 与 OpenViking 集成的 Plan（含修订记录） |
+| [requirements/](requirements/) | 需求层：按模块编号的 REQ 条目 + 飞书边界清单只读快照 + 待确认汇总（2026-12-22 SDD 落地） |
+| [specifications/](specifications/) | 规格层：核心 5 模块现状规格 + 跨服务契约总表（被 tests/contract 钉住） |
+| [architecture/](architecture/) | 架构层：仓库布局 + 测试架构（分层/闸门/运行方式） |
 | [reports/](reports/) | 体检报告、评测报告、截图、里程碑总表（`milestone-1/`）——多为生成产物 |
 | [research/](research/README.md) | 数字人接入现状、知识库选型对比、百度曦灵官方文档存档 |
 
