@@ -25,6 +25,13 @@ step "Docs index" bash -c "cd '$ROOT' && python3 -I scripts/check_docs_index.py"
 step "Spec matrix" bash -c "cd '$ROOT' && python3 -I scripts/check_spec_matrix.py"
 
 if [[ "$FULL" -eq 1 ]]; then
+  # 慢闸连真库。未显式设置 MINNA_DATABASE_URL 时拒绝执行：脚本默认值连
+  # postgres@ 角色，本机（brew PG）没有该角色，710 个用例会全部连库失败——
+  # 宁可明确报错也不假装跑过（本机用法见 tests/integration/README.md）。
+  if [[ -z "${MINNA_DATABASE_URL:-}" ]]; then
+    echo "FATAL: --full 需要显式 MINNA_DATABASE_URL（本机例：postgresql+psycopg://Apple@127.0.0.1:5432/minna_test）；CI 里由 workflow 提供。"
+    exit 1
+  fi
   step "minna-core domain tests (slow gate)" bash -c "cd '$ROOT/minna-core' && ./scripts/run_domain_tests.sh all"
 fi
 
