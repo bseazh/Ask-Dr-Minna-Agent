@@ -1,0 +1,3 @@
+#!/bin/sh
+# 快闸（<1 分钟）。想临时跳过：git push --no-verify（提交说明里写明跳过原因）。
+exec "$(git rev-parse --show-toplevel)/scripts/ci.sh"

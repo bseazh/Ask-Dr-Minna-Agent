@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# SDD+TDD 统一闸门入口：本地（pre-push）与 GitHub Actions 跑同一套步骤。
+# 默认=快闸（<1 分钟，无数据库依赖）；--full 追加 minna-core 数据库闸（约 5-6 分钟）。
+# 任何一步失败立即非零退出——失败输出原样可见，不允许 continue-on-error。
+set -euo pipefail
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+FULL=0
+[[ "${1:-}" == "--full" ]] && FULL=1
+
+step() { echo "=== $1 ==="; shift; "$@"; }
+
+# 0. 前置：lockfile 必须被跟踪（npm ci 才可复现；2026-12 清理曾误删）
+[[ -f "$ROOT/cv-engine/frontend/package-lock.json" ]] || { echo "FATAL: frontend/package-lock.json missing"; exit 1; }
+
+step "Go engine (vet + race tests)" bash -c "cd '$ROOT/cv-engine/server' && go vet ./... && go test -race ./internal/... ./cmd/..."
+step "Inference unit tests" bash -c "cd '$ROOT/cv-engine' && .venv/bin/python -m pytest tests/unit -q -p no:cacheprovider"
+if [[ -d "$ROOT/cv-engine/voice-agent/.venv" ]]; then
+  step "Voice-agent tests" bash -c "cd '$ROOT/cv-engine/voice-agent' && .venv/bin/python -m pytest -q -p no:cacheprovider"
+else
+  echo "=== Voice-agent tests: SKIP (no .venv; CI 有独立 job；本地先按该目录 README 建 venv) ==="
+fi
+step "Frontend type-check + unit + build" bash -c "cd '$ROOT/cv-engine/frontend' && npm run type-check && npx vitest run && npm run build"
+step "Cross-service contracts" bash -c "cd '$ROOT' && cv-engine/.venv/bin/python -m pytest tests/contract -q -p no:cacheprovider"
+step "Docs index" bash -c "cd '$ROOT' && python3 -I scripts/check_docs_index.py"
+step "Spec matrix" bash -c "cd '$ROOT' && python3 -I scripts/check_spec_matrix.py"
+
+if [[ "$FULL" -eq 1 ]]; then
+  step "minna-core domain tests (slow gate)" bash -c "cd '$ROOT/minna-core' && ./scripts/run_domain_tests.sh all"
+fi
+
+echo "=== CI gate: ALL GREEN ==="

@@ -1,0 +1,162 @@
+name: ci
+
+on:
+  push:
+    branches: [main, "chore/**", "feat/**"]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  engine-go:
+    name: engine (Go, race)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.25"
+      - name: vet + race tests + coverage
+        working-directory: cv-engine/server
+        run: |
+          go vet ./...
+          go test -race -coverprofile=cover.out -covermode=atomic ./internal/... ./cmd/...
+          go tool cover -func=cover.out | tail -1
+
+  engine-inference:
+    name: inference shell (pytest)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: install deps
+        working-directory: cv-engine
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev,inference]"
+      - name: regenerate Python pb2 (generated/ is git-ignored)
+        working-directory: cv-engine
+        run: python -m grpc_tools.protoc --proto_path=proto --python_out=inference/generated --grpc_python_out=inference/generated proto/*.proto
+      - name: normalize generated imports
+        working-directory: cv-engine
+        run: for f in inference/generated/*_pb2_grpc.py; do sed -i 's/^import \([a-z_]*\)_pb2/from inference.generated import \1_pb2/' "$f"; done
+      - name: pytest
+        working-directory: cv-engine
+        run: python -m pytest tests/unit -q
+
+  voice-agent:
+    name: voice-agent (pytest)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: cv-engine/voice-agent
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: install deps (legacy resolver; see requirements note)
+        run: |
+          python -m pip install --upgrade pip
+          pip install --use-deprecated=legacy-resolver -r requirements.txt pytest-cov
+      - name: pytest
+        run: python -m pytest --cov=. --cov-report=term -q
+
+  core:
+    name: minna-core (domain + integration + security + gates)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: minna_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      MINNA_DATABASE_URL: postgresql+psycopg://postgres:postgres@127.0.0.1:5432/minna_test
+      MINNA_ENV: development
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: install deps
+        working-directory: cv-engine
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev,inference]"
+          python -m grpc_tools.protoc --proto_path=proto --python_out=inference/generated --grpc_python_out=inference/generated proto/*.proto || true
+      - name: install minna-core deps
+        working-directory: minna-core
+        run: pip install -r requirements.txt
+      - name: migrate test database
+        working-directory: minna-core
+        run: PYTHONPATH=$PWD python -m alembic upgrade head
+      - name: full domain gate
+        working-directory: minna-core
+        run: PYTHONPATH=$PWD ./scripts/run_domain_tests.sh all
+
+  frontend:
+    name: frontend (type-check + vitest + build)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: cv-engine/frontend/package-lock.json
+      - name: npm ci (lockfile must be exact)
+        working-directory: cv-engine/frontend
+        run: npm ci
+      - name: type-check + unit + build
+        working-directory: cv-engine/frontend
+        run: |
+          npm run type-check
+          npx vitest run
+          npm run build
+
+  contract-docs:
+    name: contracts + docs gates
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: install minna-core deps (openapi --check imports the app)
+        working-directory: minna-core
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+      - name: cross-service contracts
+        run: PYTHONPATH=$PWD/minna-core python3 -m pytest tests/contract -q
+      - name: docs index
+        run: python3 scripts/check_docs_index.py
+      - name: spec matrix
+        run: python3 scripts/check_spec_matrix.py
+
+  # 手动任务：完整栈端到端（需要 LiveKit / brain 凭据等 secrets，不进 PR 门禁）。
+  # 启动手册：docs/reports/sdd-tdd/baseline-20261222.md
+  e2e:
+    name: e2e (manual, needs secrets)
+    runs-on: ubuntu-latest
+    if: github.event_name == 'workflow_dispatch'
+    environment: e2e
+    steps:
+      - uses: actions/checkout@v4
+      - name: prerequisites
+        run: |
+          echo "此任务需要以下 secrets：LIVEKIT_URL/API_KEY/API_SECRET、DASHSCOPE_API_KEY（brain）。"
+          echo "PostgreSQL 用 service 容器；引擎需构建 binary。启动顺序见 docs/reports/sdd-tdd/baseline-20261222.md。"
+          echo "在 secrets 配齐前此任务只做前置检查，不假装通过。"
+          test -f cv-engine/frontend/playwright.config.ts
