@@ -7,7 +7,8 @@
     "dev": "node ./node_modules/vite/bin/vite.js",
     "build": "vue-tsc -b && node ./node_modules/vite/bin/vite.js build",
     "type-check": "vue-tsc -b",
-    "preview": "node ./node_modules/vite/bin/vite.js preview"
+    "preview": "node ./node_modules/vite/bin/vite.js preview",
+    "test": "vitest run"
   },
   "dependencies": {
     "livekit-client": "^2.17.3",
@@ -21,9 +22,11 @@
     "@types/node": "^24.12.0",
     "@vitejs/plugin-vue": "^6.0.5",
     "@vue/tsconfig": "^0.9.0",
+    "happy-dom": "^21.0.4",
     "tailwindcss": "^4.2.2",
     "typescript": "~5.9.3",
     "vite": "^8.0.1",
+    "vitest": "^5.1.2",
     "vue-tsc": "^3.2.5"
   }
 }

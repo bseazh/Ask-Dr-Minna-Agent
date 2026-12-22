@@ -114,6 +114,7 @@ export function loadSessionLaunchState(sessionId: string): SessionLaunchState | 
     // storage round-trip — dropping it here left every LiveKit room without
     // the brain dialogue key, so voice turns never reached long-term memory.
     conversation_id: parsed.conversation_id,
+    avatar_enabled: parsed.avatar_enabled,
     idle_strategy: normalizeIdleStrategy(parsed.idle_strategy || ''),
     audio_input: parsed.audio_input,
     baidu_xiling: parsed.baidu_xiling,

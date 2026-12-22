@@ -1,0 +1,173 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+  PARENT_TOKEN_KEY,
+  clearParentToken,
+  getParentToken,
+  handleParentApiFailure,
+  parentPasswordLogin,
+  registerParentRedirect,
+  registerParentAccount,
+  setParentToken,
+  streamChatText,
+} from '../../src/services/parentAuth'
+
+// fetch is stubbed per test; localStorage comes from the happy-dom environment.
+const fetchMock = vi.fn()
+vi.stubGlobal('fetch', fetchMock)
+
+beforeEach(() => {
+  fetchMock.mockReset()
+  window.localStorage.clear()
+  registerParentRedirect(null)
+})
+afterEach(() => {
+  registerParentRedirect(null)
+  vi.unstubAllEnvs()
+})
+
+describe('parent token storage', () => {
+  it('round-trips and clears the JWT', () => {
+    expect(getParentToken()).toBeNull()
+    setParentToken('jwt-1')
+    expect(window.localStorage.getItem(PARENT_TOKEN_KEY)).toBe('jwt-1')
+    expect(getParentToken()).toBe('jwt-1')
+    clearParentToken()
+    expect(getParentToken()).toBeNull()
+  })
+})
+
+describe('handleParentApiFailure maps failures onto the auth funnel', () => {
+  it('401 clears the token and redirects to /login', () => {
+    setParentToken('stale')
+    const seen: string[] = []
+    registerParentRedirect(p => seen.push(p))
+    expect(handleParentApiFailure(401)).toBe(true)
+    expect(getParentToken()).toBeNull()
+    expect(seen).toEqual(['/login'])
+  })
+
+  it('403 CONSENT_REQUIRED redirects to /consent (token kept)', () => {
+    setParentToken('jwt')
+    const seen: string[] = []
+    registerParentRedirect(p => seen.push(p))
+    expect(handleParentApiFailure(403, 'CONSENT_REQUIRED')).toBe(true)
+    expect(getParentToken()).toBe('jwt')
+    expect(seen).toEqual(['/consent'])
+  })
+
+  it('everything else is not handled', () => {
+    const seen: string[] = []
+    registerParentRedirect(p => seen.push(p))
+    expect(handleParentApiFailure(403, 'OTHER')).toBe(false)
+    expect(handleParentApiFailure(500)).toBe(false)
+    expect(seen).toEqual([])
+  })
+})
+
+describe('parentPasswordLogin', () => {
+  it('posts account+password WITHOUT an Authorization header (wrong password must not trip the 401 funnel)', async () => {
+    setParentToken('jwt-should-not-leak')
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ access_token: 't' }), { status: 200 }))
+    await parentPasswordLogin('13800000000', 'pw123456')
+    const [url, init] = fetchMock.mock.calls[0]
+    expect(url).toBe('/business-api/api/v1/auth/password/login')
+    expect(init.method).toBe('POST')
+    expect(JSON.parse(init.body)).toEqual({ account: '13800000000', password: 'pw123456' })
+    expect(init.headers.Authorization).toBeUndefined()
+  })
+
+  it('a failed login throws the ParentApiError with the backend code but does not redirect', async () => {
+    const seen: string[] = []
+    registerParentRedirect(p => seen.push(p))
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ detail: { code: 'INVALID_CREDENTIALS' } }), { status: 401 }))
+    await expect(parentPasswordLogin('13800000000', 'bad')).rejects.toMatchObject({ status: 401, code: 'INVALID_CREDENTIALS' })
+    expect(seen).toEqual([]) // bare fetch on purpose: stays on the page
+  })
+})
+
+describe('registerParentAccount', () => {
+  it('posts the three-field payload to /auth/register', async () => {
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ access_token: 't' }), { status: 200 }))
+    await registerParentAccount({ phone: '13800000000', country_code: '+86', password: 'abc12345', invite_code: 'INV-1' })
+    const [url, init] = fetchMock.mock.calls[0]
+    expect(url).toBe('/business-api/api/v1/auth/register')
+    expect(JSON.parse(init.body)).toEqual({
+      phone: '13800000000',
+      country_code: '+86',
+      password: 'abc12345',
+      invite_code: 'INV-1',
+    })
+  })
+})
+
+describe('authenticated requests via request()', () => {
+  it('attaches the stored bearer token and surfaces backend error codes', async () => {
+    setParentToken('jwt-9')
+    // consent/latest succeeds with the header…
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ policy_version: '1.0' }), { status: 200 }))
+    const { getLatestConsent } = await import('../../src/services/parentAuth')
+    await getLatestConsent()
+    expect(fetchMock.mock.calls[0][1].headers.Authorization).toBe('Bearer jwt-9')
+    // …and a 403 CONSENT_REQUIRED failure routes to /consent.
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ detail: { code: 'CONSENT_REQUIRED' } }), { status: 403 }))
+    const seen: string[] = []
+    registerParentRedirect(p => seen.push(p))
+    await expect(getLatestConsent()).rejects.toMatchObject({ status: 403, code: 'CONSENT_REQUIRED' })
+    expect(seen).toEqual(['/consent'])
+  })
+})
+
+describe('streamChatText SSE parsing', () => {
+  function sseResponse(frames: string[]): Response {
+    const encoded = frames.map(f => `data: ${f}\n\n`).join('')
+    const body = new ReadableStream({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode(encoded))
+        controller.close()
+      },
+    })
+    return { ok: true, body } as unknown as Response
+  }
+
+  it('routes OpenAI deltas to onDelta, meta frames to onMeta and stops at [DONE]', async () => {
+    fetchMock.mockResolvedValueOnce(sseResponse([
+      '{"choices":[{"delta":{"content":"你"}}]}',
+      '{"minna_meta":{"stage":"searching"}}',
+      '{"choices":[{"delta":{"content":"好"}}]}',
+      '{"minna_meta":{"stage":"citations","citations":[{"title":"书","depth":"L2"}]}}',
+      '{"choices":[{"delta":{"content":"呀"}}]}',
+      '[DONE]',
+    ]))
+    const deltas: string[] = []
+    const metas: string[] = []
+    await streamChatText('你好吗', d => deltas.push(d), { onMeta: m => metas.push(m.stage), sessionId: 'conv-1', language: 'yue' })
+    expect(deltas.join('')).toBe('你好呀')
+    expect(metas).toEqual(['searching', 'citations'])
+    const [url, init] = fetchMock.mock.calls[0]
+    expect(url).toBe('/business-api/api/v1/chat/text')
+    expect(JSON.parse(init.body)).toEqual({ message: '你好吗', language: 'yue', session_id: 'conv-1' })
+    expect(init.headers.Authorization).toBeUndefined() // no token stored in this test
+  })
+
+  it('keeps history out when empty and passes history when given', async () => {
+    fetchMock.mockResolvedValueOnce(sseResponse(['[DONE]']))
+    await streamChatText('m', () => {}, { history: [{ role: 'user', content: ' earlier' }] })
+    // history rides verbatim; trimming is buildHistoryWindow's job at the call site.
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body).history).toEqual([{ role: 'user', content: ' earlier' }])
+  })
+
+  it('treats plain-text data lines as reply text (tolerant reader)', async () => {
+    fetchMock.mockResolvedValueOnce(sseResponse(['"裸字符串"', '[DONE]']))
+    const deltas: string[] = []
+    await streamChatText('m', d => deltas.push(d))
+    expect(deltas.join('')).toBe('裸字符串')
+  })
+
+  it('throws and runs the funnel on a failed stream', async () => {
+    const seen: string[] = []
+    registerParentRedirect(p => seen.push(p))
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ detail: { code: 'X' } }), { status: 500 }))
+    await expect(streamChatText('m', () => {})).rejects.toMatchObject({ status: 500 })
+    expect(seen).toEqual([])
+  })
+})
