@@ -34,11 +34,11 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - name: install deps
+      - name: install deps (openai/websockets live in these extras)
         working-directory: cv-engine
         run: |
           python -m pip install --upgrade pip
-          pip install -e ".[dev,inference]"
+          pip install -e ".[dev,inference,llm,tts,qwen,voice_llm]"
       - name: regenerate Python pb2 (shared script; verifies imports before pytest)
         working-directory: cv-engine
         run: bash scripts/generate_pb2_python.sh
@@ -81,27 +81,25 @@ jobs:
     env:
       MINNA_DATABASE_URL: postgresql+psycopg://postgres:postgres@127.0.0.1:5432/minna_test
       MINNA_ENV: development
-      MINNA_CJK_FONT: /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - name: install deps
-        working-directory: cv-engine
-        run: |
-          python -m pip install --upgrade pip
-          pip install -e ".[dev,inference]"
-          python -m grpc_tools.protoc --proto_path=proto --python_out=inference/generated --grpc_python_out=inference/generated proto/*.proto || true
       - name: install minna-core deps
         working-directory: minna-core
         run: pip install -r requirements.txt
       # test_seed_rich_media.py generates real H264 media with Chinese covers:
       # the runner needs ffmpeg and a CJK font (the seed script exits without one).
-      - name: install media toolchain (ffmpeg + Noto CJK)
+      - name: install media toolchain (ffmpeg + Noto CJK + fontconfig)
         run: |
           sudo apt-get update
-          sudo apt-get install -y ffmpeg fonts-noto-cjk
+          sudo apt-get install -y ffmpeg fonts-noto-cjk fontconfig
+      - name: locate a CJK-capable font dynamically
+        run: |
+          font="$(fc-list :lang=zh -f '%{file}' | grep -E '\.(ttf|ttc|otf)$' | head -n1)"
+          test -n "$font" || { echo "no zh-capable font found"; exit 1; }
+          echo "MINNA_CJK_FONT=$font" >> "$GITHUB_ENV"
       - name: migrate test database
         working-directory: minna-core
         run: PYTHONPATH=$PWD python -m alembic upgrade head
