@@ -56,3 +56,24 @@ KI-1 toMediaUrl docstring 与行为不符（e2e 零 404 证明现网无实伤）
 ## 新会话上手（一句话版）
 
 改任何代码前先跑 `./scripts/ci.sh`（约 40 秒全绿是你的起点）；按 AGENTS.md「TDD 强制流程」干活；规格查 `specs/<feature>/`，需求查 `docs/requirements/`，契约查 `docs/specifications/cross-service-contracts.md`。
+
+
+## 追加（2026-12-23）：F09 引用胶囊三条边界缺陷已按 TDD 修复
+
+边界清单（飞书）F09 三条「待改」按 RED→GREEN 完成，测试名沿用清单指定：
+
+| 缺陷 | RED 证据 | GREEN 修改 | 测试 |
+|---|---|---|---|
+| D-F09-1 裸《书名》两道门放行 | 单元直测两道门：scrub 原样放行《正面管教》、style 无 book_title reason | 清洗门补 `_BOOK_TITLE_RE`（CJK 回复剥《…》）；`style_check` 新增 `book_title_surface` reason（残留即 fallback 接管） | `test_brain_leak_redline.py::test_bare_book_title_without_trigger_word_is_scrubbed` |
+| D-F09-3 短 slug `iy-ignore` 漏拦 | vitest：2 段 slug 出现在 excerpt 未被拦 | `TECH_LEAK_RE` 对齐 brain 端 `_SLUG_TOKEN_RE`（`iy-*` 任意段拦；通用词 3 段起，time-out 保留） | `knowledge.test.ts > drops short 2-3 segment kebab slugs` |
+| D-F09-5 citations 晚于 is_final 挂错条 | vitest：晚到事件未回填当前气泡 | `useChat` citations 分支：10 秒窗内回填当前 assistant 气泡，否则照旧 park | `useChat.test.ts > attaches late citations to the current assistant bubble` |
+
+回归面：leak 文件 17 过、brain style 相关 5 域 144 过、前端 vitest 80 过。矩阵已回填（specs/brain、specs/voice-trunk），known-issues 已标注。
+
+## 追加：GitHub Actions 首跑问题与修复（2026-12-23）
+
+首跑（run 51102739018）4 绿 2 红，两红均为环境/工作流问题而非代码回归，已修复并二/三跑验证：
+
+1. **inference**：工作流内拼的 pb2 生成缺 `__init__.py` 且归一化不完整 → 抽共用脚本 `cv-engine/scripts/generate_pb2_python.sh`（从零重建本地验证 95/2；末尾 import 冒烟校验）；随后又暴露 `openai`/`websockets` 缺失 → extras 补 `llm,tts,qwen,voice_llm`。
+2. **minna-core**：7 条 seed 测试缺 ffmpeg + CJK 字体 → core job 装 `ffmpeg fonts-noto-cjk fontconfig`，字体路径用 `fc-list :lang=zh` 动态探测（runner 是 ubuntu 开发版，硬编码路径不可靠）。
+3. 工作流文件在一次编辑中被块标量转义写坏 → 整体重写并过 yaml 校验。
