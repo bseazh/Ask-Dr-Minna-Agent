@@ -223,6 +223,39 @@ def test_retrieval_probe_in_uri_only_is_dropped(monkeypatch, tmp_path):
     assert context == ''
 
 
+def test_bare_book_title_without_trigger_word_is_scrubbed():
+    """D-F09-1 (boundary checklist): the model names a book outright — no
+    「根据/出处/参考」 trigger word — and BOTH old gates let it through: the
+    scrubber never touched 《…》 and the style gate's citation_surface rule
+    only fired on trigger wording. Now the scrubber strips any 《book title》
+    from a CJK answer, and the style gate rejects a reply that still carries
+    one. The advice itself must survive."""
+    from minna.brain.app import _sanitize_spoken_reply
+    from minna.brain.prompts import style_check
+
+    raw = ('我理解你的着急。《正面管教》这本书建议先蹲下来和孩子平视，'
+           '再小声说出你的要求。今晚你会先试哪一步？')
+
+    # Gate 1 (scrubber): the 《…》 title is stripped, the advice survives.
+    scrubbed = _sanitize_spoken_reply(raw, 'zh-CN')
+    assert '《' not in scrubbed
+    assert '正面管教' not in scrubbed
+    assert '先蹲下来' in scrubbed
+    assert scrubbed.rstrip().endswith('？')
+
+    # Gate 2 (style): a reply that still carries a bare 《title》 is rejected
+    # with a stable reason code, on any stage; the scrubbed reply passes.
+    verdict_raw = style_check(raw, 'zh-CN', stage='stage_4_advice')
+    assert not verdict_raw['passed']
+    assert 'book_title_surface' in verdict_raw['reasons']
+    # After the scrub the leftover phrase「这本书建议…」may still trip the
+    # separate citation_surface keyword rule — that is BY DESIGN: the stage
+    # fallback then replaces the whole reply with clean spoken copy. What the
+    # two gates must guarantee is that NO book title surface remains.
+    verdict_clean = style_check(scrubbed, 'zh-CN', stage='stage_4_advice')
+    assert 'book_title_surface' not in verdict_clean['reasons']
+
+
 # ---------------------------------------------------------------------------
 # (b) the spoken answer carries zero citation surface
 # ---------------------------------------------------------------------------

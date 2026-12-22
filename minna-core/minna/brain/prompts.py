@@ -741,6 +741,12 @@ def style_check(
             reasons.append(f"ai_phrase:{term}")
             break
 
+    # D-F09-1: a bare 《book title》 with no citation trigger word is still
+    # citation surface. The scrubber strips titles before this gate runs, so
+    # seeing one here means the reply must go to the stage fallback.
+    if "《" in text:
+        reasons.append("book_title_surface")
+
     for term in MEDICAL_TERMS:
         if term in text:
             reasons.append(f"medical_term:{term}")

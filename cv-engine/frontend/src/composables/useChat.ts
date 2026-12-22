@@ -202,7 +202,21 @@ export function useChat(sessionId: () => string) {
           case 'citations': {
             kbSearching.value = false
             const list = Array.isArray(data.citations) ? (data.citations as ChatKnowledgeCitation[]) : []
-            pendingCitations = list.length ? list : null
+            if (!list.length) {
+              pendingCitations = null
+              break
+            }
+            // D-F09-5: WS reordering can deliver citations AFTER the reply
+            // finalized. Backfill the current assistant bubble (within a
+            // small window so an old reply is never rewritten); otherwise
+            // park them for the next finalized reply as before.
+            const last = messages.value[messages.value.length - 1]
+            if (last && last.role === 'assistant' && !last.citations
+                && Date.now() - last.timestamp < 10_000) {
+              messages.value.splice(messages.value.length - 1, 1, { ...last, citations: list })
+            } else {
+              pendingCitations = list
+            }
             break
           }
 

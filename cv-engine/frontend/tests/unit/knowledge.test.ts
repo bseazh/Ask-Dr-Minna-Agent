@@ -42,6 +42,19 @@ describe('sanitizeCitations', () => {
     expect(out[0].title).toBe('好的标题')
   })
 
+  it('drops short 2-3 segment kebab slugs like iy-ignore (D-F09-3)', () => {
+    // The boundary ruling: ANY kebab slug in a citation is an internal leak.
+    // `iy-*` book slugs are rejected at any segment count; generic slugs
+    // stay at 3+ segments so real vocabulary like "time-out" survives.
+    const out = sanitizeCitations([{ title: '好的标题', excerpt: '试试 iy-ignore 这个方法，孩子会平静下来。' }])
+    expect(out).toHaveLength(1)
+    expect(out[0].excerpt).toBeUndefined()
+    expect(out[0].title).toBe('好的标题')
+    // Non-iy two-segment words are ordinary parenting vocabulary.
+    const keep = sanitizeCitations([{ title: '好的标题', excerpt: '给孩子一个 time-out 的冷静角。' }])
+    expect(keep[0].excerpt).toContain('time-out')
+  })
+
   it('caps the excerpt at 220 chars and tolerates non-arrays', () => {
     const long = '长'.repeat(400)
     const out = sanitizeCitations([{ title: 't', excerpt: long }])

@@ -7,6 +7,8 @@
 | AC-VT-02 | 早到信号排队重放（红线） | `TestAgentHubEnqueueOrSendReplaysOnRegister` | unit(Go) | PASS |
 | AC-VT-02 | 契约侧红线扫描 | `test_red_line_client_media_ready_is_queued_not_dropped` | contract | PASS |
 | AC-VT-03 | PCM 事件分发 | `useChat transcript handling > baidu_xiling_audio events reach the registered handler` | unit(前端) | PASS |
+| AC-VT-03 | 引用卡短 slug 拦截（D-F09-3 已修） | `drops short 2-3 segment kebab slugs like iy-ignore` | unit(前端) | PASS |
+| AC-VT-03 | 晚到 citations 回填当前回复（D-F09-5 已修） | `attaches late citations to the current assistant bubble` | unit(前端) | PASS |
 | AC-VT-03 | agent 零改动兼容面 | `test_agent_meta.py`（21 条） | unit(voice-agent) | PASS |
 | AC-VT-04 | 三语音色路由 | `TestTTSVoiceForLanguageTable` | unit(Go) | PASS |
 | AC-VT-05 | 百度响应契约（红线） | `TestCreateSessionBaiduCharacterReturnsH5AudioConfig` | unit(Go) | PASS |

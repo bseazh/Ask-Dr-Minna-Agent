@@ -42,8 +42,17 @@ export interface EngineKnowledgeEvent {
 const SEARCHING_STAGES = new Set(['searching'])
 const CITATION_STAGES = new Set(['citations'])
 
-/** Raw-URI / filename / English-slug leakage: hard red line, never rendered. */
-const TECH_LEAK_RE = /viking:\/\/|\.md\b|\b[a-z0-9]{3,}(?:-[a-z0-9]+){3,}\b/i
+/** Raw-URI / filename / English-slug leakage: hard red line, never rendered.
+ *  Slug semantics mirror the brain's _SLUG_TOKEN_RE: `iy-*` book slugs are a
+ *  leak at ANY segment count (D-F09-3: "iy-ignore" slipped through the old
+ *  3+-segment rule), while generic kebab tokens stay at 3+ so ordinary
+ *  parenting vocabulary ("time-out") survives. */
+const TECH_LEAK_RE = new RegExp(
+  'viking://'                       // raw OpenViking URI
+  + '|\\.md\\b'                     // markdown filename
+  + '|\\b(?:iy-[a-z0-9]+(?:-[a-z0-9]+)*|[a-z0-9]+(?:-[a-z0-9]+){2,})\\b',
+  'i',
+)
 
 /** Emoji + variation selectors + ZWJ: the whole site is emoji-free by design. */
 const EMOJI_RE = /[\p{Extended_Pictographic}\u{FE0F}\u{200D}\u{20E3}]/gu

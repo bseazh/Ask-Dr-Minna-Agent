@@ -107,6 +107,21 @@ describe('useChat fallback + control paths', () => {
     expect(chat.currentLLMResponse.value).toBe('')
   })
 
+  it('attaches late citations to the current assistant bubble, not the next one (D-F09-5)', async () => {
+    const { chat, ws } = await connectedChat()
+    // The reply finalizes BEFORE the citations event arrives (WS reordering).
+    ws.receive({ type: 'transcript', speaker: 'assistant', text: '先连接再纠正。', is_final: true })
+    const bubble = chat.messages.value[chat.messages.value.length - 1]
+    expect(bubble.role).toBe('assistant')
+    expect(bubble.citations).toBeUndefined()
+    ws.receive({ type: 'citations', citations: [{ title: '正面管教', depth: 'L1' }] })
+    // The late event must backfill the CURRENT bubble...
+    expect(chat.messages.value[chat.messages.value.length - 1].citations).toHaveLength(1)
+    // ...and must not leak into a following reply that carries none.
+    ws.receive({ type: 'transcript', speaker: 'assistant', text: '下一轮回复', is_final: true })
+    expect(chat.messages.value[chat.messages.value.length - 1].citations).toBeUndefined()
+  })
+
   it('assistant_message lands as-is', async () => {
     const { chat, ws } = await connectedChat()
     ws.receive({ type: 'assistant_message', text: '一次性回复' })

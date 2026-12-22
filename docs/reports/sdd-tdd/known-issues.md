@@ -16,6 +16,7 @@
 ## 来自里程碑一边界清单的缺陷种子（31 条，读代码推出、未复现）
 
 出处：飞书 wiki `MUCnw2dAti5wtCkQoemcVa8xnKh`「〇、已发现缺陷」节（只读导入，未逐条验证）。最致命几条：F18 关键词只扫每条消息末 400 字 + 词表缺「自残/不想活」；F22 带分隔符手机号不脱敏 + `put_memory` 绕过 `redact_pii`；F12 对已结束会话 tick/resume 非法跃迁；F09 直接说《书名》两道门放行（`test_brain_leak_redline.py:254` 空断言）。**处理原则：谁动那个模块，谁先用失败测试复现（RED），再修（GREEN）——不在本批动。**
+**已修（2026-12-23，TDD）**：F09 三条（D-F09-1 裸书名两道门、D-F09-3 短 slug、D-F09-5 晚到 citations 回填）已按清单测试名落成 RED→GREEN，见 `specs/brain` 与 `specs/voice-trunk` 矩阵。其余 28 条仍未复现。
 
 ## 本次已修复（不属于遗留，记录备查）
 

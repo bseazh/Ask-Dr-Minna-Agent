@@ -248,6 +248,13 @@ _SLUG_TOKEN_RE = re.compile(
     # 2-segment tokens like "time-out" are real parenting vocabulary.
     r'(?<![A-Za-z0-9-])(?:iy-[a-z0-9]+(?:-[a-z0-9]+)*|[a-z0-9]+(?:-[a-z0-9]+){2,})(?![A-Za-z0-9-])'
 )
+_BOOK_TITLE_RE = re.compile(
+    # D-F09-1: a bare 《书名》 with no 「根据/出处」 trigger word used to slip
+    # past both the scrubber and the style gate. CJK replies never address the
+    # parent with book titles, so the whole bracketed span is stripped here;
+    # the style gate additionally REJECTS a reply that still carries one.
+    r'《[^》]{1,40}》'
+)
 _CITE_PAREN_RE = re.compile(r'\s*[(（]\s*(?:出处|来源|参考)\s*[:：]?[^)）]*[)）]')
 _CITE_BRACKET_RE = re.compile(r'\s*【[^】]*(?:参考|出处|知识库|来源|引用)[^】]*】')
 _MARKDOWN_BOLD_RE = re.compile(r'\*\*([^*]*)\*\*|__([^_]*)__')
@@ -265,8 +272,9 @@ def _sanitize_spoken_reply(text: str, language: str = 'zh-CN') -> str:
     """Parent-facing redline scrubber — every emitted sentence passes here.
 
     Strips (in order): viking:// citations with or without parentheses, any
-    （出处/来源/参考…） parenthetical, any 【…参考/出处/知识库…】 block, Markdown
-    emphasis/code/heading markers and list numbering. Kebab-case slug tokens are
+    （出处/来源/参考…） parenthetical, any 【…参考/出处/知识库…】 block, bare
+    《book titles》 (CJK replies only, D-F09-1), Markdown emphasis/code/heading
+    markers and list numbering. Kebab-case slug tokens are
     only stripped from CJK replies: in a Chinese/Cantonese answer an English
     3+-segment token is always an internal leak, while in an English reply such
     tokens are ordinary vocabulary ("problem-solving") and must survive.
@@ -284,6 +292,7 @@ def _sanitize_spoken_reply(text: str, language: str = 'zh-CN') -> str:
     text = _MARKDOWN_HEADING_RE.sub('', text)
     text = _MARKDOWN_LIST_RE.sub('', text)
     if _is_cjk(text):
+        text = _BOOK_TITLE_RE.sub('', text)
         text = _SLUG_TOKEN_RE.sub('', text)
     text = re.sub(r' {2,}', ' ', text)
     text = re.sub(r' +([，。！？；、：])', r'\1', text)
