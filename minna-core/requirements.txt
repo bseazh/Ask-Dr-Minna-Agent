@@ -10,5 +10,5 @@ psycopg[binary]>=3.1
 pyjwt>=2.8
 python-multipart>=0.0.9
 PyYAML>=6.0
-reportlab>=4.0
+reportlab>=4.0,<5.2  # 5.2 removes TTFontFile(subfontIndex=) used by seed_rich_media (CI-verified 2026-12-23)
 Pillow>=10.0
