@@ -1,7 +1,6 @@
 package api
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -9,26 +8,10 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
-	"time"
 
 	"github.com/cyberverse/server/internal/character"
-	"github.com/cyberverse/server/internal/config"
-	"gopkg.in/yaml.v3"
 )
-
-type characterResponse struct {
-	*character.Character
-	IdleVideoURL  string   `json:"idle_video_url,omitempty"`
-	IdleVideoURLs []string `json:"idle_video_urls,omitempty"`
-}
-
-type testCharacterVoiceRequest struct {
-	VoiceProvider string `json:"voice_provider"`
-	VoiceType     string `json:"voice_type"`
-	Model         string `json:"model"`
-}
 
 type updateOfflineVideoTTSRequest struct {
 	Provider string `json:"provider"`
@@ -36,172 +19,8 @@ type updateOfflineVideoTTSRequest struct {
 	Voice    string `json:"voice"`
 }
 
-type idleVideoTarget struct {
-	width  int
-	height int
-}
-
-func (t idleVideoTarget) valid() bool {
-	return t.width > 0 && t.height > 0
-}
-
-func characterIdleVideoSizeDir(target idleVideoTarget) string {
-	if !target.valid() {
-		return ""
-	}
-	return fmt.Sprintf("%dx%d", target.width, target.height)
-}
-
-func (r *Router) currentIdleVideoTarget(ctx context.Context) idleVideoTarget {
-	if r == nil || r.orch == nil {
-		return idleVideoTarget{}
-	}
-
-	if !r.orch.AvatarEnabled() {
-		return r.configuredIdleVideoTarget()
-	}
-
-	info, err := r.orch.AvatarInfo(ctx)
-	if err != nil {
-		return idleVideoTarget{}
-	}
-
-	target := idleVideoTarget{
-		width:  int(info.GetOutputWidth()),
-		height: int(info.GetOutputHeight()),
-	}
-	if !target.valid() {
-		return idleVideoTarget{}
-	}
-	return target
-}
-
-func parseAvatarSize(raw string) (int, int) {
-	raw = strings.TrimSpace(strings.ToLower(raw))
-	if raw == "" {
-		return 0, 0
-	}
-	raw = strings.ReplaceAll(raw, " ", "")
-	sep := "*"
-	if strings.Contains(raw, "x") {
-		sep = "x"
-	}
-	parts := strings.Split(raw, sep)
-	if len(parts) != 2 {
-		return 0, 0
-	}
-	width, wErr := strconv.Atoi(parts[0])
-	height, hErr := strconv.Atoi(parts[1])
-	if wErr != nil || hErr != nil || width <= 0 || height <= 0 {
-		return 0, 0
-	}
-	return width, height
-}
-
-func yamlIntAtPath(doc *yaml.Node, dotPath string) int {
-	node, err := config.GetNodeAtPath(doc, dotPath)
-	if err != nil {
-		return 0
-	}
-	switch v := config.NodeValue(node, true).(type) {
-	case int:
-		return v
-	case int64:
-		return int(v)
-	case float64:
-		return int(v)
-	case string:
-		n, _ := strconv.Atoi(strings.TrimSpace(v))
-		return n
-	default:
-		return 0
-	}
-}
-
-func (r *Router) configuredIdleVideoTarget() idleVideoTarget {
-	if r == nil || r.configPath == "" {
-		return idleVideoTarget{}
-	}
-	model := r.configuredDefaultAvatarModel()
-	if model == "" {
-		return idleVideoTarget{}
-	}
-	doc, err := config.ReadResolvedYAMLNode(r.configPath)
-	if err != nil {
-		return idleVideoTarget{}
-	}
-	inferPath := inferParamsConfigPath(model)
-	width := yamlIntAtPath(doc, inferPath+".width")
-	height := yamlIntAtPath(doc, inferPath+".height")
-	if width <= 0 || height <= 0 {
-		if node, err := config.GetNodeAtPath(doc, inferPath+".size"); err == nil {
-			if raw, ok := config.NodeValue(node, true).(string); ok {
-				width, height = parseAvatarSize(raw)
-			}
-		}
-	}
-	target := idleVideoTarget{width: width, height: height}
-	if !target.valid() {
-		return idleVideoTarget{}
-	}
-	return target
-}
-
-// idleVideoURLs returns idle video URLs for the current output resolution.
-func (r *Router) idleVideoURLs(characterID, imageFilename string, target idleVideoTarget) []string {
-	if r.charStore == nil || characterID == "" || imageFilename == "" {
-		return nil
-	}
-	if !target.valid() {
-		return nil
-	}
-	imgBase := strings.TrimSuffix(imageFilename, filepath.Ext(imageFilename))
-	sizeDir := characterIdleVideoSizeDir(target)
-	files, err := r.charStore.ListIdleVideos(characterID, imageFilename, target.width, target.height)
-	if err != nil || len(files) == 0 {
-		return nil
-	}
-
-	urls := make([]string, 0, len(files))
-	for _, filename := range files {
-		urls = append(urls, fmt.Sprintf("/api/v1/characters/%s/idle-videos/%s/%s/%s", characterID, imgBase, sizeDir, filename))
-	}
-	return urls
-}
-
-// idleVideoURL returns the first idle video URL (backward compatibility).
-func (r *Router) idleVideoURL(characterID, imageFilename string, target idleVideoTarget) string {
-	urls := r.idleVideoURLs(characterID, imageFilename, target)
-	if len(urls) == 0 {
-		return ""
-	}
-	return urls[0]
-}
-
-func (r *Router) buildCharacterResponse(c *character.Character, target idleVideoTarget) characterResponse {
-	if c == nil {
-		return characterResponse{}
-	}
-	urls := r.idleVideoURLs(c.ID, c.ActiveImage, target)
-	firstURL := ""
-	if len(urls) > 0 {
-		firstURL = urls[0]
-	}
-	return characterResponse{
-		Character:     c,
-		IdleVideoURL:  firstURL,
-		IdleVideoURLs: urls,
-	}
-}
-
 func (r *Router) handleListCharacters(w http.ResponseWriter, req *http.Request) {
-	chars := r.charStore.List()
-	target := r.currentIdleVideoTarget(req.Context())
-	result := make([]characterResponse, 0, len(chars))
-	for _, c := range chars {
-		result = append(result, r.buildCharacterResponse(c, target))
-	}
-	writeJSON(w, http.StatusOK, result)
+	writeJSON(w, http.StatusOK, r.charStore.List())
 }
 
 func (r *Router) handleGetCharacter(w http.ResponseWriter, req *http.Request) {
@@ -211,7 +30,7 @@ func (r *Router) handleGetCharacter(w http.ResponseWriter, req *http.Request) {
 		writeJSON(w, http.StatusNotFound, ErrorResponse{Error: err.Error()})
 		return
 	}
-	writeJSON(w, http.StatusOK, r.buildCharacterResponse(c, r.currentIdleVideoTarget(req.Context())))
+	writeJSON(w, http.StatusOK, c)
 }
 
 func (r *Router) handleCreateCharacter(w http.ResponseWriter, req *http.Request) {
@@ -230,7 +49,7 @@ func (r *Router) handleCreateCharacter(w http.ResponseWriter, req *http.Request)
 		writeJSON(w, http.StatusInternalServerError, ErrorResponse{Error: err.Error()})
 		return
 	}
-	writeJSON(w, http.StatusCreated, r.buildCharacterResponse(created, r.currentIdleVideoTarget(req.Context())))
+	writeJSON(w, http.StatusCreated, created)
 }
 
 func (r *Router) handleUpdateCharacter(w http.ResponseWriter, req *http.Request) {
@@ -246,7 +65,7 @@ func (r *Router) handleUpdateCharacter(w http.ResponseWriter, req *http.Request)
 		writeJSON(w, http.StatusNotFound, ErrorResponse{Error: err.Error()})
 		return
 	}
-	writeJSON(w, http.StatusOK, r.buildCharacterResponse(updated, r.currentIdleVideoTarget(req.Context())))
+	writeJSON(w, http.StatusOK, updated)
 }
 
 func (r *Router) handleUpdateCharacterOfflineVideoTTS(w http.ResponseWriter, req *http.Request) {
@@ -274,7 +93,7 @@ func (r *Router) handleUpdateCharacterOfflineVideoTTS(w http.ResponseWriter, req
 		writeJSON(w, http.StatusNotFound, ErrorResponse{Error: err.Error()})
 		return
 	}
-	writeJSON(w, http.StatusOK, r.buildCharacterResponse(updated, r.currentIdleVideoTarget(req.Context())))
+	writeJSON(w, http.StatusOK, updated)
 }
 
 func (r *Router) handleDeleteCharacter(w http.ResponseWriter, req *http.Request) {
@@ -284,100 +103,6 @@ func (r *Router) handleDeleteCharacter(w http.ResponseWriter, req *http.Request)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
-}
-
-func (r *Router) handleTestCharacterVoice(w http.ResponseWriter, req *http.Request) {
-	var body testCharacterVoiceRequest
-	if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
-		writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: "invalid JSON: " + err.Error()})
-		return
-	}
-
-	provider := strings.ToLower(strings.TrimSpace(body.VoiceProvider))
-	voiceType := strings.TrimSpace(body.VoiceType)
-	model := strings.TrimSpace(body.Model)
-
-	if provider == "" {
-		writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: "voice_provider is required"})
-		return
-	}
-	if voiceType == "" {
-		writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: "voice_type is required"})
-		return
-	}
-	if provider == "qwen" || provider == "openai" || provider == "minimax" || (provider == "doubao" && isDoubaoTTSModel(model)) {
-		if provider == "qwen" && model == "" {
-			writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: "model is required for qwen voice check"})
-			return
-		}
-		if provider == "qwen" && !isQwenTTSModel(model) {
-			writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: "unsupported qwen tts model for voice check: " + model})
-			return
-		}
-		if !r.configuredTTSProvider(provider) {
-			writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: "unsupported tts provider: " + provider})
-			return
-		}
-		if r.orch == nil {
-			writeJSON(w, http.StatusServiceUnavailable, ErrorResponse{Error: errInferenceUnavailable.Error()})
-			return
-		}
-
-		ctx, cancel := context.WithTimeout(req.Context(), 10*time.Second)
-		defer cancel()
-
-		if err := r.orch.CheckTTSVoice(ctx, provider, model, voiceType); err != nil {
-			if ctx.Err() == context.DeadlineExceeded {
-				writeJSON(w, http.StatusServiceUnavailable, ErrorResponse{Error: "voice check timed out"})
-				return
-			}
-			writeJSON(w, http.StatusServiceUnavailable, ErrorResponse{Error: err.Error()})
-			return
-		}
-		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
-		return
-	}
-	if provider != "doubao" && provider != "qwen_omni" && provider != "grok" && provider != "gemini" && provider != "openai_realtime" {
-		writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: "unsupported voice_provider: " + provider})
-		return
-	}
-	if r.orch == nil {
-		writeJSON(w, http.StatusServiceUnavailable, ErrorResponse{Error: errInferenceUnavailable.Error()})
-		return
-	}
-
-	ctx, cancel := context.WithTimeout(req.Context(), 5*time.Second)
-	defer cancel()
-
-	providerError, err := r.orch.CheckVoice(ctx, provider, voiceType)
-	if providerError != "" {
-		writeJSON(w, http.StatusBadGateway, ErrorResponse{Error: providerError})
-		return
-	}
-	if err != nil {
-		if ctx.Err() == context.DeadlineExceeded {
-			writeJSON(w, http.StatusServiceUnavailable, ErrorResponse{Error: "voice check timed out"})
-			return
-		}
-		writeJSON(w, http.StatusServiceUnavailable, ErrorResponse{Error: err.Error()})
-		return
-	}
-
-	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
-}
-
-func isCosyVoiceTTSModel(model string) bool {
-	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(model)), "cosyvoice-")
-}
-
-func isQwenTTSModel(model string) bool {
-	model = strings.ToLower(strings.TrimSpace(model))
-	return isCosyVoiceTTSModel(model) || (strings.HasPrefix(model, "qwen") && strings.Contains(model, "tts"))
-}
-
-func isDoubaoTTSModel(model string) bool {
-	model = strings.ToLower(strings.TrimSpace(model))
-	return strings.HasPrefix(model, "seed-tts-") || strings.HasPrefix(model, "seed-icl-")
 }
 
 // handleUploadAvatar uploads an image to the character's images/ directory.
@@ -499,44 +224,6 @@ func (r *Router) handleGetCharacterImage(w http.ResponseWriter, req *http.Reques
 	http.ServeFile(w, req, imgPath)
 }
 
-// handleGetIdleVideo serves a cached idle MP4 from the character's idle_videos/{imgbase}/ directory.
-func (r *Router) handleGetIdleVideo(w http.ResponseWriter, req *http.Request) {
-	id := req.PathValue("id")
-	imgbase := req.PathValue("imgbase")
-	variant := req.PathValue("variant")
-	filename := req.PathValue("filename")
-
-	// Validate path components to prevent traversal
-	parts := []string{imgbase, filename}
-	if variant != "" {
-		parts = append(parts, variant)
-	}
-	for _, part := range parts {
-		if part == "" || part != filepath.Base(part) || strings.Contains(part, "..") {
-			http.NotFound(w, req)
-			return
-		}
-	}
-
-	videoDir := r.charStore.IdleVideosDir(id)
-	if videoDir == "" {
-		http.NotFound(w, req)
-		return
-	}
-
-	videoPath := filepath.Join(videoDir, imgbase)
-	if variant != "" {
-		videoPath = filepath.Join(videoPath, variant)
-	}
-	videoPath = filepath.Join(videoPath, filename)
-	if _, err := os.Stat(videoPath); err != nil {
-		http.NotFound(w, req)
-		return
-	}
-
-	http.ServeFile(w, req, videoPath)
-}
-
 // handleDeleteImage removes an image from a character.
 func (r *Router) handleDeleteImage(w http.ResponseWriter, req *http.Request) {
 	id := req.PathValue("id")
@@ -576,12 +263,9 @@ func (r *Router) handleActivateImage(w http.ResponseWriter, req *http.Request) {
 	}
 
 	c, _ := r.charStore.Get(id)
-	target := r.currentIdleVideoTarget(req.Context())
 	writeJSON(w, http.StatusOK, map[string]any{
-		"active_image":    c.ActiveImage,
-		"avatar_image":    c.AvatarImage,
-		"idle_video_url":  r.idleVideoURL(c.ID, c.ActiveImage, target),
-		"idle_video_urls": r.idleVideoURLs(c.ID, c.ActiveImage, target),
+		"active_image": c.ActiveImage,
+		"avatar_image": c.AvatarImage,
 	})
 }
 

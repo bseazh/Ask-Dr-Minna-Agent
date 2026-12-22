@@ -1,7 +1,6 @@
 package api
 
 import (
-	"net/http"
 	"sort"
 	"strings"
 
@@ -21,29 +20,6 @@ type componentsResponse struct {
 	LLM []componentOption `json:"llm"`
 	ASR []componentOption `json:"asr"`
 	TTS []componentOption `json:"tts"`
-}
-
-func (r *Router) handleListComponents(w http.ResponseWriter, req *http.Request) {
-	llm, err := r.configuredComponentOptions("llm")
-	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, ErrorResponse{Error: err.Error()})
-		return
-	}
-	asr, err := r.configuredComponentOptions("asr")
-	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, ErrorResponse{Error: err.Error()})
-		return
-	}
-	tts, err := r.configuredComponentOptions("tts")
-	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, ErrorResponse{Error: err.Error()})
-		return
-	}
-	writeJSON(w, http.StatusOK, componentsResponse{
-		LLM: llm,
-		ASR: asr,
-		TTS: tts,
-	})
 }
 
 func (r *Router) defaultComponentsResponse() componentsResponse {
@@ -110,38 +86,6 @@ func (r *Router) configuredTTSProvider(provider string) bool {
 		}
 	}
 	return false
-}
-
-func (r *Router) configuredTTSVoice(provider string) string {
-	provider = strings.TrimSpace(provider)
-	if provider == "" {
-		provider = r.pipelineDefault("tts")
-	}
-	if r.configPath != "" {
-		if doc, err := config.ReadResolvedYAMLNode(r.configPath); err == nil {
-			if section, err := config.GetNodeAtPath(doc, "inference.tts."+provider); err == nil {
-				if voice := scalarAt(section, "voice"); voice != "" {
-					return voice
-				}
-			}
-		}
-	}
-	return defaultTTSVoice(provider)
-}
-
-func defaultTTSVoice(provider string) string {
-	switch strings.ToLower(strings.TrimSpace(provider)) {
-	case "qwen":
-		return "Maia"
-	case "doubao":
-		return "zh_female_xiaohe_uranus_bigtts"
-	case "openai":
-		return "nova"
-	case "minimax":
-		return "minna_cn_clone03"
-	default:
-		return ""
-	}
 }
 
 func (r *Router) componentOptions(doc *yaml.Node, category string, fallbackDefault string) []componentOption {

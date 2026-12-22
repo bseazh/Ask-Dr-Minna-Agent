@@ -18,21 +18,20 @@ import (
 
 func TestNormalizeStreamingModeTable(t *testing.T) {
 	cases := []struct {
-		name      string
-		mode      string
-		audioOnly bool
-		want      string
-		wantErr   bool
+		name    string
+		mode    string
+		want    string
+		wantErr bool
 	}{
-		{"empty+audioOnly defaults to livekit", "", true, "livekit", false},
-		{"empty+avatar stays orchestrator default", "", false, "", false},
-		{"explicit livekit", "livekit", false, "livekit", false},
-		{"explicit direct wins over audioOnly", "direct", true, "direct", false},
-		{"bogus rejected", "bogus", true, "", true},
+		{"empty defaults to livekit", "", "livekit", false},
+		{"explicit livekit", "livekit", "livekit", false},
+		{"whitespace + case-insensitive", "  LiveKit ", "livekit", false},
+		{"retired direct rejected", "direct", "", true},
+		{"bogus rejected", "bogus", "", true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := normalizeStreamingMode(tc.mode, tc.audioOnly)
+			got, err := normalizeStreamingMode(tc.mode)
 			if tc.wantErr {
 				if err == nil {
 					t.Fatalf("expected error for mode %q", tc.mode)
@@ -86,13 +85,11 @@ func newTrilingualRouter(t *testing.T, publicURL string) *Router {
 		APIKey:    "devkey",
 		APISecret: "devsecret-unsafe-for-tests",
 	}
-	inf := &fakeInferenceService{
-		avatarInfo: nil, // pure-voice sessions carry no avatar runtime
-	}
+	inf := &fakeInferenceService{} // pure-voice sessions carry no avatar runtime
 	hub := ws.NewHub()
 	cs := newTestCharStore(t)
 	mgr := orchestrator.NewSessionManager(4)
-	orch := orchestrator.New(inf, hub, mgr, nil, cs)
+	orch := orchestrator.New(inf, hub, mgr, cfg.Pipeline)
 	roomMgr := livekit.NewRoomManager("http://127.0.0.1:1", "devkey", "devsecret-unsafe-for-tests")
 	return NewRouter(mgr, orch, hub, roomMgr, cfg, cs, "", "")
 }
@@ -107,7 +104,7 @@ func postSession(r *Router, body string) *httptest.ResponseRecorder {
 
 func TestCreateSessionAudioOnlyDefaultsToLiveKit(t *testing.T) {
 	r := newTrilingualRouter(t, "")
-	w := postSession(r, `{"mode": "voice_llm", "avatar_enabled": false}`)
+	w := postSession(r, `{"mode": "standard", "avatar_enabled": false}`)
 	if w.Code != http.StatusCreated {
 		t.Fatalf("expected 201, got %d: %s", w.Code, w.Body.String())
 	}
@@ -121,25 +118,17 @@ func TestCreateSessionAudioOnlyDefaultsToLiveKit(t *testing.T) {
 	}
 }
 
-func TestCreateSessionExplicitDirectStaysDirect(t *testing.T) {
+func TestCreateSessionRetiredDirectRejected(t *testing.T) {
 	r := newTrilingualRouter(t, "")
-	w := postSession(r, `{"mode": "voice_llm", "avatar_enabled": false, "streaming_mode": "direct"}`)
-	if w.Code != http.StatusCreated {
-		t.Fatalf("expected 201, got %d: %s", w.Code, w.Body.String())
-	}
-	var resp CreateSessionResponse
-	json.NewDecoder(w.Body).Decode(&resp)
-	if resp.StreamingMode != "direct" {
-		t.Fatalf("expected explicit direct to win, got %q", resp.StreamingMode)
-	}
-	if resp.LiveKitURL != "" {
-		t.Fatalf("direct mode must not emit a livekit_url, got %q", resp.LiveKitURL)
+	w := postSession(r, `{"mode": "standard", "avatar_enabled": false, "streaming_mode": "direct"}`)
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for the retired direct transport, got %d: %s", w.Code, w.Body.String())
 	}
 }
 
 func TestCreateSessionInvalidStreamingModeRejected(t *testing.T) {
 	r := newTrilingualRouter(t, "")
-	w := postSession(r, `{"mode": "voice_llm", "streaming_mode": "bogus"}`)
+	w := postSession(r, `{"mode": "standard", "streaming_mode": "bogus"}`)
 	if w.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400, got %d: %s", w.Code, w.Body.String())
 	}
@@ -152,9 +141,9 @@ func TestCreateSessionTrilingualVoiceMatrix(t *testing.T) {
 		wantLang  string
 		wantVoice string
 	}{
-		{"yue pins yue clone", `{"mode": "voice_llm", "language": "yue"}`, "yue", "minna_yue_clone01"},
-		{"zh-CN pins cn clone", `{"mode": "voice_llm", "language": "zh-CN"}`, "zh-CN", "minna_cn_clone03"},
-		{"en pins cn clone", `{"mode": "voice_llm", "language": "en"}`, "en", "minna_cn_clone03"},
+		{"yue pins yue clone", `{"mode": "standard", "language": "yue"}`, "yue", "minna_yue_clone01"},
+		{"zh-CN pins cn clone", `{"mode": "standard", "language": "zh-CN"}`, "zh-CN", "minna_cn_clone03"},
+		{"en pins cn clone", `{"mode": "standard", "language": "en"}`, "en", "minna_cn_clone03"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -178,7 +167,7 @@ func TestCreateSessionTrilingualVoiceMatrix(t *testing.T) {
 func TestCreateSessionLiveKitURLPrefersPublicURL(t *testing.T) {
 	const publicURL = "wss://call-minna.example.com/livekit"
 	r := newTrilingualRouter(t, publicURL)
-	w := postSession(r, `{"mode": "voice_llm", "avatar_enabled": false}`)
+	w := postSession(r, `{"mode": "standard", "avatar_enabled": false}`)
 	if w.Code != http.StatusCreated {
 		t.Fatalf("expected 201, got %d: %s", w.Code, w.Body.String())
 	}
@@ -194,7 +183,7 @@ func TestCreateSessionLiveKitURLPrefersPublicURL(t *testing.T) {
 
 func TestCreateSessionLiveKitURLFallsBackToIntranet(t *testing.T) {
 	r := newTrilingualRouter(t, "")
-	w := postSession(r, `{"mode": "voice_llm", "avatar_enabled": false}`)
+	w := postSession(r, `{"mode": "standard", "avatar_enabled": false}`)
 	if w.Code != http.StatusCreated {
 		t.Fatalf("expected 201, got %d: %s", w.Code, w.Body.String())
 	}

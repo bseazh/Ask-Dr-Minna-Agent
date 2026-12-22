@@ -4,14 +4,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
-	"sync"
 
 	"gopkg.in/yaml.v3"
 )
-
-var yamlMu sync.Mutex
 
 var conventionalModelConfigCategories = []struct {
 	category string
@@ -91,22 +87,6 @@ func GetNodeAtPath(doc *yaml.Node, dotPath string) (*yaml.Node, error) {
 		}
 	}
 	return node, nil
-}
-
-// GetMappingKeys returns all keys of a mapping node at the given dot-path.
-func GetMappingKeys(doc *yaml.Node, dotPath string) ([]string, error) {
-	node, err := GetNodeAtPath(doc, dotPath)
-	if err != nil {
-		return nil, err
-	}
-	if node.Kind != yaml.MappingNode {
-		return nil, fmt.Errorf("node at %q is not a mapping", dotPath)
-	}
-	var keys []string
-	for i := 0; i < len(node.Content)-1; i += 2 {
-		keys = append(keys, node.Content[i].Value)
-	}
-	return keys, nil
 }
 
 func mappingHasKey(node *yaml.Node, key string) bool {
@@ -431,95 +411,6 @@ func MergeConventionalModelConfigDirs(doc *yaml.Node, configPath string) error {
 	return nil
 }
 
-// AvatarModelConfigSource returns the file that owns writable params for a
-// model. Inline model config in the main file wins over external configs.
-func AvatarModelConfigSource(configPath, modelName string) (string, bool, error) {
-	if strings.TrimSpace(modelName) == "" {
-		return "", false, fmt.Errorf("avatar model name is empty")
-	}
-	doc, err := ReadYAMLNode(configPath)
-	if err != nil {
-		return "", false, err
-	}
-	if _, err := GetNodeAtPath(doc, "inference.avatar."+modelName); err == nil {
-		return configPath, false, nil
-	}
-	dir, ok, err := avatarModelConfigDir(doc, configPath)
-	if err != nil {
-		return "", false, err
-	}
-	if !ok {
-		return "", false, fmt.Errorf("avatar model config not found for %q", modelName)
-	}
-	files, err := avatarModelConfigFiles(dir)
-	if err != nil {
-		return "", false, err
-	}
-	externalModels := map[string]string{}
-	for _, file := range files {
-		name, _, err := singleAvatarModelNode(file)
-		if err != nil {
-			return "", false, err
-		}
-		if previous, exists := externalModels[name]; exists {
-			return "", false, fmt.Errorf("duplicate avatar model config for %q: %s and %s", name, previous, file)
-		}
-		externalModels[name] = file
-	}
-	if path, ok := externalModels[modelName]; ok {
-		return path, true, nil
-	}
-	return "", false, fmt.Errorf("avatar model config not found for %q", modelName)
-}
-
-// AvatarModelExternalDotPath maps inference.avatar.<model>.* to <model>.*
-// for writes into a single-model external avatar config file.
-func AvatarModelExternalDotPath(modelName, fullPath string) (string, error) {
-	prefix := "inference.avatar." + modelName + "."
-	if !strings.HasPrefix(fullPath, prefix) {
-		return "", fmt.Errorf("parameter %q is not in scope for model %q", fullPath, modelName)
-	}
-	return modelName + "." + strings.TrimPrefix(fullPath, prefix), nil
-}
-
-// SetNodeAtPath sets a scalar value at the given dot-path.
-// It auto-detects numeric types so the YAML tag is correct.
-func SetNodeAtPath(doc *yaml.Node, dotPath string, value string) error {
-	node, err := GetNodeAtPath(doc, dotPath)
-	if err != nil {
-		return err
-	}
-	if node.Kind != yaml.ScalarNode {
-		return fmt.Errorf("node at %q is not a scalar (kind %d)", dotPath, node.Kind)
-	}
-
-	node.Value = value
-	node.Tag = inferYAMLTag(value)
-	node.Style = 0 // reset style so yaml.v3 picks the natural representation
-	return nil
-}
-
-// WriteYAMLNode atomically writes a yaml.Node tree back to disk.
-func WriteYAMLNode(path string, doc *yaml.Node) error {
-	yamlMu.Lock()
-	defer yamlMu.Unlock()
-
-	out, err := yaml.Marshal(doc)
-	if err != nil {
-		return fmt.Errorf("marshal yaml: %w", err)
-	}
-
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, out, 0644); err != nil {
-		return fmt.Errorf("write temp file: %w", err)
-	}
-	if err := os.Rename(tmp, path); err != nil {
-		os.Remove(tmp)
-		return fmt.Errorf("rename: %w", err)
-	}
-	return nil
-}
-
 // NodeScalarValue returns the string value of a scalar node,
 // optionally expanding ${ENV_VAR} references for display.
 func NodeScalarValue(node *yaml.Node, expandEnv bool) string {
@@ -531,46 +422,4 @@ func NodeScalarValue(node *yaml.Node, expandEnv bool) string {
 		v = os.ExpandEnv(v)
 	}
 	return v
-}
-
-// NodeValue returns the value as an appropriate Go type (string, int, float64, bool).
-func NodeValue(node *yaml.Node, expandEnv bool) any {
-	if node.Kind != yaml.ScalarNode {
-		return node.Value
-	}
-	raw := node.Value
-	display := raw
-	if expandEnv && strings.Contains(raw, "${") {
-		display = os.ExpandEnv(raw)
-	}
-
-	// Try int
-	if i, err := strconv.ParseInt(display, 10, 64); err == nil {
-		return i
-	}
-	// Try float
-	if f, err := strconv.ParseFloat(display, 64); err == nil {
-		return f
-	}
-	// Try bool
-	if display == "true" {
-		return true
-	}
-	if display == "false" {
-		return false
-	}
-	return display
-}
-
-func inferYAMLTag(value string) string {
-	if _, err := strconv.ParseInt(value, 10, 64); err == nil {
-		return "!!int"
-	}
-	if _, err := strconv.ParseFloat(value, 64); err == nil {
-		return "!!float"
-	}
-	if value == "true" || value == "false" {
-		return "!!bool"
-	}
-	return "!!str"
 }

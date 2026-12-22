@@ -92,19 +92,6 @@ func TestLoadLegacyCharacterStripsAvatarModelOnSave(t *testing.T) {
 	}
 }
 
-func TestIdleVideoFilenameIncludesResolutionVariant(t *testing.T) {
-	store, err := NewStore(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	got := store.IdleVideoFilename("img_003.png", DefaultIdleVideoProfile)
-	want := "img_003__breathing10s_v1.mp4"
-	if got != want {
-		t.Fatalf("expected %q, got %q", want, got)
-	}
-}
-
 func TestBaiduXilingAvatarFieldsPersistAcrossStoreReload(t *testing.T) {
 	baseDir := t.TempDir()
 	store, err := NewStore(baseDir)

@@ -27,28 +27,11 @@ func NewRoomManager(host, apiKey, apiSecret string) *RoomManager {
 	}
 }
 
-func (rm *RoomManager) URL() string {
-	return rm.url
-}
-
-func (rm *RoomManager) APIKey() string {
-	return rm.apiKey
-}
-
-func (rm *RoomManager) APISecret() string {
-	return rm.apiSecret
-}
-
 // RoomName returns the standard room name for a session. The minna-voice-
 // prefix keeps Minna rooms from colliding with other projects sharing the
 // same LiveKit host (Spec 17 BE-2).
 func RoomName(sessionID string) string {
 	return "minna-voice-" + sessionID
-}
-
-// CreateRoom creates a new LiveKit room for a session.
-func (rm *RoomManager) CreateRoom(ctx context.Context, roomName string) error {
-	return rm.CreateRoomWithMetadata(ctx, roomName, "")
 }
 
 // CreateRoomWithMetadata creates a new LiveKit room with optional JSON metadata
@@ -62,17 +45,6 @@ func (rm *RoomManager) CreateRoomWithMetadata(ctx context.Context, roomName, met
 	})
 	if err != nil {
 		return fmt.Errorf("failed to create room %s: %w", roomName, err)
-	}
-	return nil
-}
-
-// DeleteRoom deletes a LiveKit room.
-func (rm *RoomManager) DeleteRoom(ctx context.Context, roomName string) error {
-	_, err := rm.client.DeleteRoom(ctx, &lkproto.DeleteRoomRequest{
-		Room: roomName,
-	})
-	if err != nil {
-		return fmt.Errorf("failed to delete room %s: %w", roomName, err)
 	}
 	return nil
 }

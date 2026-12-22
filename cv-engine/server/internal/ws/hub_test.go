@@ -93,25 +93,6 @@ func TestHubBroadcastNoSession(t *testing.T) {
 	hub.Broadcast("nonexistent", []byte("hello"))
 }
 
-func TestHubBroadcastJSON(t *testing.T) {
-	hub := NewHub()
-	c := newTestClient(hub, "s1")
-	hub.Register(c)
-
-	hub.BroadcastJSON("s1", map[string]string{"type": "test", "data": "hello"})
-
-	select {
-	case msg := <-c.Send:
-		if len(msg) == 0 {
-			t.Error("expected non-empty JSON message")
-		}
-	case <-time.After(time.Second):
-		t.Error("did not receive JSON broadcast")
-	}
-
-	hub.Unregister(c)
-}
-
 func TestHubMultipleSessionsIsolated(t *testing.T) {
 	hub := NewHub()
 	c1 := newTestClient(hub, "session-a")

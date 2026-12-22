@@ -1,7 +1,6 @@
 package config
 
 import (
-	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -122,8 +121,10 @@ flash_head:
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := fmt.Sprint(NodeValue(node, true)); got != "512" {
-		t.Fatalf("expected merged width 512, got %q", got)
+	// yaml.Node carries the scalar text directly (NodeValue went away with
+	// the launch-config API).
+	if node.Value != "512" {
+		t.Fatalf("expected merged width 512, got %q", node.Value)
 	}
 }
 
@@ -174,56 +175,6 @@ flash_head:
 
 	if _, err := ReadResolvedYAMLNode(path); err == nil {
 		t.Fatal("expected duplicate external avatar model to fail")
-	}
-}
-
-func TestAvatarModelConfigSourceReturnsExternalModelFile(t *testing.T) {
-	path := writeResolvedConfigFixture(t, `
-inference:
-  avatar:
-    model_config_dir: avatar_models
-`, map[string]string{
-		"live_act": `
-live_act:
-  plugin_class: pkg.LiveAct
-`,
-	})
-
-	source, external, err := AvatarModelConfigSource(path, "live_act")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !external {
-		t.Fatal("expected external source")
-	}
-	if filepath.Base(source) != "live_act.yaml" {
-		t.Fatalf("expected live_act.yaml, got %s", source)
-	}
-}
-
-func TestAvatarModelConfigSourcePrefersInlineModelConfig(t *testing.T) {
-	path := writeResolvedConfigFixture(t, `
-inference:
-  avatar:
-    model_config_dir: avatar_models
-    flash_head:
-      plugin_class: pkg.Inline
-`, map[string]string{
-		"flash_head": `
-flash_head:
-  plugin_class: pkg.External
-`,
-	})
-
-	source, external, err := AvatarModelConfigSource(path, "flash_head")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if external {
-		t.Fatal("expected inline source")
-	}
-	if source != path {
-		t.Fatalf("expected main config path, got %s", source)
 	}
 }
 

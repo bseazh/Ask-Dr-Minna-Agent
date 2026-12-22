@@ -1,7 +1,6 @@
 package ws
 
 import (
-	"encoding/json"
 	"log"
 	"sync"
 )
@@ -62,16 +61,6 @@ func (h *Hub) Broadcast(sessionID string, msg []byte) {
 			log.Printf("ws: dropping message for slow client in session %s", sessionID)
 		}
 	}
-}
-
-// BroadcastJSON marshals v as JSON and broadcasts to the session.
-func (h *Hub) BroadcastJSON(sessionID string, v any) {
-	data, err := json.Marshal(v)
-	if err != nil {
-		log.Printf("ws: failed to marshal broadcast message: %v", err)
-		return
-	}
-	h.Broadcast(sessionID, data)
 }
 
 // CloseSession disconnects all clients for a session.

@@ -47,13 +47,6 @@ func SetMinnaCoreIdentity(sessionID, userID, schoolID string) {
 	}
 }
 
-// ClearMinnaCoreIdentity drops the per-session identity binding.
-func ClearMinnaCoreIdentity(sessionID string) {
-	minnaCoreIdentityRegistry.mu.Lock()
-	defer minnaCoreIdentityRegistry.mu.Unlock()
-	delete(minnaCoreIdentityRegistry.bySession, sessionID)
-}
-
 // MinnaCoreBaseURL / MinnaCoreInternalToken are exported for the api package's
 // parent-identity verification (FR-005): the engine forwards the bearer token
 // to the business API and binds ONLY the identity the verification returns.

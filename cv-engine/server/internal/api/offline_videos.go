@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -21,8 +20,6 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/cyberverse/server/internal/character"
-	"github.com/cyberverse/server/internal/inference"
-	"github.com/cyberverse/server/internal/orchestrator"
 )
 
 const (
@@ -65,17 +62,6 @@ type offlineVideoJobResponse struct {
 	VideoURL string `json:"video_url,omitempty"`
 }
 
-type offlineVideoRunInput struct {
-	JobID       string
-	CharacterID string
-	ImageData   []byte
-	ImageFormat string
-	Text        string
-	Audio       *orchestrator.OfflineAudioInput
-	TTSConfig   inference.TTSConfig
-	OutputPath  string
-}
-
 type updateOfflineVideoRequest struct {
 	Title string `json:"title"`
 }
@@ -91,7 +77,6 @@ type baiduXilingOfflineVideoRunInput struct {
 	OutputPath      string
 	Width           int
 	Height          int
-	TTSConfig       inference.TTSConfig
 	BaiduVideoInput baiduXilingAdvancedVideoSubmitInput
 }
 
@@ -158,9 +143,10 @@ func (r *Router) handleCreateOfflineVideo(w http.ResponseWriter, req *http.Reque
 		return
 	}
 
-	imageData, imageFormat, err := r.offlineVideoAvatarImage(ch)
-	if err != nil {
-		writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: err.Error()})
+	if ch.AvatarBackend != character.AvatarBackendBaiduXiling {
+		// The realtime avatar runtime that generated local-avatar videos is
+		// retired (2026-12 cleanup); offline video is Baidu-Xiling-only.
+		writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: "offline video requires a baidu_xiling character"})
 		return
 	}
 
@@ -170,63 +156,13 @@ func (r *Router) handleCreateOfflineVideo(w http.ResponseWriter, req *http.Reque
 		return
 	}
 	jobID := uuid.NewString()
-	ttsConfig, err := r.offlineVideoTTSConfig(req, ch, inputType, "offline-"+jobID)
-	if err != nil {
-		writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: err.Error()})
-		return
-	}
 	jobDir := filepath.Join(root, jobID)
 	if err := os.MkdirAll(jobDir, 0755); err != nil {
 		writeJSON(w, http.StatusInternalServerError, ErrorResponse{Error: err.Error()})
 		return
 	}
-
-	var audio *orchestrator.OfflineAudioInput
-	if inputType == "audio" {
-		audio, err = readOfflineVideoAudio(req, jobDir)
-		if err != nil {
-			writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: err.Error()})
-			return
-		}
-	}
-
-	now := time.Now().UTC().Format(time.RFC3339)
-	title := strings.TrimSpace(req.FormValue("title"))
-	if title == "" {
-		title = defaultOfflineVideoTitle()
-	}
-	job := &offlineVideoJob{
-		ID:          jobID,
-		CharacterID: characterID,
-		Title:       title,
-		Provider:    "local_avatar",
-		InputType:   inputType,
-		Text:        text,
-		Status:      "queued",
-		Stage:       "queued",
-		Message:     "Queued for offline generation",
-		Progress:    0,
-		CreatedAt:   now,
-		UpdatedAt:   now,
-	}
-	if err := writeOfflineVideoJob(jobDir, job); err != nil {
-		writeJSON(w, http.StatusInternalServerError, ErrorResponse{Error: err.Error()})
-		return
-	}
-
-	runInput := offlineVideoRunInput{
-		JobID:       jobID,
-		CharacterID: characterID,
-		ImageData:   imageData,
-		ImageFormat: imageFormat,
-		Text:        text,
-		Audio:       audio,
-		TTSConfig:   ttsConfig,
-		OutputPath:  filepath.Join(jobDir, "output.mp4"),
-	}
-	go r.runOfflineVideoJob(runInput)
-
-	writeJSON(w, http.StatusCreated, r.offlineVideoResponse(job))
+	_ = jobDir
+	r.handleCreateBaiduXilingOfflineVideo(w, req, ch, inputType, text)
 }
 
 func (r *Router) handleCreateBaiduXilingOfflineVideo(w http.ResponseWriter, req *http.Request, ch *character.Character, inputType, text string) {
@@ -404,60 +340,6 @@ func (r *Router) handleDeleteOfflineVideo(w http.ResponseWriter, req *http.Reque
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func (r *Router) runOfflineVideoJob(in offlineVideoRunInput) {
-	update := func(stage string, progress int, message string) {
-		_ = r.updateOfflineVideoJob(in.CharacterID, in.JobID, func(job *offlineVideoJob) {
-			job.Status = "running"
-			job.Stage = stage
-			job.Progress = progress
-			job.Message = message
-		})
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Minute)
-	defer cancel()
-	crf := 23
-	if r.cfg != nil {
-		crf = r.cfg.Recording.CRF
-	}
-
-	update("starting", 3, "Starting offline generation")
-	result, err := r.orch.GenerateOfflineVideo(ctx, orchestrator.OfflineVideoGenerateInput{
-		JobID:       in.JobID,
-		CharacterID: in.CharacterID,
-		ImageData:   in.ImageData,
-		ImageFormat: in.ImageFormat,
-		Text:        in.Text,
-		Audio:       in.Audio,
-		TTSConfig:   in.TTSConfig,
-		OutputPath:  in.OutputPath,
-		CRF:         crf,
-		OnProgress:  update,
-	})
-	if err != nil {
-		_ = r.updateOfflineVideoJob(in.CharacterID, in.JobID, func(job *offlineVideoJob) {
-			job.Status = "failed"
-			job.Stage = "failed"
-			job.Message = "Offline generation failed"
-			job.Error = err.Error()
-			job.FinishedAt = time.Now().UTC().Format(time.RFC3339)
-		})
-		return
-	}
-	_ = r.updateOfflineVideoJob(in.CharacterID, in.JobID, func(job *offlineVideoJob) {
-		job.Status = "completed"
-		job.Stage = "completed"
-		job.Message = "Offline video is ready"
-		job.Progress = 100
-		job.VideoFilename = filepath.Base(result.VideoPath)
-		job.Width = result.Width
-		job.Height = result.Height
-		job.FPS = result.FPS
-		job.FrameCount = result.FrameCount
-		job.AudioSampleRate = result.AudioSampleRate
-		job.FinishedAt = time.Now().UTC().Format(time.RFC3339)
-	})
-}
-
 func (r *Router) runBaiduXilingOfflineVideoJob(in baiduXilingOfflineVideoRunInput) {
 	update := func(stage string, progress int, message string) {
 		_ = r.updateOfflineVideoJob(in.CharacterID, in.JobID, func(job *offlineVideoJob) {
@@ -553,6 +435,23 @@ func (r *Router) runBaiduXilingOfflineVideoJob(in baiduXilingOfflineVideoRunInpu
 	}
 }
 
+// parsePositiveInt parses a positive integer with a fallback and an upper
+// bound (moved here from the deleted tasks.go).
+func parsePositiveInt(value string, fallback, max int) int {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return fallback
+	}
+	n, err := strconv.Atoi(value)
+	if err != nil || n <= 0 {
+		return fallback
+	}
+	if max > 0 && n > max {
+		return max
+	}
+	return n
+}
+
 func (r *Router) offlineVideoRoot(characterID string) (string, error) {
 	if r.charStore == nil {
 		return "", errors.New("character store is disabled")
@@ -566,64 +465,6 @@ func (r *Router) offlineVideoRoot(characterID string) (string, error) {
 		return "", err
 	}
 	return root, nil
-}
-
-func (r *Router) offlineVideoAvatarImage(ch *character.Character) ([]byte, string, error) {
-	if ch == nil {
-		return nil, "", errors.New("character is required")
-	}
-	filename := strings.TrimSpace(ch.ActiveImage)
-	if filename == "" && len(ch.Images) > 0 {
-		filename = ch.Images[0].Filename
-	}
-	if filename == "" || filename != filepath.Base(filename) || strings.Contains(filename, "..") {
-		return nil, "", errors.New("local character has no active avatar image")
-	}
-	imagePath := filepath.Join(r.charStore.ImagesDir(ch.ID), filename)
-	data, err := os.ReadFile(imagePath)
-	if err != nil {
-		return nil, "", fmt.Errorf("read avatar image: %w", err)
-	}
-	format := strings.TrimPrefix(strings.ToLower(filepath.Ext(filename)), ".")
-	if format == "jpeg" {
-		format = "jpg"
-	}
-	if format == "" {
-		format = "png"
-	}
-	return data, format, nil
-}
-
-func (r *Router) offlineVideoTTSConfig(req *http.Request, ch *character.Character, inputType string, sessionID string) (inference.TTSConfig, error) {
-	if inputType != "text" {
-		return inference.TTSConfig{SessionID: sessionID}, nil
-	}
-	provider := ""
-	model := ""
-	voice := ""
-	provider = strings.TrimSpace(req.FormValue("tts_provider"))
-	model = strings.TrimSpace(req.FormValue("tts_model"))
-	voice = strings.TrimSpace(req.FormValue("tts_voice"))
-	if provider == "" && model == "" && voice == "" && ch != nil && ch.OfflineVideoTTS != nil {
-		provider = strings.TrimSpace(ch.OfflineVideoTTS.Provider)
-		model = strings.TrimSpace(ch.OfflineVideoTTS.Model)
-		voice = strings.TrimSpace(ch.OfflineVideoTTS.Voice)
-	}
-	if provider == "" {
-		provider = r.pipelineDefault("tts")
-	}
-	if !r.configuredTTSProvider(provider) {
-		return inference.TTSConfig{}, fmt.Errorf("unsupported tts provider: %s", provider)
-	}
-	if voice == "" {
-		voice = r.configuredTTSVoice(provider)
-	}
-	return inference.TTSConfig{
-		Provider:  provider,
-		Model:     model,
-		Voice:     voice,
-		SessionID: sessionID,
-	}, nil
 }
 
 func baiduXilingOfflineTemplateID() string {
@@ -875,119 +716,9 @@ func downloadOfflineVideo(ctx context.Context, remoteURL, outputPath string) err
 	return os.Rename(tmpPath, outputPath)
 }
 
-func readOfflineVideoAudio(req *http.Request, jobDir string) (*orchestrator.OfflineAudioInput, error) {
-	file, header, err := req.FormFile("audio")
-	if err != nil {
-		return nil, errors.New("audio file is required")
-	}
-	defer file.Close()
-
-	data, err := io.ReadAll(file)
-	if err != nil {
-		return nil, err
-	}
-	if len(data) == 0 {
-		return nil, errors.New("audio file is empty")
-	}
-	ext := strings.ToLower(filepath.Ext(header.Filename))
-	if ext == "" {
-		ext = ".wav"
-	}
-	_ = os.WriteFile(filepath.Join(jobDir, "input"+ext), data, 0644)
-
-	if isWAV(data) || ext == ".wav" {
-		pcm, sampleRate, err := decodePCM16WAV(data)
-		if err != nil {
-			return nil, err
-		}
-		return &orchestrator.OfflineAudioInput{PCM16: pcm, SampleRate: sampleRate}, nil
-	}
-	if ext == ".pcm" || ext == ".s16le" {
-		sampleRate := parsePositiveInt(req.FormValue("audio_sample_rate"), 16000, 192000)
-		if len(data)%2 != 0 {
-			data = data[:len(data)-1]
-		}
-		return &orchestrator.OfflineAudioInput{PCM16: append([]byte(nil), data...), SampleRate: sampleRate}, nil
-	}
-	return nil, errors.New("only 16-bit PCM WAV, .pcm, or .s16le audio is supported for offline generation")
-}
-
 func minInt(a, b int) int {
 	if a < b {
 		return a
 	}
 	return b
-}
-
-func isWAV(data []byte) bool {
-	return len(data) >= 12 && string(data[:4]) == "RIFF" && string(data[8:12]) == "WAVE"
-}
-
-func decodePCM16WAV(data []byte) ([]byte, int, error) {
-	if !isWAV(data) {
-		return nil, 0, errors.New("audio is not a WAV file")
-	}
-	var channels uint16
-	var bitsPerSample uint16
-	var audioFormat uint16
-	sampleRate := 0
-	var pcm []byte
-
-	for off := 12; off+8 <= len(data); {
-		chunkID := string(data[off : off+4])
-		chunkSize := int(binary.LittleEndian.Uint32(data[off+4 : off+8]))
-		chunkStart := off + 8
-		chunkEnd := chunkStart + chunkSize
-		if chunkSize < 0 || chunkEnd > len(data) {
-			return nil, 0, errors.New("invalid WAV chunk size")
-		}
-		switch chunkID {
-		case "fmt ":
-			if chunkSize < 16 {
-				return nil, 0, errors.New("invalid WAV fmt chunk")
-			}
-			audioFormat = binary.LittleEndian.Uint16(data[chunkStart : chunkStart+2])
-			channels = binary.LittleEndian.Uint16(data[chunkStart+2 : chunkStart+4])
-			sampleRate = int(binary.LittleEndian.Uint32(data[chunkStart+4 : chunkStart+8]))
-			bitsPerSample = binary.LittleEndian.Uint16(data[chunkStart+14 : chunkStart+16])
-		case "data":
-			pcm = append([]byte(nil), data[chunkStart:chunkEnd]...)
-		}
-		off = chunkEnd
-		if off%2 == 1 {
-			off++
-		}
-	}
-	if audioFormat != 1 {
-		return nil, 0, fmt.Errorf("unsupported WAV encoding %d; only PCM is supported", audioFormat)
-	}
-	if bitsPerSample != 16 {
-		return nil, 0, fmt.Errorf("unsupported WAV bit depth %d; only 16-bit PCM is supported", bitsPerSample)
-	}
-	if sampleRate <= 0 {
-		return nil, 0, errors.New("missing WAV sample rate")
-	}
-	if len(pcm) == 0 {
-		return nil, 0, errors.New("missing WAV data chunk")
-	}
-	if channels == 1 {
-		if len(pcm)%2 != 0 {
-			pcm = pcm[:len(pcm)-1]
-		}
-		return pcm, sampleRate, nil
-	}
-	if channels != 2 {
-		return nil, 0, fmt.Errorf("unsupported WAV channel count %d", channels)
-	}
-	if len(pcm)%4 != 0 {
-		pcm = pcm[:len(pcm)-(len(pcm)%4)]
-	}
-	mono := make([]byte, len(pcm)/2)
-	for i, j := 0, 0; i+4 <= len(pcm); i, j = i+4, j+2 {
-		l := int16(binary.LittleEndian.Uint16(pcm[i : i+2]))
-		r := int16(binary.LittleEndian.Uint16(pcm[i+2 : i+4]))
-		m := int16((int(l) + int(r)) / 2)
-		binary.LittleEndian.PutUint16(mono[j:j+2], uint16(m))
-	}
-	return mono, sampleRate, nil
 }

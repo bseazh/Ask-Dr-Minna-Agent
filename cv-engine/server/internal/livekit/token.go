@@ -6,11 +6,6 @@ import (
 	"github.com/livekit/protocol/auth"
 )
 
-// GenerateToken creates a LiveKit JWT token for a participant to join a room.
-func GenerateToken(apiKey, apiSecret, roomName, identity string, canPublish bool) (string, error) {
-	return GenerateTokenWithMetadata(apiKey, apiSecret, roomName, identity, canPublish, "")
-}
-
 // GenerateTokenWithMetadata creates a LiveKit JWT token carrying participant metadata
 // (e.g. {"session_id":"...","language":"yue"}) for the Python voice-agent worker.
 func GenerateTokenWithMetadata(apiKey, apiSecret, roomName, identity string, canPublish bool, metadata string) (string, error) {

@@ -54,7 +54,7 @@ type ServerConfig struct {
 }
 
 type LiveKitConfig struct {
-	URL       string `yaml:"url"`
+	URL string `yaml:"url"`
 	// PublicURL is the browser-facing SFU entry (e.g. wss://host/livekit via
 	// Caddy). Empty falls back to URL. The RoomManager and Bot always dial URL
 	// (intra-host ws://127.0.0.1:7880) regardless of PublicURL.

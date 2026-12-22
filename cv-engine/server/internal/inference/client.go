@@ -5,25 +5,18 @@ import (
 	"fmt"
 	"time"
 
-	pb "github.com/cyberverse/server/internal/pb"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
 	"google.golang.org/grpc/keepalive"
 )
 
-const maxGRPCMessageBytes = 256 * 1024 * 1024
-
-// Client manages the gRPC connection to the Python inference server
-// and provides typed access to all service clients.
+// Client manages the gRPC connection to the Python inference server. Since
+// the 2026-12 cleanup only the health check survives: the engine drives no
+// inference plugin itself (every voice turn runs on the voice-agent), so the
+// process stays up as a health-check shell.
 type Client struct {
-	conn     *grpc.ClientConn
-	avatar   pb.AvatarServiceClient
-	llm      pb.LLMServiceClient
-	rag      pb.RAGServiceClient
-	tts      pb.TTSServiceClient
-	asr      pb.ASRServiceClient
-	voiceLLM pb.VoiceLLMServiceClient
+	conn *grpc.ClientConn
 }
 
 // Compile-time check that Client implements InferenceService.
@@ -38,10 +31,6 @@ func NewClient(addr string) (*Client, error) {
 			Timeout:             20 * time.Second,
 			PermitWithoutStream: true,
 		}),
-		grpc.WithDefaultCallOptions(
-			grpc.MaxCallRecvMsgSize(maxGRPCMessageBytes),
-			grpc.MaxCallSendMsgSize(10*1024*1024),
-		),
 	}
 
 	conn, err := grpc.NewClient(addr, opts...)
@@ -49,15 +38,7 @@ func NewClient(addr string) (*Client, error) {
 		return nil, fmt.Errorf("failed to connect to inference server at %s: %w", addr, err)
 	}
 
-	return &Client{
-		conn:     conn,
-		avatar:   pb.NewAvatarServiceClient(conn),
-		llm:      pb.NewLLMServiceClient(conn),
-		rag:      pb.NewRAGServiceClient(conn),
-		tts:      pb.NewTTSServiceClient(conn),
-		asr:      pb.NewASRServiceClient(conn),
-		voiceLLM: pb.NewVoiceLLMServiceClient(conn),
-	}, nil
+	return &Client{conn: conn}, nil
 }
 
 // Close shuts down the gRPC connection.
@@ -80,10 +61,4 @@ func (c *Client) HealthCheck(ctx context.Context) error {
 		return fmt.Errorf("inference health status is %s", resp.GetStatus().String())
 	}
 	return nil
-}
-
-func (c *Client) AvatarInfo(ctx context.Context) (*pb.AvatarInfo, error) {
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	return c.avatar.GetInfo(ctx, &pb.GetInfoRequest{})
 }

@@ -30,17 +30,6 @@ func SetCheckOrigin(fn func(*http.Request) bool) {
 	checkOrigin = fn
 }
 
-// HandleWebSocket returns an HTTP handler that upgrades connections to WebSocket
-// and dispatches incoming messages via onMessage.
-func HandleWebSocket(
-	hub *Hub,
-	sessionID string,
-	onMessage func(string, WSMessage),
-	onActivity func(string),
-) http.HandlerFunc {
-	return HandleWebSocketWithReadLimit(hub, sessionID, 0, onMessage, onActivity)
-}
-
 func HandleWebSocketWithReadLimit(
 	hub *Hub,
 	sessionID string,

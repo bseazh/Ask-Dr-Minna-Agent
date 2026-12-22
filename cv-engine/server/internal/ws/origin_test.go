@@ -11,13 +11,13 @@ import (
 
 // testUpgradeResult performs a real WebSocket handshake against the package
 // handler and reports whether it was accepted. This exercises the same
-// package-level upgrader used by HandleWebSocket, whose CheckOrigin delegates
+// package-level upgrader used by HandleWebSocketWithReadLimit, whose CheckOrigin delegates
 // to checkOrigin.
 func testUpgradeResult(t *testing.T, origin string) bool {
 	t.Helper()
 
 	hub := NewHub()
-	srv := httptest.NewServer(HandleWebSocket(hub, "sess-1", nil, nil))
+	srv := httptest.NewServer(HandleWebSocketWithReadLimit(hub, "sess-1", 0, nil, nil))
 	defer srv.Close()
 
 	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http") + "/ws/chat/sess-1"

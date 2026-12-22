@@ -18,7 +18,7 @@ import (
 
 func newIdentityVerifyTestRouter(t *testing.T) (*Router, *character.Store, string) {
 	t.Helper()
-	r, charStore := newAvatarModelTestRouter(t, "flash_head")
+	r, charStore := newBaiduSessionTestRouter(t)
 	char, err := charStore.Create(&character.Character{
 		Name:          "Baidu Character",
 		AvatarBackend: character.AvatarBackendBaiduXiling,
