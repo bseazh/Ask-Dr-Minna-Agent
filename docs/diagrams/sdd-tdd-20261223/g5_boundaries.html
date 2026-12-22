@@ -1,0 +1,34 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><style>
+body{font-family:-apple-system,"PingFang SC",sans-serif;margin:0;background:#faf9f6;padding:36px 44px;width:1360px}
+h1{font-size:26px;color:#2b2620;margin:0 0 6px}
+.sub{color:#8a8378;font-size:14px;margin-bottom:20px}
+table{width:100%;border-collapse:collapse;background:#fff;border:1px solid #e5e0d8;border-radius:10px;overflow:hidden;font-size:13px}
+th{background:#efece6;color:#4a4438;text-align:left;padding:9px 12px;font-size:12.5px}
+td{padding:8px 12px;border-top:1px solid #f0ece4;color:#4a4438;vertical-align:top;line-height:1.5}
+td b{color:#2b2620}
+.mod{font-weight:700;color:#fff;padding:2px 10px;border-radius:6px;font-size:12px;white-space:nowrap}
+.m1{background:#3d8b6e}.m2{background:#4a7fb5}.m3{background:#8a6bb5}.m4{background:#b5893d}.m5{background:#a85555}
+.st{white-space:nowrap}.ok{color:#2a7a5f;font-weight:700}.rd{color:#b0555f;font-weight:700}.env{color:#a0731f;font-weight:700}
+code{background:#f1efe9;padding:1px 5px;border-radius:4px;font-size:11.5px;color:#7a4a12}
+</style></head><body>
+<h1>边界 × 测试对照表（精选关键边界）</h1>
+<div class="sub">完整版在每个模块的 specs/&lt;feature&gt;/test-matrix.md（54 行，闸脚本保证每条引用的测试真实存在）· 这里挑家长和 Leader 最该知道的</div>
+<table>
+<tr><th>模块</th><th>边界（Given / When / Then）</th><th>测试</th><th>层</th><th>状态</th></tr>
+<tr><td><span class="mod m2">语音主干</span></td><td>已连 agent 前 <b>client_media_ready</b> 早到 → <b>排队重放</b>，绝不丢弃</td><td><code>TestAgentHubEnqueueOrSendReplaysOnRegister</code> + 契约红线扫描</td><td>Go+契约</td><td class="st ok">PASS</td></tr>
+<tr><td><span class="mod m2">语音主干</span></td><td>百度会话响应：缺 H5 凭据 → <b>503</b>；形象 preview = 待机视频（红线形状）</td><td><code>TestCreateSessionBaiduCharacterRequiresH5Credentials / ReturnsH5AudioConfig</code></td><td>Go</td><td class="st ok">PASS</td></tr>
+<tr><td><span class="mod m2">语音主干</span></td><td>模式边界：omni/direct 等 → <b>400</b>；缺省 = standard + livekit</td><td><code>TestNormalizeStreamingModeTable / TestMinnaCV10RejectsNonStandard</code></td><td>Go</td><td class="st ok">PASS</td></tr>
+<tr><td><span class="mod m4">大脑问答</span></td><td>噪声轮 → <b>澄清</b>且<b>不调 LLM</b>；澄清不污染后续有效轮</td><td><code>test_noise_returns_clarify_and_never_reaches_llm</code> 等 47 条状态机</td><td>minna-core</td><td class="st ok">PASS</td></tr>
+<tr><td><span class="mod m4">大脑问答</span></td><td>裸《书名》无触发词 → <b>剥掉</b>，建议保留（D-F09-1 已修）</td><td><code>test_bare_book_title_without_trigger_word_is_scrubbed</code></td><td>minna-core</td><td class="st ok">PASS（12-23 修）</td></tr>
+<tr><td><span class="mod m4">大脑问答</span></td><td>引用卡 excerpt 出现 2 段短 slug → <b>丢弃</b>（D-F09-3 已修）</td><td><code>knowledge.test.ts &gt; drops short 2-3 segment kebab slugs</code></td><td>前端 vitest</td><td class="st ok">PASS（12-23 修）</td></tr>
+<tr><td><span class="mod m2">语音主干</span></td><td>citations 晚于 is_final → <b>回填当前气泡</b>（D-F09-5 已修）</td><td><code>useChat.test.ts &gt; attaches late citations to the current bubble</code></td><td>前端 vitest</td><td class="st ok">PASS（12-23 修）</td></tr>
+<tr><td><span class="mod m1">通话账本</span></td><td>重复 finish → <b>只扣一次</b>，同一账本条目</td><td><code>test_t05_03_double_finish_deducts_once_and_returns_same_entry</code></td><td>minna-core</td><td class="st ok">PASS</td></tr>
+<tr><td><span class="mod m1">通话账本</span></td><td>计费从<b>首次开口</b>起跳；2 分钟提醒<b>恰一次</b>（含余额先归零）</td><td><code>test_t05_01 / test_t05_02 / test_t05_02b</code></td><td>minna-core</td><td class="st ok">PASS</td></tr>
+<tr><td><span class="mod m3">登录同意</span></td><td>未同意 → <b>403 CONSENT_REQUIRED</b> → /consent；版本升级强制重签</td><td><code>test_unconsented_parent_blocked_with_403</code> 等</td><td>minna-core</td><td class="st ok">PASS</td></tr>
+<tr><td><span class="mod m3">登录同意</span></td><td>登录失败<b>留在本页</b>内联报错，不触发 401 跳转漏斗</td><td><code>parentAuth.test.ts &gt; parentPasswordLogin</code></td><td>前端 vitest</td><td class="st ok">PASS</td></tr>
+<tr><td><span class="mod m5">安全告警</span></td><td>送达前<b>绝不声称已通知</b>；urgent 置顶、家长角色被拒</td><td><code>test_emergency_alert_never_claims_notified_before_delivery</code> 等</td><td>minna-core</td><td class="st ok">PASS</td></tr>
+<tr><td><span class="mod m4">大脑问答</span></td><td>免费分钟按<b>注册日周期重置</b>（口径已裁决）</td><td>F12 边界条目（边界清单）</td><td>—</td><td class="st rd">RED 队列</td></tr>
+<tr><td><span class="mod m5">安全告警</span></td><td>风险词<b>先语义判定</b>，超时/不确定一律上报（口径已裁决）</td><td>F18 边界条目</td><td>—</td><td class="st rd">RED 队列</td></tr>
+<tr><td><span class="mod m2">语音主干</span></td><td>通话页 e2e（wave10/wave16 版式断言）</td><td><code>e2e/wave10-full-modules.spec.ts:119</code></td><td>e2e</td><td class="st env">环境受限（需引擎+stale 断言）</td></tr>
+</table>
+</body></html>

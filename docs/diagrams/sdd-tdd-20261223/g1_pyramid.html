@@ -1,0 +1,40 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><style>
+body{font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;margin:0;background:#faf9f6;padding:36px 44px;width:1360px}
+h1{font-size:26px;color:#2b2620;margin:0 0 6px}
+.sub{color:#8a8378;font-size:14px;margin-bottom:24px}
+.wrap{display:flex;gap:36px;align-items:stretch}
+.pyr{flex:0 0 560px;display:flex;flex-direction:column;align-items:center;gap:10px}
+.layer{border-radius:10px;padding:14px 20px;color:#fff;width:100%;box-sizing:border-box}
+.layer b{font-size:17px}.layer .n{float:right;font-size:22px;font-weight:700}
+.l1{background:#3d8b6e;width:46%}.l2{background:#4a7fb5;width:64%}
+.l3{background:#b5893d;width:82%}.l4{background:#a85555;width:100%}
+.legend{flex:1}
+.card{background:#fff;border:1px solid #e5e0d8;border-radius:10px;padding:14px 18px;margin-bottom:12px}
+.card h3{margin:0 0 8px;font-size:15px;color:#2b2620}
+.tag{display:inline-block;padding:2px 10px;border-radius:99px;font-size:12px;margin-right:6px}
+.fast{background:#e3f2ec;color:#2a7a5f}.slow{background:#fdeaea;color:#b05555}
+.card p{margin:4px 0;font-size:13.5px;color:#5a5348;line-height:1.55}
+code{background:#f1efe9;padding:1px 6px;border-radius:4px;font-size:12.5px;color:#7a4a12}
+</style></head><body>
+<h1>Ask Dr Minna 测试体系：四层防线</h1>
+<div class="sub">2026-12-23 基线 · 快闸 = 本地 pre-push（约 40 秒）· 慢闸 = GitHub Actions（含真数据库）· 数字全部来自实跑</div>
+<div class="wrap">
+<div class="pyr">
+  <div class="layer l1"><b>单元测试 unit</b><span class="n">348</span><br><span style="font-size:12px;opacity:.85">毫秒级 · 纯逻辑 · 无网络</span></div>
+  <div class="layer l2"><b>契约测试 contract</b><span class="n">9</span><br><span style="font-size:12px;opacity:.85">跨服务字面量 + openapi 快照</span></div>
+  <div class="layer l3"><b>集成/安全 integration</b><span class="n">831</span><br><span style="font-size:12px;opacity:.85">真 PostgreSQL · 慢闸</span></div>
+  <div class="layer l4"><b>端到端 e2e</b><span class="n">85</span><br><span style="font-size:12px;opacity:.85">Playwright 完整栈 · 手动/夜间</span></div>
+</div>
+<div class="legend">
+  <div class="card"><h3>① 单元层（谁都在自己家跑）</h3>
+  <p>Go 引擎 <code>103</code> 条（-race）· 推理壳 <code>95</code> 条 · voice-agent <code>72</code> 条 · 前端 vitest <code>78</code> 条<br>
+  位置：各组件 <code>tests/</code> 目录原地 · 覆盖率：Go 37.7% / 推理 70% / voice-agent 54%</p></div>
+  <div class="card"><h3>② 契约层（跨服务红线）<span class="tag fast">快闸</span></h3>
+  <p>WS 消息链（浏览器↔引擎↔voice-agent）· <b>client_media_ready 排队重放红线</b> · 账本钩子路径+内部令牌 · 前端 4 个调用 ⊆ 引擎路由 · openapi 快照零漂移</p></div>
+  <div class="card"><h3>③ 集成层<span class="tag slow">慢闸</span></h3>
+  <p>minna-core 真库域测试 <code>705</code> + 安全回归 <code>94</code> + 集成阶梯 <code>1</code> + 闸脚本 <code>30</code><br>
+  唯一合法入口 <code>run_domain_tests.sh</code>（绝不连 minna_dev）</p></div>
+  <div class="card"><h3>④ 端到端<span class="tag slow">手动/夜间</span></h3>
+  <p>Playwright <code>26</code> 文件 85 用例：83 过 / 2 条依赖引擎进程（环境受限，已登记）<br>前置：brain 18100 + 业务API 18118 + minna_e2e 库 + 种子</p></div>
+</div>
+</div></body></html>

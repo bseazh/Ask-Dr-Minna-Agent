@@ -1,0 +1,47 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><style>
+body{font-family:-apple-system,"PingFang SC",sans-serif;margin:0;background:#faf9f6;padding:36px 44px;width:1360px}
+h1{font-size:26px;color:#2b2620;margin:0 0 6px}
+.sub{color:#8a8378;font-size:14px;margin-bottom:22px}
+.flow{display:flex;align-items:stretch;gap:0;margin-bottom:26px}
+.gate{border-radius:12px;padding:16px 20px;width:400px;box-sizing:border-box}
+.g1{background:#e8f0e4;border:2px solid #7ba05a}.g2{background:#e4ecf4;border:2px solid #5a82ad}
+.gate h3{margin:0 0 8px;font-size:16px}.gate h3 .no{font-size:12px;color:#8a8378;font-weight:400}
+.gate ul{margin:6px 0 0;padding-left:18px;font-size:13px;color:#4a4438;line-height:1.65}
+.gate li b{color:#a04040}
+.gate li.ok{color:#2a6a40}.gate li.ok b{color:#2a6a40}
+.arr{width:60px;display:flex;align-items:center;justify-content:center;font-size:26px;color:#b0a890}
+.defects{margin-top:8px}
+.d{background:#fff;border:1px solid #e5e0d8;border-left:4px solid #3d8b6e;border-radius:8px;padding:10px 16px;margin-bottom:10px}
+.d h4{margin:0 0 4px;font-size:14px;color:#2b2620}
+.d h4 .tag{font-size:11px;background:#e3f2ec;color:#2a7a5f;padding:1px 8px;border-radius:99px;margin-left:8px;font-weight:400}
+.d p{margin:2px 0;font-size:13px;color:#5a5348;line-height:1.55}
+.d code{background:#f1efe9;padding:1px 6px;border-radius:4px;font-size:12px;color:#7a4a12}
+</style></head><body>
+<h1>F09 引用胶囊：三条缺陷是怎么被测试抓住并修掉的</h1>
+<div class="sub">家长看到的回复正文必须零引用痕迹——清洗门负责剥，风格门负责兜底拒。每条缺陷都先写出会失败的测试（RED），再改到绿（GREEN）</div>
+<div class="flow">
+  <div class="gate g1"><h3>第一道 · 清洗门 <span class="no">_sanitize_spoken_reply</span></h3>
+  <ul><li>剥 viking:// 引用与（出处…）括号 <span class="no">原有</span></li>
+  <li>剥 kebab slug：<b class="ok">iy-* 任意段都拦</b>（原来 3 段起才拦 → <b>D-F09-3</b>）<span class="no">12-23 修</span></li>
+  <li>剥《书名》：<b>新增 _BOOK_TITLE_RE</b>（原来完全不碰 → <b>D-F09-1</b>）<span class="no">12-23 修</span></li>
+  <li>通用 3 段起拦截；time-out 这类真实育儿词保留</li></ul></div>
+  <div class="arr">➜</div>
+  <div class="gate g2"><h3>第二道 · 风格门 <span class="no">style_check</span></h3>
+  <ul><li>citation_surface：只认「根据某书」等触发词 <span class="no">原有</span></li>
+  <li><b>新增 book_title_surface</b>：回复里仍有《…》就整条拒绝 → 换 fallback 罐头话<span class="no">12-23 修（D-F09-1 兜底）</span></li>
+  <li>安全/医疗/贴标签/长度规则不变（144 条相邻测试无回归）</li></ul></div>
+  <div class="arr">➜</div>
+  <div class="gate" style="background:#f4f1ea;border:2px dashed #b0a890"><h3 style="color:#6a6357">家长看到</h3>
+  <ul style="color:#5a5348"><li>只有大白话建议 + 引用胶囊卡片</li><li>书名被剥：建议保留、来源消失</li><li>剥后残句触发 fallback 也是设计内：宁可罐头话不可漏来源</li></ul></div>
+</div>
+<div class="defects">
+  <div class="d"><h4>D-F09-1 · 模型不带领触发词直接说《某书名》<span class="tag">已修 · 12-23</span></h4>
+  <p>RED：<code>test_bare_book_title_without_trigger_word_is_scrubbed</code>（两道门单元直测）——原样放行《正面管教》；GREEN：清洗门剥掉 + 风格门新增拒绝项，建议内容「先蹲下来和孩子平视」保留</p></div>
+  <div class="d"><h4>D-F09-3 · 引用卡 excerpt 里的 2 段短 slug（如 iy-ignore）<span class="tag">已修 · 12-23</span></h4>
+  <p>RED：<code>knowledge.test.ts &gt; drops short 2-3 segment kebab slugs like iy-ignore</code>——旧正则 3 段起才拦；GREEN：iy-* 任意段拦 + time-out 不误伤的双断言</p></div>
+  <div class="d"><h4>D-F09-5 · WS citations 事件晚于 is_final 到达<span class="tag">已修 · 12-23</span></h4>
+  <p>RED：<code>useChat.test.ts &gt; attaches late citations to the current assistant bubble</code>——晚到引用原来 park 给下一条；GREEN：10 秒窗内回填当前气泡，下一条不受污染</p></div>
+  <div class="d" style="border-left-color:#c9a227"><h4 style="color:#7a5a1a">同场加映：CI 首跑 4绿2红 → 六轮迭代全绿<span class="tag" style="background:#fdf3e3;color:#a0731f">流程收获</span></h4>
+  <p>inference 红＝pb2 生成不完整（抽共用脚本+import 冒烟校验）；minna-core 红＝缺 ffmpeg/CJK 字体（Noto Sans CJK 是 CFF 轮廓 reportlab 解析不了 → 换文泉驿正黑 TrueType；reportlab 钉 &lt;5.2；wqy 路径修正为 truetype/wqy）</p></div>
+</div>
+</body></html>

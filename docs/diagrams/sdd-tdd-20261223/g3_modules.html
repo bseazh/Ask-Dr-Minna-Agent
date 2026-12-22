@@ -1,0 +1,59 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><style>
+body{font-family:-apple-system,"PingFang SC",sans-serif;margin:0;background:#faf9f6;padding:36px 44px;width:1360px}
+h1{font-size:26px;color:#2b2620;margin:0 0 6px}
+.sub{color:#8a8378;font-size:14px;margin-bottom:24px}
+.grid{display:grid;grid-template-columns:repeat(5,1fr);gap:14px}
+.mod{background:#fff;border:1px solid #e5e0d8;border-radius:12px;overflow:hidden}
+.mod .head{padding:12px 14px;color:#fff}
+.mod .head b{font-size:15px}.mod .head .en{display:block;font-size:11px;opacity:.8;margin-top:2px}
+.m1{background:#3d8b6e}.m2{background:#4a7fb5}.m3{background:#8a6bb5}.m4{background:#b5893d}.m5{background:#a85555}
+.mod .body{padding:10px 14px 12px}
+.row{display:flex;justify-content:space-between;font-size:12.5px;color:#5a5348;padding:3px 0;border-bottom:1px dashed #eee}
+.row:last-child{border-bottom:none}
+.row b{color:#2b2620}
+.pill{display:inline-block;padding:1px 8px;border-radius:99px;font-size:11px;background:#e3f2ec;color:#2a7a5f;margin-top:6px}
+.warn{background:#fdf3e3;color:#a0731f}
+ul{margin:6px 0 0;padding-left:16px;font-size:11.5px;color:#6a6355;line-height:1.5}
+</style></head><body>
+<h1>核心 5 个功能模块：边界与测试覆盖</h1>
+<div class="sub">每个模块都有 spec / 验收标准 / 测试计划 / 测试矩阵四件套（specs/&lt;feature&gt;/）· 矩阵闸校验「矩阵里引用的测试必须真实存在」· 54 行 0 问题</div>
+<div class="grid">
+  <div class="mod"><div class="head m1"><b>通话与账本</b><span class="en">calls-and-ledger</span></div><div class="body">
+    <div class="row"><span>边界条目</span><b>7 条 AC</b></div>
+    <div class="row"><span>测试绑定</span><b>11 行矩阵</b></div>
+    <div class="row"><span>关键边界</span><b>排队/首次开口计费</b></div>
+    <div class="row"><span>结算幂等</span><b>重复 finish 扣一次</b></div>
+    <span class="pill">全绿</span><ul><li>账本归 voice-agent，引擎只中继</li><li>pause/resume 经 WS 中继红线</li></ul>
+  </div></div>
+  <div class="mod"><div class="head m2"><b>语音主干</b><span class="en">voice-trunk</span></div><div class="body">
+    <div class="row"><span>边界条目</span><b>8 条 AC</b></div>
+    <div class="row"><span>测试绑定</span><b>14 行矩阵</b></div>
+    <div class="row"><span>模式边界</span><b>只收 standard+livekit</b></div>
+    <div class="row"><span>两条红线</span><b>排队重放 / PCM 中继</b></div>
+    <span class="pill">全绿</span><span class="pill warn">1 条环境受限</span><ul><li>百度响应形状=红线锁定</li><li>三语音色路由钉死</li></ul>
+  </div></div>
+  <div class="mod"><div class="head m3"><b>登录与同意</b><span class="en">auth-consent</span></div><div class="body">
+    <div class="row"><span>边界条目</span><b>6 条 AC</b></div>
+    <div class="row"><span>测试绑定</span><b>9 行矩阵</b></div>
+    <div class="row"><span>注册三要素</span><b>手机+密码+邀请码</b></div>
+    <div class="row"><span>漏斗边界</span><b>403 同意/401 登录</b></div>
+    <span class="pill">全绿</span><ul><li>登录失败不触发跳转漏斗</li><li>安全回归 94 条盖住</li></ul>
+  </div></div>
+  <div class="mod"><div class="head m4"><b>大脑问答</b><span class="en">brain</span></div><div class="body">
+    <div class="row"><span>边界条目</span><b>8 条 AC</b></div>
+    <div class="row"><span>测试绑定</span><b>10 行矩阵</b></div>
+    <div class="row"><span>状态机</span><b>降噪→澄清→共情→挖掘</b></div>
+    <div class="row"><span>脱敏红线</span><b>无书名/URI/slug/emoji</b></div>
+    <span class="pill">全绿</span><span class="pill warn">3 条 RED 队列</span><ul><li>F09 三条缺陷 12-23 已修</li><li>4 条口径裁决待实现</li></ul>
+  </div></div>
+  <div class="mod"><div class="head m5"><b>安全告警</b><span class="en">safety-alerts</span></div><div class="body">
+    <div class="row"><span>边界条目</span><b>5 条 AC</b></div>
+    <div class="row"><span>测试绑定</span><b>9 行矩阵</b></div>
+    <div class="row"><span>铁律</span><b>送达前不称已通知</b></div>
+    <div class="row"><span>分级</span><b>urgent 置顶</b></div>
+    <span class="pill">全绿</span><span class="pill warn">2 条 RED 队列</span><ul><li>转录零对话正文+PII 脱敏</li><li>分隔符手机号缺陷待复现</li></ul>
+  </div></div>
+</div>
+<div style="margin-top:18px;background:#fff;border:1px solid #e5e0d8;border-radius:10px;padding:12px 18px;font-size:13px;color:#5a5348">
+<b style="color:#2b2620">状态口径</b>：<span class="pill">PASS</span> 有真实测试钉住且全绿 · <span class="pill warn">RED 队列</span> 口径已裁决、测试先写、实现随后 · <span class="pill warn">环境受限</span> 需完整引擎栈，本机已如实登记 · 其余 13 个非核心模块的边界清单已导入（specs/ 源文件），动到时再建四件套</div>
+</body></html>

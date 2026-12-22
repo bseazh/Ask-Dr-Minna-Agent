@@ -1,0 +1,37 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><style>
+body{font-family:-apple-system,"PingFang SC",sans-serif;margin:0;background:#faf9f6;padding:36px 44px;width:1360px}
+h1{font-size:26px;color:#2b2620;margin:0 0 6px}
+.sub{color:#8a8378;font-size:14px;margin-bottom:26px}
+.lane{display:flex;gap:14px;margin-bottom:30px}
+.job{flex:1;background:#fff;border:1px solid #e5e0d8;border-radius:12px;padding:14px 16px;position:relative}
+.job h3{margin:0 0 8px;font-size:15px;color:#2b2620;display:flex;align-items:center;gap:8px}
+.dot{width:10px;height:10px;border-radius:99px;background:#3d8b6e;display:inline-block}
+.job p{margin:3px 0;font-size:12.5px;color:#5a5348;line-height:1.5}
+.job .time{position:absolute;top:12px;right:14px;font-size:11.5px;color:#9a9285}
+.arrowline{display:flex;align-items:center;gap:10px;margin:6px 0 26px}
+.block{background:#eef3f8;border:1px solid #d5e0ec;color:#3a5a7a;border-radius:8px;padding:8px 14px;font-size:13px}
+.block.red{background:#fdeeee;border-color:#eecaca;color:#a04040}
+.note{font-size:12.5px;color:#8a8378}
+</style></head><body>
+<h1>CI 流水线：每次 push 自动体检</h1>
+<div class="sub">本地 pre-push 快闸（约 40 秒，同一套脚本）+ GitHub Actions 六个并行 job · 六轮真实跑通 · run cd75d4c 全绿</div>
+<div class="lane">
+  <div class="job"><h3><span class="dot"></span>engine-go</h3><p>go vet + <b>-race</b> 全量测试<br>覆盖率 37.7% 入报告</p><div class="time">~2min</div></div>
+  <div class="job"><h3><span class="dot"></span>inference</h3><p>共用脚本重建 pb2（含 import 冒烟校验）→ pytest 95 条</p><div class="time">~2min</div></div>
+  <div class="job"><h3><span class="dot"></span>voice-agent</h3><p>独立 venv（pip legacy-resolver）<br>pytest 72 条 + 覆盖率</p><div class="time">~2min</div></div>
+  <div class="job"><h3><span class="dot"></span>frontend</h3><p>npm ci（锁文件必须精确）→ type-check → vitest 78 → build</p><div class="time">~2min</div></div>
+  <div class="job"><h3><span class="dot"></span>contracts+docs</h3><p>跨服务契约 9 条 · 文档索引 · 规格矩阵闸</p><div class="time">~1min</div></div>
+</div>
+<div class="lane">
+  <div class="job" style="background:#fffdf5"><h3><span class="dot" style="background:#c9a227"></span>core（慢闸）</h3><p>PostgreSQL service 容器 → alembic 升到 head → <b>run_domain_tests.sh all</b>（705 域 + 1 集成 + 94 安全 + 30 闸脚本 = 830）<br>另装 ffmpeg + 文泉驿正黑（种媒体测试用，reportlab 只能吃 TrueType 字体）</p><div class="time">~7min</div></div>
+  <div class="job" style="background:#fffdf5"><h3><span class="dot" style="background:#c9a227"></span>e2e（手动）</h3><p>workflow_dispatch 触发，需要 LiveKit / brain secrets<br>不进 PR 门禁——缺凭据时不假装通过</p><div class="time">按需</div></div>
+  <div style="flex:1.2;background:#eef7f2;border:1px solid #cfe5da;border-radius:12px;padding:14px 16px">
+    <h3 style="margin:0 0 8px;font-size:15px;color:#2a6a52">本地 pre-push 钩子（同一脚本）</h3>
+    <p style="margin:3px 0;font-size:12.5px;color:#3d5a4c;line-height:1.6">Go race → 推理 → voice-agent → 前端三连 → 契约 → 文档索引 → 规格矩阵<br><b style="color:#a04040">任何一步红，push 被拦下</b>；确需跳过用 --no-verify 并在提交说明写明</p>
+  </div>
+</div>
+<div class="arrowline">
+  <div class="block">git push</div><div class="note">──▶</div><div class="block">pre-push 快闸</div><div class="note">──▶</div><div class="block">GitHub Actions 六 job 并行</div><div class="note">──▶</div><div class="block red">minna-core 慢闸（7min）</div><div class="note">──▶</div><div class="block">全绿 = 可合并</div>
+</div>
+<div class="note">踩坑记录：Noto Sans CJK 是 CFF 轮廓 reportlab 解析不了（换文泉驿正黑）；reportlab 5.2 移除了 TTFontFile(subfontIndex=)（钉 &lt;5.2）；wqy-zenhei 现代 Debian 路径是 truetype/wqy。</div>
+</body></html>
