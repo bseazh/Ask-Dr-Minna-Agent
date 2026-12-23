@@ -15,6 +15,7 @@ even when a masked transcript is replayed).
 """
 from __future__ import annotations
 
+import pytest
 from sqlalchemy import text
 
 from minna.db.session import get_session_factory
@@ -104,3 +105,28 @@ def test_clean_text_is_stored_verbatim(client):
     )
     assert res.status_code == 200
     assert _stored_contents(sid)[-1] == plain
+
+
+@pytest.mark.parametrize(
+    "utterance,expected",
+    [
+        ("回拨 138-1234-5678", "回拨 [已脱敏]"),
+        ("回拨 138 1234 5678", "回拨 [已脱敏]"),
+        ("回拨 +86 138 1234 5678", "回拨 [已脱敏]"),
+        ("回拨+8613812345678", "回拨[已脱敏]"),
+        ("电话 13812345678。", "电话 [已脱敏]。"),  # guard: the plain form keeps working
+    ],
+    ids=["hyphen", "space", "plus86-space", "plus86-contiguous", "plain"],
+)
+def test_mask_phone_with_separators(client, utterance, expected):
+    """D-F22-1: a mobile number typed with separators must not reach the DB."""
+    _, headers = login_and_consent(client, phone="+8617770088010")
+    sid = _create_session(client, headers)
+
+    res = client.post(
+        f"/api/v1/sessions/{sid}/messages",
+        json={"role": "parent", "content": utterance},
+        headers=headers,
+    )
+    assert res.status_code == 200
+    assert _stored_contents(sid)[-1] == expected

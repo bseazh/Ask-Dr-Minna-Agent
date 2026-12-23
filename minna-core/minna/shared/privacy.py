@@ -10,6 +10,10 @@ One rule set, two consumers:
 - report generation (``minna.worker.report_gen``), which used to own this
   helper and now imports it from here.
 
+Mobile numbers are masked even when typed with spaces or hyphens inside the
+number and with a ``+86`` prefix — the separators and the prefix are replaced
+along with the digits (号码内的空格/横线与 +86 前缀一并替换).
+
 The replacement token is deliberately the same ``[已脱敏]`` the report path
 has always produced, so masked transcripts read consistently everywhere.
 """
@@ -22,7 +26,7 @@ _REDACTED = "[已脱敏]"
 # Ordered rules; each match is replaced with _REDACTED. Bank-card numbers are
 # covered by ``long_digits`` (16–19 digit runs).
 _PII_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
-    ("mobile", re.compile(r"(?<!\d)1[3-9]\d{9}(?!\d)")),
+    ("mobile", re.compile(r"(?<!\d)(?:\+?86[\s-]?)?1[3-9]\d(?:[\s-]?\d{4}){2}(?!\d)")),
     ("landline", re.compile(r"(?<!\d)0\d{2,4}-?\d{6,8}(?!\d)")),
     ("id_card", re.compile(r"(?<!\d)\d{17}[0-9Xx](?!\d)")),
     ("email", re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")),
