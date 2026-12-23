@@ -67,7 +67,7 @@
 | 开关已关闭→新会话开场→回访话术不提已存计划 | `test_g18_return_greeting_stops_when_parent_switch_off`（1 个函数覆盖清单 2 行） | PASS |
 | 开关已关闭→重新打开后新会话→回访话术恢复 | `test_put_persists_the_choice` | PASS |
 
-- e2e 回归三件套（`wp6-ai-badge` + `wp6-account-data` + `wp6-data-requests`）：**12 passed (25.9s)**——本功能占 `wp6-account-data` 4 例（含「记忆开关读、翻、持久化」页面侧用例）。
+- e2e 回归三件套（`wp6-ai-badge` + `wp6-account-data` + `wp6-data-requests`）：**12 passed (25.9s)**——本功能占其中 1 例：`wp6-account-data` 的「记忆开关读、翻、持久化」用例；该 spec 共 4 例，其余 3 例（删除/防重用例、账号页入口、学校汇总）分别记在 F14、wp6.1、F26 名下。
 
 ## 提交号
 
@@ -77,5 +77,6 @@
 
 - **KI-8**：保留期清扫会误删「长得像 OFF 家长」的 `parent_memory_settings` 行 → 悬挂 open period（fail-safe 方向，不会多记；清扫默认关）。
 - **KI-9**：迁移前的关闭期无记录——上线后 7 天回看窗内、结束时间落在「迁移前关闭期」的会话会被补提交一次（一次性窗口，部署说明提示即可）。
+- **KI-12③**：关闭期间「没结束」的会话（家长聊完没点结束），重开后被空闲触发（2 小时闲置）收尾、`ended_at` 落在重开之后 → off 过滤放行且开关已是 ON，整场经补提交入库——本批 D-F11-1 的修复按 `ended_at` 判定，覆盖不到「开始于关闭期内」的会话；与 KI-8/KI-9 的 fail-safe 方向不同，这条会多记（关闭期内的原话入库），需要 Leader 先定口径（`session_center/service.py:76-86`、`memory_commit/service.py:602-610`）。
 - **KI-14(2)**：`enqueue_commit` 持池内连接等 per-parent advisory 锁、未配 `lock_timeout`；持锁事务本身短，极端竞争下连接池占用被放大。
 - **真机待验（人工验收 ACC-M7-03）**：家长在通话中切后台再回来，开关状态与回访话术一致——浏览器里无法如实模拟「切后台」，这条留真机，不冒充。

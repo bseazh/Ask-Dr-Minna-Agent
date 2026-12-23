@@ -69,7 +69,7 @@
 
 - 全量闸门（仓库根 `MINNA_DATABASE_URL=…minna_test ./scripts/ci.sh --full`，2026-12-23）：**exit 0，`=== CI gate: ALL GREEN ===`**——脚本 fail-fast（`set -euo pipefail`），任何一步红即中断；全部步骤绿，含 minna-core 全量域套件（捕获尾段：security 步 `112 passed`、scripts 步 `30 passed`；minna-core 自 Task 10 的逐行计数 869 passed / 5 skipped / 0 failed 后零改动，本次闸内重跑绿）。
 - 清单 10 条「已覆盖」用例聚焦重跑（映射 7 个测试函数）：`7 passed, 45 deselected in 1.11s`，逐行见下表。
-- e2e 回归三件套（`wp6-ai-badge` + `wp6-account-data` + `wp6-data-requests`）：**12 passed (25.9s)**——本功能占 `wp6-data-requests` 2 例 + `wp6-account-data` 4 例（含 dblclick 防重）。
+- e2e 回归三件套（`wp6-ai-badge` + `wp6-account-data` + `wp6-data-requests`）：**12 passed (25.9s)**——本功能占其中 3 例：`wp6-data-requests` 的全部 2 例 + `wp6-account-data` 4 例中的删除用例（提交→历史→重复拦截→dblclick 只成一条）；该 spec 其余 3 例分别属 F11（记忆开关）、wp6.1（账号页入口）与 F26（学校汇总）。
 - 清单 F14 的 4 条「已覆盖」行逐条重跑（映射 2 个测试函数）全部 PASS：
 
 | 清单行（Given→When→Then） | 测试 | 结果 |
@@ -79,7 +79,7 @@
 | 受理后→下载导出→200 且不含手机号/对话正文 | `test_export_payload_is_structure_only_and_gated` | PASS |
 | 受理前→下载导出→409 REQUEST_NOT_ACCEPTED | `test_export_payload_is_structure_only_and_gated`（1 个函数覆盖清单 2 行） | PASS |
 
-- e2e：`wp6-data-requests.spec.ts` 2 例 + `wp6-account-data.spec.ts` 4 例全部通过。
+- e2e 明细：本功能的 3 例（`wp6-data-requests` 2 例 + `wp6-account-data` 删除用例 1 例）全部通过；三件套其余 9 例亦全绿（归属见上行）。
 
 ## 提交号
 
@@ -89,7 +89,7 @@
 
 - **KI-11**：密码登录路径不看删除申请，仍给「已受理删除」的家长签发新 token（第一次调用才死）；墓碑账号密码登录报 403 `ACCOUNT_SUSPENDED` 而非 `ACCOUNT_DELETED`；连带 `LoginPage` 的 `errDeleting`/`errDeleted` 文案分支今天不可达（OTP 标签页已移除）。等 Leader 定拦截位置与错误码。
 - **KI-12**：①家长手写的行动计划标题/详情（`action_plans`）入库不脱敏；④18 位订单号仍按长度被当证件/银行卡脱敏；⑥家长没有撤回申请接口、运营没有驳回接口；⑦运营可用 PATCH admin users 把墓碑改回 active。
-- **KI-14(3)(4)(8)**：执行删除 `confirm:false` + 不存在的申请 id 返回 409 `CONFIRM_REQUIRED` 而非 404（确认检查先于存在检查，语义=「未执行任何删除」优先）；e2e 数条断言吃默认 5 秒超时（关键断言已钉 15 秒，慢机可能闪红）；`enqueue_purge_jobs_for_user` 先 commit 排队、调用者再开执行事务——两事务之间崩溃留「已排队未删」窗口（重试幂等、最终一致）。
+- **KI-14(3)(4)(7)(8)**：执行删除 `confirm:false` + 不存在的申请 id 返回 409 `CONFIRM_REQUIRED` 而非 404（确认检查先于存在检查，语义=「未执行任何删除」优先）；e2e 数条断言吃默认 5 秒超时（关键断言已钉 15 秒，慢机可能闪红）；用户管理页墓碑行走「非 active 即红」分支，`deleted` 标签渲染成红色、与「已停用」同色（`UsersPage.vue:262`——墓碑行已改只读展示，颜色语义未区分）；`enqueue_purge_jobs_for_user` 先 commit 排队、调用者再开执行事务——两事务之间崩溃留「已排队未删」窗口（重试幂等、最终一致）。
 - **KI-15**：`suspended`（停用）家长 OTP 登录照样拿到 token——本批拦截只覆盖删除申请半边，停用半边与 KI-11 一起等口径。
 - **KI-13**：后台 `.wb-table` 表格样式在 AdminLayout 的 `<style scoped>` 里，路由子页全部拿不到（既有问题，所有后台表格页同样）。
 - **真机待验（人工验收 ACC-M1-11）**：家长连点「提交申请」两次只产生一条——浏览器 dblclick 已模拟通过，真机待验；「受理后家长端全接口被拦」的录屏取证同样留真机。
