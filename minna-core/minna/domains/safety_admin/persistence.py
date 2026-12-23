@@ -21,7 +21,7 @@ Redlines implemented here:
 """
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from sqlalchemy import delete, select, text
@@ -642,6 +642,20 @@ def school_parent_count(school_id: str) -> int:
         )
 
 
+def _pilot_today() -> Any:
+    """The pilot gate's "today" — the SCHOOL's calendar date, fixed UTC+8.
+
+    D-F19-2 (RT3): both pilot schools (Shenzhen / Macau) live at +8, so
+    between UTC 16:00–24:00 the plain UTC date is still "yesterday" in
+    school terms and the gate would mis-date the window by a full day
+    (a window ending "today" in Shenzhen was treated as already over).
+    Fixed offset, no column (RT3); a per-school zone is future work if a
+    non-+8 school ever joins. Reads the module-level ``utcnow()`` so tests
+    can pin the instant.
+    """
+    return (utcnow() + timedelta(hours=8)).date()
+
+
 def pilot_admission_error(school_id: str, *, today: Any = None) -> str | None:
     """P6 gate: why a NEW session may not start, or None when admitted.
 
@@ -650,10 +664,10 @@ def pilot_admission_error(school_id: str, *, today: Any = None) -> str | None:
     queue-promotion time). An unconfigured school (NULL dates, not paused)
     is never gated — backwards compatible with every school that existed
     before the pilot config UI. Date-level granularity: ``today`` defaults
-    to the UTC date.
+    to the school's UTC+8 date (D-F19-2, via ``_pilot_today``).
     """
     if today is None:
-        today = utcnow().date()
+        today = _pilot_today()
     with get_engine().connect() as conn:
         row = conn.execute(
             text(

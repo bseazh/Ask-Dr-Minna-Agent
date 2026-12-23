@@ -8,7 +8,7 @@ can't sneak into a live session through the hangup drain.
 """
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 
 import pytest
 
@@ -145,7 +145,11 @@ def test_expired_window_blocks_new_admits(client):
     _, parent_h = login_and_consent(client, phone="+861777010006")
     _, ops_h = login_and_consent(client, phone="+861777010007", role="ops")
 
-    today = date.today()
+    # N4 fix: windows are computed from the gate's OWN anchor (the UTC+8
+    # school date) — a machine-local ``date.today()`` runs one day ahead of
+    # it on a +8 host between 16:00–24:00 UTC, which made this fixture write
+    # an "expired" window whose end day still counted as today at the gate.
+    today = safety._pilot_today()
     assert _put_pilot(
         client, ops_h,
         pilot_started_at=(today - timedelta(days=10)).isoformat(),
@@ -171,7 +175,9 @@ def test_not_yet_started_window_blocks_new_admits(client):
     _, parent_h = login_and_consent(client, phone="+861777010008")
     _, ops_h = login_and_consent(client, phone="+861777010009", role="ops")
 
-    today = date.today()
+    # N4 fix: same anchor discipline — the gate reads ``_pilot_today()``,
+    # so the fixture must write its "not yet started" window from it too.
+    today = safety._pilot_today()
     assert _put_pilot(
         client, ops_h,
         pilot_started_at=(today + timedelta(days=1)).isoformat(),
@@ -270,7 +276,7 @@ def test_member_cap_blocks_registration_at_ceiling(client):
 
 
 def test_pilot_gate_unit_levels(client):
-    """Direct gate matrix (UTC-date granularity, injectable ``today``)."""
+    """Direct gate matrix (date-level granularity, injectable ``today``)."""
     assert safety.pilot_admission_error(SCHOOL, today=date(2026, 12, 13)) is None
     with safety.get_engine().begin() as conn:
         conn.execute(safety.text("UPDATE schools SET paused = true WHERE id = :sid"), {"sid": SCHOOL})
@@ -316,6 +322,35 @@ def test_partial_put_does_not_clear_paused(client):
     assert read.status_code == 200
     assert read.json()["paused"] is True
     assert read.json()["member_cap"] == 120
+
+
+def test_partial_put_keeps_cap_when_omitted(client):
+    """Carried characterization from Task 5 (D-F19-4): a PUT omitting
+    ``member_cap`` keeps the stored cap — pausing the school must not
+    silently reset the member limit to unlimited/NULL."""
+    _, ops_h = login_and_consent(client, phone="+861777010027", role="ops")
+
+    assert _put_pilot(
+        client, ops_h,
+        pilot_started_at="2026-12-01",
+        pilot_ends_at="2027-02-28",
+        member_cap=80,
+    ).status_code == 200
+
+    # PUT that mentions only paused: the cap survives untouched.
+    res = client.put(
+        f"/api/v1/admin/schools/{SCHOOL}/pilot",
+        json={"paused": True},
+        headers=ops_h,
+    )
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert body["member_cap"] == 80
+    assert body["paused"] is True
+
+    read = _get_pilot(client, ops_h)
+    assert read.status_code == 200
+    assert read.json()["member_cap"] == 80
 
 
 def test_partial_put_keeps_window_when_dates_omitted(client):
@@ -463,8 +498,8 @@ def test_pilot_config_accepts_leap_day(client):
 # and before the start (today < started). Unit legs ride the injectable
 # ``pilot_admission_error(school, today=...)`` seam; the admit-route legs
 # use FIXED far-past / far-future windows so they never read the wall clock
-# (the legacy date.today() admit tests are the known N4 date-flakes — named,
-# not copied, and left for Task 7).
+# (the legacy date.today() admit tests above were the known N4 date-flakes;
+# Task 7 re-anchored them to the gate's own ``_pilot_today()``).
 # ---------------------------------------------------------------------------
 
 _WINDOW_START = date(2030, 5, 1)
@@ -525,3 +560,53 @@ def test_pilot_gate_first_day_allows_admit(client):
         safety.pilot_admission_error(SCHOOL, today=_WINDOW_START - timedelta(days=1))
         == "PILOT_NOT_STARTED"
     )
+
+
+# ---------------------------------------------------------------------------
+# F19 (D-F19-2, RT3): the gate's "today" must be the SCHOOL's date — fixed
+# UTC+8 (both pilot schools, Shenzhen/Macau, live at +8). Between UTC
+# 16:00–24:00 the plain UTC date is still "yesterday" in school terms, so
+# the old ``utcnow().date()`` default mis-dated the window by a day.
+#
+# Deterministic approach (the task contract's "simplest robust" path): the
+# real wall clock is never read. ``monkeypatch`` pins the module-level
+# ``utcnow`` helper (persistence.py) to a fixed instant where the UTC date
+# and the +8 date DIFFER — 2026-06-15 20:30 UTC == 2026-06-16 04:30 +08 —
+# the windows are written through the real ops PUT relative to that
+# instant, and admission is driven through the real parent-admit route.
+# ---------------------------------------------------------------------------
+
+_FIXED_INSTANT = datetime(2026, 6, 15, 20, 30, tzinfo=timezone.utc)
+# At that instant: UTC date = 2026-06-15, school (+08) date = 2026-06-16.
+
+
+def test_pilot_gate_uses_school_timezone(client, monkeypatch):
+    """The gate dates itself by the school's UTC+8 calendar, not raw UTC."""
+    monkeypatch.setattr(safety, "utcnow", lambda: _FIXED_INSTANT)
+
+    # The anchor itself: at the pinned instant the school date is 06-16.
+    assert safety._pilot_today() == date(2026, 6, 16)
+
+    _, parent_h = login_and_consent(client, phone="+861777010025")
+    _, ops_h = login_and_consent(client, phone="+861777010026", role="ops")
+
+    # Window ending on the SCHOOL date (06-16): the end day itself is still
+    # inside the window (C-4 含结束日) → admit allowed at that instant.
+    _set_window(client, ops_h, date(2026, 6, 1), date(2026, 6, 16))
+    ok = client.post("/api/v1/sessions/admit", json={"mode": "text"}, headers=parent_h)
+    assert ok.status_code == 200, ok.text
+
+    # Mirror: window ending on the UTC date (06-15). The school's date is
+    # already 06-16, so the gate must block. The pre-fix default (raw UTC
+    # 06-15) would have ALLOWED this admit — the exact D-F19-2 defect.
+    _set_window(client, ops_h, date(2026, 6, 1), date(2026, 6, 15))
+    blocked = client.post("/api/v1/sessions/admit", json={"mode": "text"}, headers=parent_h)
+    assert blocked.status_code == 403
+    assert blocked.json()["detail"]["code"] == "PILOT_ENDED"
+
+    # Contrast (injected ``today=`` replays the OLD UTC-date judgment at the
+    # same instant against the same stored window): it says "allowed", while
+    # the un-injected default (the +8 school date) says "blocked". The
+    # divergence is the anchor, nothing else.
+    assert safety.pilot_admission_error(SCHOOL, today=date(2026, 6, 15)) is None
+    assert safety.pilot_admission_error(SCHOOL) == "PILOT_ENDED"

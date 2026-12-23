@@ -8,7 +8,7 @@ CSV export is de-identified with an audit line.
 """
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import timedelta
 
 import pytest
 from fastapi.testclient import TestClient
@@ -21,7 +21,22 @@ from sqlalchemy import text
 from tests.conftest import login_and_consent
 
 SCHOOL = "sz_pilot"
-TODAY = date.today()
+
+
+def _utc_today():
+    """N4 fix: the survey gate's own date source, read at call time.
+
+    Production ``survey_window`` derives "today" from ``service._utcnow()
+    .date()`` (UTC — verified at service.py). The old module constant
+    ``TODAY = date.today()`` read the machine-local date instead: on a UTC+8
+    host between 16:00–24:00 UTC it runs one day AHEAD of the production
+    anchor, so ``test_issue_code_outside_window_403``'s "past" window ended
+    exactly on the production today → in-window → 200 instead of 403.
+    Computing the windows from production's own anchor (and at call time,
+    not import time, so a suite crossing UTC midnight cannot go stale) makes
+    them deterministic.
+    """
+    return service._utcnow().date()
 
 
 @pytest.fixture(autouse=True)
@@ -56,7 +71,7 @@ def _issue_headers(client: TestClient, phone: str) -> dict[str, str]:
 # ---------------------------------------------------------------------------
 
 def test_status_and_issue_code_in_window(client: TestClient):
-    _set_window(str(TODAY - timedelta(days=7)), str(TODAY + timedelta(days=7)))
+    _set_window(str(_utc_today() - timedelta(days=7)), str(_utc_today() + timedelta(days=7)))
     h = _issue_headers(client, "+861777020001")
 
     status = client.get("/api/v1/survey/status", headers=h)
@@ -95,7 +110,7 @@ def test_status_and_issue_code_in_window(client: TestClient):
 
 def test_issue_code_outside_window_403(client: TestClient):
     # window entirely in the past
-    _set_window(str(TODAY - timedelta(days=30)), str(TODAY - timedelta(days=1)))
+    _set_window(str(_utc_today() - timedelta(days=30)), str(_utc_today() - timedelta(days=1)))
     h = _issue_headers(client, "+861777020002")
     res = client.post("/api/v1/survey/code", json={"kind": "pre"}, headers=h)
     assert res.status_code == 403, res.text
@@ -116,7 +131,7 @@ def test_issue_code_outside_window_403(client: TestClient):
 
 
 def test_regenerate_invalidates_previous_code(client: TestClient):
-    _set_window(str(TODAY - timedelta(days=1)), str(TODAY + timedelta(days=1)))
+    _set_window(str(_utc_today() - timedelta(days=1)), str(_utc_today() + timedelta(days=1)))
     h = _issue_headers(client, "+861777020003")
 
     first = client.post("/api/v1/survey/code", json={"kind": "post"}, headers=h).json()["code"]
@@ -150,7 +165,7 @@ def test_regenerate_invalidates_previous_code(client: TestClient):
 
 
 def test_survey_code_kind_validation_and_auth(client: TestClient):
-    _set_window(str(TODAY - timedelta(days=1)), str(TODAY + timedelta(days=1)))
+    _set_window(str(_utc_today() - timedelta(days=1)), str(_utc_today() + timedelta(days=1)))
     h = _issue_headers(client, "+861777020004")
     # unknown kind → 422 (Literal)
     assert client.post("/api/v1/survey/code", json={"kind": "mid"}, headers=h).status_code == 422
@@ -236,7 +251,7 @@ def test_eval_export_csv_deidentified_and_audited(client: TestClient):
 
 
 def test_survey_code_issue_audited_without_code(client: TestClient):
-    _set_window(str(TODAY - timedelta(days=1)), str(TODAY + timedelta(days=1)))
+    _set_window(str(_utc_today() - timedelta(days=1)), str(_utc_today() + timedelta(days=1)))
     h = _issue_headers(client, "+861777020006")
     code = client.post("/api/v1/survey/code", json={"kind": "pre"}, headers=h).json()["code"]
 
