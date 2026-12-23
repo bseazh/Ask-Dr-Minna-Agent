@@ -2,8 +2,9 @@
 // schools workbench additions.
 // - the memory switch reads the real per-parent flag, persists a flip, and
 //   honestly says the deployment master switch is off (G-18 wording);
-// - a delete request submits into the ops queue, shows in the history, and a
-//   same-type open request disables the button (no duplicate submissions);
+// - a delete request submits into the ops queue, shows in the history, a
+//   double click still yields exactly one request (D-F14-1), and a same-type
+//   open request disables the button (no duplicate submissions);
 // - the header account menu carries the entry point;
 // - the schools table gains the threshold input (blank = default 3), the
 //   over-threshold badge, and a real CSV download.
@@ -45,7 +46,9 @@ test('delete request submits, lands in history and blocks duplicates', async ({ 
   const { token } = await createConsentedParent(request)
   await gotoAccountData(page, token)
 
-  await page.getByTestId('ad-request-delete').click()
+  // D-F14-1 manual acceptance #2 (double click): an impatient double click on
+  // 申请删除我的数据 must still yield exactly ONE request.
+  await page.getByTestId('ad-request-delete').dblclick()
   await expect(page.getByTestId('ad-request-note')).toContainText('申请删除我的数据')
   await expect(page.getByTestId('ad-request-note')).toContainText('已提交')
   await expect(page.getByTestId('ad-request-list')).toContainText('待受理')
@@ -57,7 +60,10 @@ test('delete request submits, lands in history and blocks duplicates', async ({ 
   // And the block survives a reload — it comes from the server, not local state.
   await page.reload()
   await expect(page.getByTestId('ad-request-delete')).toBeDisabled({ timeout: 15_000 })
-  await expect(page.getByTestId('ad-request-list')).toContainText('待受理')
+  const list = page.getByTestId('ad-request-list')
+  await expect(list).toContainText('待受理')
+  // Exactly one 待受理 row: the double click never became a second request.
+  expect(await list.locator('text=待受理').count()).toBe(1)
 })
 
 test('header account menu links to the account-data page', async ({ page, request }) => {
