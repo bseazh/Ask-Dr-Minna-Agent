@@ -607,9 +607,12 @@ def update_school_pilot(
     member_cap: int | None,
     paused: bool,
 ) -> bool:
-    """Full PUT of the pilot config. Date strings arrive pre-validated
-    (ISO ``YYYY-MM-DD``) from the router; the router also enforces Q-5's
-    "start and end required" at save time. Returns False if school unknown."""
+    """Full-column UPDATE of the pilot config. Since F19 D-F19-4 the router
+    merges the (possibly partial) PUT with the stored values first, so all
+    four arguments here are the *effective* values to write — date strings
+    arrive pre-validated (ISO ``YYYY-MM-DD``) and the router enforces Q-5's
+    "start and end required" on the merged pair. Returns False if school
+    unknown."""
     with get_session_factory()() as session:
         updated = session.execute(
             text(

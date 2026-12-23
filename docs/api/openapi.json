@@ -4951,8 +4951,8 @@
         "tags": [
           "domain:safety_admin"
         ],
-        "summary": "整份保存学校的试点配置（起止日期/人数上限/暂停开关；仅运营）",
-        "description": "Q-5: 起止日期必填、人数上限可空(不限)、暂停只有运营能拨。\nPausing/expiry gates NEW admits and queue promotion (G-19); live\nsessions are never touched by this switch.",
+        "summary": "保存学校的试点配置（部分更新：未提供的字段保持现值；日期显式 null=清除窗口；仅运营）",
+        "description": "Q-5 + F19 D-F19-4: 起止日期成对保存（显式双 null = 清除窗口，门关）、\n人数上限可空(不限)、暂停只有运营能拨；请求体里没出现的键保持库值不动\n（不再被默认 False/NULL 覆盖）。\nPausing/expiry gates NEW admits and queue promotion (G-19); live\nsessions are never touched by this switch.",
         "operationId": "update_school_pilot_api_v1_admin_schools__school_id__pilot_put",
         "parameters": [
           {
@@ -10124,13 +10124,20 @@
             "title": "Member Cap"
           },
           "paused": {
-            "type": "boolean",
-            "title": "Paused",
-            "default": false
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paused"
           }
         },
         "type": "object",
-        "title": "PilotConfigUpdate"
+        "title": "PilotConfigUpdate",
+        "description": "Partial PUT (F19 D-F19-4): only the keys present in the JSON body are\nwritten. ``model_fields_set`` tells an absent key (keep the stored value)\napart from an explicit ``null`` (dates: clear the window / gate off;\n``member_cap: null`` = unlimited). An explicit ``\"paused\": null`` stays a\n422, as it was under the previous strict-bool model."
       },
       "PlanEntry": {
         "properties": {

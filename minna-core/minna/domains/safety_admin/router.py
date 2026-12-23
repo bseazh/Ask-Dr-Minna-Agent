@@ -561,10 +561,16 @@ def _validate_pilot_dates(started: str | None, ends: str | None) -> None:
 
 
 class PilotConfigUpdate(BaseModel):
+    """Partial PUT (F19 D-F19-4): only the keys present in the JSON body are
+    written. ``model_fields_set`` tells an absent key (keep the stored value)
+    apart from an explicit ``null`` (dates: clear the window / gate off;
+    ``member_cap: null`` = unlimited). An explicit ``"paused": null`` stays a
+    422, as it was under the previous strict-bool model."""
+
     pilot_started_at: str | None = None
     pilot_ends_at: str | None = None
     member_cap: int | None = None
-    paused: bool = False
+    paused: bool | None = None
 
 
 @router.get(
@@ -586,28 +592,58 @@ def get_school_pilot(
 
 @router.put(
     "/api/v1/admin/schools/{school_id}/pilot",
-    summary="整份保存学校的试点配置（起止日期/人数上限/暂停开关；仅运营）",
+    summary="保存学校的试点配置（部分更新：未提供的字段保持现值；日期显式 null=清除窗口；仅运营）",
 )
 def update_school_pilot(
     school_id: str,
     payload: PilotConfigUpdate,
     actor: ActorContext = Depends(require_roles(UserRole.OPS)),
 ):
-    """Q-5: 起止日期必填、人数上限可空(不限)、暂停只有运营能拨。
+    """Q-5 + F19 D-F19-4: 起止日期成对保存（显式双 null = 清除窗口，门关）、
+    人数上限可空(不限)、暂停只有运营能拨；请求体里没出现的键保持库值不动
+    （不再被默认 False/NULL 覆盖）。
     Pausing/expiry gates NEW admits and queue promotion (G-19); live
     sessions are never touched by this switch."""
-    _validate_pilot_dates(payload.pilot_started_at, payload.pilot_ends_at)
-    if payload.member_cap is not None and payload.member_cap < 1:
+    provided = payload.model_fields_set
+    current = service.persistence.fetch_school_pilot(school_id)
+    if current is None:
+        raise HTTPException(
+            status_code=404,
+            detail={"code": "SCHOOL_NOT_FOUND", "message": "学校不存在。"},
+        )
+
+    # Merge per field: stated → validated value, absent → stored value.
+    effective_started = (
+        payload.pilot_started_at
+        if "pilot_started_at" in provided
+        else current["pilot_started_at"]
+    )
+    effective_ends = (
+        payload.pilot_ends_at if "pilot_ends_at" in provided else current["pilot_ends_at"]
+    )
+    effective_cap = payload.member_cap if "member_cap" in provided else current["member_cap"]
+    effective_paused = payload.paused if "paused" in provided else current["paused"]
+
+    _validate_pilot_dates(effective_started, effective_ends)
+    if "paused" in provided and effective_paused is None:
+        # The old model rejected `"paused": null` at the Pydantic layer; keep
+        # that 422 now that absent vs stated is decided by model_fields_set.
+        raise HTTPException(
+            status_code=422,
+            detail={"code": "INVALID_PAUSED", "message": "paused 必须是布尔值。"},
+        )
+    if "member_cap" in provided and effective_cap is not None and effective_cap < 1:
         raise HTTPException(
             status_code=422,
             detail={"code": "INVALID_MEMBER_CAP", "message": "人数上限必须是不小于 1 的整数。"},
         )
+
     if not service.persistence.update_school_pilot(
         school_id,
-        pilot_started_at=payload.pilot_started_at,
-        pilot_ends_at=payload.pilot_ends_at,
-        member_cap=payload.member_cap,
-        paused=payload.paused,
+        pilot_started_at=effective_started,
+        pilot_ends_at=effective_ends,
+        member_cap=effective_cap,
+        paused=bool(effective_paused),
     ):
         raise HTTPException(
             status_code=404,

@@ -89,6 +89,9 @@ def test_pilot_config_validation(client):
     ).status_code == 422
     # cap must be >= 1
     assert _put_pilot(client, ops_h, member_cap=0).status_code == 422
+    # F19 (D-F19-4): validation unchanged — an explicit `"paused": null` is
+    # still a 422 (only an ABSENT paused key means "keep the stored value").
+    assert _put_pilot(client, ops_h, paused=None).status_code == 422
     # unknown school → 404
     assert client.put(
         "/api/v1/admin/schools/sz_ghost/pilot",
@@ -275,6 +278,112 @@ def test_pilot_gate_unit_levels(client):
     with safety.get_engine().begin() as conn:
         conn.execute(safety.text("UPDATE schools SET paused = false WHERE id = :sid"), {"sid": SCHOOL})
     assert safety.pilot_admission_error("sz_ghost", today=date(2026, 12, 13)) is None
+
+
+# ---------------------------------------------------------------------------
+# F19 (D-F19-4): the PUT is a *partial* update — a key absent from the JSON
+# body keeps the stored value; only explicit values (or explicit nulls) write.
+# ---------------------------------------------------------------------------
+
+
+def test_partial_put_does_not_clear_paused(client):
+    """The audit defect: a PUT omitting ``paused`` used to fall back to the
+    model default ``False`` and silently LIFT the pause."""
+    _, ops_h = login_and_consent(client, phone="+861777010016", role="ops")
+
+    assert _put_pilot(
+        client, ops_h,
+        pilot_started_at="2026-12-01",
+        pilot_ends_at="2027-02-28",
+        member_cap=80,
+        paused=True,
+    ).status_code == 200
+
+    # PUT that mentions only member_cap: paused must stay true, window intact.
+    res = client.put(
+        f"/api/v1/admin/schools/{SCHOOL}/pilot",
+        json={"member_cap": 120},
+        headers=ops_h,
+    )
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert body["member_cap"] == 120
+    assert body["paused"] is True
+    assert body["pilot_started_at"] == "2026-12-01"
+    assert body["pilot_ends_at"] == "2027-02-28"
+
+    read = _get_pilot(client, ops_h)
+    assert read.status_code == 200
+    assert read.json()["paused"] is True
+    assert read.json()["member_cap"] == 120
+
+
+def test_partial_put_keeps_window_when_dates_omitted(client):
+    """A PUT omitting the dates must not wipe the window (the gate would go
+    off and unconfigured-forever semantics would sneak in)."""
+    _, ops_h = login_and_consent(client, phone="+861777010017", role="ops")
+
+    assert _put_pilot(
+        client, ops_h,
+        pilot_started_at="2026-12-01",
+        pilot_ends_at="2027-02-28",
+    ).status_code == 200
+
+    # PUT that mentions only paused: the window survives untouched.
+    res = client.put(
+        f"/api/v1/admin/schools/{SCHOOL}/pilot",
+        json={"paused": True},
+        headers=ops_h,
+    )
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert body["pilot_started_at"] == "2026-12-01"
+    assert body["pilot_ends_at"] == "2027-02-28"
+    assert body["paused"] is True
+
+    read = _get_pilot(client, ops_h)
+    assert read.status_code == 200
+    assert read.json()["pilot_started_at"] == "2026-12-01"
+    assert read.json()["pilot_ends_at"] == "2027-02-28"
+
+    # Dates are a unit: clearing requires BOTH explicit nulls; a lone null
+    # next to a surviving half is still the Q-5 "fill them together" 422.
+    lone_null = client.put(
+        f"/api/v1/admin/schools/{SCHOOL}/pilot",
+        json={"paused": False, "pilot_ends_at": None},
+        headers=ops_h,
+    )
+    assert lone_null.status_code == 422
+    assert lone_null.json()["detail"]["code"] == "PILOT_WINDOW_REQUIRED"
+
+
+def test_put_still_supports_full_replace(client):
+    """Control: a body carrying every field still writes all of them,
+    explicit nulls included — the old whole-document contract is preserved."""
+    _, ops_h = login_and_consent(client, phone="+861777010018", role="ops")
+
+    assert _put_pilot(
+        client, ops_h,
+        pilot_started_at="2026-01-01",
+        pilot_ends_at="2026-06-30",
+        member_cap=10,
+        paused=True,
+    ).status_code == 200
+
+    res = _put_pilot(client, ops_h)  # the helper sends all four keys
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert body["pilot_started_at"] is None
+    assert body["pilot_ends_at"] is None
+    assert body["member_cap"] is None
+    assert body["paused"] is False
+
+    read = _get_pilot(client, ops_h)
+    read_body = read.json()
+    assert read_body["pilot_started_at"] is None
+    assert read_body["pilot_ends_at"] is None
+    assert read_body["member_cap"] is None
+    assert read_body["paused"] is False
 
 
 def test_member_cap_defaults_to_50_for_new_school_rows(client):
