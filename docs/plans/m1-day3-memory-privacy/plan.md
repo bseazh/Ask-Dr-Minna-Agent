@@ -592,7 +592,7 @@ Expected: 全部 PASS（含 `BANK_CARD` 19 位仍被脱敏的那两条老测试�
 
 - [ ] **Step 5: 验证会红（变异检查，两处）**
 
-(a) 删掉 `bank_card` 规则 → `card-19` / `card-16` 红；把 `macau_mobile` 加回去时同理删 `macau_landline` → `mo-landline` 红。复原复绿。输出贴进报告。
+(a) 临时删掉 `bank_card` 规则 → `card-19` / `card-16` 两个参数红；(b) 复原后临时删掉 `macau_landline` 规则 → `mo-landline` 红。两处都复原后整文件复绿。三段输出都贴进报告。
 
 - [ ] **Step 6: 全量 + 提交**
 
