@@ -17,7 +17,7 @@ from sqlalchemy.exc import IntegrityError
 from minna.db.models import ChatMessage
 from minna.db.session import get_engine, get_session_factory
 from minna.shared.contracts import InteractionStage, SessionStatus
-from minna.shared.privacy import redact_pii
+from minna.shared.privacy import redact_pii, redact_pii_deep
 from minna.shared.store import new_id
 
 # Same window as the brain's state-machine TTL (FR-021 / D-06): a conversation
@@ -310,7 +310,8 @@ def put_memory(
     """Upsert the durable memory and slide its expiry forward. The FK to
     ``chat_sessions`` means memory only exists for center-issued
     conversations; a missing row raises ``SessionNotFoundError`` (the brain
-    swallows it — one-off conversations have nothing to persist)."""
+    swallows it — one-off conversations have nothing to persist). facts and
+    summary are masked with the P9 rule set before they persist (D-F22-3)."""
     now = now or _utcnow()
     expires_at = now + timedelta(seconds=max(1, int(ttl_seconds)))
     owner = fetch_session_owner(session_id)
@@ -332,8 +333,8 @@ def put_memory(
                     "sid": session_id,
                     "school_id": owner["school_id"],
                     "stage": stage,
-                    "facts": json.dumps(facts, ensure_ascii=False),
-                    "summary": (summary or "")[:1000],
+                    "facts": json.dumps(redact_pii_deep(facts), ensure_ascii=False),
+                    "summary": redact_pii(summary or "")[:1000],
                     "now": now,
                     "expires": expires_at,
                 },

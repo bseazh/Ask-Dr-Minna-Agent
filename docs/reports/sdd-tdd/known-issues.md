@@ -22,3 +22,7 @@
 
 - 清理分支 B3 误删 `cv-engine/frontend/package-lock.json` → commit `e704722` 恢复并 `npm ci` 验证。
 - 清理 B3 重写 `sessionLaunchState.ts` 时丢失 `loadSessionLaunchState` 的 `avatar_enabled` 回读 → 新单测当场抓住，B2 已修复（保留原行为）。
+
+## 口径变更带来的范围扩大（2026-12-23，D-F22-3）
+
+原 P9 口径明确把「从对话提炼出的内容」排除在「原话」红线之外：`docs/plans/milestone-1-alignment/plan.md` 第 257 行写明「从对话提炼出的内容（记忆、总结、告警证据）走别的表，不在『原话』范围里」。飞书边界清单 Day 3（`docs/requirements/sources/milestone-1-boundary-checklist.md:61、263`）的 **D-F22-3 现要求 `put_memory` 写入的 facts/summary 先过 `redact_pii`**——这是相对原 P9 的口径扩大，不是原实现漏做；Task 6（分支 `feat/m1-day3-memory-privacy`）按新口径实现：`session_center.service.put_memory` 对 `facts` 过 `redact_pii_deep`（递归、键不动、非字符串原样保留）、`summary` 过 `redact_pii` 后再截断 1000 字，直接调用与内部路由 `PUT /api/v1/internal/sessions/{id}/memory` 两条路都覆盖（测试 `tests/security/test_transcript_masking.py::test_put_memory_redacts_facts_and_summary`、`::test_internal_memory_write_endpoint_is_redacted`）。本次扩大只到 `put_memory` 为止：其余「提炼后入库」的内容（告警证据中继、`action_plans` 家长手写标题/详情——后者即周三问题清单 P12-①，登记安排在 Task 13）仍按原 P9 口径不脱敏，动它们需先定口径。
