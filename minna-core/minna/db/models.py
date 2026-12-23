@@ -476,6 +476,27 @@ class ParentMemorySetting(Base):
     updated_at: Mapped[object] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
+class ParentMemoryOffPeriod(Base):
+    """F11 (D-F11-1): one row per stretch a parent kept long-term memory OFF.
+
+    ``off_at`` opens the stretch when the parent switches off; ``on_at`` closes
+    it when they switch back on and stays NULL while the switch is still off.
+    The ended-session backfill skips every conversation whose ``ended_at``
+    falls inside any ``[off_at, on_at)`` period: a conversation that ended
+    while the switch was off was deliberately not committed, not "missed".
+    Timestamps and ids only — no conversation or memory content.
+    """
+
+    __tablename__ = "parent_memory_off_periods"
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    school_id: Mapped[str] = mapped_column(String(40), default="sz_pilot")
+    user_id: Mapped[str] = mapped_column(String(40), ForeignKey("users.id"))
+    off_at: Mapped[object] = mapped_column(DateTime(timezone=True))
+    on_at: Mapped[object | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[object] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
 class SurveyParticipation(Base):
     """WP6.2c (P5/Q-4): parent ↔ survey participation code mapping.
 
@@ -515,6 +536,9 @@ Index("ix_memory_commit_jobs_claim", MemoryCommitJob.status, MemoryCommitJob.not
 Index("ix_memory_commit_jobs_session", MemoryCommitJob.session_id)
 Index("ix_memory_commit_jobs_user", MemoryCommitJob.user_id)
 Index("ix_parent_memory_settings_expiry", ParentMemorySetting.last_commit_at)
+# F11 (D-F11-1): the ended-session backfill asks, per ended conversation,
+# whether its parent has an off period covering that ended_at.
+Index("ix_parent_memory_off_periods_user_off", ParentMemoryOffPeriod.user_id, ParentMemoryOffPeriod.off_at)
 # WP6.2c: status lookups go by (user, kind); regenerating rewrites that row.
 Index("ix_survey_participations_user_kind", SurveyParticipation.user_id, SurveyParticipation.kind)
 

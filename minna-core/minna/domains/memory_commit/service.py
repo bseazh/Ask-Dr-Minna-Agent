@@ -13,6 +13,11 @@ this module. Rules implemented:
   instead of duplicated, and the synced-turn watermark carries over from the
   previous commit so a re-commit only syncs NEW turns;
 - cancel: a parent who switched memory off gets their pending jobs cancelled;
+- switch-off periods (F11 / D-F11-1): every stretch the per-parent switch
+  spends OFF is recorded in ``parent_memory_off_periods``, and the
+  ended-session backfill never queues a conversation whose ``ended_at`` falls
+  inside one of its parent's ``[off_at, on_at)`` stretches — that
+  conversation was deliberately not committed, not missed;
 - six-item check (FC-14): a filled slot whose value only shows up in the
   parent's own words and is missing from the committed facts document is
   backfilled in a fixed format, with the child's real name removed;
@@ -163,7 +168,17 @@ def memory_enabled_for_user(user_id: str) -> bool:
 
 
 def set_memory_enabled(user_id: str, school_id: str | None, enabled: bool) -> None:
-    """Write the per-parent switch (and cancel pending work when switching off)."""
+    """Write the per-parent switch and record the switch period.
+
+    One transaction: the switch row, its period record (F11 / D-F11-1) and the
+    job cancel land together or not at all. A flip without its period record
+    would let the backfill later commit the conversations that ended during
+    the closed stretch; a period without the flip would exclude conversations
+    the parent never turned away.
+
+    Switching off cancels the parent's pending commit work.
+    """
+    enabled = bool(enabled)
     now = _utcnow()
     with get_session_factory()() as session:
         session.execute(
@@ -174,13 +189,45 @@ def set_memory_enabled(user_id: str, school_id: str | None, enabled: bool) -> No
                 "memory_enabled = EXCLUDED.memory_enabled, updated_at = EXCLUDED.updated_at"
             ),
             {"id": new_id("pms"), "school_id": school_id or "sz_pilot",
-             "uid": user_id, "enabled": bool(enabled), "now": now},
+             "uid": user_id, "enabled": enabled, "now": now},
         )
+        _record_switch_period(session, user_id, school_id, enabled, now)
+        cancelled = 0 if enabled else _cancel_active_jobs(session, user_id, REASON_PARENT_DISABLED)
         session.commit()
-    if not enabled:
-        cancelled = cancel_jobs_for_user(user_id, REASON_PARENT_DISABLED)
-        if cancelled:
-            logger.info("memory_commit cancel user_hash=%s cancelled=%s", _hash(user_id), cancelled)
+    if cancelled:
+        logger.info("memory_commit cancel user_hash=%s cancelled=%s", _hash(user_id), cancelled)
+
+
+def _record_switch_period(
+    session: Any, user_id: str, school_id: str | None, enabled: bool, now: datetime,
+) -> None:
+    """F11 (D-F11-1): keep the parent's closed stretches on record.
+
+    Both directions first close any still-open period, so a repeated "off"
+    never leaves two open rows. Switching off then opens a new period
+    (``on_at IS NULL`` until the parent switches back on); switching on opens
+    nothing. The half-open ``[off_at, on_at)`` is exactly what
+    :func:`enqueue_ended_sessions` excludes. Runs inside the caller's
+    transaction — no commit here. Ids and timestamps only, never content.
+    """
+    session.execute(
+        text(
+            "UPDATE parent_memory_off_periods SET on_at = :now "
+            "WHERE user_id = :uid AND on_at IS NULL"
+        ),
+        {"uid": user_id, "now": now},
+    )
+    if enabled:
+        return
+    session.execute(
+        text(
+            "INSERT INTO parent_memory_off_periods "
+            "(id, school_id, user_id, off_at, on_at, created_at) "
+            "VALUES (:id, :school_id, :uid, :now, NULL, :now)"
+        ),
+        {"id": new_id("pmo"), "school_id": school_id or "sz_pilot",
+         "uid": user_id, "now": now},
+    )
 
 
 def _hash(value: str) -> str:
@@ -428,20 +475,33 @@ def has_pending_purge_job(session_id: str, user_id: str) -> bool:
     return row is not None
 
 
+def _cancel_active_jobs(session: Any, user_id: str, reason_code: str) -> int:
+    """Cancel every active commit job of one parent inside ``session``.
+
+    No commit here: the caller's transaction decides (``set_memory_enabled``
+    commits it together with the switch row and the period record).
+    """
+    result = session.execute(
+        text(
+            "UPDATE memory_commit_jobs SET status = 'cancelled', reason_code = :reason, "
+            "finished_at = :now, updated_at = :now "
+            "WHERE user_id = :uid AND kind = 'commit' AND status IN :statuses"
+        ).bindparams(bindparam("statuses", expanding=True), uid=user_id,
+                     reason=reason_code, now=_utcnow(), statuses=tuple(ACTIVE_STATUSES)),
+    )
+    return int(result.rowcount or 0)
+
+
 def cancel_jobs_for_user(user_id: str, reason_code: str = REASON_PARENT_DISABLED) -> int:
-    """Cancel every active commit job of one parent (memory switched off)."""
-    now = _utcnow()
+    """Cancel every active commit job of one parent (memory switched off).
+
+    Standalone form of :func:`_cancel_active_jobs` in its own transaction; the
+    switch path itself cancels inside :func:`set_memory_enabled`'s transaction.
+    """
     with get_session_factory()() as session:
-        result = session.execute(
-            text(
-                "UPDATE memory_commit_jobs SET status = 'cancelled', reason_code = :reason, "
-                "finished_at = :now, updated_at = :now "
-                "WHERE user_id = :uid AND kind = 'commit' AND status IN :statuses"
-            ).bindparams(bindparam("statuses", expanding=True), uid=user_id,
-                         reason=reason_code, now=now, statuses=tuple(ACTIVE_STATUSES)),
-        )
+        cancelled = _cancel_active_jobs(session, user_id, reason_code)
         session.commit()
-        return int(result.rowcount or 0)
+    return cancelled
 
 
 # ---------------------------------------------------------------------------
@@ -491,7 +551,15 @@ def enqueue_idle_sessions(now: datetime | None = None, limit: int = 50) -> int:
 
 def enqueue_ended_sessions(now: datetime | None = None, limit: int = 50) -> int:
     """Queue ended conversations that never got a commit (trigger 4, the
-    safety net for a missed explicit finish)."""
+    safety net for a missed explicit finish).
+
+    F11 (D-F11-1): a conversation that ended while its parent had the switch
+    off was deliberately not committed, not missed. It is skipped whenever its
+    ``ended_at`` falls inside one of the parent's recorded ``[off_at, on_at)``
+    periods — also while the switch is still off (``on_at IS NULL``). Every
+    other ended conversation stays eligible, so the safety net itself is
+    untouched.
+    """
     if not master_enabled():
         return 0
     now = now or _utcnow()
@@ -504,6 +572,11 @@ def enqueue_ended_sessions(now: datetime | None = None, limit: int = 50) -> int:
                 "AND NOT EXISTS ("
                 "  SELECT 1 FROM memory_commit_jobs j "
                 "  WHERE j.session_id = s.id AND j.kind = 'commit'"
+                ") "
+                "AND NOT EXISTS ("
+                "  SELECT 1 FROM parent_memory_off_periods p "
+                "  WHERE p.user_id = s.user_id AND s.ended_at >= p.off_at "
+                "  AND (p.on_at IS NULL OR s.ended_at < p.on_at)"
                 ") ORDER BY s.ended_at ASC LIMIT :limit"
             ).bindparams(lookback=lookback, limit=max(1, int(limit))),
         ).mappings().all()

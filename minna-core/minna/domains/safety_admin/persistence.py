@@ -27,7 +27,7 @@ from typing import Any
 from sqlalchemy import delete, select, text
 from sqlalchemy.exc import IntegrityError
 
-from minna.db.models import AuditLog, ChatMessage, ChatSession, ActionPlan, MemoryCommitJob, MinuteLedger, ParentMemorySetting, PaymentProof, SessionMemory, SessionReport
+from minna.db.models import AuditLog, ChatMessage, ChatSession, ActionPlan, MemoryCommitJob, MinuteLedger, ParentMemoryOffPeriod, ParentMemorySetting, PaymentProof, SessionMemory, SessionReport
 from minna.db.session import get_engine, get_session_factory
 from minna.shared.contracts import hash_text
 from minna.shared.store import new_id
@@ -722,6 +722,7 @@ def purge_user_rows(user_id: str) -> dict[str, int]:
     user's chat_sessions). ``kind='purge'`` rows are all kept — pending ones
     ARE the deferred upstream-deletion queue (Spec N-6) and the finished ones
     stay as the only record that the upstream copies really were deleted.
+    F11 (D-F11-1): the parent's switch-off periods go with them.
     """
     counts: dict[str, int] = {}
     with get_session_factory()() as session:
@@ -769,6 +770,14 @@ def purge_user_rows(user_id: str) -> dict[str, int]:
         )
         counts["payment_proofs"] = int(
             session.execute(delete(PaymentProof).where(PaymentProof.user_id == user_id)).rowcount or 0
+        )
+        # F11 (D-F11-1): the parent's switch-off periods die with the parent
+        # (FK -> users). Timestamps and ids only, but they are still the
+        # parent's record.
+        counts["parent_memory_off_periods"] = int(
+            session.execute(
+                delete(ParentMemoryOffPeriod).where(ParentMemoryOffPeriod.user_id == user_id)
+            ).rowcount or 0
         )
         session.commit()
     return counts

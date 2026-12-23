@@ -45,6 +45,7 @@ logger = logging.getLogger("minna.worker.data_purge")
 # ``persistence.purge_user_rows``): pending ones ARE the deferred
 # upstream-deletion queue (Spec N-6) and finished ones stay as the only record
 # that the upstream copies really were deleted.
+# F11 (D-F11-1): ``parent_memory_off_periods`` (FK -> users) goes with them.
 PURGE_TABLES = (
     "session_memory",
     "memory_commit_jobs",
@@ -54,6 +55,7 @@ PURGE_TABLES = (
     "action_plans",
     "session_reports",
     "payment_proofs",
+    "parent_memory_off_periods",
 )
 MAX_ERROR_CHARS = 200
 

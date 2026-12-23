@@ -192,10 +192,34 @@ def test_purge_list_leads_with_session_memory():
     # of the conversation, first (FK order: it references chat_sessions).
     # Phase 2: the OpenViking commit-state tables join the purge; the
     # deferred kind='purge' upstream-deletion queue is deliberately absent.
+    # F11 (D-F11-1): the parent's switch-off periods go with the parent.
     assert data_purge.PURGE_TABLES == (
         'session_memory', 'memory_commit_jobs', 'parent_memory_settings', 'chat_messages',
         'chat_sessions', 'action_plans', 'session_reports', 'payment_proofs',
+        'parent_memory_off_periods',
     )
+
+
+def test_purge_removes_the_parent_memory_off_periods(client):
+    # F11 (D-F11-1): the switch-off periods are the parent's own record; they
+    # go with the parent on withdrawal (FK -> users), and the count is
+    # reported like every other bucket.
+    from db_helpers import db_rows
+    from tests.conftest import login_and_consent
+
+    uid, headers = login_and_consent(client, phone="+8613800177713")
+    for enabled in (False, True, False):  # one period per "off" => two rows
+        res = client.put("/api/v1/memory/setting", json={"memory_enabled": enabled}, headers=headers)
+        assert res.status_code == 200
+    assert len(db_rows("parent_memory_off_periods", where="user_id = :uid", params={"uid": uid})) == 2
+
+    assert client.post("/api/v1/consent/withdraw", json={}, headers=headers).status_code == 200
+    summary = data_purge.process_pending_once()
+
+    mine = [row for row in summary["processed"] if row["purged_rows"].get("parent_memory_off_periods")]
+    assert mine, f"the switch-off periods must be purged on withdrawal: {summary}"
+    assert mine[0]["purged_rows"]["parent_memory_off_periods"] == 2
+    assert db_rows("parent_memory_off_periods", where="user_id = :uid", params={"uid": uid}) == []
 
 
 def test_retention_purge_sweep_exists():

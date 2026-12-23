@@ -5,17 +5,28 @@ One test per contract:
   deployment-wide master switch for the UI;
 - PUT persists the choice and reads back;
 - switching OFF cancels pending memory-commit jobs for that parent
-  (``cancel_jobs_for_user`` rides the existing ``set_memory_enabled`` path);
+  (the cancel rides ``set_memory_enabled``'s transaction via
+  ``_cancel_active_jobs``);
 - G-18: with the switch off, the action-plan return greeting (parent-facing
   AND the brain-internal variant) answers ``has_saved_plan=false`` — the plan
   itself is NOT deleted, it just stops being spoken.
+- F11 (D-F11-1): a conversation that ENDS while the switch is off is never
+  committed to long-term memory — not by the finish itself, not by a worker
+  beat inside the closed period, and not by the ended-session backfill after
+  the parent turns the switch back on (``parent_memory_off_periods``). The
+  backfill safety net itself stays intact for every conversation that ended
+  outside a closed period.
 """
 from __future__ import annotations
 
-import pytest
+from datetime import timedelta
 
+import pytest
+from db_helpers import db_execute, db_rows
 from minna.db.models import MemoryCommitJob
 from minna.db.session import get_session_factory
+from minna.domains.memory_commit import service as mcs
+from minna.worker import memory_commit as worker
 
 from tests.conftest import login_and_consent
 
@@ -74,6 +85,19 @@ def test_put_rejects_non_boolean(client, payload):
     assert client.get("/api/v1/memory/setting", headers=headers).json()["memory_enabled"] is True
 
 
+@pytest.mark.parametrize("payload", [{"memory_enabled": "true"}, {"memory_enabled": 1}], ids=["str-true", "int-one"])
+def test_put_rejected_truthy_string_keeps_stored_false(client, payload):
+    """Guard for the opposite direction: a parent who stored False must not be
+    flipped back on by a truthy non-boolean."""
+    _, headers = login_and_consent(client, phone="+8613800177711")
+    assert client.put("/api/v1/memory/setting", json={"memory_enabled": False}, headers=headers).status_code == 200
+
+    res = client.put("/api/v1/memory/setting", json=payload, headers=headers)
+
+    assert res.status_code == 422, res.text
+    assert client.get("/api/v1/memory/setting", headers=headers).json()["memory_enabled"] is False
+
+
 def test_put_off_cancels_pending_memory_jobs(client, monkeypatch):
     uid, headers = login_and_consent(client, phone="+8613800177003")
 
@@ -91,6 +115,136 @@ def test_put_off_cancels_pending_memory_jobs(client, monkeypatch):
     res = client.put("/api/v1/memory/setting", json={"memory_enabled": False}, headers=headers)
     assert res.status_code == 200
     assert _job_count_for(uid) == 0
+
+
+# ---------------------------------------------------------------------------
+# F11 (D-F11-1): switch off -> finish a conversation -> it never reaches
+# long-term memory, not even after the parent switches back on.
+# ---------------------------------------------------------------------------
+
+
+def _finish_conversation(client, headers) -> str:
+    sid = client.post("/api/v1/sessions/admit", json={"mode": "text"}, headers=headers).json()["session_id"]
+    res = client.post(f"/api/v1/sessions/{sid}/finish", json={}, headers=headers)
+    assert res.status_code == 200, res.text
+    return sid
+
+
+def _commit_job_statuses(session_id: str) -> list[str]:
+    rows = db_rows("memory_commit_jobs", where="session_id = :sid AND kind = 'commit'", params={"sid": session_id})
+    return [row["status"] for row in rows]
+
+
+def test_finish_while_switch_off_leaves_no_commit_job(client, monkeypatch):
+    """The checklist row marked 已覆盖 (switch off -> finish a conversation ->
+    not committed) but no existing test finishes a conversation."""
+    monkeypatch.setenv("MINNA_LONGTERM_MEMORY_ENABLED", "1")
+    _, headers = login_and_consent(client, phone="+8613800177100")
+    assert client.put("/api/v1/memory/setting", json={"memory_enabled": False}, headers=headers).status_code == 200
+
+    sid = _finish_conversation(client, headers)
+
+    assert _commit_job_statuses(sid) == [] and mcs.pending_count() == 0
+    worker.process_pending_once()  # a beat inside the closed period must not pick it up either
+    assert _commit_job_statuses(sid) == []
+
+
+def test_reopen_does_not_backfill_closed_period_sessions(client, monkeypatch):
+    """D-F11-1: a conversation that ENDED while the switch was off is never
+    committed to long-term memory, not even after the parent turns it back on."""
+    monkeypatch.setenv("MINNA_LONGTERM_MEMORY_ENABLED", "1")
+    _, headers = login_and_consent(client, phone="+8613800177707")
+    assert client.put("/api/v1/memory/setting", json={"memory_enabled": False}, headers=headers).status_code == 200
+
+    closed_sid = _finish_conversation(client, headers)  # ends inside the closed period
+    assert _commit_job_statuses(closed_sid) == []
+
+    assert client.put("/api/v1/memory/setting", json={"memory_enabled": True}, headers=headers).status_code == 200
+    assert mcs.enqueue_ended_sessions() == 0, "the closed-period conversation must not be backfilled"
+    assert _commit_job_statuses(closed_sid) == []
+
+    # Control: trigger 4 still works for a conversation that ends AFTER the
+    # reopen — otherwise the fix could pass by disabling the safety net.
+    open_sid = _finish_conversation(client, headers)
+    db_execute("DELETE FROM memory_commit_jobs WHERE session_id = :sid", {"sid": open_sid})  # a missed commit
+    assert mcs.enqueue_ended_sessions() == 1
+    assert _commit_job_statuses(open_sid) == ["pending"]
+
+
+def _ended_conversation_at(client, headers, when) -> str:
+    sid = client.post("/api/v1/sessions/admit", json={"mode": "text"}, headers=headers).json()["session_id"]
+    db_execute(
+        "UPDATE chat_sessions SET status = 'ended', ended_at = :when WHERE id = :sid",
+        {"when": when, "sid": sid},
+    )
+    return sid
+
+
+def test_off_period_boundaries_decide_backfill_eligibility(client, monkeypatch):
+    """ended_at is compared against every closed [off_at, on_at) period:
+    inside -> never backfilled; before / between / after -> still eligible."""
+    monkeypatch.setenv("MINNA_LONGTERM_MEMORY_ENABLED", "1")
+    _, headers = login_and_consent(client, phone="+8613800177708")
+
+    client.put("/api/v1/memory/setting", json={"memory_enabled": False}, headers=headers)
+    client.put("/api/v1/memory/setting", json={"memory_enabled": True}, headers=headers)
+    client.put("/api/v1/memory/setting", json={"memory_enabled": False}, headers=headers)
+    client.put("/api/v1/memory/setting", json={"memory_enabled": True}, headers=headers)
+    first, second = db_rows("parent_memory_off_periods", order_by="off_at")
+    assert second["off_at"] >= first["on_at"]
+
+    sids = {
+        "before": _ended_conversation_at(client, headers, first["off_at"] - timedelta(seconds=1)),
+        "inside_first": _ended_conversation_at(client, headers, first["off_at"]),
+        "between": _ended_conversation_at(client, headers, first["on_at"]),
+        "inside_second": _ended_conversation_at(client, headers, second["off_at"]),
+        "after": _ended_conversation_at(client, headers, second["on_at"]),
+    }
+
+    assert mcs.enqueue_ended_sessions() == 3
+    queued = {row["session_id"] for row in db_rows("memory_commit_jobs", where="kind = 'commit'")}
+    assert queued == {sids["before"], sids["between"], sids["after"]}
+
+
+def test_repeated_switch_off_keeps_periods_non_overlapping(client):
+    """off, off, on: the second off closes the still-open period before it
+    opens a new one, so the recorded stretches never overlap and at most one
+    is open. A redundant on adds no period."""
+    _, headers = login_and_consent(client, phone="+8613800177709")
+
+    client.put("/api/v1/memory/setting", json={"memory_enabled": False}, headers=headers)
+    client.put("/api/v1/memory/setting", json={"memory_enabled": False}, headers=headers)
+    first, second = db_rows("parent_memory_off_periods", order_by="off_at")
+    assert first["on_at"] == second["off_at"], "the second off closed the first period"
+    assert second["on_at"] is None, "exactly one period stays open"
+
+    client.put("/api/v1/memory/setting", json={"memory_enabled": True}, headers=headers)
+    client.put("/api/v1/memory/setting", json={"memory_enabled": True}, headers=headers)
+    first, second = db_rows("parent_memory_off_periods", order_by="off_at")
+    assert first["on_at"] == second["off_at"]
+    assert second["on_at"] is not None, "the reopen closed the open period"
+
+
+def test_open_period_still_excludes_when_the_switch_row_is_gone(client, monkeypatch):
+    """A still-open period (``on_at IS NULL``) excludes like a closed one.
+
+    A missing ``parent_memory_settings`` row reads as ON (Spec D-9) — e.g. the
+    retention sweep removed it while the parent was switched off. The open
+    period is then the only record of the parent's choice and must hold.
+    """
+    monkeypatch.setenv("MINNA_LONGTERM_MEMORY_ENABLED", "1")
+    uid, headers = login_and_consent(client, phone="+8613800177712")
+    assert client.put("/api/v1/memory/setting", json={"memory_enabled": False}, headers=headers).status_code == 200
+
+    closed_sid = _finish_conversation(client, headers)
+    assert _commit_job_statuses(closed_sid) == []
+    assert mcs.memory_enabled_for_user(uid) is False
+
+    db_execute("DELETE FROM parent_memory_settings WHERE user_id = :uid", {"uid": uid})
+    assert mcs.memory_enabled_for_user(uid) is True  # missing row == ON
+
+    assert mcs.enqueue_ended_sessions() == 0, "the open period must still exclude it"
+    assert _commit_job_statuses(closed_sid) == []
 
 
 def test_unauthenticated_requests_are_rejected(client):

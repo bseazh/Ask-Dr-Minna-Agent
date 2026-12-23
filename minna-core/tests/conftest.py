@@ -35,6 +35,8 @@ BUSINESS_TABLES = (
     # Phase 2 commit-state tables FK -> chat_sessions/users: truncate first.
     "memory_commit_jobs",
     "parent_memory_settings",
+    # F11 (D-F11-1): FK -> users, must clear before the parent accounts.
+    "parent_memory_off_periods",
     "chat_messages",
     "chat_sessions",
     "media_catalog_items",
