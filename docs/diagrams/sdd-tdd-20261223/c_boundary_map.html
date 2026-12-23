@@ -1,0 +1,57 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><style>
+body{font-family:-apple-system,"PingFang SC",sans-serif;margin:0;background:#faf9f6;padding:36px 44px;width:1360px}
+h1{font-size:26px;color:#2b2620;margin:0 0 6px}
+.sub{color:#8a8378;font-size:14px;margin-bottom:22px}
+.cols{display:grid;grid-template-columns:repeat(5,1fr);gap:13px;align-items:start}
+.mod{background:#fff;border:1px solid #e5e0d8;border-radius:12px;overflow:hidden}
+.mod .head{padding:10px 13px;color:#fff;font-weight:700;font-size:14px}
+.mod .head .en{display:block;font-size:10.5px;opacity:.8;font-weight:400}
+.m1{background:#3d8b6e}.m2{background:#4a7fb5}.m3{background:#8a6bb5}.m4{background:#b5893d}.m5{background:#a85555}
+.bd{padding:9px 12px;border-bottom:1px solid #f2efe8}
+.bd .t{font-size:12px;color:#2b2620;line-height:1.45}
+.bd .st{font-size:10.5px;margin-top:3px}
+.pass{color:#2a7a5f;font-weight:700}.warn{color:#a0731f;font-weight:700}
+.why{font-size:10.5px;color:#8a8378;margin-top:2px;line-height:1.4}
+.legend{margin-top:16px;background:#fff;border:1px solid #e5e0d8;border-radius:10px;padding:10px 16px;font-size:12.5px;color:#5a5348}
+</style></head><body>
+<h1>边界全景图：五模块 × 关键边界 × 状态</h1>
+<div class="sub">每条 = 一条被测试钉住的边界（非核心 13 模块的边界清单已导入源文件，动到时再建四件套）· 状态全部来自实跑</div>
+<div class="cols">
+  <div class="mod"><div class="head m1">通话与账本<span class="en">计费正确性</span></div>
+    <div class="bd"><div class="t">并发满 → 排队不拒收；降级音频可进</div><div class="st pass">● PASS</div><div class="why">防：高峰期家长直接被拒</div></div>
+    <div class="bd"><div class="t">计费从<b>首次开口</b>起跳，排队不算</div><div class="st pass">● PASS</div><div class="why">防：白花钱的投诉</div></div>
+    <div class="bd"><div class="t">2 分钟提醒<b>恰好一次</b>（余额先归零也算）</div><div class="st pass">● PASS</div><div class="why">防：提醒两次骚扰/零次超时争议</div></div>
+    <div class="bd"><div class="t">重复 finish <b>只扣一次</b></div><div class="st pass">● PASS</div><div class="why">防：双扣费投诉</div></div>
+    <div class="bd"><div class="t">账本 5 钩子路径+内部令牌两侧一致</div><div class="st pass">● PASS</div><div class="why">防：计费旁路</div></div>
+  </div>
+  <div class="mod"><div class="head m2">语音主干<span class="en">体验与成本红线</span></div>
+    <div class="bd"><div class="t">client_media_ready 早到 → <b>排队重放</b></div><div class="st pass">● PASS</div><div class="why">防：开场静音（红线）</div></div>
+    <div class="bd"><div class="t">PCM 中继事件形状 16k/PCM16/base64</div><div class="st pass">● PASS</div><div class="why">防：音质降级+口型不同步（红线）</div></div>
+    <div class="bd"><div class="t">模式只收 standard；传输只收 livekit</div><div class="st pass">● PASS</div><div class="why">防：退役管道复活</div></div>
+    <div class="bd"><div class="t">百度会话：无凭据 503；preview=待机</div><div class="st pass">● PASS</div><div class="why">防：空白页/形状走样（红线）</div></div>
+    <div class="bd"><div class="t">粤=yue克隆 中英=cn克隆</div><div class="st pass">● PASS</div><div class="why">防：语言错乱</div></div>
+  </div>
+  <div class="mod"><div class="head m3">登录同意<span class="en">合规与账号安全</span></div>
+    <div class="bd"><div class="t">注册三要素：手机+密码+邀请码</div><div class="st pass">● PASS</div><div class="why">防：学校归属混乱</div></div>
+    <div class="bd"><div class="t">未同意 → 403 → 引导同意页</div><div class="st pass">● PASS</div><div class="why">防：合规风险（试点六问）</div></div>
+    <div class="bd"><div class="t">同意书版本升级 → 强制重签</div><div class="st pass">● PASS</div><div class="why">防：旧免责继续生效</div></div>
+    <div class="bd"><div class="t">登录失败留本页，不触发跳转漏斗</div><div class="st pass">● PASS</div><div class="why">防：体验事故循环跳转</div></div>
+    <div class="bd"><div class="t">角色服务端判定；默认密码停用</div><div class="st pass">● PASS</div><div class="why">防：提权（G-1 已裁决）</div></div>
+  </div>
+  <div class="mod"><div class="head m4">大脑问答<span class="en">人设与知识边界</span></div>
+    <div class="bd"><div class="t">噪声轮 → 澄清，<b>不调 LLM</b></div><div class="st pass">● PASS</div><div class="why">防：误触发烧钱+乱答</div></div>
+    <div class="bd"><div class="t">裸《书名》→ 剥掉，建议保留</div><div class="st pass">● PASS</div><div class="why">防：人设崩塌（F09-1 已修）</div></div>
+    <div class="bd"><div class="t">短 slug（iy-ignore）→ 丢弃</div><div class="st pass">● PASS</div><div class="why">防：内部路径泄漏（F09-3 已修）</div></div>
+    <div class="bd"><div class="t">晚到 citations → 回填当前回复</div><div class="st pass">● PASS</div><div class="why">防：胶囊挂错条（F09-5 已修）</div></div>
+    <div class="bd"><div class="t">断网/欠费 → 降级不 5xx</div><div class="st pass">● PASS</div><div class="why">防：硬崩给家长</div></div>
+  </div>
+  <div class="mod"><div class="head m5">安全告警<span class="en">危机处置底线</span></div>
+    <div class="bd"><div class="t">送达前<b>绝不声称已通知</b></div><div class="st pass">● PASS</div><div class="why">防：安全谎报</div></div>
+    <div class="bd"><div class="t">分级：护栏报告=urgent 置顶</div><div class="st pass">● PASS</div><div class="why">防：漏看高危</div></div>
+    <div class="bd"><div class="t">转录/日志零对话正文</div><div class="st pass">● PASS</div><div class="why">防：隐私泄漏红线</div></div>
+    <div class="bd"><div class="t">风险词先语义判定，超时一律上报</div><div class="st warn">◐ RED 队列</div><div class="why">口径已裁决，实现随后</div></div>
+    <div class="bd"><div class="t">分隔符手机号脱敏</div><div class="st warn">◐ RED 队列</div><div class="why">缺陷已登记待复现</div></div>
+  </div>
+</div>
+<div class="legend"><b style="color:#2b2620">读法</b>：每格三层——边界一句话 / 状态（● PASS = 有测试钉住且绿；◐ RED = 口径已裁决或缺陷已登记，测试先行、实现随后）/ <span class="why">为什么要这条（防的真实事故）</span>。完整 54 行见 specs/&lt;feature&gt;/test-matrix.md。</div>
+</body></html>

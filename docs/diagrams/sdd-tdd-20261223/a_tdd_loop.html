@@ -1,0 +1,44 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><style>
+body{font-family:-apple-system,"PingFang SC",sans-serif;margin:0;background:#faf9f6;padding:36px 44px;width:1360px}
+h1{font-size:26px;color:#2b2620;margin:0 0 6px}
+.sub{color:#8a8378;font-size:14px;margin-bottom:24px}
+.wrap{display:flex;gap:34px}
+.circle{flex:0 0 620px;position:relative;height:560px}
+.step{position:absolute;width:250px;background:#fff;border:2px solid;border-radius:14px;padding:14px 18px;box-sizing:border-box}
+.step h3{margin:0 0 6px;font-size:16px}
+.step p{margin:3px 0;font-size:12.5px;color:#5a5348;line-height:1.55}
+.red{border-color:#d47070;background:#fdf0f0}.red h3{color:#b03a3a}
+.green{border-color:#5aa06a;background:#eef7f0}.green h3{color:#2a7a5f}
+.ref{border-color:#b5893d;background:#faf5e8}.ref h3{color:#8a6414}
+.center{position:absolute;top:210px;left:185px;width:250px;text-align:center;background:#2b2620;color:#fff;border-radius:14px;padding:16px}
+.center b{font-size:16px}.center p{font-size:12px;margin:6px 0 0;color:#d8d2c8;line-height:1.6}
+.why{flex:1}
+.why h2{font-size:18px;color:#2b2620;margin:0 0 12px}
+.wcard{background:#fff;border:1px solid #e5e0d8;border-radius:10px;padding:12px 16px;margin-bottom:12px}
+.wcard b{color:#2b2620;font-size:14px}
+.wcard p{margin:4px 0 0;font-size:13px;color:#5a5348;line-height:1.6}
+.wcard .no{color:#a04040;font-weight:700}
+.wcard .yes{color:#2a7a5f;font-weight:700}
+.iron{background:#2b2620;color:#fff;border-radius:10px;padding:14px 18px;font-size:14px;line-height:1.7}
+.iron b{color:#f0c96a}
+</style></head><body>
+<h1>我们最开始怎么弄 TDD：先写会失败的测试，再写实现</h1>
+<div class="sub">TDD 不是「多写测试」，是把「功能做没做对」的判断权从人的记忆交给机器 · 三个阶段构成一个循环，每转一圈就有一条被测试钉死的边界</div>
+<div class="wrap">
+<div class="circle">
+  <div class="step red" style="top:0;left:185px"><h3>① RED 先写失败的测试</h3><p>按边界写一个测试，<b>故意先跑一遍看它失败</b>。失败原因必须正确（是功能没实现，不是笔误）。测试没红过 = 你不知道它到底测住了什么。</p></div>
+  <div class="step green" style="top:200px;left:0"><h3>② GREEN 最小实现</h3><p>写<b>刚好让测试通过</b>的代码，不多做任何事。然后跑<b>全套件</b>（不是只跑新测试）——确认没有弄坏别人。</p></div>
+  <div class="step ref" style="top:400px;left:185px"><h3>③ REFACTOR 收拾干净</h3><p>保持全绿的前提下清理重复、改好名字。任何一步红都当场处理，<b>不带病前进</b>。</p></div>
+  <div class="center"><b>边界 = 测试</b><p>每条边界最终变成一个（或一组）测试名，<br>登记进 test-matrix.md，<br>由闸脚本保证它真实存在</p></div>
+</div>
+<div class="why">
+  <h2>为什么坚持「测试先行」，而不是做完再补测试</h2>
+  <div class="wcard"><b>做完再补的测试，永远测不到你忘记的角落</b>
+  <p>先写测试等于把边界想清楚才动手：写之前必须回答「输入是什么、什么情况算对、什么情况必须拒绝」。<span class="no">事后补</span>的测试只会验证你已经写好的行为——<span class="yes">事先写</span>的测试逼你先定义行为。</p></div>
+  <div class="wcard"><b>看它红，才能证明测试有牙</b>
+  <p>一个从来没失败过的测试，可能永远失败不了（如旧代码里 <code>test_brain_leak_redline.py:254</code> 的空断言——F09 裸书名缺陷在眼皮底下放了三周）。所以关键测试写完还要做<b>变异验证</b>：故意改坏一行生产代码，确认它真的红，再复原。</p></div>
+  <div class="wcard"><b>本次实践实证</b>
+  <p>F09 三条缺陷全部按此循环：先写复现测试看红（裸书名原样穿透两道门）→ 改最小代码 → 144 条相邻测试无回归。前端单测还当场抓住了清理期引入的真回归（avatar_enabled 丢失）。</p></div>
+  <div class="iron">铁律（已写入 AGENTS.md，所有 Agent 必须遵守）：<b>没有先看到失败的测试，不写任何生产代码；Bug 修复先写复现测试；提交前跑全量快闸</b>（pre-push 钩子约 40 秒自动执行）。</div>
+</div>
+</div></body></html>

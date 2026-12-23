@@ -1,0 +1,46 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><style>
+body{font-family:-apple-system,"PingFang SC",sans-serif;margin:0;background:#faf9f6;padding:36px 44px;width:1360px}
+h1{font-size:26px;color:#2b2620;margin:0 0 6px}
+.sub{color:#8a8378;font-size:14px;margin-bottom:24px}
+.steps{display:flex;gap:12px;margin-bottom:24px}
+.st{flex:1;background:#fff;border:1px solid #e5e0d8;border-radius:12px;padding:14px 16px;position:relative}
+.st .num{position:absolute;top:-12px;left:14px;background:#2b2620;color:#fff;border-radius:99px;padding:2px 10px;font-size:12px;font-weight:700}
+.st h3{margin:6px 0 8px;font-size:15px;color:#2b2620}
+.st p{margin:4px 0;font-size:12.5px;color:#5a5348;line-height:1.6}
+.st .src{display:inline-block;margin-top:6px;padding:1px 8px;border-radius:99px;font-size:11px}
+.sA{background:#e3f2ec;color:#2a7a5f}.sB{background:#e4ecf4;color:#3a5a8a}.sC{background:#fdf3e3;color:#a0731f}
+.srcnote{background:#fff;border:1px solid #e5e0d8;border-radius:12px;padding:14px 18px;margin-bottom:22px}
+.srcnote h3{margin:0 0 10px;font-size:15px;color:#2b2620}
+.srcnote table{width:100%;border-collapse:collapse;font-size:13px}
+.srcnote td{padding:6px 10px;border-top:1px solid #f0ece4;vertical-align:top;line-height:1.55}
+.tagA{background:#e3f2ec;color:#2a7a5f;padding:1px 10px;border-radius:99px;font-size:12px;font-weight:700}
+.tagB{background:#e4ecf4;color:#3a5a8a;padding:1px 10px;border-radius:99px;font-size:12px;font-weight:700}
+.tagC{background:#fdf3e3;color:#a0731f;padding:1px 10px;border-radius:99px;font-size:12px;font-weight:700}
+td b{color:#2b2620}
+</style></head><body>
+<h1>边界是怎么确立的：五步，每步都有出处和闸门</h1>
+<div class="sub">边界不是拍脑袋写的：每条都必须回答「它防什么事故」「谁确认过」「哪个测试钉住」——答不上来就进不了矩阵</div>
+<div class="steps">
+  <div class="st"><div class="num">STEP 1</div><h3>找需求出处</h3><p>先查这条行为有没有人确认过：客户确认稿、已签核规格、Leader 口径裁决。出处分级 A/B/C（见下表），<b>C 级必须标「待确认」</b>，不许冒充需求。</p><span class="src sA">A 客户确认</span> <span class="src sB">B 测试钉住</span> <span class="src sC">C 代码反推</span></div>
+  <div class="st"><div class="num">STEP 2</div><h3>回答「防什么事故」</h3><p>每条边界必须能说出它拦的那次真实事故或风险。说不出来的，降级为「想法」进待确认清单，<b>不进矩阵</b>。</p><span class="src sA">例：重复 finish 双扣费=投诉</span></div>
+  <div class="st"><div class="num">STEP 3</div><h3>写成 Given/When/Then</h3><p>三段式：<b>前置状态 → 触发动作 → 期望结果</b>。一句话必须能判定对错，不留「视情况而定」。含糊的拆成多条。</p><span class="src sB">例：已 finish 的会话再 finish → 只扣一次</span></div>
+  <div class="st"><div class="num">STEP 4</div><h3>测试钉住（RED→GREEN）</h3><p>按边界写测试、看它红、最小实现到绿，再<b>变异验证</b>（故意改坏生产代码确认它红）。边界与测试一一对应登记矩阵。</p><span class="src sB">矩阵闸：引用的测试必须真实存在</span></div>
+  <div class="st"><div class="num">STEP 5</div><h3>闸门锁死</h3><p>本地 pre-push 快闸 + Actions 全量。今后任何人（含 AI）改坏这条边界，<b>push 当场被拦</b>，不需要任何人记得。</p><span class="src sA">钩子已激活，40 秒</span></div>
+</div>
+<div class="srcnote">
+<h3>出处分级：为什么这样定？（给 Leader 的口径）</h3>
+<table>
+<tr><td style="width:110px"><span class="tagA">A 级 · 需求</span></td><td>客户确认稿、已签核规格（specs/01–07）、里程碑一口径裁决。这些边界<b>是产品要求</b>，测试只是把它们焊死，防止实现走样。例：「送达前绝不声称已通知家长」直接来自安全告警规格。</td></tr>
+<tr><td><span class="tagB">B 级 · 现状</span></td><td>现有测试已经钉住的行为。清理代码前先测试保护——本次 830 条基线就是这层：清掉 2.4 万行死代码而行为零变化，靠的就是它们。</td></tr>
+<tr><td><span class="tagC">C 级 · 反推</span></td><td>读代码发现「它现在的行为是这样」，但没有产品确认。如实标注 <b>[待确认]</b> 汇总给产品拍板——<b>绝不把 bug 冒充成需求</b>。本次 F09 三条就是 Leader 口径裁决后从 C 升级实现。</td></tr>
+</table>
+</div>
+<div class="srcnote" style="background:#eef7f2;border-color:#cfe5da">
+<h3 style="color:#2a6a52">为什么Leader应该关心这些边界（三句实话）</h3>
+<table>
+<tr><td><b>① 它们是「家长看不见但一失守就出事」的底线</b>——扣费幂等、同意门、安全告警口径、PII 脱敏，全在这次边界清单里被逐条钉死。</td></tr>
+<tr><td><b>② 它们让 AI 改代码变得可控</b>——本次清理删了 2.4 万行死代码零行为变化、F09 修复一次过，靠的就是「先测试保护、再动手」；今后任何人/任何 AI 动代码，闸门自动验证这些底线。</td></tr>
+<tr><td><b>③ 它们把「我以为」变成「我证明」</b>——每条边界都能点到一个测试名；矩阵闸保证不虚报。汇报口径从此可审计。</td></tr>
+</table>
+</div>
+</body></html>
