@@ -560,6 +560,12 @@ Index("ix_parent_memory_settings_expiry", ParentMemorySetting.last_commit_at)
 Index("ix_parent_memory_off_periods_user_off", ParentMemoryOffPeriod.user_id, ParentMemoryOffPeriod.off_at)
 # WP6.2c: status lookups go by (user, kind); regenerating rewrites that row.
 Index("ix_survey_participations_user_kind", SurveyParticipation.user_id, SurveyParticipation.kind)
+# F14 D-F14-2 (0013): deletion_block_reason filters deletion_requests by
+# user_id on EVERY authenticated request (get_current_actor, the engine-facing
+# verify_parent_token and OTP login all call it); the 0012 partial unique index
+# only covers the two OPEN statuses, so the purged arm full-scanned. Installed
+# by migration 0013 with the same name.
+Index("ix_deletion_requests_user", DeletionRequest.user_id)
 
 # WP6.1 (DB-1/P13): every business table carries school_id but none of them
 # had an index on it — tenant-scoped listing queries (review queues, school
