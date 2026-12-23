@@ -123,6 +123,25 @@ class ConsentRecord(Base):
 
 class DeletionRequest(Base):
     __tablename__ = "deletion_requests"
+    # F14 (D-F14-1): at most one OPEN parent data-request per (parent, type).
+    # The SELECT-then-INSERT in parent_requests.service cannot see a row a
+    # concurrent submitter is about to commit — this partial unique index
+    # (installed by migration 0012, same shape as 0004's active-job guard)
+    # is what actually forbids the duplicate. The ``trigger`` filter keeps
+    # the legacy withdraw_consent pipeline and terminal (purged/completed)
+    # rows out of the constraint.
+    __table_args__ = (
+        Index(
+            "uq_deletion_requests_open_parent",
+            "user_id",
+            "request_type",
+            unique=True,
+            postgresql_where=sa_text(
+                "trigger = 'parent_request' "
+                "AND status IN ('submitted', 'accepted')"
+            ),
+        ),
+    )
 
     id: Mapped[str] = mapped_column(String(40), primary_key=True)
     school_id: Mapped[str] = mapped_column(String(40), ForeignKey("schools.id"), default="sz_pilot")

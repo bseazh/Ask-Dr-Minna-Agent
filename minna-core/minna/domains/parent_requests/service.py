@@ -21,6 +21,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
 
 from minna.db.models import AuditLog
 from minna.db.session import get_engine, get_session_factory
@@ -59,12 +60,13 @@ def _row_to_dict(row: Any) -> dict[str, Any]:
 # parent surface
 # ---------------------------------------------------------------------------
 
-def submit_request(user_id: str, school_id: str, request_type: str) -> dict[str, Any] | None:
-    """Create a ``submitted`` request; ``None`` when an open one already exists."""
-    if request_type not in REQUEST_TYPES:
-        raise ValueError(f"unsupported request_type: {request_type}")
-    with get_session_factory()() as session:
-        existing = session.execute(
+def _has_open_request(session: Any, user_id: str, request_type: str) -> bool:
+    """True when this parent already has an open (``submitted``/``accepted``)
+    parent-request of the same type. Pure SELECT on the given session —
+    extracted as its own step so tests can pause every caller right after the
+    check and before the INSERT (D-F14-1 race window)."""
+    return bool(
+        session.execute(
             text(
                 "SELECT id FROM deletion_requests WHERE user_id = :uid "
                 "AND trigger = 'parent_request' AND request_type = :rtype "
@@ -72,19 +74,34 @@ def submit_request(user_id: str, school_id: str, request_type: str) -> dict[str,
             ),
             {"uid": user_id, "rtype": request_type, "s1": "submitted", "s2": "accepted"},
         ).scalar()
-        if existing:
+    )
+
+
+def submit_request(user_id: str, school_id: str, request_type: str) -> dict[str, Any] | None:
+    """Create a ``submitted`` request; ``None`` when an open one already exists."""
+    if request_type not in REQUEST_TYPES:
+        raise ValueError(f"unsupported request_type: {request_type}")
+    with get_session_factory()() as session:
+        if _has_open_request(session, user_id, request_type):
             return None
         request_id = new_id("preq")
-        session.execute(
-            text(
-                "INSERT INTO deletion_requests "
-                "(id, school_id, user_id, trigger, status, request_type, requested_at) "
-                "VALUES (:id, :sid, :uid, 'parent_request', 'submitted', :rtype, :now)"
-            ),
-            {"id": request_id, "sid": school_id or "sz_pilot", "uid": user_id,
-             "rtype": request_type, "now": _utcnow()},
-        )
-        session.commit()
+        try:
+            session.execute(
+                text(
+                    "INSERT INTO deletion_requests "
+                    "(id, school_id, user_id, trigger, status, request_type, requested_at) "
+                    "VALUES (:id, :sid, :uid, 'parent_request', 'submitted', :rtype, :now)"
+                ),
+                {"id": request_id, "sid": school_id or "sz_pilot", "uid": user_id,
+                 "rtype": request_type, "now": _utcnow()},
+            )
+            session.commit()
+        except IntegrityError:
+            # D-F14-1: a concurrent same-type submission slipped past the
+            # open-check; the partial unique index (0012) rejected this row.
+            # The loser answers 409 like any other duplicate.
+            session.rollback()
+            return None
     logger.info(
         "parent_request submitted request_hash=%s type=%s", request_id[:16], request_type
     )

@@ -19,12 +19,16 @@ Contracts locked here:
 from __future__ import annotations
 
 import json
+import threading
+from concurrent.futures import ThreadPoolExecutor
 
 from sqlalchemy import text
 
 from minna.db.session import get_session_factory
 from minna.worker import data_purge
 
+from db_helpers import db_rows
+from minna.domains.parent_requests import service as parent_requests_service
 from tests.conftest import login_and_consent
 
 
@@ -204,8 +208,6 @@ def test_unauthenticated_submission_rejected(client):
 def test_legacy_withdraw_pipeline_untouched_by_parent_requests(client):
     """The withdraw path keeps its own trigger/status; parent requests never
     appear in the withdrawal queue and vice versa."""
-    from minna.domains.parent_requests import service as parent_requests_service
-
     _, headers = login_and_consent(client, phone="+8613800177108")
     preq = _submit(client, headers, "delete")
     assert preq.status_code == 201
@@ -222,3 +224,30 @@ def test_legacy_withdraw_pipeline_untouched_by_parent_requests(client):
     # no accepted parent-request here for it to carry either).
     queued = parent_requests_service.fetch_accepted_delete_requests(limit=100)
     assert all(row["id"] != withdraw_row["id"] for row in queued)
+
+
+def test_concurrent_same_type_requests_yield_one_row(client, monkeypatch):
+    """D-F14-1: two same-type submissions that both pass the open-check before
+    either inserts. The partial unique index is what forbids the second row."""
+    _, headers = login_and_consent(client, phone="+8613800177109")
+    real_check = parent_requests_service._has_open_request
+    both_checked = threading.Barrier(2)
+
+    def checked_together(session, user_id, request_type):
+        found = real_check(session, user_id, request_type)
+        both_checked.wait(timeout=10)  # neither request inserts before both have looked
+        return found
+
+    monkeypatch.setattr(parent_requests_service, "_has_open_request", checked_together)
+
+    def submit() -> int:
+        return client.post("/api/v1/requests", json={"request_type": "delete"}, headers=headers).status_code
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        statuses = sorted(f.result(timeout=20) for f in [pool.submit(submit) for _ in range(2)])
+
+    assert statuses == [201, 409]
+    # deletion_requests has no created_at — order by requested_at like the
+    # other helpers in this file.
+    rows = db_rows("deletion_requests", order_by="requested_at, id", where="trigger = 'parent_request'")
+    assert len(rows) == 1 and rows[0]["status"] == "submitted"
