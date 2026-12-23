@@ -41,6 +41,7 @@ from minna.shared.contracts import (
     UserRole,
 )
 from minna.shared.identity import (
+    deletion_block_reason,
     lookup_user,
     register_token_jti,
     revoke_all_user_tokens,
@@ -219,9 +220,10 @@ def verify_parent_token(token: str) -> dict[str, Any]:
     """Resolve a bearer token to the parent identity it belongs to.
 
     Raises ``ServiceError(401, ...)`` when the token is missing, malformed,
-    revoked, or the account is inactive. Mirrors ``get_current_actor`` without
-    the FastAPI dependency wiring so the engine-facing internal endpoint can
-    reuse the exact same rules.
+    revoked, blocked by an accepted delete request (D-F14-2:
+    ``ACCOUNT_DELETING`` / ``ACCOUNT_DELETED``), or the account is inactive.
+    Mirrors ``get_current_actor`` without the FastAPI dependency wiring so the
+    engine-facing internal endpoint can reuse the exact same rules.
     """
     token = (token or "").strip()
     if not token:
@@ -232,6 +234,11 @@ def verify_parent_token(token: str) -> dict[str, Any]:
     user = lookup_user(claims["sub"])
     if not user:
         raise ServiceError(401, "INVALID_TOKEN")
+    # D-F14-2: same gate and same position as get_current_actor — after the
+    # account is resolved, before the plain status check.
+    reason = deletion_block_reason(user["id"])
+    if reason:
+        raise ServiceError(401, reason)
     if user.get("status") != "active":
         raise ServiceError(401, "ACCOUNT_INACTIVE")
     if token_is_revoked(claims, user):
@@ -368,6 +375,13 @@ def login_with_phone(
         row = _pg_user_by_phone(session, phone_e164)
         if row is not None and row.role != UserRole.PARENT.value:
             raise ServiceError(403, "OTP_PARENT_ONLY")
+        if row is not None:
+            # D-F14-2: an existing account with an accepted delete request (or
+            # the executed tombstone) cannot sign in again — a fresh OTP must
+            # never hand out a new token for an account being deleted.
+            reason = deletion_block_reason(row.id)
+            if reason:
+                raise ServiceError(403, reason)
         if row is None:
             uid = new_id("usr")
             school_id = DEFAULT_PILOT_SCHOOL_ID

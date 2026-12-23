@@ -38,18 +38,23 @@ def _submit(client, headers, request_type: str):
     )
 
 
-def _save_one_plan(client, headers) -> None:
-    res = client.post(
-        "/api/v1/plans",
-        json={
-            "session_id": "ses_w16_preq",
-            "title": "睡前抚触",
-            "detail": "三分钟背部抚触",
-            "opt_in_confirmed": True,
-        },
-        headers=headers,
-    )
+def _plan_body(session_id: str) -> dict:
+    return {
+        "session_id": session_id,
+        "title": "睡前抚触",
+        "detail": "三分钟背部抚触",
+        "opt_in_confirmed": True,
+    }
+
+
+def _save_one_plan(client, headers, session_id: str = "ses_w16_preq") -> None:
+    res = client.post("/api/v1/plans", json=_plan_body(session_id), headers=headers)
     assert res.status_code == 200 and res.json()["saved"] is True
+
+
+def _save_one_plan_ok(client, headers, session_id: str) -> int:
+    """Status code only: lets a test assert a block without tripping an assert."""
+    return client.post("/api/v1/plans", json=_plan_body(session_id), headers=headers).status_code
 
 
 def _plan_rows_for(user_id: str) -> int:
@@ -96,15 +101,18 @@ def test_delete_request_full_pipeline(client):
     assert dup.status_code == 409
     assert dup.json()["detail"]["code"] == "REQUEST_ALREADY_OPEN"
 
-    # 3. ops acceptance is the only gate into the drain.
+    # 3. ops acceptance is the only gate into the drain. The parent's own
+    #    accept attempt must 403 while their request is still only submitted:
+    #    once it is accepted, D-F14-2 has already locked their token, so the
+    #    probe must run BEFORE acceptance to see the role check at all.
     _, ops_headers = login_and_consent(client, phone="+8613800177102", role="ops")
+    denied = client.post(f"/api/v1/admin/requests/{request_id}/accept", headers=headers)
+    assert denied.status_code == 403
     accepted = client.post(f"/api/v1/admin/requests/{request_id}/accept", headers=ops_headers)
     assert accepted.status_code == 200, accepted.text
     assert accepted.json()["status"] == "accepted"
 
-    # A non-ops caller can never accept; unknown ids are 404.
-    denied = client.post(f"/api/v1/admin/requests/{request_id}/accept", headers=headers)
-    assert denied.status_code == 403
+    # Unknown ids are 404 for ops.
     missing = client.post("/api/v1/admin/requests/preq_missing/accept", headers=ops_headers)
     assert missing.status_code == 404
 
@@ -129,9 +137,15 @@ def test_delete_request_full_pipeline(client):
         ).scalar()
     assert detail["trigger"] == "parent_request"
 
-    # 5. export type stays independent: still submittable after the delete
-    #    completed (open-check is per type), and it is never drained.
-    exp = _submit(client, headers, "export")
+    # 5. export type stays independent of delete and is never drained. A
+    #    fresh parent probes this: since D-F14-2 the deleting parent above is
+    #    locked out of every endpoint from the moment their request was
+    #    accepted, so "the same parent submits an export afterwards" is no
+    #    longer a legal expectation (their accepted DELETE row would also
+    #    block a new submission — the open-check is per type, the lockout is
+    #    per account).
+    _, export_headers = login_and_consent(client, phone="+8613800177103")
+    exp = _submit(client, export_headers, "export")
     assert exp.status_code == 201
     exp_id = exp.json()["id"]
     client.post(f"/api/v1/admin/requests/{exp_id}/accept", headers=ops_headers)
@@ -251,3 +265,41 @@ def test_concurrent_same_type_requests_yield_one_row(client, monkeypatch):
     # other helpers in this file.
     rows = db_rows("deletion_requests", order_by="requested_at, id", where="trigger = 'parent_request'")
     assert len(rows) == 1 and rows[0]["status"] == "submitted"
+
+
+def test_accepted_delete_blocks_new_writes(client, monkeypatch):
+    """D-F14-2: once a delete request is accepted the parent can neither use
+    an existing token nor sign in again; other parents are untouched."""
+    monkeypatch.setenv("MINNA_CORE_INTERNAL_TOKEN", "core-internal-token")
+    token = login_and_consent(client, phone="+8613800177110")[1]["Authorization"].removeprefix("Bearer ")
+    headers = {"Authorization": f"Bearer {token}"}
+    rid = _submit(client, headers, "delete").json()["id"]
+
+    # Submitted but not accepted: the parent keeps using the app.
+    assert _save_one_plan_ok(client, headers, "ses_w16_preq_open") == 200
+
+    _, ops_headers = login_and_consent(client, phone="+8613800177111", role="ops")
+    assert client.post(f"/api/v1/admin/requests/{rid}/accept", headers=ops_headers).status_code == 200
+
+    # Every parent endpoint refuses the old token, with a code the UI can explain.
+    blocked = client.post("/api/v1/plans", json=_plan_body("ses_w16_preq_blocked"), headers=headers)
+    assert blocked.status_code == 401 and blocked.json()["detail"]["code"] == "ACCOUNT_DELETING"
+    assert client.get("/api/v1/plans", headers=headers).status_code == 401
+    assert client.get("/api/v1/requests/me", headers=headers).status_code == 401
+    # The engine-facing verification refuses the same token.
+    verify = client.post("/api/v1/internal/identity/verify", json={"token": token},
+                         headers={"X-Internal-Token": "core-internal-token"})
+    assert verify.status_code == 401
+    # A fresh OTP sign-in is refused too.
+    otp = client.post("/api/v1/auth/sms/verify",
+                      json={"phone_e164": "+8613800177110", "otp_code": "123456"})
+    assert otp.status_code == 403 and otp.json()["detail"]["code"] == "ACCOUNT_DELETING"
+
+    # Controls: only-submitted and export-only parents are not affected.
+    _, submitted_headers = login_and_consent(client, phone="+8613800177115")
+    _submit(client, submitted_headers, "delete")
+    assert client.get("/api/v1/plans", headers=submitted_headers).status_code == 200
+    _, export_headers = login_and_consent(client, phone="+8613800177116")
+    exp_id = _submit(client, export_headers, "export").json()["id"]
+    client.post(f"/api/v1/admin/requests/{exp_id}/accept", headers=ops_headers)
+    assert client.get("/api/v1/plans", headers=export_headers).status_code == 200

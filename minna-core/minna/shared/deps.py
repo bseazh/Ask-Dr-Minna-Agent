@@ -8,7 +8,7 @@ from __future__ import annotations
 from fastapi import Depends, Header, HTTPException
 
 from minna.shared.contracts import CURRENT_CONSENT_VERSION, ActorContext, UserRole
-from minna.shared.identity import lookup_user, token_is_revoked
+from minna.shared.identity import deletion_block_reason, lookup_user, token_is_revoked
 from minna.shared.security import decode_access_token, looks_like_jwt
 from minna.shared.store import StateStore, default_store
 
@@ -44,6 +44,12 @@ def get_current_actor(
     user = lookup_user(user_id)
     if not user:
         raise HTTPException(status_code=401, detail={"code": "INVALID_TOKEN"})
+    # D-F14-2: an accepted delete request (or the executed tombstone) locks the
+    # parent out of every endpoint — checked before the plain status gate so
+    # the UI gets a code it can explain instead of ACCOUNT_INACTIVE.
+    reason = deletion_block_reason(user_id)
+    if reason:
+        raise HTTPException(status_code=401, detail={"code": reason})
     if user.get("status") != "active":
         raise HTTPException(status_code=401, detail={"code": "ACCOUNT_INACTIVE"})
     if claims is not None and token_is_revoked(claims, user):

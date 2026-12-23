@@ -26,3 +26,14 @@
 ## 口径变更带来的范围扩大（2026-12-23，D-F22-3）
 
 原 P9 口径明确把「从对话提炼出的内容」排除在「原话」红线之外：`docs/plans/milestone-1-alignment/plan.md` 第 257 行写明「从对话提炼出的内容（记忆、总结、告警证据）走别的表，不在『原话』范围里」。飞书边界清单 Day 3（`docs/requirements/sources/milestone-1-boundary-checklist.md:61、263`）的 **D-F22-3 现要求 `put_memory` 写入的 facts/summary 先过 `redact_pii`**——这是相对原 P9 的口径扩大，不是原实现漏做；Task 6（分支 `feat/m1-day3-memory-privacy`）按新口径实现：`session_center.service.put_memory` 对 `facts` 过 `redact_pii_deep`（递归、键不动、非字符串原样保留）、`summary` 过 `redact_pii` 后再截断 1000 字，直接调用与内部路由 `PUT /api/v1/internal/sessions/{id}/memory` 两条路都覆盖（测试 `tests/security/test_transcript_masking.py::test_put_memory_redacts_facts_and_summary`、`::test_internal_memory_write_endpoint_is_redacted`）。本次扩大只到 `put_memory` 为止：其余「提炼后入库」的内容（告警证据中继、`action_plans` 家长手写标题/详情——后者即周三问题清单 P12-①，登记安排在 Task 13）仍按原 P9 口径不脱敏，动它们需先定口径。
+
+## 受理后拦截（D-F14-2）导致的既有测试预期更新（2026-12-23，Task 9）
+
+C-3 裁决 R5（删除申请受理后家长全部接口 401 `ACCOUNT_DELETING`、OTP 登录 403、仅提交未受理与导出不受影响）使 `tests/domains/test_parent_requests.py::test_delete_request_full_pipeline` 的两处探针不再成立，Task 9（分支 `feat/m1-day3-memory-privacy`）按新口径做了最小更新，此处登记，不属静默改预期：
+
+1. 「非运营不能受理」的 403 探针原放在 ops 受理**之后**——受理后家长 token 已被 D-F14-2 锁死，该请求如今先得到 401，403 的角色检查根本到不了。探针移到受理**之前**（申请仍为 submitted、家长未被拦截），断言保持 `== 403` 不变。
+2. 第 5 步「删除完成后家长还能提交导出申请(201)」与 D-F14-2 相反（计划头注已预告此条随 C-3 改预期）：受理删除申请的家长从受理那一刻起永久锁出，不能再提交任何申请。导出独立性改用**另一位新家长**验证（受理后的导出永不被 worker 清理）——这一改法即 Task 10 计划中对 `test_delete_request_full_pipeline` 第 5 步的既定改写，Task 10 落地时剩余工作只有第 4 步的 C-3 重述（worker 不再消费 accepted 行、改由运营执行删除）。
+
+既有行为未受影响、无需处理的：`trigger='withdraw_consent'` 的撤回行不触发拦截；`purged` 的父请求行**会**继续拦截（受理→purged→墓碑翻转之间不留窗口），墓碑（`users.status='deleted'` → `ACCOUNT_DELETED`）由 Task 10 写入，Task 9 已实现读取侧。
+
+只登记不修（超出 Task 9 的 Interfaces）：计划 Review Focus 第 4 条说被拦截家长「用密码登录」这条路也要拒（测试归 Task 9/10），但两个任务的 brief 都没把 `admin_users.service.authenticate_password` 列进改动面，`POST /api/v1/auth/password/login` 今天仍会给受理删除的家长签发新 token（该 token 第一次使用时才被 `get_current_actor` 拒掉）。补拦截需要一个 brief 明确授权，因为密码登录是家长与员工共用入口，加检查的位置和错误码要和 R5 对齐后拍板。

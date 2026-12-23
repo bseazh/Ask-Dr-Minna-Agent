@@ -90,6 +90,10 @@ function friendlyError(error: unknown): string {
       return t('parent.login.errBadCredentials')
     case 'ACCOUNT_SUSPENDED':
       return t('parent.login.errSuspended')
+    case 'ACCOUNT_DELETING':
+      return t('parent.login.errDeleting')
+    case 'ACCOUNT_DELETED':
+      return t('parent.login.errDeleted')
     case 'TOO_MANY_ATTEMPTS':
       return t('parent.login.errLocked')
     case 'INVALID_PHONE_FORMAT':

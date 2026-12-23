@@ -9,6 +9,8 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any
 
+from sqlalchemy import select
+
 from minna.db.session import get_session_factory
 
 
@@ -33,6 +35,40 @@ def lookup_user(user_id: str) -> dict[str, Any] | None:
             "status": row.status,
             "token_invalid_before": row.token_invalid_before,
         }
+
+
+def deletion_block_reason(user_id: str) -> str | None:
+    """D-F14-2 (ruling R5): why this account must be refused, or ``None``.
+
+    - ``"ACCOUNT_DELETED"`` — the tombstone state: ``users.status == 'deleted'``
+      (set once the executed purge is done; Task 10 wires that writer, the
+      check itself lives here so every path shares one rule);
+    - ``"ACCOUNT_DELETING"`` — an accepted (or already drained) parent
+      delete-request exists: accepted-but-not-executed today, ``purged``
+      covered for the window between the purge and the tombstone flip;
+    - otherwise ``None`` — including submitted-but-not-accepted requests and
+      anything export-shaped, which must never lock a parent out.
+
+    Queried by ``user_id`` only: staff accounts never carry parent requests
+    and are never tombstoned, so no role branch is needed here.
+    """
+    from minna.db.models import DeletionRequest, User
+
+    with get_session_factory()() as session:
+        row = session.get(User, user_id)
+        if row is not None and row.status == "deleted":
+            return "ACCOUNT_DELETED"
+        blocked = session.execute(
+            select(DeletionRequest.id)
+            .where(
+                DeletionRequest.user_id == user_id,
+                DeletionRequest.trigger == "parent_request",
+                DeletionRequest.request_type == "delete",
+                DeletionRequest.status.in_(("accepted", "purged")),
+            )
+            .limit(1)
+        ).scalar()
+        return "ACCOUNT_DELETING" if blocked is not None else None
 
 
 def register_token_jti(jti: str, user_id: str) -> None:
