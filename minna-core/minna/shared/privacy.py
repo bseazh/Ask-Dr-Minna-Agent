@@ -14,6 +14,14 @@ Mobile numbers are masked even when typed with spaces or hyphens inside the
 number and with a ``+86`` prefix — the separators and the prefix are replaced
 along with the digits (号码内的空格/横线与 +86 前缀一并替换).
 
+There is deliberately NO ``>=7-digit`` catch-all: student ids and order numbers
+are not personal data and used to be mangled by it. Instead every sensitive
+number has a dedicated rule — mainland mobile/landline, 18-digit id card,
+bank card (16–19 digits), Macau mobile (6-prefix) and landline (28/29-prefix),
+and +852/+853-prefixed numbers typed with separators. An 8-digit Hong Kong
+number WITHOUT the +852 prefix is indistinguishable from a student id and is
+therefore NOT masked (known issue, spec D-F22-2).
+
 The replacement token is deliberately the same ``[已脱敏]`` the report path
 has always produced, so masked transcripts read consistently everywhere.
 """
@@ -23,14 +31,18 @@ import re
 
 _REDACTED = "[已脱敏]"
 
-# Ordered rules; each match is replaced with _REDACTED. Bank-card numbers are
-# covered by ``long_digits`` (16–19 digit runs).
+# Ordered rules; each match is replaced with _REDACTED. Bank-card, Macau and
+# +852/+853-prefixed numbers all have dedicated rules — order matters, keep
+# the regional prefixes ahead of the bare-number rules.
 _PII_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("mobile", re.compile(r"(?<!\d)(?:\+?86[\s-]?)?1[3-9]\d(?:[\s-]?\d{4}){2}(?!\d)")),
+    ("macau_mobile", re.compile(r"(?<!\d)(?:\+?853[\s-]?)?6\d{3}[\s-]?\d{4}(?!\d)")),
+    ("macau_landline", re.compile(r"(?<!\d)(?:\+?853[\s-]?)?2[89]\d{2}[\s-]?\d{4}(?!\d)")),
+    ("hk_intl", re.compile(r"(?<!\d)\+?852[\s-]?[2-9]\d{3}[\s-]?\d{4}(?!\d)")),
     ("landline", re.compile(r"(?<!\d)0\d{2,4}-?\d{6,8}(?!\d)")),
     ("id_card", re.compile(r"(?<!\d)\d{17}[0-9Xx](?!\d)")),
     ("email", re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")),
-    ("long_digits", re.compile(r"(?<!\d)\d{7,}(?!\d)")),
+    ("bank_card", re.compile(r"(?<!\d)\d{16,19}(?!\d)")),
 )
 
 

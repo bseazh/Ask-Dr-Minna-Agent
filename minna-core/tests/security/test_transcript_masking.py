@@ -130,3 +130,55 @@ def test_mask_phone_with_separators(client, utterance, expected):
     )
     assert res.status_code == 200
     assert _stored_contents(sid)[-1] == expected
+
+
+@pytest.mark.parametrize(
+    "utterance",
+    [
+        "孩子学号 20250101，在三年级。",
+        "订单号 123456789012 已付款。",
+        "书单编号 860123456789012，下周到。",
+    ],
+    ids=["student-id-8", "order-12", "order-15"],
+)
+def test_long_digit_ids_not_false_positive(client, utterance):
+    """D-F22-2: long digit runs that are not a phone / ID / card stay verbatim."""
+    _, headers = login_and_consent(client, phone="+8617770088011")
+    sid = _create_session(client, headers)
+
+    res = client.post(
+        f"/api/v1/sessions/{sid}/messages",
+        json={"role": "parent", "content": utterance},
+        headers=headers,
+    )
+    assert res.status_code == 200
+    assert _stored_contents(sid)[-1] == utterance
+
+
+@pytest.mark.parametrize(
+    "utterance,expected",
+    [
+        ("卡号 6222020200112233445", "卡号 [已脱敏]"),  # 19 digits — used to rely on long_digits
+        ("卡号 6222020200112233", "卡号 [已脱敏]"),    # 16 digits
+        ("澳门手机 66123456", "澳门手机 [已脱敏]"),       # 8-digit Macau mobile
+        ("澳门固话 28123456", "澳门固话 [已脱敏]"),       # 8-digit Macau landline
+        ("+853 6123 4567", "[已脱敏]"),
+        ("85361234567", "[已脱敏]"),
+        ("香港 +852 9123 4567", "香港 [已脱敏]"),
+    ],
+    ids=["card-19", "card-16", "mo-mobile", "mo-landline", "mo-plus-space", "mo-contiguous", "hk-plus"],
+)
+def test_sensitive_numbers_stay_masked_without_long_digits(utterance, expected):
+    """The other half of D-F22-2: dropping long_digits must not expose the
+    numbers it was catching by accident (bank cards, Macau numbers)."""
+    from minna.shared.privacy import redact_pii
+
+    assert redact_pii(utterance) == expected
+
+
+def test_redact_pii_is_idempotent_and_accepts_fullwidth_space():
+    from minna.shared.privacy import redact_pii
+
+    once = redact_pii("回拨 138\u30001234\u30005678")
+    assert once == "回拨 [已脱敏]"
+    assert redact_pii(once) == once
