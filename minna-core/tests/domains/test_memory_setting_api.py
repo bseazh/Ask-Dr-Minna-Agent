@@ -51,6 +51,29 @@ def test_put_persists_the_choice(client):
     assert client.get("/api/v1/memory/setting", headers=headers).json()["memory_enabled"] is True
 
 
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"memory_enabled": "false"},
+        {"memory_enabled": "0"},
+        {"memory_enabled": 0},
+        {"memory_enabled": "off"},
+        {"memory_enabled": None},
+        {},
+    ],
+    ids=["str-false", "str-zero", "int-zero", "str-off", "null", "missing"],
+)
+def test_put_rejects_non_boolean(client, payload):
+    """D-F11-5: only a real JSON boolean may flip the memory switch."""
+    _, headers = login_and_consent(client, phone="+8613800177706")
+
+    res = client.put("/api/v1/memory/setting", json=payload, headers=headers)
+
+    assert res.status_code == 422, res.text
+    # A rejected write leaves the stored choice untouched.
+    assert client.get("/api/v1/memory/setting", headers=headers).json()["memory_enabled"] is True
+
+
 def test_put_off_cancels_pending_memory_jobs(client, monkeypatch):
     uid, headers = login_and_consent(client, phone="+8613800177003")
 

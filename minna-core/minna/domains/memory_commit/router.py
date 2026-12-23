@@ -18,7 +18,7 @@ Semantics (G-18, agreed 2026-12-13):
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends
-from pydantic import BaseModel
+from pydantic import BaseModel, StrictBool
 
 from minna.domains.memory_commit import service
 from minna.shared.contracts import ActorContext
@@ -36,7 +36,7 @@ class MemorySettingResponse(BaseModel):
 
 
 class MemorySettingUpdate(BaseModel):
-    memory_enabled: bool
+    memory_enabled: StrictBool
 
 
 @router.get(
