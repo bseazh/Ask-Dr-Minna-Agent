@@ -217,6 +217,12 @@ _ADMIN_PROBES: tuple[tuple[str, str, dict | None], ...] = (
     ("POST", "/api/v1/admin/billing/proofs/pay_fake/verify", {"approved": True}),
     ("POST", "/api/v1/billing/proofs/pay_fake/verify", {"approved": True}),
     ("GET", "/api/v1/admin/schools/summary", None),
+    # C-3 (Task 10): the parent-request worklist and its two ops-only
+    # transitions. execute carries the second confirmation — a parent must
+    # never reach it, let alone with confirm=true.
+    ("GET", "/api/v1/admin/requests", None),
+    ("POST", "/api/v1/admin/requests/preq_fake/accept", None),
+    ("POST", "/api/v1/admin/requests/preq_fake/execute", {"confirm": True}),
 )
 
 

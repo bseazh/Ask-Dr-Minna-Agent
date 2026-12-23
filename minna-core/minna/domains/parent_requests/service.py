@@ -2,9 +2,20 @@
 
 State machine (``deletion_requests`` rows with ``trigger='parent_request'``):
 
-    submitted  --ops accept-->  accepted  --purge worker-->  purged  (delete)
+    submitted  --ops accept-->  accepted  --ops execute-->   purged  (delete;
+                                                                 tombstone)
                                        --ops download-->     (export; stays
                                                               accepted)
+
+C-3 (Task 10): acceptance is no longer the last gate and the purge worker no
+longer consumes accepted parent requests. A named ops human must call
+``POST /api/v1/admin/requests/{id}/execute`` with ``confirm: true`` —
+:func:`execute_delete_request` hard-purges the conversation data, tombstones
+the account (``users.status='deleted'``), revokes every token, queues the
+upstream long-term-memory deletion and audits WHO executed. The old
+auto-purge path (``fetch_accepted_delete_requests`` /
+``pending_parent_delete_count`` / the worker's parent-request leg) is retired
+with it.
 
 The legacy consent-withdrawal pipeline (``trigger='withdraw_consent'``,
 ``status='pending'``) is untouched: consent withdrawal is a contractual
@@ -252,42 +263,85 @@ def build_export_payload(request: dict[str, Any]) -> dict[str, Any]:
 
 
 # ---------------------------------------------------------------------------
-# worker hook (consumed by minna.worker.data_purge)
+# ops execution (C-3): the only road from accepted to purged
 # ---------------------------------------------------------------------------
 
-def fetch_accepted_delete_requests(limit: int = 50) -> list[dict[str, Any]]:
-    """Accepted parent-request deletions: the ONLY rows this pipeline feeds
-    to the purge worker. ``submitted`` rows never appear here (G-13)."""
-    with get_engine().connect() as conn:
-        rows = conn.execute(
-            text(
-                "SELECT id, school_id, user_id, requested_at FROM deletion_requests "
-                "WHERE trigger = 'parent_request' AND request_type = 'delete' "
-                "AND status = 'accepted' ORDER BY requested_at, id LIMIT :limit"
-            ),
-            {"limit": max(1, int(limit))},
-        ).mappings().all()
-    return [
-        {
-            "id": row["id"],
-            "school_id": row["school_id"],
-            "user_id": row["user_id"],
-            "trigger": "parent_request",
-            "requested_at": _iso(row["requested_at"]),
-        }
-        for row in rows
-    ]
+def execute_delete_request(request_id: str, *, actor_id: str) -> dict[str, Any]:
+    """Execute an accepted parent delete request: hard purge + tombstone.
 
+    The step order is fixed (plan C-3):
 
-def mark_parent_request_purged(
-    *,
-    request_id: str,
-    school_id: str | None,
-    user_id: str,
-    counts: dict[str, int],
-) -> None:
-    """Flip an accepted parent delete-request to ``purged`` + audit (counts only)."""
+      1. ``SELECT … FOR UPDATE`` the request row and recheck
+         ``status == 'accepted'`` — in the SAME transaction that commits step
+         4, so the row lock makes a concurrent second execute block, then see
+         ``purged`` and answer 409 (single-shot, retry-safe);
+      2. queue the upstream long-term-memory deletions
+         (:func:`memory_commit.service.enqueue_purge_jobs_for_user`) — BEFORE
+         step 3, because it reads the user's ``chat_sessions``;
+      3. collect the payment-proof storage keys, physically purge the user's
+         conversation/plan/report/proof rows, then delete the stored files;
+      4. still in the step-1 transaction: tombstone the account
+         (``users.status='deleted'``, ``consent_version=NULL``), revoke every
+         token (the watermark rides the same UPDATE —
+         ``identity.revoke_all_user_tokens`` commits its own session and would
+         break the single transaction), flip the request to ``purged`` +
+         ``completed_at``, and write one audit row naming the executing ops;
+         commit.
+
+    Raises ``LookupError`` when the id is not a parent delete request and
+    ``ValueError`` when its status is not ``accepted`` (the router maps them
+    to 404 ``REQUEST_NOT_FOUND`` / 409 ``REQUEST_NOT_ACCEPTED``). Returns
+    ``{"request": <row dict>, "purged_rows": counts, "proof_files_removed": n}``.
+    """
+    # Function-local imports: ``minna.worker.data_purge`` imports this module
+    # at the top, so a top-level import back would close a cycle (and the
+    # purge primitives are only needed on this one road).
+    from minna.domains.memory_commit import service as memory_commit_service
+    from minna.domains.safety_admin import persistence
+    from minna.worker.data_purge import _remove_proof_files
+
+    counts: dict[str, int] = {}
+    proof_files_removed = 0
     with get_session_factory()() as session:
+        row = session.execute(
+            text(
+                "SELECT id, school_id, user_id, trigger, request_type, status "
+                "FROM deletion_requests WHERE id = :rid FOR UPDATE"
+            ),
+            {"rid": request_id},
+        ).mappings().first()
+        if (
+            row is None
+            or row["trigger"] != "parent_request"
+            or row["request_type"] != "delete"
+        ):
+            raise LookupError("request is not a parent delete request")
+        if row["status"] != "accepted":
+            raise ValueError("only an accepted request can be executed")
+        user_id = str(row["user_id"])
+        school_id = row["school_id"]
+
+        # 2. upstream deletions must be queued while chat_sessions still exist.
+        memory_commit_service.enqueue_purge_jobs_for_user(
+            user_id,
+            school_id,
+            reason_code=memory_commit_service.REASON_PARENT_REQUEST,
+        )
+
+        # 3. keys BEFORE the rows (the purge deletes payment_proofs), then the
+        #    rows themselves, then the stored files.
+        proof_keys = persistence.fetch_user_proof_keys(user_id)
+        counts = persistence.purge_user_rows(user_id)
+        proof_files_removed = _remove_proof_files(proof_keys)
+
+        # 4. tombstone + revoke + purged + audit, committed together.
+        session.execute(
+            text(
+                "UPDATE users SET status = 'deleted', consent_version = NULL, "
+                "token_invalid_before = :now WHERE id = :uid"
+            ),
+            {"now": _utcnow(), "uid": user_id},
+        )
         session.execute(
             text(
                 "UPDATE deletion_requests SET status = 'purged', completed_at = :now "
@@ -299,25 +353,20 @@ def mark_parent_request_purged(
             AuditLog(
                 id=new_id("aud"),
                 school_id=school_id,
-                actor_id=None,
+                actor_id=actor_id,
                 action="data_purge_completed",
                 target_type="user",
                 target_id=user_id,
-                detail={"purged_rows": counts, "trigger": "parent_request"},
+                detail={
+                    "purged_rows": counts,
+                    "trigger": "parent_request",
+                    "confirmed": True,
+                },
             )
         )
         session.commit()
-
-
-def pending_parent_delete_count() -> int:
-    """Cheap probe: accepted parent deletions awaiting the worker."""
-    with get_engine().connect() as conn:
-        return int(
-            conn.execute(
-                text(
-                    "SELECT count(*) FROM deletion_requests "
-                    "WHERE trigger = 'parent_request' AND request_type = 'delete' "
-                    "AND status = 'accepted'"
-                )
-            ).scalar()
-        )
+    return {
+        "request": get_request(request_id),
+        "purged_rows": counts,
+        "proof_files_removed": proof_files_removed,
+    }

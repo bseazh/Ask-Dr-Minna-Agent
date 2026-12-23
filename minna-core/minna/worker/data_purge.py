@@ -5,6 +5,16 @@ leaves a ``deletion_requests`` row behind; this worker drains the *pending*
 requests that other flows (batch import cleanup, retroactive withdrawal) leave
 behind, so nothing waits on a human to forget.
 
+C-3 (Task 10): the parent-submitted delete pipeline is NO LONGER drained here.
+An accepted parent request waits for a named ops human to call
+``POST /api/v1/admin/requests/{id}/execute`` with a second confirmation — that
+road hard-purges, tombstones the account (``users.status='deleted'``), revokes
+tokens, queues the upstream memory deletion and audits the executor (see
+``parent_requests.service.execute_delete_request``). The old
+``fetch_accepted_delete_requests`` / ``pending_parent_delete_count`` queue
+legs were retired with it; this worker keeps only the legacy
+``trigger='withdraw_consent'`` pending queue, untouched.
+
 Each run physically DELETEs ``session_memory`` / ``chat_messages`` /
 ``chat_sessions`` / ``action_plans`` / ``session_reports`` / ``payment_proofs``
 for the user (Phase 5 / FR-023: the durable dialogue memory goes with the
@@ -30,7 +40,6 @@ import logging
 from typing import Any
 
 from minna.db.adapters import get_storage
-from minna.domains.parent_requests import service as parent_requests_service
 from minna.domains.safety_admin import persistence
 from minna.domains.session_center import service as session_center
 
@@ -81,10 +90,11 @@ def process_pending_once(worker_id: str = "purge_worker", limit: int = 50) -> di
     archive turns past 90 days, FR-022); a sweep failure never blocks the
     withdrawal drain.
 
-    WP6.1 (P4/G-13): the parent-submitted pipeline adds a second queue —
-    ``trigger='parent_request' AND request_type='delete' AND status='accepted'``.
-    A freshly submitted request sits at ``submitted`` and is NEVER touched by
-    this worker; only an ops accept moves it into the drain below.
+    C-3 (Task 10): only the legacy ``trigger='withdraw_consent'`` pending
+    queue is drained here. Parent-submitted requests are NEVER touched by
+    this worker — not the ``submitted`` ones (G-13) and, since the C-3
+    retirement, not the ``accepted`` ones either: those wait for a named ops
+    human to execute the delete with a second confirmation.
     """
     processed = []
     failed = []
@@ -94,25 +104,16 @@ def process_pending_once(worker_id: str = "purge_worker", limit: int = 50) -> di
     except Exception as exc:  # noqa: BLE001 - retention sweep must not block the drain
         logger.warning("retention purge failed reason=%s", str(exc)[:MAX_ERROR_CHARS])
     requests = persistence.fetch_pending_deletion_requests(limit=max(1, int(limit)))
-    requests += parent_requests_service.fetch_accepted_delete_requests(limit=max(1, int(limit)))
     for request in requests:
         try:
             proof_keys = persistence.fetch_user_proof_keys(request["user_id"])
             counts = persistence.purge_user_rows(request["user_id"])
-            if request.get("trigger") == "parent_request":
-                parent_requests_service.mark_parent_request_purged(
-                    request_id=request["id"],
-                    school_id=request.get("school_id"),
-                    user_id=request["user_id"],
-                    counts=counts,
-                )
-            else:
-                persistence.mark_deletion_request_purged(
-                    request_id=request["id"],
-                    school_id=request.get("school_id"),
-                    user_id=request["user_id"],
-                    counts=counts,
-                )
+            persistence.mark_deletion_request_purged(
+                request_id=request["id"],
+                school_id=request.get("school_id"),
+                user_id=request["user_id"],
+                counts=counts,
+            )
             processed.append(
                 {
                     "request_id": request["id"],
@@ -124,7 +125,6 @@ def process_pending_once(worker_id: str = "purge_worker", limit: int = 50) -> di
             logger.warning("data_purge failed request=%s reason=%s", request["id"], str(exc)[:120])
             failed.append({"request_id": request["id"], "error": str(exc)[:MAX_ERROR_CHARS]})
     remaining = len(persistence.fetch_pending_deletion_requests(limit=max(1, int(limit))))
-    remaining += parent_requests_service.pending_parent_delete_count()
     return {
         "backend": "postgres",
         "processed": processed,

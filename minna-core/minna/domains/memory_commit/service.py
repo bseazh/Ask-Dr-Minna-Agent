@@ -67,6 +67,10 @@ REASON_ENDED_BACKFILL = "ended_backfill"
 REASON_PATROL = "patrol"
 REASON_PARENT_DISABLED = "parent_disabled"
 REASON_WITHDRAWN = "consent_withdrawn"
+# C-3 (Task 10): the second caller of enqueue_purge_jobs_for_user — an ops
+# human executing a parent's accepted delete request hard-purges the local
+# rows and queues the upstream long-term-memory deletion under this code.
+REASON_PARENT_REQUEST = "parent_request"
 REASON_SWITCH_OFF = "master_switch_off"
 REASON_ARCHIVE_FAILED = "archive_failed"
 REASON_TASK_TIMEOUT = "task_timeout"
@@ -1160,6 +1164,11 @@ def enqueue_purge_jobs_for_user(
     withdrawal can never fail because OpenViking is down — the deletion itself
     is executed by :func:`process_pending_purge_jobs` and retried until it
     succeeds (Spec N-6: registered, queryable, never silent).
+
+    Two callers: the consent withdrawal (``reason_code='consent_withdrawn'``)
+    and, since C-3, the ops execution of a parent delete request
+    (``reason_code='parent_request'`` — the old worker path never queued these
+    at all; ``parent_requests.service.execute_delete_request`` does now).
 
     Called BEFORE the local purge deletes the conversation rows: the session
     ids are read from ``chat_sessions`` here.

@@ -37,3 +37,9 @@ C-3 裁决 R5（删除申请受理后家长全部接口 401 `ACCOUNT_DELETING`�
 既有行为未受影响、无需处理的：`trigger='withdraw_consent'` 的撤回行不触发拦截；`purged` 的父请求行**会**继续拦截（受理→purged→墓碑翻转之间不留窗口），墓碑（`users.status='deleted'` → `ACCOUNT_DELETED`）由 Task 10 写入，Task 9 已实现读取侧。
 
 只登记不修（超出 Task 9 的 Interfaces）：计划 Review Focus 第 4 条说被拦截家长「用密码登录」这条路也要拒（测试归 Task 9/10），但两个任务的 brief 都没把 `admin_users.service.authenticate_password` 列进改动面，`POST /api/v1/auth/password/login` 今天仍会给受理删除的家长签发新 token（该 token 第一次使用时才被 `get_current_actor` 拒掉）。补拦截需要一个 brief 明确授权，因为密码登录是家长与员工共用入口，加检查的位置和错误码要和 R5 对齐后拍板。
+
+## C-3 口径变更：运营执行删除 + 二次确认 + 硬删（2026-12-23，Task 10）
+
+C-3 裁决（R2/R3）使 `tests/domains/test_parent_requests.py::test_delete_request_full_pipeline` 第 4 步预期按新口径重写（第 5 步已于 Task 9 按计划改写）：worker 跑完后申请仍是 `accepted`、计划还在、家长 token 已被拒（401）——**旧的「受理后由后台任务 30 秒内自动清理」已下线**：`fetch_accepted_delete_requests`、`pending_parent_delete_count`、worker `process_pending_once` 里消费 accepted 申请的两行，以及同一条路径的落表函数 `mark_parent_request_purged`（写 purged+审计但 actor_id=None）一并删除；撤回同意路径（`trigger='withdraw_consent'`）一字未动。执行删除现在是唯一从 accepted 到 purged 的转移：`POST /api/v1/admin/requests/{id}/execute`（仅 OPS，`confirm: StrictBool`，缺二次确认 409 `CONFIRM_REQUIRED` 且数据不动），硬删对话数据、落墓碑 `users.status='deleted'`、吊销全部 token、排队上游长期记忆删除（`reason_code='parent_request'`）、审计记录执行运营（actor_id=运营）。执行语义本身是规格要求，不是登记项；登记的是与 brief 的一处偏差：
+
+1. brief 的 `test_hard_delete_requires_confirm_then_blocks_login` 原文断言「受理后家长打 /execute 得 403」，但 D-F14-2 的拦截在 `get_current_actor` 里先于角色检查（Task 9 既定顺序，本文件上一节第 1 条同一事实）：受理后家长的请求先得到 401 `ACCOUNT_DELETING`，403 的角色检查根本到不了；要出 403 就得改检查顺序，会破坏 Task 9 的测试。经确认按实际语义落测试：家长探针改断 401 `ACCOUNT_DELETING`，reviewer 探针保持 403 `FORBIDDEN_ROLE`；另补引擎侧 `POST /api/v1/internal/identity/verify` 在墓碑态同样 401 `ACCOUNT_DELETED` 的探针（跨服务约定：同一条规则两条通道都要有测试）。

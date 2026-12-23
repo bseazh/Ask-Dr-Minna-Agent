@@ -5347,7 +5347,7 @@
         "tags": [
           "domain:parent_requests"
         ],
-        "summary": "运营受理：唯一进入 accepted 的转移；delete 申请自此才交给清理任务",
+        "summary": "运营受理：唯一进入 accepted 的转移；受理后仍须运营二次确认执行删除（C-3）",
         "operationId": "accept_request_api_v1_admin_requests__request_id__accept_post",
         "parameters": [
           {
@@ -5383,6 +5383,74 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/RequestEntry"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/requests/{request_id}/execute": {
+      "post": {
+        "tags": [
+          "domain:parent_requests"
+        ],
+        "summary": "运营执行删除（C-3）：二次确认后硬删对话数据并落墓碑，旧 token / 引擎校验 / 重新验证码登录一律被拒，上游长期记忆排队删除",
+        "operationId": "execute_request_api_v1_admin_requests__request_id__execute_post",
+        "parameters": [
+          {
+            "name": "request_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Request Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExecuteRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExecuteResponse"
                 }
               }
             }
@@ -8350,6 +8418,44 @@
         },
         "type": "object",
         "title": "EmergencyTriggerRequest"
+      },
+      "ExecuteRequest": {
+        "properties": {
+          "confirm": {
+            "type": "boolean",
+            "title": "Confirm"
+          }
+        },
+        "type": "object",
+        "required": [
+          "confirm"
+        ],
+        "title": "ExecuteRequest"
+      },
+      "ExecuteResponse": {
+        "properties": {
+          "request": {
+            "$ref": "#/components/schemas/RequestEntry"
+          },
+          "purged_rows": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Purged Rows"
+          },
+          "proof_files_removed": {
+            "type": "integer",
+            "title": "Proof Files Removed"
+          }
+        },
+        "type": "object",
+        "required": [
+          "request",
+          "purged_rows",
+          "proof_files_removed"
+        ],
+        "title": "ExecuteResponse"
       },
       "FindRequest": {
         "properties": {

@@ -2,8 +2,11 @@
 
 Parent: ``POST /api/v1/requests`` (submit delete/export), ``GET /api/v1/requests/me``.
 Ops: ``GET /api/v1/admin/requests`` (worklist), ``POST /api/v1/admin/requests/{id}/accept``
-(the ONLY transition into ``accepted`` — and the worker only consumes accepted
-deletes), ``GET /api/v1/admin/requests/{id}/export`` (structured copy).
+(the ONLY transition into ``accepted``), ``POST /api/v1/admin/requests/{id}/execute``
+(C-3: the ONLY transition from ``accepted`` to ``purged`` — a named ops human,
+a server-enforced second confirmation, hard purge + tombstone; the purge
+worker no longer consumes accepted parent requests),
+``GET /api/v1/admin/requests/{id}/export`` (structured copy).
 """
 from __future__ import annotations
 
@@ -12,7 +15,7 @@ from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, StrictBool
 
 from minna.domains.parent_requests import service
 from minna.shared.contracts import ActorContext, UserRole
@@ -38,6 +41,19 @@ class RequestEntry(BaseModel):
 
 class RequestListResponse(BaseModel):
     requests: list[RequestEntry]
+
+
+class ExecuteRequest(BaseModel):
+    # R3: the server-enforced second confirmation. StrictBool on purpose — a
+    # loose bool would wave "false"/0/"off" through Pydantic's coercions and
+    # one of them must never read as consent to hard-delete an account.
+    confirm: StrictBool
+
+
+class ExecuteResponse(BaseModel):
+    request: RequestEntry
+    purged_rows: dict[str, int]
+    proof_files_removed: int
 
 
 def _entry(data: dict[str, Any]) -> RequestEntry:
@@ -102,7 +118,7 @@ def list_requests(
 
 @router.post(
     "/api/v1/admin/requests/{request_id}/accept",
-    summary="运营受理：唯一进入 accepted 的转移；delete 申请自此才交给清理任务",
+    summary="运营受理：唯一进入 accepted 的转移；受理后仍须运营二次确认执行删除（C-3）",
     response_model=RequestEntry,
 )
 def accept_request(
@@ -117,6 +133,46 @@ def accept_request(
                     "message": "申请不存在或不是「已提交待受理」状态。"},
         )
     return _entry(accepted)
+
+
+@router.post(
+    "/api/v1/admin/requests/{request_id}/execute",
+    summary="运营执行删除（C-3）：二次确认后硬删对话数据并落墓碑，"
+            "旧 token / 引擎校验 / 重新验证码登录一律被拒，上游长期记忆排队删除",
+    response_model=ExecuteResponse,
+)
+def execute_request(
+    request_id: str,
+    payload: ExecuteRequest,
+    actor: ActorContext = Depends(require_roles(UserRole.OPS)),
+) -> ExecuteResponse:
+    # R3: the second confirmation is enforced server-side, BEFORE anything is
+    # touched — a refused execute must leave the data exactly as it was.
+    if payload.confirm is False:
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "CONFIRM_REQUIRED",
+                    "message": "缺少二次确认（confirm: true），未执行任何删除。"},
+        )
+    try:
+        result = service.execute_delete_request(request_id, actor_id=actor.user_id)
+    except LookupError:
+        raise HTTPException(
+            status_code=404,
+            detail={"code": "REQUEST_NOT_FOUND",
+                    "message": "申请不存在或不是家长的删除申请。"},
+        ) from None
+    except ValueError:
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "REQUEST_NOT_ACCEPTED",
+                    "message": "只有「已受理」的删除申请可以执行。"},
+        ) from None
+    return ExecuteResponse(
+        request=_entry(result["request"]),
+        purged_rows=result["purged_rows"],
+        proof_files_removed=result["proof_files_removed"],
+    )
 
 
 @router.get(
