@@ -168,6 +168,14 @@ const router = createRouter({
           component: () => import('../pages/admin/UsersPage.vue'),
           meta: { workbenchKicker: 'admin.users.kicker', workbenchTitle: 'admin.users.title' },
         },
+        // ---- F14 / C-3 (Task 11): ops data-requests worklist with the
+        // execute-delete second confirmation. ----
+        {
+          path: 'requests',
+          name: 'admin-requests',
+          component: () => import('../pages/admin/DataRequestsPage.vue'),
+          meta: { workbenchKicker: 'admin.requests.kicker', workbenchTitle: 'admin.requests.title' },
+        },
         {
           path: 'invites',
           name: 'admin-invites',

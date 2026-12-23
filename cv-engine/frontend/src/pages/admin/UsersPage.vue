@@ -99,6 +99,14 @@ function balanceLabel(seconds: number): string {
   return `${Math.round(seconds / 60)} ${t('u.minutes')}`
 }
 
+// F14 / C-3: executed deletes leave a `deleted` tombstone account — the row
+// stays visible for audit, but its lifecycle actions are gone.
+function statusLabel(status: string): string {
+  if (status === 'active') return t('admin.users.active')
+  if (status === 'deleted') return t('admin.users.deleted')
+  return t('admin.users.suspended')
+}
+
 async function applyRole(row: AdminUserRow): Promise<void> {
   const role = roleDrafts.value[row.id]
   if (!role || role === row.role) return
@@ -252,36 +260,39 @@ async function act(userId: string, action: () => Promise<unknown>, okMessage: st
               </td>
               <td>
                 <span class="tag" :class="row.status === 'active' ? 'tag--green' : 'tag--red'">
-                  {{ row.status === 'active' ? t('admin.users.active') : t('admin.users.suspended') }}
+                  {{ statusLabel(row.status) }}
                 </span>
               </td>
               <td>{{ balanceLabel(row.balance_seconds) }}</td>
               <td class="muted-cell">{{ row.created_at?.slice(0, 10) }}</td>
               <td>
                 <div class="action-cell">
-                  <button type="button" class="chip-button" :disabled="actingId === row.id" @click="toggleStatus(row)">
-                    {{ row.status === 'active' ? t('admin.users.suspend') : t('admin.users.activate') }}
-                  </button>
-                  <button type="button" class="chip-button" :disabled="actingId === row.id" @click="resetPassword(row)">
-                    {{ t('admin.users.resetPassword') }}
-                  </button>
-                  <span class="grant-cell">
-                    <input
-                      v-model="minutesDrafts[row.id]"
-                      type="number"
-                      class="field-input minutes-input"
-                      :placeholder="t('admin.users.minutesPlaceholder')"
-                      :aria-label="t('admin.users.grantMinutes')"
-                    />
-                    <button
-                      type="button"
-                      class="chip-button chip-button--solid"
-                      :disabled="actingId === row.id || !(minutesDrafts[row.id] ?? '').trim()"
-                      @click="grantMinutes(row)"
-                    >
-                      {{ t('admin.users.grantMinutes') }}
+                  <template v-if="row.status !== 'deleted'">
+                    <button type="button" class="chip-button" :disabled="actingId === row.id" @click="toggleStatus(row)">
+                      {{ row.status === 'active' ? t('admin.users.suspend') : t('admin.users.activate') }}
                     </button>
-                  </span>
+                    <button type="button" class="chip-button" :disabled="actingId === row.id" @click="resetPassword(row)">
+                      {{ t('admin.users.resetPassword') }}
+                    </button>
+                    <span class="grant-cell">
+                      <input
+                        v-model="minutesDrafts[row.id]"
+                        type="number"
+                        class="field-input minutes-input"
+                        :placeholder="t('admin.users.minutesPlaceholder')"
+                        :aria-label="t('admin.users.grantMinutes')"
+                      />
+                      <button
+                        type="button"
+                        class="chip-button chip-button--solid"
+                        :disabled="actingId === row.id || !(minutesDrafts[row.id] ?? '').trim()"
+                        @click="grantMinutes(row)"
+                      >
+                        {{ t('admin.users.grantMinutes') }}
+                      </button>
+                    </span>
+                  </template>
+                  <span v-else class="muted-cell">—</span>
                 </div>
               </td>
             </tr>

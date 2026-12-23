@@ -25,6 +25,9 @@ const NAV_ITEMS: NavItem[] = [
   { path: '/admin/review', labelKey: 'admin.workbench.navReview', icon: 'review' },
   { path: '/admin/articles', labelKey: 'admin.workbench.navArticles', icon: 'articles' },
   { path: '/admin/users', labelKey: 'admin.workbench.navUsers', icon: 'users' },
+  // F14 / C-3: the data-requests worklist reuses the users icon (same
+  // parent-accounts family).
+  { path: '/admin/requests', labelKey: 'admin.workbench.navRequests', icon: 'users' },
   { path: '/admin/invites', labelKey: 'admin.workbench.navInvites', icon: 'invites' },
   { path: '/admin/alerts', labelKey: 'admin.workbench.navAlerts', icon: 'alerts' },
   { path: '/admin/pilot', labelKey: 'admin.workbench.navPilot', icon: 'pilot' },
