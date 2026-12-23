@@ -108,8 +108,6 @@ def test_put_off_cancels_pending_memory_jobs(client, monkeypatch):
     uid, headers = login_and_consent(client, phone="+8613800177003")
 
     # Seed one pending commit job through the real enqueue path.
-    from minna.domains.memory_commit import service as mcs
-
     monkeypatch.setenv("MINNA_LONGTERM_MEMORY_ENABLED", "1")
     job = mcs.enqueue_commit(
         "ses_w16_memset_cancel", reason_code=mcs.REASON_EXPLICIT_FINISH,
@@ -197,7 +195,7 @@ def test_off_period_boundaries_decide_backfill_eligibility(client, monkeypatch):
     client.put("/api/v1/memory/setting", json={"memory_enabled": False}, headers=headers)
     client.put("/api/v1/memory/setting", json={"memory_enabled": True}, headers=headers)
     first, second = db_rows("parent_memory_off_periods", order_by="off_at")
-    assert second["off_at"] >= first["on_at"]
+    assert second["off_at"] > first["on_at"]
 
     sids = {
         "before": _ended_conversation_at(client, headers, first["off_at"] - timedelta(seconds=1)),

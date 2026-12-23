@@ -14,7 +14,7 @@ from sqlalchemy import text
 from minna.db.models import SCHOOL_ID_INDEX_TABLES
 from minna.db.session import get_engine
 
-EXPECTED_INDEX_COUNT = 19
+EXPECTED_INDEX_COUNT = 20
 
 
 def test_nineteen_school_id_indexes_exist_in_the_database():

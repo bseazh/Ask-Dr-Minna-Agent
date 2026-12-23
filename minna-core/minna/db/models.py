@@ -568,6 +568,8 @@ SCHOOL_ID_INDEX_TABLES: tuple[type, ...] = (
     JobQueue,
     MemoryCommitJob,
     ParentMemorySetting,
+    # Added with its table in migration 0011 (not 0007).
+    ParentMemoryOffPeriod,
 )
 for _model in SCHOOL_ID_INDEX_TABLES:
     Index(f"ix_{_model.__tablename__}_school", _model.school_id)

@@ -532,18 +532,6 @@ def _cancel_active_jobs(session: Any, user_id: str, reason_code: str) -> int:
     return int(result.rowcount or 0)
 
 
-def cancel_jobs_for_user(user_id: str, reason_code: str = REASON_PARENT_DISABLED) -> int:
-    """Cancel every active commit job of one parent (memory switched off).
-
-    Standalone form of :func:`_cancel_active_jobs` in its own transaction; the
-    switch path itself cancels inside :func:`set_memory_enabled`'s transaction.
-    """
-    with get_session_factory()() as session:
-        cancelled = _cancel_active_jobs(session, user_id, reason_code)
-        session.commit()
-    return cancelled
-
-
 # ---------------------------------------------------------------------------
 # triggers 3+4: idle window and ended-session backfill (worker tick queries)
 # ---------------------------------------------------------------------------

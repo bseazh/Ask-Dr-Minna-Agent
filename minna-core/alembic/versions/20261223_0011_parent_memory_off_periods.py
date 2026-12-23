@@ -16,7 +16,7 @@ every conversation whose ``ended_at`` falls inside any ``[off_at, on_at)``
 period and keeps working for all the others.
 
 Only timestamps and ids are stored — never conversation or memory content.
-Additive only: one new table plus its lookup index.
+Additive only: one new table plus its lookup index and its school index.
 
 Revision ID: 0011_parent_memory_off_periods
 Revises: 0010_member_cap_default_50
@@ -51,6 +51,14 @@ CREATE_OFF_PERIODS_INDEX = (
     "ON parent_memory_off_periods (user_id, off_at)"
 )
 
+# Repo convention (WP6.1 / DB-2): every business table that carries school_id
+# has its single-column ix_<table>_school index, like the 19 tables of 0007.
+CREATE_OFF_PERIODS_SCHOOL_INDEX = (
+    "CREATE INDEX IF NOT EXISTS ix_parent_memory_off_periods_school "
+    "ON parent_memory_off_periods (school_id)"
+)
+
+DROP_OFF_PERIODS_SCHOOL_INDEX = "DROP INDEX IF EXISTS ix_parent_memory_off_periods_school"
 DROP_OFF_PERIODS_INDEX = "DROP INDEX IF EXISTS ix_parent_memory_off_periods_user_off"
 DROP_OFF_PERIODS = "DROP TABLE IF EXISTS parent_memory_off_periods"
 
@@ -58,8 +66,10 @@ DROP_OFF_PERIODS = "DROP TABLE IF EXISTS parent_memory_off_periods"
 def upgrade() -> None:
     op.execute(CREATE_OFF_PERIODS)
     op.execute(CREATE_OFF_PERIODS_INDEX)
+    op.execute(CREATE_OFF_PERIODS_SCHOOL_INDEX)
 
 
 def downgrade() -> None:
+    op.execute(DROP_OFF_PERIODS_SCHOOL_INDEX)
     op.execute(DROP_OFF_PERIODS_INDEX)
     op.execute(DROP_OFF_PERIODS)
