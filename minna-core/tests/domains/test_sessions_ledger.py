@@ -224,6 +224,82 @@ def test_t05_02b_reminder_after_balance_already_dropped(client):
 
 
 # ---------------------------------------------------------------------------
+# D-F12-1 · the exact 120/121 boundary and the first-tick-zero case
+# ---------------------------------------------------------------------------
+
+
+def test_two_minute_boundary_120_vs_121(client):
+    """D-F12-1 (characterization): the reminder window is closed on both ends —
+    projected 121 (one second above) stays silent, projected exactly 120 fires
+    once and latches ``warning_2min_sent``, and any later tick stays silent."""
+    _, headers = login_and_consent(client, phone="+8613700001101")  # 1200s welcome grant
+    sid = client.post(
+        "/api/v1/sessions/admit", json={"mode": "avatar_video"}, headers=headers
+    ).json()["session_id"]
+    client.post(f"/api/v1/sessions/{sid}/first-utterance", headers=headers)
+    from db_helpers import db_scalar
+
+    # 1200 - 1079 = 121 remaining: a second above the window — no reminder, no latch.
+    early = client.post(
+        f"/api/v1/sessions/{sid}/tick?elapsed_seconds=1079", headers=headers
+    ).json()
+    assert early["projected_remaining_seconds"] == 121
+    assert early["two_minute_reminder"] is None
+    assert early["degrade_to_audio"] is False
+    assert (
+        db_scalar("SELECT warning_2min_sent FROM chat_sessions WHERE id = :sid", {"sid": sid})
+        is False
+    )
+
+    # 1200 - 1080 = 120 remaining: the closed end of the window — fires exactly once.
+    warned = client.post(
+        f"/api/v1/sessions/{sid}/tick?elapsed_seconds=1080", headers=headers
+    ).json()
+    assert warned["projected_remaining_seconds"] == 120
+    assert warned["two_minute_reminder"] == TWO_MINUTE_REMINDER_COPY
+    assert warned["degrade_to_audio"] is False
+    assert (
+        db_scalar("SELECT warning_2min_sent FROM chat_sessions WHERE id = :sid", {"sid": sid})
+        is True
+    )
+
+    # Latched: a later tick inside the window never repeats the reminder.
+    again = client.post(
+        f"/api/v1/sessions/{sid}/tick?elapsed_seconds=1085", headers=headers
+    ).json()
+    assert again["projected_remaining_seconds"] == 115
+    assert again["two_minute_reminder"] is None
+    assert again["degrade_to_audio"] is False
+
+
+def test_first_tick_zero_degrades_without_reminder(client):
+    """D-F12-1 (characterization): a first tick that already exhausts the
+    balance lands on projected 0 — degrade straight to audio, and never the
+    reminder (the 0 case is excluded from the reminder window)."""
+    _, headers = login_and_consent(client, phone="+8613700001102")  # 1200s welcome grant
+    sid = client.post(
+        "/api/v1/sessions/admit", json={"mode": "avatar_video"}, headers=headers
+    ).json()["session_id"]
+    client.post(f"/api/v1/sessions/{sid}/first-utterance", headers=headers)
+
+    burned = client.post(
+        f"/api/v1/sessions/{sid}/tick?elapsed_seconds=1200", headers=headers
+    ).json()
+    assert burned["projected_remaining_seconds"] == 0
+    assert burned["two_minute_reminder"] is None
+    assert burned["degrade_to_audio"] is True
+    assert burned["audio_continue_copy"] == AUDIO_CONTINUE_COPY
+    assert burned["status"] == "degraded_audio"
+
+    from db_helpers import db_rows
+
+    row = db_rows("chat_sessions", where="id = :sid", params={"sid": sid})[0]
+    assert row["status"] == "degraded_audio"
+    assert row["free_audio_offered"] is True
+    assert row["warning_2min_sent"] is False  # degrade is not a reminder
+
+
+# ---------------------------------------------------------------------------
 # T-05-03 · repeated finish callbacks deduct exactly once
 # ---------------------------------------------------------------------------
 
