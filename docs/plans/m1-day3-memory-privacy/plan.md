@@ -806,7 +806,7 @@ git commit -m "test(frontend): F22 AI badge — lock en-US / zh-TW copy on all t
 - Produces: 部分唯一索引 `uq_deletion_requests_open_parent ON deletion_requests (user_id, request_type) WHERE trigger = 'parent_request' AND status IN ('submitted', 'accepted')`；ORM 侧声明同一条 `Index(..., unique=True, postgresql_where=sa_text(...))`。
 - Produces: `service._has_open_request(session, user_id: str, request_type: str) -> bool`（把现有的 SELECT 搬进来；测试靠替换它来卡住时间点）。
 - `submit_request`：插入撞唯一索引时（`IntegrityError`）回滚并返回 `None`（路由照旧映射 409）。
-- 迁移 revision `0012_deletion_request_open_unique`，`down_revision = "0011_parent_memory_off_periods"`。
+- 迁移 revision `0012_deletion_open_unique`，`down_revision = "0011_parent_memory_off_periods"`。（注：完整名字 `0012_deletion_request_open_unique` 33 字符超出 Alembic 的 revision 长度上限，故文件名保留全名、revision 用截短形式——迁移文件头部注释有说明。）
 
 - [ ] **Step 1: 写失败的测试**（顶部补 `import threading`、`from concurrent.futures import ThreadPoolExecutor`、`from db_helpers import db_rows`、`from minna.domains.parent_requests import service as parent_requests_service`）
 

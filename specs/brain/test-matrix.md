@@ -11,6 +11,6 @@
 | AC-BR-05 | 历史窗映射与截断 | `buildHistoryWindow` | unit(前端) | PASS |
 | AC-BR-08 | 断连降级 | `test_brain_lang_and_degrade.py` | unit(minna-core) | PASS |
 | AC-BR-06 | 会话键跨通道 | `test_brain_meta_tap.py` | unit(voice-agent) | PASS |
-| AC-BR-07 | F12/F18/F14/F19 口径 | （边界清单 87 条内对应条目） | RED 队列 | **RED（待实现）** |
+| AC-BR-07 | F12/F18/F19 口径（F14 一项已实现，移入 auth-consent 规格） | （边界清单 87 条内对应条目） | RED 队列 | **RED（待实现）** |
 | AC-BR-04 | 裸书名两道门拦截（D-F09-1 已修） | `test_bare_book_title_without_trigger_word_is_scrubbed` | unit(minna-core) | PASS |
 | AC-BR-04 | 端到端引用卡 | `e2e/wave16-citations-captions.spec.ts` | e2e | 环境受限（KI-2） |

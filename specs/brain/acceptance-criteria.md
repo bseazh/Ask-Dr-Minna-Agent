@@ -6,5 +6,5 @@
 - **AC-BR-04**（BR-3）检索两段 meta（searching→citations）；引用卡过脱敏（无 viking://、.md、英文 slug、emoji）。
 - **AC-BR-05**（BR-4）多轮历史窗 ≤4 轮、每条 ≤500 字、parent→user 其余→assistant。
 - **AC-BR-06**（BR-5）跨通道会话键一致（文字 header / 语音 metadata）。
-- **AC-BR-07**（BR-6, RED 队列）F12 按注册日重置 / F18 先语义判定超时一律上报 / F14 硬删+二次确认 / F19 含结束日次日 0 点拦——**口径已裁决未实现，测试先写（RED），实现后转 GREEN**。
+- **AC-BR-07**（BR-6, RED 队列）F12 按注册日重置 / F18 先语义判定超时一律上报 / F19 含结束日次日 0 点拦——**口径已裁决未实现，测试先写（RED），实现后转 GREEN**。F14 硬删+二次确认一项已实现，移入 auth-consent 规格的 AC-AU-08（`specs/auth-consent/acceptance-criteria.md`），本规格不再追踪。
 - **AC-BR-08**（BR-3）OpenViking 断连/402 降级到 local fallback，不 5xx。

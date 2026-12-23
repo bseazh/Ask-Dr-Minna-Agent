@@ -10,3 +10,5 @@
 | AC4 | 密码规则：≥8 位含字母和数字（仅设密码时校验，登录不校验旧短密码） | WP2 `[测试:前端 isWeakPassword]` |
 | AC5 | 登录失败/注册失败必须留在本页内联报错，不触发 401 跳转漏斗 | parentAuth.ts 设计注释 `[测试:前端 parentPasswordLogin]` |
 | AC6 | 客户端自报角色不再被信任（G-1：两个旁路接口已下线）；默认密码账号上线时停用 | 里程碑一 spec 修订 3 |
+| AC7 | 长期记忆开关是严格布尔（非布尔 422 且存量值不变），「关闭期」决定记忆边界：关闭期间结束的会话不入长期记忆、重开后不补提交；重开后才结束的会话仍可补提交（漏提交安全网语义保留）；关开关与会话结束并发不留待处理任务 | 边界清单 F11（D-F11-1/3/4/5）`[测试:test_finish_while_switch_off_leaves_no_commit_job]`、`[测试:test_put_rejects_non_boolean]` |
+| AC8 | 删除/导出申请生命周期：同类型并发提交只成一条（201+409）；删除申请受理后家长全部接口 401 ACCOUNT_DELETING、引擎校验与 OTP 登录同拒（仅提交未受理、导出申请不受影响）；运营执行删除须服务端二次确认（confirm:false → 409 CONFIRM_REQUIRED 且数据不动），硬删落墓碑拒绝登录并审计执行运营 | 边界清单 F14（C-3/D-F14-1/D-F14-2）`[测试:test_concurrent_same_type_requests_yield_one_row]`、`[测试:test_hard_delete_requires_confirm_then_blocks_login]` |
