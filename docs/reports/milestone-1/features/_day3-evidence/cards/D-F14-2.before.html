@@ -33,8 +33,8 @@
     </tr></thead>
     <tbody>
       <tr><th class="rowlabel">输入</th>
-        <td style="display:none"><pre>家长提交删除申请 → 运营受理（accept）→ 家长用旧 token 访问 / 发消息 / 重新验证码登录</pre></td>
-        <td><pre>家长提交删除申请 → 运营受理（accept）→ 家长用旧 token 访问 / 发消息 / 重新验证码登录</pre></td></tr>
+        <td><pre>家长提交删除申请 → 运营受理（accept）→ 家长用旧 token 访问 / 发消息 / 重新验证码登录</pre></td>
+        <td style="display:none"><pre>家长提交删除申请 → 运营受理（accept）→ 家长用旧 token 访问 / 发消息 / 重新验证码登录</pre></td></tr>
       <tr><th class="rowlabel">状态码或返回</th>
         <td><pre>受理前 GET /requests/me=200；受理后=200，POST /plans=200，OTP 登录=200（拿到新 token）；对照：只提交未受理 GET /plans=200，只受理导出 GET /plans=200</pre><div class="steps"><div>GET /requests/me（提交后、受理前） → 200</div><div>POST /admin/requests/preq_b4b…/accept（ops） → 200</div><div>GET /requests/me（受理后） → 200</div><div>POST /plans（受理后，家长发计划） → 200</div><div>POST /auth/sms/verify otp=123456（重新登录） → 200</div><div>对照：只提交未受理 GET /plans → 200</div><div>对照：只受理导出 GET /plans → 200</div></div></td>
         <td style="display:none"><pre>受理前 GET /requests/me=200；受理后=401（ACCOUNT_DELETING），POST /plans=401（ACCOUNT_DELETING），OTP 登录=403（ACCOUNT_DELETING）；对照：只提交未受理 GET /plans=200，只受理导出 GET /plans=200</pre><div class="steps"><div>GET /requests/me（提交后、受理前） → 200</div><div>POST /admin/requests/preq_23a…/accept（ops） → 200</div><div>GET /requests/me（受理后） → 401（ACCOUNT_DELETING）</div><div>POST /plans（受理后，家长发计划） → 401（ACCOUNT_DELETING）</div><div>POST /auth/sms/verify otp=123456（重新登录） → 403（ACCOUNT_DELETING）</div><div>对照：只提交未受理 GET /plans → 200</div><div>对照：只受理导出 GET /plans → 200</div></div></td></tr>

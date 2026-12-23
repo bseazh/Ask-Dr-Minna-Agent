@@ -33,8 +33,8 @@
     </tr></thead>
     <tbody>
       <tr><th class="rowlabel">输入</th>
-        <td style="display:none"><pre>PUT /api/v1/memory/setting  body={&quot;memory_enabled&quot;: &quot;false&quot;}（家长 +8613800138001，假号段）</pre></td>
-        <td><pre>PUT /api/v1/memory/setting  body={&quot;memory_enabled&quot;: &quot;false&quot;}（家长 +8613800138001，假号段）</pre></td></tr>
+        <td><pre>PUT /api/v1/memory/setting  body={&quot;memory_enabled&quot;: &quot;false&quot;}（家长 +8613800138001，假号段）</pre></td>
+        <td style="display:none"><pre>PUT /api/v1/memory/setting  body={&quot;memory_enabled&quot;: &quot;false&quot;}（家长 +8613800138001，假号段）</pre></td></tr>
       <tr><th class="rowlabel">状态码或返回</th>
         <td><pre>200，GET 回读 memory_enabled=False</pre><div class="steps"><div>GET /memory/setting（改前初值） → 200</div><div>PUT body={&quot;memory_enabled&quot;: &quot;false&quot;} → 200</div><div>GET /memory/setting（之后） → 200</div></div></td>
         <td style="display:none"><pre>422，GET 回读 memory_enabled=True</pre><div class="steps"><div>GET /memory/setting（改前初值） → 200</div><div>PUT body={&quot;memory_enabled&quot;: &quot;false&quot;} → 422</div><div>GET /memory/setting（之后） → 200</div></div></td></tr>

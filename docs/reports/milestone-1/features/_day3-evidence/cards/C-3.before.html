@@ -33,8 +33,8 @@
     </tr></thead>
     <tbody>
       <tr><th class="rowlabel">输入</th>
-        <td style="display:none"><pre>运营 POST /admin/requests/{id}/execute（未受理→受理→confirm=false→confirm=&quot;true&quot;→confirm=true）；受理后跑一轮清理任务</pre></td>
-        <td><pre>运营 POST /admin/requests/{id}/execute（未受理→受理→confirm=false→confirm=&quot;true&quot;→confirm=true）；受理后跑一轮清理任务</pre></td></tr>
+        <td><pre>运营 POST /admin/requests/{id}/execute（未受理→受理→confirm=false→confirm=&quot;true&quot;→confirm=true）；受理后跑一轮清理任务</pre></td>
+        <td style="display:none"><pre>运营 POST /admin/requests/{id}/execute（未受理→受理→confirm=false→confirm=&quot;true&quot;→confirm=true）；受理后跑一轮清理任务</pre></td></tr>
       <tr><th class="rowlabel">状态码或返回</th>
         <td><pre>未受理时 execute=404；受理后跑清理任务：申请状态=purged、计划 0 条；confirm=false execute=404（计划仍 0 条）；confirm=&quot;true&quot; execute=404；正式 execute=404；旧 token GET /plans=200；OTP 登录=200；users.status=active</pre><div class="steps"><div>execute（受理前） → 404</div><div>accept（ops） → 200</div><div>清理任务 process_pending_once()（受理后） → 200（处理后申请状态=purged，计划剩 0 条）</div><div>execute body={&quot;confirm&quot;: false} → 404</div><div>execute body={&quot;confirm&quot;: &quot;true&quot;} → 404</div><div>execute body={&quot;confirm&quot;: true} → 404</div><div>旧 token GET /plans → 200</div><div>POST /auth/sms/verify otp=123456 → 200</div></div></td>
         <td style="display:none"><pre>未受理时 execute=409（REQUEST_NOT_ACCEPTED）；受理后跑清理任务：申请状态=accepted、计划 1 条；confirm=false execute=409（CONFIRM_REQUIRED）（计划仍 1 条）；confirm=&quot;true&quot; execute=422；正式 execute=200；旧 token GET /plans=401（ACCOUNT_DELETED）；OTP 登录=403（ACCOUNT_DELETED）；users.status=deleted</pre><div class="steps"><div>execute（受理前） → 409（REQUEST_NOT_ACCEPTED）</div><div>accept（ops） → 200</div><div>清理任务 process_pending_once()（受理后） → 200（处理后申请状态=accepted，计划剩 1 条）</div><div>execute body={&quot;confirm&quot;: false} → 409（CONFIRM_REQUIRED）</div><div>execute body={&quot;confirm&quot;: &quot;true&quot;} → 422</div><div>execute body={&quot;confirm&quot;: true} → 200</div><div>旧 token GET /plans → 401（ACCOUNT_DELETED）</div><div>POST /auth/sms/verify otp=123456 → 403（ACCOUNT_DELETED）</div></div></td></tr>

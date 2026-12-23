@@ -25,6 +25,10 @@
 时间点上——不是靠概率碰运气。打点函数在两套代码里同名同签名：
   - D-F11-4: minna.domains.memory_commit.service.memory_enabled_for_user
   - D-F14-1: minna.domains.parent_requests.service._utcnow（先查后插之间的点）
+
+本脚本会对目标库 TRUNCATE 业务表：默认拒绝（default-deny）——MINNA_DATABASE_URL
+未设置、或指向两个证据库（minna_evidence / minna_base_evidence）以外的任何库时，
+在任何引擎建立之前直接退出（wipe 的缺省回退是 minna_dev，绝不允许碰到）。
 """
 from __future__ import annotations
 
@@ -43,6 +47,30 @@ from typing import Any
 os.environ["MINNA_ENV"] = "development"
 os.environ.setdefault("MINNA_MEMORY_UPDATE", "0")
 os.environ["MINNA_LONGTERM_MEMORY_ENABLED"] = "1"
+
+# ---- 默认拒（default-deny）：wipe() 会 TRUNCATE 业务表，只允许两个证据库 ----
+ALLOWED_EVIDENCE_DBS = ("minna_evidence", "minna_base_evidence")
+
+
+def _guard_evidence_db() -> str:
+    """在任何引擎/连接建立之前校验 MINNA_DATABASE_URL 指向的库名。"""
+    raw = os.environ.get("MINNA_DATABASE_URL", "").strip()
+    if not raw:
+        sys.exit(
+            "拒绝执行：MINNA_DATABASE_URL 未设置。wipe() 会 TRUNCATE 业务表，"
+            "未显式指定证据库时默认拒绝（get_engine() 的缺省回退是 minna_dev）。"
+            "请显式指向 minna_evidence 或 minna_base_evidence。"
+        )
+    dbname = raw.split("?", 1)[0].rstrip("/").rsplit("/", 1)[-1]
+    if dbname not in ALLOWED_EVIDENCE_DBS:
+        sys.exit(
+            f"拒绝执行：MINNA_DATABASE_URL 指向 {dbname!r}；本脚本只允许 "
+            f"{', '.join(ALLOWED_EVIDENCE_DBS)}（TRUNCATE 保护，default-deny）。"
+        )
+    return dbname
+
+
+EVIDENCE_DB = _guard_evidence_db()
 
 from fastapi.testclient import TestClient  # noqa: E402
 from sqlalchemy import text  # noqa: E402
@@ -742,7 +770,7 @@ def main() -> int:
         "side": SIDE,
         "captured_at": datetime.now(timezone.utc).isoformat(),
         "code_sha": code_tree_sha(),
-        "database": os.environ.get("MINNA_DATABASE_URL", "").split("/")[-1],
+        "database": EVIDENCE_DB,
         "keys": {},
     }
     for key in wanted:

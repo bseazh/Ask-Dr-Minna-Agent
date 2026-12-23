@@ -33,8 +33,8 @@
     </tr></thead>
     <tbody>
       <tr><th class="rowlabel">输入</th>
-        <td style="display:none"><pre>center.put_memory(facts={core_issue:&quot;回拨 13812345678&quot;, key_facts:[&quot;电话 138-1234-5678&quot;,&quot;孩子5岁&quot;], slots:{…&quot;妈妈 13912345678&quot;}, turn_count:3}, summary=&quot;家长留下手机号 13812345678&quot;)（假号段）</pre></td>
-        <td><pre>center.put_memory(facts={core_issue:&quot;回拨 13812345678&quot;, key_facts:[&quot;电话 138-1234-5678&quot;,&quot;孩子5岁&quot;], slots:{…&quot;妈妈 13912345678&quot;}, turn_count:3}, summary=&quot;家长留下手机号 13812345678&quot;)（假号段）</pre></td></tr>
+        <td><pre>center.put_memory(facts={core_issue:&quot;回拨 13812345678&quot;, key_facts:[&quot;电话 138-1234-5678&quot;,&quot;孩子5岁&quot;], slots:{…&quot;妈妈 13912345678&quot;}, turn_count:3}, summary=&quot;家长留下手机号 13812345678&quot;)（假号段）</pre></td>
+        <td style="display:none"><pre>center.put_memory(facts={core_issue:&quot;回拨 13812345678&quot;, key_facts:[&quot;电话 138-1234-5678&quot;,&quot;孩子5岁&quot;], slots:{…&quot;妈妈 13912345678&quot;}, turn_count:3}, summary=&quot;家长留下手机号 13812345678&quot;)（假号段）</pre></td></tr>
       <tr><th class="rowlabel">状态码或返回</th>
         <td><pre>session_memory 落库含原号码（未脱敏）；非隐私值 key_facts=[&quot;电话 138-1234-5678&quot;, &quot;孩子5岁&quot;]；数字值 turn_count=3；summary=&quot;家长留下手机号 13812345678&quot;</pre><div class="steps"><div>POST /sessions/admit → 200</div><div>put_memory(嵌套 facts + summary) → 200（直接服务调用（brain 同款入口））</div></div></td>
         <td style="display:none"><pre>session_memory 落库已脱敏（无原号码）；非隐私值 key_facts=[&quot;电话 [已脱敏]&quot;, &quot;孩子5岁&quot;]；数字值 turn_count=3；summary=&quot;家长留下手机号 [已脱敏]&quot;</pre><div class="steps"><div>POST /sessions/admit → 200</div><div>put_memory(嵌套 facts + summary) → 200（直接服务调用（brain 同款入口））</div></div></td></tr>

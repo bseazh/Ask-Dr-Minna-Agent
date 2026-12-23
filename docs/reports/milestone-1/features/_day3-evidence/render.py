@@ -138,7 +138,11 @@ def db_block(entry: dict) -> str:
 
 
 def side_only(html_text: str, only: str) -> str:
-    """从完整对比卡裁出单列（隐藏另一列的表头和数据格）：同一张对比卡的两个出口。"""
+    """从完整对比卡裁出单列（隐藏另一列的表头和数据格）：同一张对比卡的两个出口。
+
+    逐格按「位置」决定隐藏谁（td[0]=改前、td[1]=改后），不能用字符串替换——
+    两侧单元格内容相同时（如多数键的「输入」行）first-match 会把要保留的那格藏掉。
+    """
     import re
 
     if only == "both":
@@ -146,15 +150,20 @@ def side_only(html_text: str, only: str) -> str:
     drop = "after" if only == "before" else "before"
     text = html_text.replace(
         f'<th class="{drop}">', f'<th class="{drop}" style="display:none">', 1)
+    hide_idx = 1 if only == "before" else 0  # before 卡隐藏改后格，after 卡隐藏改前格
 
     def row_filter(m: re.Match) -> str:
-        row = m.group(0)
-        tds = re.findall(r"<td>.*?</td>", row, flags=re.S)
-        if len(tds) != 2:
-            return row
-        victim = tds[1] if only == "before" else tds[0]
-        styled = victim.replace("<td>", '<td style="display:none">', 1)
-        return row.replace(victim, styled, 1)
+        counter = {"i": 0}
+
+        def hide_victim(td_match: re.Match) -> str:
+            td = td_match.group(0)
+            idx = counter["i"]
+            counter["i"] += 1
+            if idx == hide_idx:
+                return td.replace("<td>", '<td style="display:none">', 1)
+            return td
+
+        return re.sub(r"<td>.*?</td>", hide_victim, m.group(0), flags=re.S)
 
     return re.sub(r"<tr><th class=\"rowlabel\">.*?</tr>", row_filter, text, flags=re.S)
 

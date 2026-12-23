@@ -50,6 +50,9 @@ OPS_PHONE = "+8613800138021"
 OPS_PASSWORD = os.environ.get("MINNA_EVIDENCE_OPS_PASSWORD", "")
 CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 
+# 默认拒（default-deny）：--db 只允许两个证据库——本脚本会按假号段清理数据行。
+ALLOWED_EVIDENCE_DBS = ("minna_evidence", "minna_base_evidence")
+
 # 固定假号段的旧申请/会话清理。minute_ledger 是 append-only（DELETE 被触发器拦、
 # 只有 TRUNCATE 放行），家长账号行因此保留复用：OTP 登录对已有账号就是再签发一个 token，
 # 幂等可重跑。
@@ -133,6 +136,13 @@ def main() -> int:
     parent_phone = "+8617700138031" if args.side == "after" else "+8617700138041"
     if not OPS_PASSWORD:
         print("需要 MINNA_EVIDENCE_OPS_PASSWORD（与 bootstrap_staff.py 播种时一致）", file=sys.stderr)
+        return 2
+    if args.db not in ALLOWED_EVIDENCE_DBS:
+        print(
+            f"拒绝执行：--db {args.db} 不在允许清单 {', '.join(ALLOWED_EVIDENCE_DBS)}"
+            "（本脚本会按假号段 DELETE 数据行，default-deny）",
+            file=sys.stderr,
+        )
         return 2
     out_dir = Path(args.out)
     out_dir.mkdir(parents=True, exist_ok=True)

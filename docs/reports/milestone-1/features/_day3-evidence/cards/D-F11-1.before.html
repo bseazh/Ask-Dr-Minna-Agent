@@ -33,8 +33,8 @@
     </tr></thead>
     <tbody>
       <tr><th class="rowlabel">输入</th>
-        <td style="display:none"><pre>PUT memory_enabled=false → admit+finish 会话A（关闭期内结束）→ PUT memory_enabled=true → 触发补提交 enqueue_ended_sessions()；对照：重开后 admit+finish 会话B</pre></td>
-        <td><pre>PUT memory_enabled=false → admit+finish 会话A（关闭期内结束）→ PUT memory_enabled=true → 触发补提交 enqueue_ended_sessions()；对照：重开后 admit+finish 会话B</pre></td></tr>
+        <td><pre>PUT memory_enabled=false → admit+finish 会话A（关闭期内结束）→ PUT memory_enabled=true → 触发补提交 enqueue_ended_sessions()；对照：重开后 admit+finish 会话B</pre></td>
+        <td style="display:none"><pre>PUT memory_enabled=false → admit+finish 会话A（关闭期内结束）→ PUT memory_enabled=true → 触发补提交 enqueue_ended_sessions()；对照：重开后 admit+finish 会话B</pre></td></tr>
       <tr><th class="rowlabel">状态码或返回</th>
         <td><pre>关闭期结束：0 条任务；重开后补提交 1 条；对照会话补提交 1 条</pre><div class="steps"><div>PUT memory_enabled=false → 200</div><div>会话A admit+finish（关闭期内结束） → 200</div><div>PUT memory_enabled=true → 200</div><div>enqueue_ended_sessions()（重开后） → 1（会话A 现有任务=[&#x27;pending&#x27;]）</div><div>enqueue_ended_sessions()（对照会话B） → 1（会话B 任务=[&#x27;pending&#x27;]）</div></div></td>
         <td style="display:none"><pre>关闭期结束：0 条任务；重开后补提交 0 条；对照会话补提交 1 条</pre><div class="steps"><div>PUT memory_enabled=false → 200</div><div>会话A admit+finish（关闭期内结束） → 200</div><div>PUT memory_enabled=true → 200</div><div>enqueue_ended_sessions()（重开后） → 0（会话A 现有任务=无）</div><div>enqueue_ended_sessions()（对照会话B） → 1（会话B 任务=[&#x27;pending&#x27;]）</div></div></td></tr>
