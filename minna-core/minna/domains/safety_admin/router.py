@@ -16,6 +16,7 @@ import hashlib
 import hmac
 import os
 import re
+from datetime import date
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -539,15 +540,32 @@ _DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 
 def _validate_pilot_dates(started: str | None, ends: str | None) -> None:
-    """Q-5: start and end are required TOGETHER as real ISO dates, end after
-    start. Unconfigured schools (both null) are allowed — the gate simply
-    stays off until ops saves a window."""
+    """Q-5 + F19 D-F19-3: start and end are required TOGETHER as *real*
+    calendar ISO dates — the regex shape check alone used to let impossible
+    dates (2026-02-30, month 13, Feb 29 in a non-leap year) through to the
+    DATE column, where PostgreSQL blew up as a 500; they now answer the same
+    422 INVALID_PILOT_DATE family before anything is written (a genuine leap
+    day such as 2028-02-29 is accepted). End after start. Unconfigured
+    schools (both null) are allowed — the gate simply stays off until ops
+    saves a window."""
     for name, value in (("pilot_started_at", started), ("pilot_ends_at", ends)):
-        if value is not None and not _DATE_RE.match(value):
+        if value is None:
+            continue
+        if not _DATE_RE.match(value):
             raise HTTPException(
                 status_code=422,
                 detail={"code": "INVALID_PILOT_DATE", "message": f"{name} 必须是 YYYY-MM-DD。"},
             )
+        try:
+            date.fromisoformat(value)
+        except ValueError:
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "code": "INVALID_PILOT_DATE",
+                    "message": f"{name} 不是真实存在的日历日期。",
+                },
+            ) from None
     if (started is None) != (ends is None):
         raise HTTPException(
             status_code=422,

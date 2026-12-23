@@ -407,3 +407,121 @@ def test_member_cap_defaults_to_50_for_new_school_rows(client):
     finally:
         with safety.get_engine().begin() as conn:
             conn.execute(safety.text("DELETE FROM schools WHERE id = 'sz_cap_default'"))
+
+
+# ---------------------------------------------------------------------------
+# F19 (D-F19-3): real calendar validation. The regex shape-check alone let
+# impossible dates (2026-02-30, month 13, Feb 29 in a non-leap year) reach
+# the DATE column and explode as a raw PostgreSQL failure (a 500 in
+# production). The router must answer 422 INVALID_PILOT_DATE instead.
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("started", "ends"),
+    [
+        ("2026-02-30", "2026-03-05"),  # February 30th does not exist
+        ("2026-13-01", "2026-13-10"),  # month 13
+        ("2026-02-29", "2026-03-05"),  # Feb 29 in a non-leap year (2026)
+    ],
+)
+def test_pilot_config_rejects_impossible_dates(client, started, ends):
+    """D-F19-3: an impossible calendar date is a 422 INVALID_PILOT_DATE,
+    raised before anything is written — never a DATE-column failure."""
+    _, ops_h = login_and_consent(client, phone="+861777010019", role="ops")
+
+    res = _put_pilot(client, ops_h, pilot_started_at=started, pilot_ends_at=ends)
+    assert res.status_code == 422, res.text
+    assert res.json()["detail"]["code"] == "INVALID_PILOT_DATE"
+
+    # Nothing was written: the school's window is still unconfigured.
+    read = _get_pilot(client, ops_h)
+    assert read.status_code == 200
+    assert read.json()["pilot_started_at"] is None
+    assert read.json()["pilot_ends_at"] is None
+
+
+def test_pilot_config_accepts_leap_day(client):
+    """Negative control for D-F19-3: real calendar validation must not
+    over-block — the genuine leap day 2028-02-29 is accepted verbatim."""
+    _, ops_h = login_and_consent(client, phone="+861777010019", role="ops")
+
+    res = _put_pilot(
+        client, ops_h, pilot_started_at="2028-02-29", pilot_ends_at="2028-03-31"
+    )
+    assert res.status_code == 200, res.text
+    assert res.json()["pilot_started_at"] == "2028-02-29"
+    assert res.json()["pilot_ends_at"] == "2028-03-31"
+    assert _get_pilot(client, ops_h).json()["pilot_started_at"] == "2028-02-29"
+
+
+# ---------------------------------------------------------------------------
+# C-4 window boundaries (characterization — the gate already behaves this
+# way; the pins make the ruling explicit): 「含结束日」 — admitting stays
+# allowed on the end day itself (today == ends) and on the start day
+# (today == started); blocking begins the day after the end (today > ends)
+# and before the start (today < started). Unit legs ride the injectable
+# ``pilot_admission_error(school, today=...)`` seam; the admit-route legs
+# use FIXED far-past / far-future windows so they never read the wall clock
+# (the legacy date.today() admit tests are the known N4 date-flakes — named,
+# not copied, and left for Task 7).
+# ---------------------------------------------------------------------------
+
+_WINDOW_START = date(2030, 5, 1)
+_WINDOW_END = date(2030, 6, 30)
+
+
+def _set_window(client, ops_h, started: date, ends: date) -> None:
+    res = _put_pilot(
+        client, ops_h, pilot_started_at=started.isoformat(), pilot_ends_at=ends.isoformat()
+    )
+    assert res.status_code == 200, res.text
+
+
+def test_pilot_gate_last_day_allows_admit(client):
+    """C-4: the end day itself is still inside the window."""
+    _, ops_h = login_and_consent(client, phone="+861777010020", role="ops")
+    _set_window(client, ops_h, _WINDOW_START, _WINDOW_END)
+
+    # End day (and the day before it) admit at unit level.
+    assert safety.pilot_admission_error(SCHOOL, today=_WINDOW_END) is None
+    assert safety.pilot_admission_error(SCHOOL, today=_WINDOW_END - timedelta(days=1)) is None
+
+    # Real parent-admit route under a fixed wide-open window (2000-01-01..
+    # 2099-12-31 certainly contains the real date): an in-window parent
+    # admits 200 through the actual route, deterministically.
+    _set_window(client, ops_h, date(2000, 1, 1), date(2099, 12, 31))
+    _, parent_h = login_and_consent(client, phone="+861777010021")
+    admit = client.post("/api/v1/sessions/admit", json={"mode": "text"}, headers=parent_h)
+    assert admit.status_code == 200, admit.text
+
+
+def test_pilot_gate_day_after_end_blocks(client):
+    """C-4: blocking starts the day after the end — today > ends."""
+    _, ops_h = login_and_consent(client, phone="+861777010022", role="ops")
+    _set_window(client, ops_h, _WINDOW_START, _WINDOW_END)
+
+    # The first day past the end is the blocking boundary at unit level.
+    assert safety.pilot_admission_error(SCHOOL, today=_WINDOW_END + timedelta(days=1)) == "PILOT_ENDED"
+
+    # Real parent-admit route against a fixed long-expired window (ended
+    # 2020-01-01, safely in the past for any realistic wall clock): new
+    # admits are refused 403 PILOT_ENDED, deterministically.
+    _set_window(client, ops_h, date(2019, 1, 1), date(2020, 1, 1))
+    _, parent_h = login_and_consent(client, phone="+861777010023")
+    blocked = client.post("/api/v1/sessions/admit", json={"mode": "text"}, headers=parent_h)
+    assert blocked.status_code == 403
+    assert blocked.json()["detail"]["code"] == "PILOT_ENDED"
+
+
+def test_pilot_gate_first_day_allows_admit(client):
+    """C-4: the start day itself is inside the window; the day before it
+    is not (today < started)."""
+    _, ops_h = login_and_consent(client, phone="+861777010024", role="ops")
+    _set_window(client, ops_h, _WINDOW_START, _WINDOW_END)
+
+    assert safety.pilot_admission_error(SCHOOL, today=_WINDOW_START) is None
+    assert (
+        safety.pilot_admission_error(SCHOOL, today=_WINDOW_START - timedelta(days=1))
+        == "PILOT_NOT_STARTED"
+    )
