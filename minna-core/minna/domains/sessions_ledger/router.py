@@ -509,6 +509,40 @@ def tick_session_usage(
     return _evaluate_usage_tick(s, actor.user_id, elapsed_seconds, store)
 
 
+def _finish_echo_stored(
+    s: dict[str, Any], user_id: str, store: StateStore
+) -> dict[str, Any]:
+    """D-F12-3: the already-ENDED answer — the database's facts, not the caller's.
+
+    A repeated finish is a pure read for ``chat_sessions``: no column is
+    rewritten (``ended_at`` / ``billable_seconds`` / ``end_reason`` stay as the
+    first finish left them) and the response carries the stored
+    ``billable_seconds``. The ledger entry is the single idempotent row keyed
+    ``session_deduct:<id>``: once it exists ``append_session_deduct`` returns it
+    untouched; in the narrow window where the first finish has ended the
+    session but not yet committed its row, it deterministically lands that same
+    row (same key, stored delta) so a concurrent retry never answers ``None``
+    (``test_concurrent_finish_deducts_exactly_once`` pins this). Stored
+    billable 0 (free stages / N10 negatives) never writes a row.
+    """
+    if s["billable_seconds"] > 0:
+        ledger_row = pg.append_session_deduct(
+            user_id=user_id,
+            school_id=s["school_id"],
+            session_id=s["id"],
+            deduct_seconds=s["billable_seconds"],
+        )
+    else:
+        ledger_row = pg.fetch_ledger_entry(f"session_deduct:{s['id']}")
+    return {
+        "session_id": s["id"],
+        "status": SessionStatus.ENDED.value,
+        "deducted_seconds": s["billable_seconds"],
+        "remaining_seconds": resolve_balance_seconds(user_id, store),
+        "ledger_entry_id": ledger_row["id"] if ledger_row else None,
+    }
+
+
 @router.post(
     "/api/v1/sessions/{session_id}/finish",
     summary="结束会话并写幂等 append-only 扣费账（L1/L2 免费，扣 0 不写账）",
@@ -525,6 +559,8 @@ def finish_session(
     L1_TEXT / L2_WEB_VOICE are free: they deduct 0 and never write a ledger row.
     """
     s = _load_owned_session(session_id, actor, store)
+    if s["status"] == SessionStatus.ENDED.value:  # D-F12-3: echo stored state, write nothing
+        return _finish_echo_stored(s, actor.user_id, store)
     deduct = req.billable_seconds if s["mode"] == InteractionStage.L3_DIGITAL_HUMAN.value else 0
     ledger_row: dict[str, Any] | None = None
     # Phase 2 (Spec D-6, trigger 1): an explicit finish is a commit trigger.
@@ -872,6 +908,8 @@ def internal_finish_session(
     and a manual hangup racing each other still deduct exactly once.
     """
     s = _load_internal_session(session_id, req.user_id, store)
+    if s["status"] == SessionStatus.ENDED.value:  # D-F12-3: echo stored state, write nothing
+        return _finish_echo_stored(s, req.user_id, store)
     deduct = req.billable_seconds if s["mode"] == InteractionStage.L3_DIGITAL_HUMAN.value else 0
     ledger_row: dict[str, Any] | None = None
     # Phase 2 (Spec D-6, trigger 2): same best-effort commit trigger as the

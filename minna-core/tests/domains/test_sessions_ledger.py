@@ -261,6 +261,113 @@ def test_t05_03_double_finish_deducts_once_and_returns_same_entry(client):
     assert deductions[0]["balance_after_seconds"] == 900
 
 
+def test_repeat_finish_keeps_first_deduction(client):
+    """D-F12-3: a finish on an already-ENDED session answers 200 with the
+    STORED facts — the caller's billable_seconds/end_reason never land,
+    ended_at never moves, and minute_ledger keeps exactly the first row."""
+    from db_helpers import db_rows
+
+    _, headers = login_and_consent(client, phone="+8613700001404")
+    sid = client.post(
+        "/api/v1/sessions/admit", json={"mode": "avatar_video"}, headers=headers
+    ).json()["session_id"]
+    client.post(f"/api/v1/sessions/{sid}/first-utterance", headers=headers)
+
+    f1 = client.post(
+        f"/api/v1/sessions/{sid}/finish",
+        json={"billable_seconds": 300, "end_reason": "user_hangup"},
+        headers=headers,
+    ).json()
+    assert f1["status"] == "ended"
+    assert f1["deducted_seconds"] == 300
+    after_first = db_rows("chat_sessions", where="id = :sid", params={"sid": sid})[0]
+
+    f2 = client.post(
+        f"/api/v1/sessions/{sid}/finish",
+        json={"billable_seconds": 999, "end_reason": "engine_teardown"},
+        headers=headers,
+    )
+    f3 = client.post(
+        f"/api/v1/sessions/{sid}/finish",
+        json={"billable_seconds": -5, "end_reason": "timeout"},
+        headers=headers,
+    )
+    assert f2.status_code == 200, f2.text
+    assert f3.status_code == 200, f3.text
+    assert f2.json()["deducted_seconds"] == 300  # stored value, not the caller's 999
+    assert f3.json()["deducted_seconds"] == 300  # stored value, never the -5
+    assert f2.json()["ledger_entry_id"] == f1["ledger_entry_id"]
+    assert f3.json()["ledger_entry_id"] == f1["ledger_entry_id"]
+    assert f2.json()["remaining_seconds"] == 900
+    assert f3.json()["remaining_seconds"] == 900
+
+    after = db_rows("chat_sessions", where="id = :sid", params={"sid": sid})[0]
+    assert after == after_first  # ended_at / billable_seconds / end_reason untouched
+
+    deductions = db_rows("minute_ledger", where="event_type = 'session_deduct'")
+    assert len(deductions) == 1
+    assert deductions[0]["idempotency_key"] == f"session_deduct:{sid}"
+    assert deductions[0]["delta_seconds"] == -300
+
+
+def test_repeat_finish_keeps_first_deduction_internal(client, monkeypatch):
+    """D-F12-3 (engine surface): the internal finish follows the same rule —
+    a repeat teardown echoes the stored billable_seconds, rewrites no column
+    and leaves the single ledger row from the first finish alone."""
+    from db_helpers import db_rows
+
+    token_headers = _internal_headers(monkeypatch)
+    user_id, headers = login_and_consent(client, phone="+8613700001405")
+    sid = client.post(
+        "/api/v1/sessions/admit", json={"mode": "avatar_video"}, headers=headers
+    ).json()["session_id"]
+    client.post(f"/api/v1/sessions/{sid}/first-utterance", headers=headers)
+
+    f1 = client.post(
+        f"/api/v1/internal/sessions/{sid}/finish",
+        json={"session_id": sid, "user_id": user_id, "billable_seconds": 300},
+        headers=token_headers,
+    ).json()
+    assert f1["status"] == "ended"
+    assert f1["deducted_seconds"] == 300
+    after_first = db_rows("chat_sessions", where="id = :sid", params={"sid": sid})[0]
+
+    f2 = client.post(
+        f"/api/v1/internal/sessions/{sid}/finish",
+        json={
+            "session_id": sid,
+            "user_id": user_id,
+            "billable_seconds": 999,
+            "end_reason": "timeout",
+        },
+        headers=token_headers,
+    )
+    f3 = client.post(
+        f"/api/v1/internal/sessions/{sid}/finish",
+        json={
+            "session_id": sid,
+            "user_id": user_id,
+            "billable_seconds": -5,
+            "end_reason": "user_hangup",
+        },
+        headers=token_headers,
+    )
+    assert f2.status_code == 200, f2.text
+    assert f3.status_code == 200, f3.text
+    assert f2.json()["deducted_seconds"] == 300
+    assert f3.json()["deducted_seconds"] == 300
+    assert f2.json()["ledger_entry_id"] == f1["ledger_entry_id"]
+    assert f3.json()["ledger_entry_id"] == f1["ledger_entry_id"]
+
+    after = db_rows("chat_sessions", where="id = :sid", params={"sid": sid})[0]
+    assert after == after_first  # ended_at / billable_seconds / end_reason untouched
+
+    deductions = db_rows("minute_ledger", where="event_type = 'session_deduct'")
+    assert len(deductions) == 1
+    assert deductions[0]["idempotency_key"] == f"session_deduct:{sid}"
+    assert deductions[0]["delta_seconds"] == -300
+
+
 # ---------------------------------------------------------------------------
 # T-05-04 · real queueing with an injectable concurrency cap
 # ---------------------------------------------------------------------------
