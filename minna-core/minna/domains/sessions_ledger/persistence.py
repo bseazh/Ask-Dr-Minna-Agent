@@ -13,22 +13,31 @@ Layout notes:
 - The ledger stays append-only: ``append_session_deduct`` is keyed by
   ``session_deduct:<session_id>`` so repeated ``finish`` callbacks never write a
   second deduction row.
+- C-1 (milestone one): ``ensure_registration_period_grant`` tops a parent back
+  up to 1200s on each registration-anniversary period, keyed
+  ``grant:{uid}:period:{n}``; admit/tick/finish call it lazily and the worker
+  beat sweeps the parents nobody calls (``sweep_registration_period_grants``).
 """
 from __future__ import annotations
 
-from datetime import datetime, timezone
+import calendar
+import hashlib
+import logging
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError
 
-from minna.db.models import ChatMessage, ChatSession, MinuteLedger
+from minna.db.models import ChatMessage, ChatSession, MinuteLedger, User
 from minna.db.session import get_engine, get_session_factory
 from minna.domains.session_center.service import CHANNEL_AVATAR
-from minna.shared.contracts import InteractionStage, SessionStatus
+from minna.shared.contracts import MONTHLY_DEFAULT_SECONDS, InteractionStage, SessionStatus
 from minna.shared.ledger import resolve_balance_seconds
 from minna.shared.privacy import redact_pii
 from minna.shared.store import new_id
+
+logger = logging.getLogger("minna.sessions_ledger")
 
 AVATAR_MODE = InteractionStage.L3_DIGITAL_HUMAN.value
 # Same live set as ``StateStore.active_avatar_sessions`` so both backends count
@@ -533,3 +542,155 @@ def fetch_ledger_entries(user_id: str) -> list[dict[str, Any]]:
             .order_by(MinuteLedger.created_at, MinuteLedger.id)
         ).scalars().all()
         return [ledger_row_dict(row) for row in rows]
+
+
+# ---------------------------------------------------------------------------
+# C-1: registration-anniversary period reset (top back up to 1200s)
+# ---------------------------------------------------------------------------
+
+
+PERIOD_GRANT_EVENT = "monthly_grant_period"
+PERIOD_GRANT_REF = "period_grant"
+PERIOD_SWEEP_LIMIT = 200
+_LOG_LIMIT = 200
+# RT4: the period anchor is the registration instant's day + time-of-day read
+# in +08:00 (a fixed offset — the two pilot schools both live there).
+_CN_TZ = timezone(timedelta(hours=8))
+
+
+def _hash_id(value: Any) -> str:
+    """``sha256[:16]`` — ids reach logs only in this form (same as the router)."""
+    return hashlib.sha256(str(value).encode("utf-8")).hexdigest()[:16]
+
+
+def _cn_local(moment: datetime) -> datetime:
+    """Normalize a moment to the +08:00 wall clock; naive input means UTC."""
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=timezone.utc)
+    return moment.astimezone(_CN_TZ)
+
+
+def _period_boundary(anchor: datetime, periods: int) -> datetime:
+    """``anchor`` advanced ``periods`` calendar months, day clamped to month end.
+
+    A 1/31 registration reaches the end of February (2/28, or 2/29 in a leap
+    year) and returns to the 31st from March on — the C-1 short-month clamp.
+    The time-of-day never moves.
+    """
+    total = anchor.year * 12 + (anchor.month - 1) + periods
+    year, month_index = divmod(total, 12)
+    month = month_index + 1
+    day = min(anchor.day, calendar.monthrange(year, month)[1])
+    return datetime(
+        year, month, day,
+        anchor.hour, anchor.minute, anchor.second, anchor.microsecond,
+        tzinfo=anchor.tzinfo,
+    )
+
+
+def _crossed_period_count(created_at: datetime, now: datetime) -> int:
+    """How many complete registration periods ``now`` has crossed (0 = still in
+    the first period, nothing to reset). The k-th boundary falls in the
+    calendar month ``anchor + k months``, so only the boundary of ``now``'s own
+    month can still be later in the day than ``now``."""
+    anchor = _cn_local(created_at)
+    now_local = _cn_local(now)
+    if now_local <= anchor:
+        return 0
+    months = (now_local.year - anchor.year) * 12 + (now_local.month - anchor.month)
+    n = months
+    if n > 0 and _period_boundary(anchor, n) > now_local:
+        n -= 1
+    return n
+
+
+def ensure_registration_period_grant(user_id: str, *, now: datetime | None = None) -> bool:
+    """C-1: top the parent back up to 1200s once a registration period passed.
+
+    The period anchor is ``users.created_at`` read in +08:00; boundaries advance
+    one calendar month at a time with short-month clamping (see
+    ``_period_boundary``). ``n`` counts the complete periods ``now`` has crossed;
+    the idempotency key ``grant:{uid}:period:{n}`` makes every call path (admit
+    / tick / finish / worker sweep) safe to fire concurrently — a loser gets the
+    IntegrityError, re-reads and yields, the same pattern as
+    ``append_session_deduct``.
+
+    Returns True only when a top-up row was appended. Only ever adds: the delta
+    is ``max(0, 1200 - balance)``, so a full balance — or an operator top-up
+    above 1200 — writes nothing and is never clawed back.
+    """
+    if now is None:
+        now = datetime.now(timezone.utc)
+    elif now.tzinfo is None:
+        now = now.replace(tzinfo=timezone.utc)
+    with get_session_factory()() as session:
+        user = session.get(User, user_id)
+        if user is None or user.created_at is None:
+            return False
+        school_id = user.school_id
+        created_at = user.created_at
+    n = _crossed_period_count(created_at, now)
+    if n <= 0:
+        return False
+    key = f"grant:{user_id}:period:{n}"
+    if fetch_ledger_entry(key) is not None:
+        return False
+    balance = resolve_balance_seconds(user_id)
+    delta = max(0, MONTHLY_DEFAULT_SECONDS - balance)
+    if delta <= 0:
+        return False
+    entry = MinuteLedger(
+        id=new_id("ldg"),
+        school_id=school_id,
+        user_id=user_id,
+        delta_seconds=delta,
+        balance_after_seconds=balance + delta,
+        event_type=PERIOD_GRANT_EVENT,
+        ref_id=PERIOD_GRANT_REF,
+        idempotency_key=key,
+    )
+    with get_session_factory()() as session:
+        session.add(entry)
+        try:
+            session.commit()
+        except IntegrityError:
+            # A concurrent call path claimed this period's key first.
+            session.rollback()
+            if fetch_ledger_entry(key) is None:
+                raise
+            return False
+    return True
+
+
+def sweep_registration_period_grants(
+    *, now: datetime | None = None, limit: int = PERIOD_SWEEP_LIMIT
+) -> int:
+    """Worker-beat sweep: apply the period top-up for parents nobody called.
+
+    The lazy call sites only fire when a parent admits / ticks / finishes, but
+    the catalog home shows the ledger's last row to parents who may never hit
+    any of those — the beat (``worker.data_purge.process_pending_once``, every
+    30s) walks the oldest ``limit`` parents and tops up whoever crossed a
+    boundary. One failing parent is skipped with a hash-only warning; the tick
+    itself never breaks. Returns the number of rows appended.
+    """
+    if now is None:
+        now = datetime.now(timezone.utc)
+    with get_session_factory()() as session:
+        user_ids = session.execute(
+            select(User.id)
+            .where(User.role == "parent", User.status == "active")
+            .order_by(User.created_at, User.id)
+            .limit(max(1, int(limit)))
+        ).scalars().all()
+    granted = 0
+    for user_id in user_ids:
+        try:
+            if ensure_registration_period_grant(str(user_id), now=now):
+                granted += 1
+        except Exception as exc:  # noqa: BLE001 - one parent must not break the beat
+            logger.warning(
+                "period grant sweep failed user_hash=%s reason=%s",
+                _hash_id(user_id), str(exc)[:_LOG_LIMIT],
+            )
+    return granted

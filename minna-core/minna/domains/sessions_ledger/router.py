@@ -231,6 +231,22 @@ def _load_owned_session(
     return session
 
 
+def _ensure_period_topup(user_id: str) -> None:
+    """C-1 lazy backstop: apply the registration-period top-up if a boundary passed.
+
+    Best effort by contract: the worker beat re-runs the same idempotent grant
+    (``grant:{uid}:period:{n}``) on its next 30s tick, so a failure here costs
+    at most a one-beat display delay — it never turns a parent call into a 500.
+    """
+    try:
+        pg.ensure_registration_period_grant(user_id)
+    except Exception as exc:  # noqa: BLE001 - the beat is the safety net
+        logger.warning(
+            "period topup failed user_hash=%s reason=%s",
+            _hash(user_id), str(exc)[:MAX_LOG_CHARS],
+        )
+
+
 
 
 @router.post(
@@ -251,6 +267,9 @@ def admit_session(
     pilot_block = safety_persistence.pilot_admission_error(actor.school_id)
     if pilot_block is not None:
         raise HTTPException(status_code=403, detail={"code": pilot_block})
+    # C-1: a period boundary crossed since the last visit tops the balance up
+    # before the admit reads it (idempotent; the worker beat is the safety net).
+    _ensure_period_topup(actor.user_id)
     balance = resolve_balance_seconds(actor.user_id, store)
     if req.mode == InteractionStage.L3_DIGITAL_HUMAN:
         if balance <= 0:
@@ -439,6 +458,10 @@ def _evaluate_usage_tick(
     between the two reporters.
     """
     _refuse_ended(session)  # D-F12-4 (tick half): no reminder/degrade write on an ENDED session
+    # C-1: top the parent up first, so a boundary crossed since the last visit
+    # never fakes a two-minute warning or a zero-balance degrade. (Kept behind
+    # the ended guard: a refused tick still writes nothing at all.)
+    _ensure_period_topup(user_id)
     balance = resolve_balance_seconds(user_id, store)
     projected_remaining = max(0, balance - max(0, elapsed_seconds))
     reminder = None
@@ -559,6 +582,9 @@ def finish_session(
     L1_TEXT / L2_WEB_VOICE are free: they deduct 0 and never write a ledger row.
     """
     s = _load_owned_session(session_id, actor, store)
+    # C-1: a period boundary crossed during the session tops up before the
+    # deduction (and before the already-ended echo reads the balance).
+    _ensure_period_topup(actor.user_id)
     if s["status"] == SessionStatus.ENDED.value:  # D-F12-3: echo stored state, write nothing
         return _finish_echo_stored(s, actor.user_id, store)
     deduct = req.billable_seconds if s["mode"] == InteractionStage.L3_DIGITAL_HUMAN.value else 0
@@ -908,6 +934,9 @@ def internal_finish_session(
     and a manual hangup racing each other still deduct exactly once.
     """
     s = _load_internal_session(session_id, req.user_id, store)
+    # C-1: same lazy top-up as the parent finish (boundary crossed during the
+    # engine session lands before the deduction and the echo's balance read).
+    _ensure_period_topup(req.user_id)
     if s["status"] == SessionStatus.ENDED.value:  # D-F12-3: echo stored state, write nothing
         return _finish_echo_stored(s, req.user_id, store)
     deduct = req.billable_seconds if s["mode"] == InteractionStage.L3_DIGITAL_HUMAN.value else 0

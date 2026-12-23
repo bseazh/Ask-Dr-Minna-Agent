@@ -29,6 +29,11 @@ Phase 5 (FR-022 / D-11): every tick also sweeps the retention windows —
 expired ``session_memory`` rows and conversation-archive turns past the 90-day
 retention (``session_center.service.purge_expired_records``).
 
+C-1 (milestone one): every tick also applies the registration-anniversary
+period top-up (``sessions_ledger.persistence.sweep_registration_period_grants``,
+oldest 200 parents per beat) so parents who never log in still see their
+monthly reset on the catalog home.
+
 Idempotent by construction: each run only looks at ``status = 'pending'`` and
 moves it forward exactly once, so re-running after a crash (or twice in a row)
 never double-deletes and never re-audits a completed request. A failure on one
@@ -42,6 +47,7 @@ from typing import Any
 from minna.db.adapters import get_storage
 from minna.domains.safety_admin import persistence
 from minna.domains.session_center import service as session_center
+from minna.domains.sessions_ledger import persistence as sessions_ledger_pg
 
 logger = logging.getLogger("minna.worker.data_purge")
 
@@ -103,6 +109,16 @@ def process_pending_once(worker_id: str = "purge_worker", limit: int = 50) -> di
         retention = session_center.purge_expired_records()
     except Exception as exc:  # noqa: BLE001 - retention sweep must not block the drain
         logger.warning("retention purge failed reason=%s", str(exc)[:MAX_ERROR_CHARS])
+    # C-1: the registration-period top-up rides this beat too — parents who
+    # never call any endpoint still get their monthly reset (the display path
+    # reads the ledger's last row). Failure-isolated like every other sweep:
+    # one parent failing is skipped inside the sweep, and a sweep failure never
+    # blocks the withdrawal drain.
+    period_grants = 0
+    try:
+        period_grants = sessions_ledger_pg.sweep_registration_period_grants()
+    except Exception as exc:  # noqa: BLE001 - grant sweep must not block the drain
+        logger.warning("period grant sweep failed reason=%s", str(exc)[:MAX_ERROR_CHARS])
     requests = persistence.fetch_pending_deletion_requests(limit=max(1, int(limit)))
     for request in requests:
         try:
@@ -131,6 +147,7 @@ def process_pending_once(worker_id: str = "purge_worker", limit: int = 50) -> di
         "failed": failed,
         "remaining": remaining,
         "retention_purge": retention,
+        "period_grants": period_grants,
     }
 
 

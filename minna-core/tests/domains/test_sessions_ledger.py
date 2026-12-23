@@ -6,7 +6,9 @@ in-memory backend); the ``pg_*`` cases assert the persistence facts directly.
 from __future__ import annotations
 
 import os
+import threading
 import uuid
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from sqlalchemy import text
@@ -1253,3 +1255,364 @@ def test_pg_internal_chain_persists_and_deducts_once(client, pg_users):
             os.environ.pop("MINNA_CORE_INTERNAL_TOKEN", None)
         else:
             os.environ["MINNA_CORE_INTERNAL_TOKEN"] = previous
+
+
+# ---------------------------------------------------------------------------
+# C-1 · registration-anniversary period reset (monthly top-up back to 1200s)
+# ---------------------------------------------------------------------------
+
+
+def _backdate_registration(user_id: str, created_at: datetime) -> None:
+    """Set ``users.created_at`` directly — the period anchor is that instant."""
+    from db_helpers import db_execute
+
+    db_execute("UPDATE users SET created_at = :ts WHERE id = :uid", {"ts": created_at, "uid": user_id})
+
+
+def _seed_used_seconds(user_id: str, seconds: int, tag: str) -> None:
+    """Append one deduction row (INSERT is allowed; the trigger blocks UPDATE/DELETE)."""
+    from db_helpers import db_execute
+
+    db_execute(
+        "INSERT INTO minute_ledger (id, school_id, user_id, delta_seconds, "
+        "balance_after_seconds, event_type, ref_id, idempotency_key) "
+        "VALUES (:id, 'sz_pilot', :uid, :delta, :balance, 'session_deduct', :ref, :key)",
+        {
+            "id": f"ldg_seed_{tag}",
+            "uid": user_id,
+            "delta": -seconds,
+            "balance": 1200 - seconds,
+            "ref": f"seed_{tag}",
+            "key": f"seed_deduct:{tag}",
+        },
+    )
+
+
+def _seed_ops_topup(user_id: str, seconds: int, tag: str) -> None:
+    """Append an operator manual grant on top of the current balance."""
+    from db_helpers import db_execute
+
+    db_execute(
+        "INSERT INTO minute_ledger (id, school_id, user_id, delta_seconds, "
+        "balance_after_seconds, event_type, ref_id, idempotency_key) "
+        "VALUES (:id, 'sz_pilot', :uid, :delta, :balance, 'monthly_grant', :ref, :key)",
+        {
+            "id": f"ldg_ops_{tag}",
+            "uid": user_id,
+            "delta": seconds,
+            "balance": 1200 + seconds,
+            "ref": f"ops_manual_{tag}",
+            "key": f"ops_grant:{tag}",
+        },
+    )
+
+
+def _ledger_rows_for(user_id: str) -> list[dict]:
+    from db_helpers import db_rows
+
+    return db_rows("minute_ledger", where="user_id = :uid", params={"uid": user_id})
+
+
+def _balance_of(user_id: str) -> int:
+    from minna.shared.ledger import resolve_balance_seconds
+
+    return resolve_balance_seconds(user_id)
+
+
+def test_balance_resets_on_registration_anniversary(client):
+    """C-1: 35 days after registration with 500s spent, one call tops the
+    balance back to 1200s with exactly one new ledger row keyed for period 1."""
+    from minna.domains.sessions_ledger import persistence as pg
+
+    uid, _ = login_and_consent(client, phone="+8613700007101")
+    _backdate_registration(uid, datetime.now(timezone.utc) - timedelta(days=35))
+    _seed_used_seconds(uid, 500, "c1_anniv")
+    assert _balance_of(uid) == 700
+    before = len(_ledger_rows_for(uid))
+
+    assert pg.ensure_registration_period_grant(uid) is True
+
+    rows = _ledger_rows_for(uid)
+    assert len(rows) == before + 1
+    grant = rows[-1]
+    assert grant["idempotency_key"] == f"grant:{uid}:period:1"
+    assert grant["delta_seconds"] == 500
+    assert grant["balance_after_seconds"] == 1200
+    assert grant["event_type"] == pg.PERIOD_GRANT_EVENT
+    assert _balance_of(uid) == 1200
+
+
+def test_period_grant_is_idempotent(client):
+    """C-1: a repeated call is a no-op — the period key already claimed it."""
+    from minna.domains.sessions_ledger import persistence as pg
+
+    uid, _ = login_and_consent(client, phone="+8613700007102")
+    _backdate_registration(uid, datetime.now(timezone.utc) - timedelta(days=35))
+    _seed_used_seconds(uid, 500, "c1_idem_a")
+
+    assert pg.ensure_registration_period_grant(uid) is True
+    assert pg.ensure_registration_period_grant(uid) is False
+    assert pg.ensure_registration_period_grant(uid) is False
+
+    grants = [
+        row for row in _ledger_rows_for(uid)
+        if row["idempotency_key"] == f"grant:{uid}:period:1"
+    ]
+    assert len(grants) == 1
+    assert _balance_of(uid) == 1200
+
+
+def test_concurrent_period_grants_write_exactly_one_row(client, monkeypatch):
+    """C-1: two call paths racing past the existence check together still land
+    exactly one grant row — the unique idempotency key + IntegrityError re-read
+    decides (same pattern as append_session_deduct)."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    from minna.domains.sessions_ledger import persistence as pg
+
+    uid, _ = login_and_consent(client, phone="+8613700007103")
+    _backdate_registration(uid, datetime.now(timezone.utc) - timedelta(days=35))
+    _seed_used_seconds(uid, 500, "c1_race")
+
+    real_fetch = pg.fetch_ledger_entry
+    barrier = threading.Barrier(2)
+    checked = {"n": 0}
+    lock = threading.Lock()
+
+    def checked_together(key: str):
+        found = real_fetch(key)
+        with lock:
+            checked["n"] += 1
+            gate = checked["n"] <= 2  # only the two pre-checks rendezvous
+        if gate:
+            barrier.wait(timeout=10)  # neither caller may insert before both looked
+        return found
+
+    monkeypatch.setattr(pg, "fetch_ledger_entry", checked_together)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = sorted(f.result(timeout=20) for f in [pool.submit(pg.ensure_registration_period_grant, uid) for _ in range(2)])
+
+    assert results == [False, True]
+    grants = [
+        row for row in _ledger_rows_for(uid)
+        if row["idempotency_key"] == f"grant:{uid}:period:1"
+    ]
+    assert len(grants) == 1
+    assert grants[0]["balance_after_seconds"] == 1200
+    assert _balance_of(uid) == 1200
+
+
+@pytest.mark.parametrize(
+    ("anchor_cn", "before_cn", "n_before", "after_cn", "n_after"),
+    [
+        # 1/31 registration: February has no 31st -> the boundary lands on the
+        # month's last day (2/28 in 2026), and 3/1 already sits in the next period.
+        pytest.param("2026-01-31T15:00:00+08:00", "2026-02-28T14:59:00+08:00", 0, "2026-02-28T15:00:00+08:00", 1, id="jan31-clamps-to-feb28"),
+        # ...and from March the anchor day returns to the 31st (not 2/28 + 1 month).
+        pytest.param("2026-01-31T15:00:00+08:00", "2026-03-30T15:00:00+08:00", 1, "2026-03-31T15:00:00+08:00", 2, id="jan31-returns-to-march31"),
+        # 8/31: September has 30 days -> boundary on 9/30, October back to the 31st.
+        pytest.param("2025-08-31T10:00:00+08:00", "2025-09-30T09:59:00+08:00", 0, "2025-09-30T10:00:00+08:00", 1, id="aug31-clamps-to-sep30"),
+        # 2/29 registered in a leap year: one year later February has 28 days.
+        pytest.param("2024-02-29T12:00:00+08:00", "2025-02-28T11:59:00+08:00", 11, "2025-02-28T12:00:00+08:00", 12, id="feb29-leapyear-anniversary-clamps"),
+        # 12/31 across the new year: the first period ends 1/31 of the next year.
+        pytest.param("2025-12-31T09:00:00+08:00", "2026-01-31T08:59:00+08:00", 0, "2026-01-31T09:00:00+08:00", 1, id="dec31-crosses-newyear"),
+    ],
+)
+def test_month_end_anchors_clamp_short_months(anchor_cn, before_cn, n_before, after_cn, n_after):
+    """C-1 short-month clamp: month-end anchors reach the target month's last
+    day, and the anchor day-of-month returns once the calendar allows it."""
+    from minna.domains.sessions_ledger import persistence as pg
+
+    anchor = datetime.fromisoformat(anchor_cn)
+    before = datetime.fromisoformat(before_cn)
+    after = datetime.fromisoformat(after_cn)
+    assert pg._crossed_period_count(anchor, before) == n_before
+    assert pg._crossed_period_count(anchor, after) == n_after
+
+
+def test_short_month_anchor_flows_through_the_db_grant(client):
+    """C-1: the 1/31 anchor grants exactly when 2/28 passes — inside the real
+    ledger write path, with ``now`` injected for determinism."""
+    from minna.domains.sessions_ledger import persistence as pg
+
+    uid, _ = login_and_consent(client, phone="+8613700007104")
+    _backdate_registration(uid, datetime.fromisoformat("2026-01-31T15:00:00+08:00"))
+    _seed_used_seconds(uid, 300, "c1_shortmonth")
+
+    anchor = datetime.fromisoformat("2026-01-31T15:00:00+08:00")
+    still_first_period = datetime.fromisoformat("2026-02-27T15:00:00+08:00")
+    boundary_passed = datetime.fromisoformat("2026-02-28T16:00:00+08:00")
+
+    assert pg.ensure_registration_period_grant(uid, now=still_first_period) is False
+    assert _balance_of(uid) == 900
+
+    assert pg.ensure_registration_period_grant(uid, now=boundary_passed) is True
+    grants = [
+        row for row in _ledger_rows_for(uid)
+        if row["idempotency_key"] == f"grant:{uid}:period:1"
+    ]
+    assert len(grants) == 1 and grants[0]["balance_after_seconds"] == 1200
+    assert _balance_of(uid) == 1200
+
+
+def test_no_topup_when_balance_full_or_above(client):
+    """C-1 top-up only never deducts: a full 1200 balance and an operator
+    top-up to 1500 both write nothing and keep every second."""
+    from minna.domains.sessions_ledger import persistence as pg
+
+    # (a) never used the welcome grant: balance already 1200.
+    uid_a, _ = login_and_consent(client, phone="+8613700007105")
+    _backdate_registration(uid_a, datetime.now(timezone.utc) - timedelta(days=35))
+    before_a = len(_ledger_rows_for(uid_a))
+    assert pg.ensure_registration_period_grant(uid_a) is False
+    assert len(_ledger_rows_for(uid_a)) == before_a
+    assert _balance_of(uid_a) == 1200
+
+    # (b) operator manually topped the balance to 1500: no row, no claw-back.
+    uid_b, _ = login_and_consent(client, phone="+8613700007106")
+    _backdate_registration(uid_b, datetime.now(timezone.utc) - timedelta(days=35))
+    _seed_ops_topup(uid_b, 300, "c1_ops")
+    assert _balance_of(uid_b) == 1500
+    before_b = len(_ledger_rows_for(uid_b))
+    assert pg.ensure_registration_period_grant(uid_b) is False
+    assert len(_ledger_rows_for(uid_b)) == before_b
+    assert _balance_of(uid_b) == 1500
+
+
+def test_admit_applies_pending_period_topup(client):
+    """C-1 lazy backstop (admit, parent channel): a parent crossing the period
+    boundary sees the topped-up balance in the same admit answer."""
+    uid, headers = login_and_consent(client, phone="+8613700007107")
+    _backdate_registration(uid, datetime.now(timezone.utc) - timedelta(days=35))
+    _seed_used_seconds(uid, 500, "c1_admit")
+
+    res = client.post("/api/v1/sessions/admit", json={"mode": "avatar_video"}, headers=headers)
+    assert res.status_code == 200
+    assert res.json()["remaining_seconds"] == 1200
+    grants = [
+        row for row in _ledger_rows_for(uid)
+        if row["idempotency_key"] == f"grant:{uid}:period:1"
+    ]
+    assert len(grants) == 1
+
+
+def test_tick_applies_pending_period_topup(client):
+    """C-1 lazy backstop (tick): the usage tick tops up before projecting the
+    remaining seconds, so a boundary crossed mid-session never fakes a degrade."""
+    uid, headers = login_and_consent(client, phone="+8613700007108")
+    sid = client.post(
+        "/api/v1/sessions/admit", json={"mode": "avatar_video"}, headers=headers
+    ).json()["session_id"]
+    client.post(f"/api/v1/sessions/{sid}/first-utterance", headers=headers)
+    _backdate_registration(uid, datetime.now(timezone.utc) - timedelta(days=35))
+    _seed_used_seconds(uid, 500, "c1_tick")
+
+    res = client.post(f"/api/v1/sessions/{sid}/tick?elapsed_seconds=10", headers=headers)
+    assert res.status_code == 200
+    body = res.json()
+    assert body["projected_remaining_seconds"] == 1190
+    assert body["degrade_to_audio"] is False and body["two_minute_reminder"] is None
+    grants = [
+        row for row in _ledger_rows_for(uid)
+        if row["idempotency_key"] == f"grant:{uid}:period:1"
+    ]
+    assert len(grants) == 1
+
+
+def test_finish_applies_pending_period_topup(client):
+    """C-1 lazy backstop (finish): the top-up lands before the session's own
+    deduction, so the final balance reflects both."""
+    uid, headers = login_and_consent(client, phone="+8613700007109")
+    sid = client.post(
+        "/api/v1/sessions/admit", json={"mode": "avatar_video"}, headers=headers
+    ).json()["session_id"]
+    client.post(f"/api/v1/sessions/{sid}/first-utterance", headers=headers)
+    _backdate_registration(uid, datetime.now(timezone.utc) - timedelta(days=35))
+    _seed_used_seconds(uid, 500, "c1_finish")
+
+    res = client.post(
+        f"/api/v1/sessions/{sid}/finish",
+        json={"billable_seconds": 100, "end_reason": "user_hangup"},
+        headers=headers,
+    )
+    assert res.status_code == 200
+    body = res.json()
+    # 700 -> topped to 1200 -> the finish deducts 100 -> 1100.
+    assert body["remaining_seconds"] == 1100
+    rows = _ledger_rows_for(uid)
+    grant = next(r for r in rows if r["idempotency_key"] == f"grant:{uid}:period:1")
+    deduct = [r for r in rows if r["event_type"] == "session_deduct"]
+    assert grant["balance_after_seconds"] == 1200
+    assert deduct[-1]["balance_after_seconds"] == 1100
+    assert _balance_of(uid) == 1100
+
+
+def test_worker_beat_applies_period_topup(client):
+    """C-1 sweep on the worker beat: a parent who never calls any endpoint is
+    topped up by ``process_pending_once`` (and the next beat writes nothing)."""
+    from minna.worker import data_purge
+
+    uid, _ = login_and_consent(client, phone="+8613700007110")
+    _backdate_registration(uid, datetime.now(timezone.utc) - timedelta(days=35))
+    _seed_used_seconds(uid, 500, "c1_beat")
+
+    summary = data_purge.process_pending_once()
+    assert summary["period_grants"] == 1
+    assert _balance_of(uid) == 1200
+
+    # The next beat is a no-op for the same parent (idempotent key claimed).
+    assert data_purge.process_pending_once()["period_grants"] == 0
+    assert len(_ledger_rows_for(uid)) == 3  # initial grant + seeded deduct + period grant
+
+
+def test_period_sweep_failure_isolated(client, monkeypatch):
+    """C-1 sweep failure isolation: one parent's grant blowing up must not
+    break the worker tick nor the other parents' top-ups."""
+    from minna.domains.sessions_ledger import persistence as pg
+    from minna.worker import data_purge
+
+    uid_a, _ = login_and_consent(client, phone="+8613700007111")
+    uid_b, _ = login_and_consent(client, phone="+8613700007112")
+    for uid, tag in ((uid_a, "c1_iso_a"), (uid_b, "c1_iso_b")):
+        _backdate_registration(uid, datetime.now(timezone.utc) - timedelta(days=35))
+        _seed_used_seconds(uid, 500, tag)
+
+    original = pg.ensure_registration_period_grant
+
+    def flaky(user_id, **kwargs):
+        if user_id == uid_a:
+            raise RuntimeError("boom")
+        return original(user_id, **kwargs)
+
+    monkeypatch.setattr(pg, "ensure_registration_period_grant", flaky)
+
+    summary = data_purge.process_pending_once()  # must not raise
+    assert summary["period_grants"] == 1
+    assert _balance_of(uid_b) == 1200
+
+
+def test_worker_beat_skips_tombstoned_parents(client):
+    """C-1 sweep: a tombstoned account (C-3 sets ``status='deleted'``) has no
+    display path left to serve, so the beat writes no grant row for it."""
+    from db_helpers import db_execute
+
+    from minna.worker import data_purge
+
+    uid_alive, _ = login_and_consent(client, phone="+8613700007113")
+    uid_dead, _ = login_and_consent(client, phone="+8613700007114")
+    for uid, tag in ((uid_alive, "c1_alive"), (uid_dead, "c1_dead")):
+        _backdate_registration(uid, datetime.now(timezone.utc) - timedelta(days=35))
+        _seed_used_seconds(uid, 500, tag)
+    db_execute("UPDATE users SET status = 'deleted' WHERE id = :uid", {"uid": uid_dead})
+
+    summary = data_purge.process_pending_once()
+
+    assert summary["period_grants"] == 1
+    assert _balance_of(uid_alive) == 1200
+    assert _balance_of(uid_dead) == 700
+    dead_period_rows = [
+        row for row in _ledger_rows_for(uid_dead)
+        if row["idempotency_key"] == f"grant:{uid_dead}:period:1"
+    ]
+    assert dead_period_rows == []
