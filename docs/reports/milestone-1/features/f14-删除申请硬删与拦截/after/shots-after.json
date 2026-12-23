@@ -1,0 +1,23 @@
+{
+  "side": "after",
+  "api": 18118,
+  "fe": "http://127.0.0.1:5298",
+  "request_id": "preq_4629735167a9",
+  "parent_phone": "+8617700138031",
+  "shots": [
+    {
+      "file": "c3-admin-requests-confirm-dialog.png",
+      "page": "/admin/requests",
+      "viewport": "1280x720",
+      "row_status": "待受理 → 点受理后 已受理",
+      "confirm_dialog": "确认执行删除？ /  / 将删除该家长的对话、计划、报告与记忆，并把账号标记为已删除。此操作不可撤销。 /  / 取消 / 确认执行"
+    },
+    {
+      "file": "df14-2-parent-locked-out.png",
+      "page": "/parent/account-data → 被 401 ACCOUNT_DELETING 弹回 /login",
+      "viewport": "375x812",
+      "final_url": "http://127.0.0.1:5298/login",
+      "memory_card_visible": false
+    }
+  ]
+}

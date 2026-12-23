@@ -1,0 +1,47 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font: 13px/1.55 -apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
+         background: #f4f2ec; color: #26312b; padding: 18px; width: 1360px; }
+  .card { background: #fffdf8; border: 1px solid #d8d2c2; border-radius: 10px; overflow: hidden; }
+  .head { padding: 14px 20px; border-bottom: 2px solid #2e4a3a; display: flex; justify-content: space-between; align-items: baseline; gap: 16px; }
+  .head h1 { font-size: 16px; color: #22352a; }
+  .head .meta { font-size: 11px; color: #7a7466; white-space: nowrap; }
+  table { border-collapse: collapse; width: 100%; table-layout: fixed; }
+  th, td { border-bottom: 1px solid #e4decf; padding: 10px 14px; vertical-align: top; word-break: break-word; }
+  thead th { font-size: 12px; text-align: left; background: #ece7d8; color: #4d4a40; }
+  thead th.before { background: #f6e3df; color: #7c3030; }
+  thead th.after { background: #e2efe3; color: #275136; }
+  tbody th { width: 110px; background: #f4f1e6; font-weight: 600; color: #55524a; font-size: 12px; }
+  .rowlabel { font-size: 12px; }
+  td pre { font: 12px/1.6 'SF Mono', Menlo, Consolas, monospace; white-space: pre-wrap; word-break: break-all; color: #333; }
+  .badge { display: inline-block; font-size: 11px; border-radius: 999px; padding: 1px 10px; margin-left: 8px; vertical-align: 1px; }
+  .badge.bad { background: #7c3030; color: #fff; }
+  .badge.good { background: #275136; color: #fff; }
+  .only-note { margin: 10px 20px 14px; font-size: 11px; color: #8a8474; }
+  .db-list dt { font-size: 11px; color: #7a7466; margin-top: 6px; font-family: 'SF Mono', Menlo, monospace; }
+  .db-list dd { font-family: 'SF Mono', Menlo, monospace; font-size: 12px; white-space: pre-wrap; word-break: break-all; }
+  .steps { margin-top: 8px; border-top: 1px dashed #d8d2c2; padding-top: 6px; }
+  .steps div { font-family: 'SF Mono', Menlo, monospace; font-size: 11px; color: #5c6b60; white-space: pre-wrap; }
+</style></head>
+<body><div class="card">
+  <div class="head"><h1>C-3 · 运营执行删除：二次确认 + 墓碑 + 审计 vs 受理即自动清理</h1><div class="meta">改前 = 24c9a80 @ minna_base_evidence · 改后 = 61386df @ minna_evidence</div></div>
+  <table>
+    <thead><tr>
+      <th style="width:110px">对比项</th>
+      <th class="before">改前（基线 24c9a80）<span class="badge bad">缺陷</span></th>
+      <th class="after" style="display:none">改后（本分支）<span class="badge good">修复</span></th>
+    </tr></thead>
+    <tbody>
+      <tr><th class="rowlabel">输入</th>
+        <td style="display:none"><pre>运营 POST /admin/requests/{id}/execute（未受理→受理→confirm=false→confirm=&quot;true&quot;→confirm=true）；受理后跑一轮清理任务</pre></td>
+        <td><pre>运营 POST /admin/requests/{id}/execute（未受理→受理→confirm=false→confirm=&quot;true&quot;→confirm=true）；受理后跑一轮清理任务</pre></td></tr>
+      <tr><th class="rowlabel">状态码或返回</th>
+        <td><pre>未受理时 execute=404；受理后跑清理任务：申请状态=purged、计划 0 条；confirm=false execute=404（计划仍 0 条）；confirm=&quot;true&quot; execute=404；正式 execute=404；旧 token GET /plans=200；OTP 登录=200；users.status=active</pre><div class="steps"><div>execute（受理前） → 404</div><div>accept（ops） → 200</div><div>清理任务 process_pending_once()（受理后） → 200（处理后申请状态=purged，计划剩 0 条）</div><div>execute body={&quot;confirm&quot;: false} → 404</div><div>execute body={&quot;confirm&quot;: &quot;true&quot;} → 404</div><div>execute body={&quot;confirm&quot;: true} → 404</div><div>旧 token GET /plans → 200</div><div>POST /auth/sms/verify otp=123456 → 200</div></div></td>
+        <td style="display:none"><pre>未受理时 execute=409（REQUEST_NOT_ACCEPTED）；受理后跑清理任务：申请状态=accepted、计划 1 条；confirm=false execute=409（CONFIRM_REQUIRED）（计划仍 1 条）；confirm=&quot;true&quot; execute=422；正式 execute=200；旧 token GET /plans=401（ACCOUNT_DELETED）；OTP 登录=403（ACCOUNT_DELETED）；users.status=deleted</pre><div class="steps"><div>execute（受理前） → 409（REQUEST_NOT_ACCEPTED）</div><div>accept（ops） → 200</div><div>清理任务 process_pending_once()（受理后） → 200（处理后申请状态=accepted，计划剩 1 条）</div><div>execute body={&quot;confirm&quot;: false} → 409（CONFIRM_REQUIRED）</div><div>execute body={&quot;confirm&quot;: &quot;true&quot;} → 422</div><div>execute body={&quot;confirm&quot;: true} → 200</div><div>旧 token GET /plans → 401（ACCOUNT_DELETED）</div><div>POST /auth/sms/verify otp=123456 → 403（ACCOUNT_DELETED）</div></div></td></tr>
+      <tr><th class="rowlabel">库里的结果</th>
+        <td><dl class="db-list"><dt>users.status</dt><dd>active</dd><dt>action_plans 行数（该家长）</dt><dd>0</dd><dt>deletion_requests(该申请).status</dt><dd>purged</dd><dt>audit_logs（硬删审计）</dt><dd>action=data_purge_completed actor=None… confirmed=None</dd></dl></td>
+        <td style="display:none"><dl class="db-list"><dt>users.status</dt><dd>deleted</dd><dt>action_plans 行数（该家长）</dt><dd>0</dd><dt>deletion_requests(该申请).status</dt><dd>purged</dd><dt>audit_logs（硬删审计）</dt><dd>action=data_purge_completed actor=usr_949d4534… confirmed=True</dd></dl></td></tr>
+    </tbody>
+  </table>
+  <div class="only-note">场景键 C-3 · 证据来自真实运行（capture.py，TestClient 对 PYTHONPATH 指向的那套代码 + 独立证据库）· 手机号均为假号段</div>
+</div></body></html>

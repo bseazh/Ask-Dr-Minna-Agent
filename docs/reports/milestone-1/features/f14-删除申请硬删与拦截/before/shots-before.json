@@ -1,0 +1,35 @@
+{
+  "side": "before",
+  "api": 18138,
+  "fe": "http://127.0.0.1:5299",
+  "request_id": "preq_c50ae293972a",
+  "parent_phone": "+8617700138041",
+  "shots": [
+    {
+      "file": "c3-admin-no-data-requests-entry.png",
+      "page": "/admin/users（改前后台无 /admin/requests 路由）",
+      "viewport": "1280x720",
+      "sidebar_entries": [
+        "上传中心",
+        "知识库管理",
+        "视频内容管理",
+        "审核发布队列",
+        "图文文章",
+        "用户管理",
+        "邀请码管理",
+        "安全值班告警",
+        "试点学校配置",
+        "评估数据",
+        "付费核实与学校汇总"
+      ],
+      "has_data_requests_entry": false
+    },
+    {
+      "file": "df14-2-parent-page-still-loads.png",
+      "page": "/parent/account-data（受理后照常渲染）",
+      "viewport": "375x812",
+      "final_url": "http://127.0.0.1:5299/parent/account-data",
+      "memory_card_visible": true
+    }
+  ]
+}
