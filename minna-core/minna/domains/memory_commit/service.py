@@ -13,6 +13,11 @@ this module. Rules implemented:
   instead of duplicated, and the synced-turn watermark carries over from the
   previous commit so a re-commit only syncs NEW turns;
 - cancel: a parent who switched memory off gets their pending jobs cancelled;
+- switch-off vs. finish (F11 / D-F11-4): ``set_memory_enabled`` and
+  ``enqueue_commit`` both take a per-parent, transaction-scoped advisory lock
+  before they read or write the switch, so a finish that read "on" can never
+  insert a job after a switch-off's cancel already ran — whichever wins, no
+  active job is left for a parent who switched off;
 - switch-off periods (F11 / D-F11-1): every stretch the per-parent switch
   spends OFF is recorded in ``parent_memory_off_periods``, and the
   ended-session backfill never queues a conversation whose ``ended_at`` falls
@@ -167,6 +172,26 @@ def memory_enabled_for_user(user_id: str) -> bool:
     return bool(row) if row is not None else True
 
 
+def _lock_parent_memory(session: Any, user_id: str) -> None:
+    """F11 (D-F11-4): serialize a parent's switch write against its enqueues.
+
+    A transaction-scoped advisory lock on ``memory_switch:<user_id>``. It is
+    released when the caller's transaction ends (commit, rollback or close),
+    so a crashed or rolled-back holder can never leave it stuck. Both paths
+    take it as the first statement of their transaction —
+    :func:`set_memory_enabled` before it writes the switch and cancels,
+    :func:`enqueue_commit` before it reads the switch. Without it a finish
+    that read "on" could insert a pending job after a switch-off had already
+    cancelled nothing. With it the two run in one of two serial orders and
+    both end with no active job for a parent who switched off. Ids only,
+    never content.
+    """
+    session.execute(
+        text("SELECT pg_advisory_xact_lock(hashtext(:key))"),
+        {"key": f"memory_switch:{user_id}"},
+    )
+
+
 def set_memory_enabled(user_id: str, school_id: str | None, enabled: bool) -> None:
     """Write the per-parent switch and record the switch period.
 
@@ -176,11 +201,15 @@ def set_memory_enabled(user_id: str, school_id: str | None, enabled: bool) -> No
     the closed stretch; a period without the flip would exclude conversations
     the parent never turned away.
 
-    Switching off cancels the parent's pending commit work.
+    Switching off cancels the parent's pending commit work. The per-parent
+    lock (:func:`_lock_parent_memory`, F11 / D-F11-4) is taken first, so a
+    conversation finishing at the same moment is either cancelled here or
+    refuses to enqueue afterwards.
     """
     enabled = bool(enabled)
     now = _utcnow()
     with get_session_factory()() as session:
+        _lock_parent_memory(session, user_id)
         session.execute(
             text(
                 "INSERT INTO parent_memory_settings (id, school_id, user_id, memory_enabled, "
@@ -341,6 +370,11 @@ def enqueue_commit(
     Returns the (new or existing) job row as a dict, or ``None`` when the
     commit is not allowed: master switch off, parent memory off, or the
     conversation row is gone. The failure reason is logged as a code only.
+
+    The parent's switch is read under the per-parent advisory lock
+    (:func:`_lock_parent_memory`, F11 / D-F11-4): a switch-off racing this
+    enqueue either precedes the read (nothing is inserted) or follows the
+    insert and cancels the job under the same lock.
     """
     if not master_enabled():
         return None
@@ -350,12 +384,18 @@ def enqueue_commit(
                     _hash(session_id), "session_not_found")
         return None
     user_id = str(owner["user_id"])
-    if not memory_enabled_for_user(user_id):
-        logger.info("memory_commit enqueue skip session_hash=%s reason=%s",
-                    _hash(session_id), REASON_PARENT_DISABLED)
-        return None
     now = _utcnow()
     with get_session_factory()() as session:
+        # F11 (D-F11-4): the per-parent lock comes BEFORE the switch is read,
+        # and a switch-off takes the same lock before it cancels. The finish
+        # therefore either inserts first and is cancelled by the switch-off
+        # waiting on the lock, or reads "off" here and inserts nothing.
+        _lock_parent_memory(session, user_id)
+        if not memory_enabled_for_user(user_id):
+            session.rollback()
+            logger.info("memory_commit enqueue skip session_hash=%s reason=%s",
+                        _hash(session_id), REASON_PARENT_DISABLED)
+            return None
         row = session.execute(
             text(
                 "SELECT id, status, synced_turns FROM memory_commit_jobs "

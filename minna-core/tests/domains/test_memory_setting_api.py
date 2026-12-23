@@ -16,13 +16,19 @@ One test per contract:
   the parent turns the switch back on (``parent_memory_off_periods``). The
   backfill safety net itself stays intact for every conversation that ended
   outside a closed period.
+- F11 (D-F11-4): a conversation finishing while the parent switches off is
+  serialized by a per-parent advisory lock taken by both paths — a finish that
+  read "on" just before the switch-off can never leave a pending job behind.
 """
 from __future__ import annotations
 
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 
 import pytest
-from db_helpers import db_execute, db_rows
+from db_helpers import db_execute, db_rows, db_scalar
 from minna.db.models import MemoryCommitJob
 from minna.db.session import get_session_factory
 from minna.domains.memory_commit import service as mcs
@@ -303,3 +309,61 @@ def test_g18_internal_greeting_stops_when_parent_switch_off(client):
     assert client.get(internal_url).json() == {
         "has_saved_plan": False, "plan_title": None, "greeting_zh": None,
     }
+
+
+# ---------------------------------------------------------------------------
+# F11 (D-F11-4): a finish racing a switch-off. The race cannot be caught by
+# running it often — the two operations are pinned on the exact point where it
+# breaks: the finish has read the switch and is paused right before it would
+# insert, then the switch-off runs.
+# ---------------------------------------------------------------------------
+
+
+def _wait_until_switch_off_settled(future) -> None:
+    """Return once the switch-off either finished (no lock: the defective
+    behaviour) or is blocked on our advisory lock (the fix)."""
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        if future.done():
+            return
+        waiting = db_scalar("SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted")
+        if waiting:
+            return
+        time.sleep(0.05)
+
+
+def test_concurrent_switch_off_and_finish_leaves_no_pending_job(client, monkeypatch):
+    """D-F11-4: a finish racing a switch-off. Whichever wins, afterwards no
+    active commit job may exist for a parent who turned memory off."""
+    monkeypatch.setenv("MINNA_LONGTERM_MEMORY_ENABLED", "1")
+    uid, _ = login_and_consent(client, phone="+8613800177709")
+
+    read_done, go = threading.Event(), threading.Event()
+    real_read = mcs.memory_enabled_for_user
+
+    def paused_read(user_id):
+        allowed = real_read(user_id)
+        read_done.set()            # the finish has read the switch …
+        assert go.wait(timeout=10)  # … and is paused right before it would insert
+        return allowed
+
+    monkeypatch.setattr(mcs, "memory_enabled_for_user", paused_read)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        finish = pool.submit(
+            mcs.enqueue_commit, "ses_w16_memset_race",
+            reason_code=mcs.REASON_EXPLICIT_FINISH, user_id=uid, school_id="sz_pilot",
+        )
+        assert read_done.wait(timeout=10)
+        switch_off = pool.submit(mcs.set_memory_enabled, uid, "sz_pilot", False)
+        _wait_until_switch_off_settled(switch_off)
+        go.set()
+        finish.result(timeout=10)
+        switch_off.result(timeout=10)
+
+    active = db_scalar(
+        "SELECT count(*) FROM memory_commit_jobs WHERE user_id = :uid "
+        "AND kind = 'commit' AND status IN ('pending', 'accepted')",
+        {"uid": uid},
+    )
+    assert active == 0, "the race left a pending job behind"
