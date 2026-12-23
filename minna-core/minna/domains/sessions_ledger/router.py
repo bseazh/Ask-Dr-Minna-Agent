@@ -47,6 +47,31 @@ def _hash(value: str) -> str:
     return hashlib.sha256(str(value).encode("utf-8")).hexdigest()[:16]
 
 
+def _invalid_session_state(current_status: str) -> HTTPException:
+    """F12 (D-F12-5 / N13 / D-F12-4): the 409 every state guard raises.
+
+    ``current`` lets the caller see why without a second read; every guard
+    raises BEFORE its ``update_session`` call, so a refused request writes no
+    column at all.
+    """
+    return HTTPException(
+        status_code=409,
+        detail={"code": "INVALID_SESSION_STATE", "current": current_status},
+    )
+
+
+def _refuse_not_in_state(session: dict[str, Any], allowed: str) -> None:
+    """Guard shape for one-way transitions (pause: ACTIVE only; resume: PAUSED only)."""
+    if session["status"] != allowed:
+        raise _invalid_session_state(session["status"])
+
+
+def _refuse_ended(session: dict[str, Any]) -> None:
+    """Guard shape for terminal-state protection (first-utterance, tick)."""
+    if session["status"] == SessionStatus.ENDED.value:
+        raise _invalid_session_state(session["status"])
+
+
 router = APIRouter(tags=["domain:sessions_ledger"])
 
 # Wave 2 copy, domain-local on purpose: shared/contracts.py is read-only here.
@@ -349,6 +374,7 @@ def mark_first_utterance(
 ):
     """Billing timer starts ONLY on the parent's first spoken utterance (M4/M6)."""
     s = _load_owned_session(session_id, actor, store)
+    _refuse_ended(s)  # D-F12-4: an ended session is never resurrected to active
     updates: dict[str, Any] = {"status": SessionStatus.ACTIVE.value}
     if s["first_utterance_at"] is None:
         now = _utcnow()
@@ -379,6 +405,7 @@ def pause_timer(
 ):
     """Pause billing timer while parent watches a tool demo or downloads a PDF (M6)."""
     s = _load_owned_session(session_id, actor, store)
+    _refuse_not_in_state(s, SessionStatus.ACTIVE.value)  # D-F12-5/N13: pause only from ACTIVE
     pg.update_session(session_id, status=SessionStatus.PAUSED.value)
     s = pg.fetch_session(session_id) or s
     return {"session_id": session_id, "status": s["status"], "timer_running": False}
@@ -395,6 +422,7 @@ def resume_timer(
     store: StateStore = Depends(get_store),
 ):
     s = _load_owned_session(session_id, actor, store)
+    _refuse_not_in_state(s, SessionStatus.PAUSED.value)  # D-F12-5: resume only from PAUSED
     pg.update_session(session_id, status=SessionStatus.ACTIVE.value)
     s = pg.fetch_session(session_id) or s
     return {"session_id": session_id, "status": s["status"], "timer_running": s["timer_running"]}
@@ -410,6 +438,7 @@ def _evaluate_usage_tick(
     reminder copy and the ``warning_2min_sent`` latch can never diverge
     between the two reporters.
     """
+    _refuse_ended(session)  # D-F12-4 (tick half): no reminder/degrade write on an ENDED session
     balance = resolve_balance_seconds(user_id, store)
     projected_remaining = max(0, balance - max(0, elapsed_seconds))
     reminder = None
@@ -768,6 +797,7 @@ def internal_first_utterance(
 ):
     """Engine hook ②: the parent's first valid ASR result starts the timer."""
     s = _load_internal_session(session_id, req.user_id, store)
+    _refuse_ended(s)  # D-F12-4: an ended session is never resurrected to active
     updates: dict[str, Any] = {"status": SessionStatus.ACTIVE.value}
     if s["first_utterance_at"] is None:
         now = _utcnow()
@@ -799,6 +829,7 @@ def internal_pause_timer(
 ):
     """Engine hook ③ (pause): toolbox demo/PDF suspends the billing timer."""
     s = _load_internal_session(session_id, req.user_id, store)
+    _refuse_not_in_state(s, SessionStatus.ACTIVE.value)  # D-F12-5/N13: pause only from ACTIVE
     pg.update_session(session_id, status=SessionStatus.PAUSED.value)
     s = pg.fetch_session(session_id) or s
     return {"session_id": session_id, "status": s["status"], "timer_running": False}
@@ -817,6 +848,7 @@ def internal_resume_timer(
 ):
     """Engine hook ③ (resume): back from the toolbox, timer runs again."""
     s = _load_internal_session(session_id, req.user_id, store)
+    _refuse_not_in_state(s, SessionStatus.PAUSED.value)  # D-F12-5: resume only from PAUSED
     pg.update_session(session_id, status=SessionStatus.ACTIVE.value)
     s = pg.fetch_session(session_id) or s
     return {"session_id": session_id, "status": s["status"], "timer_running": s["timer_running"]}

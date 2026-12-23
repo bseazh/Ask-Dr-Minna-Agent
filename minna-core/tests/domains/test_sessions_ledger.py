@@ -58,6 +58,114 @@ def test_t05_01_timer_starts_on_first_utterance_with_pause_resume(client):
 
 
 # ---------------------------------------------------------------------------
+# F12 · session state guards (D-F12-5 / N13 / D-F12-4 tick half)
+# ---------------------------------------------------------------------------
+
+
+def test_pause_resume_rejected_on_ended_session(client):
+    """D-F12-5 + N13 + D-F12-4 (parent surface): an ENDED session is frozen.
+
+    pause / resume / tick / first-utterance all answer 409
+    ``INVALID_SESSION_STATE`` carrying the current status, and none of them
+    writes a single column (an ENDED session must never resume to ACTIVE, a
+    tick on it must never flip it to degraded_audio).
+    """
+    from db_helpers import db_execute, db_rows
+
+    _, headers = login_and_consent(client, phone="+8613700001401")
+    sid = client.post(
+        "/api/v1/sessions/admit", json={"mode": "avatar_video"}, headers=headers
+    ).json()["session_id"]
+    client.post(f"/api/v1/sessions/{sid}/first-utterance", headers=headers)
+    # The honest fixture for "already ended": force the terminal state directly.
+    db_execute("UPDATE chat_sessions SET status = 'ended' WHERE id = :sid", {"sid": sid})
+    before = db_rows("chat_sessions", where="id = :sid", params={"sid": sid})[0]
+
+    pause = client.post(f"/api/v1/sessions/{sid}/pause", headers=headers)
+    resume = client.post(f"/api/v1/sessions/{sid}/resume", headers=headers)
+    # elapsed 1300 on a 1200s balance would project 0 -> the bug wrote degraded_audio.
+    tick = client.post(f"/api/v1/sessions/{sid}/tick?elapsed_seconds=1300", headers=headers)
+    utterance = client.post(f"/api/v1/sessions/{sid}/first-utterance", headers=headers)
+
+    for res in (pause, resume, tick, utterance):
+        assert res.status_code == 409, res.text
+        assert res.json()["detail"] == {"code": "INVALID_SESSION_STATE", "current": "ended"}
+
+    after = db_rows("chat_sessions", where="id = :sid", params={"sid": sid})[0]
+    assert after == before  # not one column moved
+
+
+def test_tick_rejected_on_ended_session_internal(client, monkeypatch):
+    """D-F12-4/D-F12-5 (engine surface): the internal variants follow the same
+    rule — tick / pause / resume / first-utterance on an ENDED session all 409
+    and write nothing (the engine hook cannot resurrect a settled session)."""
+    from db_helpers import db_execute, db_rows
+
+    token_headers = _internal_headers(monkeypatch)
+    user_id, headers = login_and_consent(client, phone="+8613700001402")
+    sid = client.post(
+        "/api/v1/sessions/admit", json={"mode": "avatar_video"}, headers=headers
+    ).json()["session_id"]
+    client.post(f"/api/v1/sessions/{sid}/first-utterance", headers=headers)
+    db_execute("UPDATE chat_sessions SET status = 'ended' WHERE id = :sid", {"sid": sid})
+    before = db_rows("chat_sessions", where="id = :sid", params={"sid": sid})[0]
+
+    tick = client.post(
+        f"/api/v1/internal/sessions/{sid}/tick",
+        json={"session_id": sid, "user_id": user_id, "elapsed_seconds": 1300},
+        headers=token_headers,
+    )
+    pause = client.post(
+        f"/api/v1/internal/sessions/{sid}/pause",
+        json={"session_id": sid, "user_id": user_id},
+        headers=token_headers,
+    )
+    resume = client.post(
+        f"/api/v1/internal/sessions/{sid}/resume",
+        json={"session_id": sid, "user_id": user_id},
+        headers=token_headers,
+    )
+    utterance = client.post(
+        f"/api/v1/internal/sessions/{sid}/first-utterance",
+        json={"session_id": sid, "user_id": user_id},
+        headers=token_headers,
+    )
+
+    for res in (tick, pause, resume, utterance):
+        assert res.status_code == 409, res.text
+        assert res.json()["detail"] == {"code": "INVALID_SESSION_STATE", "current": "ended"}
+
+    after = db_rows("chat_sessions", where="id = :sid", params={"sid": sid})[0]
+    assert after == before  # not one column moved
+
+
+def test_active_paused_roundtrip_still_works(client):
+    """Review-focus 3 (control): repeated legal ACTIVE<->PAUSED roundtrips are
+    untouched by the new guards — pause only ever fires from ACTIVE and resume
+    from PAUSED, several times in one session."""
+    _, headers = login_and_consent(client, phone="+8613700001403")
+    sid = client.post(
+        "/api/v1/sessions/admit", json={"mode": "avatar_video"}, headers=headers
+    ).json()["session_id"]
+    fu = client.post(f"/api/v1/sessions/{sid}/first-utterance", headers=headers).json()
+    assert fu["status"] == "active"
+
+    for _ in range(3):
+        paused = client.post(f"/api/v1/sessions/{sid}/pause", headers=headers)
+        assert paused.status_code == 200, paused.text
+        assert paused.json()["status"] == "paused"
+        assert paused.json()["timer_running"] is False
+        resumed = client.post(f"/api/v1/sessions/{sid}/resume", headers=headers)
+        assert resumed.status_code == 200, resumed.text
+        assert resumed.json()["status"] == "active"
+        assert resumed.json()["timer_running"] is True
+
+    from db_helpers import db_scalar
+
+    assert db_scalar("SELECT status FROM chat_sessions WHERE id = :sid", {"sid": sid}) == "active"
+
+
+# ---------------------------------------------------------------------------
 # T-05-02 · the 2-minute spoken reminder fires exactly once
 # ---------------------------------------------------------------------------
 
