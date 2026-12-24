@@ -584,6 +584,27 @@ export const baseMessages = {
       placeholder: {
         title: '建设中',
       },
+      // ---- C2 about（认识 Dr Minna，d07/m04；文案逐字取 texts/d07-about.json、
+      // m04-about.json，两稿 zh 值一致；繁/EN 按现有翻译惯例） ----
+      about: {
+        title: '认识 Dr Minna',
+        name: 'Dr Minna Chau',
+        sub: '临床儿童心理学家 · Sprout in Motion 创办人',
+        para: 'Dr Minna 和孩子、青少年及家庭一起工作超过 20 年，服务过香港、澳门、内地和美国的家庭，也为大湾区超过 100 所国际学校的家长和老师办过讲座。',
+        specialtyTitle: '专长',
+        specialty1: 'ADHD、自闭症谱系（ASD）、特殊学习困难',
+        specialty2: '儿童和青少年的焦虑、情绪和行为问题',
+        specialty3: '亲子互动、家长辅导',
+        credentialTitle: '资历',
+        credential1: '美国俄亥俄大学临床心理学博士',
+        credential2: '香港临床心理学家协会认可名册注册临床心理学家',
+        credential3: '香港心理学会临床心理学部正式会员',
+        credential4: '澳门注册心理治疗师',
+        contactTitle: '联系 Dr Minna',
+        contactPhone: '电话 +852 2563 4800',
+        contactWhatsapp: 'WhatsApp +852 6022 9088',
+        back: '返回',
+      },
       accountData: {
         kicker: '家长设置 · 账号与数据',
         title: '账号与数据',
@@ -1832,6 +1853,27 @@ export const baseMessages = {
       placeholder: {
         title: 'Under construction',
       },
+      // ---- C2 about（About Dr Minna，d07/m04；zh approved strings translated
+      // per existing conventions; phone/WhatsApp lines mirror parent.footer） ----
+      about: {
+        title: 'About Dr Minna',
+        name: 'Dr Minna Chau',
+        sub: 'Clinical Child Psychologist · Founder of Sprout in Motion',
+        para: 'Dr Minna has worked with children, adolescents and families for more than 20 years — with families in Hong Kong, Macau, mainland China and the US — and has given talks to parents and teachers at over 100 international schools across the Greater Bay Area.',
+        specialtyTitle: 'Specialties',
+        specialty1: 'ADHD, autism spectrum (ASD) and specific learning difficulties',
+        specialty2: 'Anxiety, emotional and behavioural difficulties in children and adolescents',
+        specialty3: 'Parent-child interaction and parent counselling',
+        credentialTitle: 'Credentials',
+        credential1: 'Doctorate in Clinical Psychology, Ohio University (USA)',
+        credential2: 'Registered Clinical Psychologist on the recognised register of the Hong Kong Association of Clinical Psychologists',
+        credential3: 'Full Member of the Clinical Psychology Division, Hong Kong Psychological Society',
+        credential4: 'Registered Psychotherapist (Macau)',
+        contactTitle: 'Contact Dr Minna',
+        contactPhone: 'Phone +852 2563 4800',
+        contactWhatsapp: 'WhatsApp +852 6022 9088',
+        back: 'Back',
+      },
       accountData: {
         kicker: 'Parent settings · Account & data',
         title: 'Account & data',
@@ -3077,6 +3119,26 @@ export const baseMessages = {
       },
       placeholder: {
         title: '建設中',
+      },
+      // ---- C2 about（認識 Dr Minna，d07/m04；繁体按 zh approved strings 转写） ----
+      about: {
+        title: '認識 Dr Minna',
+        name: 'Dr Minna Chau',
+        sub: '臨床兒童心理學家 · Sprout in Motion 創辦人',
+        para: 'Dr Minna 和孩子、青少年及家庭一起工作超過 20 年，服務過香港、澳門、內地和美國的家庭，也為大灣區超過 100 所國際學校的家長和老師辦過講座。',
+        specialtyTitle: '專長',
+        specialty1: 'ADHD、自閉症譜系（ASD）、特殊學習困難',
+        specialty2: '兒童和青少年的焦慮、情緒和行為問題',
+        specialty3: '親子互動、家長輔導',
+        credentialTitle: '資歷',
+        credential1: '美國俄亥俄大學臨床心理學博士',
+        credential2: '香港臨床心理學家協會認可名冊註冊臨床心理學家',
+        credential3: '香港心理學會臨床心理學部正式會員',
+        credential4: '澳門註冊心理治療師',
+        contactTitle: '聯絡 Dr Minna',
+        contactPhone: '電話 +852 2563 4800',
+        contactWhatsapp: 'WhatsApp +852 6022 9088',
+        back: '返回',
       },
       accountData: {
         kicker: '家長設定 · 帳號與資料',

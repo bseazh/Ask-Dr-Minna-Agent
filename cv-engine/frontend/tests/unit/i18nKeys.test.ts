@@ -25,10 +25,11 @@ const PINNED_LEAF_COUNTS: Record<(typeof LOCALES)[number], number> = {
   // C4 (2026-12-24): +12 parent.manuals.* (how-to page chrome, three locales).
   // C3 (2026-12-24): +22 parent.checklist.*（页题/说明/年龄/tab×3/分类×4/
   // 题干×4/三选×3/看结果/统计×2/返回首页），三语同步。
-  //   merge: 1074 + 11 (B1) + 12 (C4) + 22 (C3) = 1119.
-  'zh-CN': 1119,
-  'en-US': 1119,
-  'zh-TW': 1119,
+  // C2 (2026-12-24): +17 parent.about.* (认识 Dr Minna page, d07/m04).
+  //   merge: 1074 + 11 (B1) + 12 (C4) + 22 (C3) + 17 (C2) = 1136.
+  'zh-CN': 1136,
+  'en-US': 1136,
+  'zh-TW': 1136,
 }
 
 /** Dot-joined paths of every leaf (non-object) value, e.g. `chat.task.status.running`. */

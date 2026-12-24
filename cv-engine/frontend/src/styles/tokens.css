@@ -86,4 +86,8 @@
 
   /* ---- 阴影 ---- */
   --shadow-card: 0 8px 24px rgba(120, 100, 70, 0.1); /* 卡片柔阴影（暖褐，m08 卡片采样） */
+
+  /* ---- C2 about（d07-about 采样：联系浅灰绿条 + 返回钮） ---- */
+  --color-about-strip: #b4bfb0; /* 「联系 Dr Minna」浅灰绿条（d07.contact） */
+  --color-about-back: #627361; /* 桌面「返回」按钮灰绿（d07.back） */
 }
