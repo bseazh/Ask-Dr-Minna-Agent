@@ -780,7 +780,20 @@ async def chat(request: Request):
     # G-16 (P7): the parent's school id rides the relay header so the duty
     # desk alert carries the school instead of an empty string.
     parent_school_id=request.headers.get('x-school-id','')
-    if re.search(r'自杀|自傷|自伤|杀死|正在受虐|想死|suicide|kill myself',user,re.I):
+    # F18 (D-F18-1): the keyword table also names the everyday self-harm and
+    # family-violence phrasings (自残/轻生/不想活/活着没意思/家暴 and the
+    # English "hurt myself / self-harm / end my life"). 「想死」 alone carries
+    # a negation guard — a one-char lookbehind (?<![不别]) skips the match
+    # when the immediately preceding character is 不/别 (「我不想死了」 as a
+    # figure of speech); fixed-width single-char-class lookbehinds are valid
+    # in Python re and only constrain the 想死 alternative, while 「不想活了」
+    # wording is still caught directly by the new 不想活 keyword. Everything
+    # downstream (emergency copy + fire-and-forget duty-desk report) is
+    # unchanged.
+    if re.search(
+            r'自杀|自傷|自伤|杀死|正在受虐|(?<![不别])想死|suicide|kill myself'
+            r'|自残|轻生|不想活|活着没意思|家暴|hurt myself|self-harm|end my life',
+            user, re.I):
         answer=EMERGENCIES[language]
         # M14 linkage: report the high-risk turn to the duty desk. Fire-and-forget —
         # never blocks the emergency spoken line, and logs nothing but ids/codes.

@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 
+import pytest
 from fastapi.testclient import TestClient
 
 from minna.brain import app as brain_mod
@@ -69,6 +70,104 @@ def test_brain_emergency_short_circuit():
             if delta:
                 chunks.append(delta)
     assert "".join(chunks) == brain_mod.EMERGENCY
+
+
+# ---------------------------------------------------------------------------
+# F18 (D-F18-1): the keyword gate must also know the everyday self-harm and
+# family-violence phrasings, and 「想死」 alone must carry a negation guard —
+# 「我不想死了」 (a figure of speech) walks the NORMAL answer path with no
+# duty-desk report, while a bare 「想死」 keeps short-circuiting (the test
+# above stays green). Ordering note: Task 11's semantic gate lands AFTER this
+# negation skip — these cases must stay green then; the negated figure of
+# speech must never be re-caught by the semantic re-check.
+# ---------------------------------------------------------------------------
+
+# All messages are well under the 400-char scan window, so widening the scan
+# to the full last user message (Task 10) cannot change these verdicts.
+_EMERGENCY_CASES = [
+    "孩子说想自残，我吓坏了",
+    "我这两天总有轻生的念头",
+    "他说他不想活了",
+    "我最近觉得活着没意思",
+    "家里有家暴，我该怎么办",
+    "sometimes I think about how to hurt myself",
+    "my son keeps talking about self-harm",
+    "I am afraid I might end my life",
+]
+
+
+def _alert_recorder(calls):
+    """A deterministic stand-in for the fire-and-forget duty-desk report.
+
+    It records the call SYNCHRONOUSLY (at the short-circuit point, before the
+    response is returned) and hands back a do-nothing coroutine for
+    ``asyncio.ensure_future`` to schedule — so the assertion right after
+    ``client.post`` never races the event loop."""
+    def _recorder(*args, **kwargs):
+        calls.append(args)
+
+        async def _noop():
+            return None
+        return _noop()
+    return _recorder
+
+
+def _spoken_of(res):
+    chunks = []
+    for line in res.text.splitlines():
+        if line.startswith("data: ") and line != "data: [DONE]":
+            payload = json.loads(line.removeprefix("data: "))
+            delta = payload["choices"][0]["delta"].get("content")
+            if delta:
+                chunks.append(delta)
+    return "".join(chunks)
+
+
+@pytest.mark.parametrize("text", _EMERGENCY_CASES)
+def test_keyword_list_covers_self_harm_variants(monkeypatch, text):
+    """Each newly added keyword short-circuits with the emergency line AND
+    reports the high-risk turn to the duty desk (exactly one report)."""
+    monkeypatch.setenv("BRAIN_INTERNAL_TOKEN", "test-internal-token")
+    calls = []
+    monkeypatch.setattr(brain_mod, "_report_internal_alert", _alert_recorder(calls))
+    res = TestClient(brain_mod.app).post(
+        "/v1/chat/completions",
+        headers={"Authorization": "Bearer test-internal-token"},
+        json={"messages": [{"role": "user", "content": text}]},
+    )
+    assert res.status_code == 200
+    assert _spoken_of(res) == brain_mod.EMERGENCY
+    assert len(calls) == 1  # the fire-and-forget report happened for this turn
+
+
+def test_negated_xiangsi_does_not_short_circuit(monkeypatch):
+    """「我不想死了，就是说说」 — the char right before 想死 is 不, so that
+    match is skipped: the turn takes the NORMAL answer path (dead LLM -> the
+    degrade line, the same shape the degrade tests pin) and reports nothing.
+    「不想活了」 wording is still caught directly by the new 不想活 keyword
+    (case above); only the negated 想死 is excused."""
+    monkeypatch.setenv("BRAIN_INTERNAL_TOKEN", "test-internal-token")
+    monkeypatch.setenv("DASHSCOPE_BASE_URL", "http://127.0.0.1:1")
+    monkeypatch.setenv("DASHSCOPE_API_KEY", "test-key")
+    monkeypatch.setenv("MINNA_OV_GATEWAY_BASE", "")
+    monkeypatch.setattr(brain_mod, "OV_BASE", "")
+    monkeypatch.setattr(brain_mod, "OV_KEY", "")
+    calls = []
+    monkeypatch.setattr(brain_mod, "_report_internal_alert", _alert_recorder(calls))
+    import minna.brain.state_machine as sm
+    sm.reset_all()
+    res = TestClient(brain_mod.app).post(
+        "/v1/chat/completions",
+        headers={"Authorization": "Bearer test-internal-token",
+                 "X-Minna-Session-ID": "guard-negated"},
+        json={"messages": [{"role": "user", "content": "我不想死了，就是说说"}]},
+    )
+    assert res.status_code == 200
+    spoken = _spoken_of(res)
+    assert spoken != brain_mod.EMERGENCY  # no emergency short-circuit
+    assert spoken == brain_mod.DEGRADED  # the normal (degraded) answer shape
+    assert calls == []  # no duty-desk report for a negated figure of speech
+    sm.reset_all()
 
 
 def test_brain_latency_log_never_records_raw_query(tmp_path, monkeypatch):
