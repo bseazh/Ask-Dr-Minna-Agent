@@ -66,12 +66,6 @@ const router = createRouter({
       props: { titleKey: 'parent.home.toolChecklist' },
     },
     {
-      path: '/parent/manual-schedule',
-      name: 'parent-manual-schedule',
-      component: () => import('../pages/parent/ComingSoonPage.vue'),
-      props: { titleKey: 'parent.home.toolSchedule' },
-    },
-    {
       path: '/parent/library',
       name: 'parent-library',
       component: () => import('../pages/parent/LibraryPage.vue'),
@@ -96,6 +90,15 @@ const router = createRouter({
       path: '/parent/toolbox',
       name: 'parent-toolbox',
       component: () => import('../pages/parent/ToolboxPage.vue'),
+    },
+    // ---- C4 manuals: 五份工具使用说明（参考 07_WEBSITE d22–d26 / m16–m20），
+    // 共用 ManualPage 模板，按 id 渲染（src/constants/manuals.ts）。工具箱 hub
+    // （Task B7）链接的是具体路径 /parent/manual-zones 等 5 个，与守卫表、
+    // ROUTE_TITLES 的条目一一对应；未知 id 由页面兜底卡处理。 ----
+    {
+      path: '/parent/manual-:id',
+      name: 'parent-manual',
+      component: () => import('../pages/parent/ManualPage.vue'),
     },
     // ---- Wave 2: L2 web voice session (owned by sessions_ledger domain) ----
     {
@@ -260,7 +263,6 @@ const PARENT_CATALOG_ROUTES = new Set([
   '/parent',
   '/parent/about',
   '/parent/checklist',
-  '/parent/manual-schedule',
   '/parent/library',
   '/parent/articles',
   '/parent/audio',
@@ -273,6 +275,11 @@ const PARENT_CATALOG_ROUTES = new Set([
   '/parent/emergency',
   '/parent/billing',
   '/parent/account-data',
+  // C4 manuals: 五份使用说明的具体路径（路由为 /parent/manual-:id 参数形式）。
+  '/parent/manual-zones',
+  '/parent/manual-pride',
+  '/parent/manual-planb',
+  '/parent/manual-thermometer',
 ])
 
 // Wave 11: the browser tab follows the route — the bare "frontend" build
@@ -285,7 +292,6 @@ const ROUTE_TITLES: Record<string, string> = {
   '/parent': 'parent.header.navHome',
   '/parent/about': 'parent.header.navAbout',
   '/parent/checklist': 'parent.home.toolChecklist',
-  '/parent/manual-schedule': 'parent.home.toolSchedule',
   '/disclaimer': 'parent.login.disclaimerTitle',
   '/parent/chat': 'parent.textChat.title',
   '/parent/library': 'parent.library.title',
@@ -295,6 +301,12 @@ const ROUTE_TITLES: Record<string, string> = {
   '/parent/voice': 'parent.voice.title',
   '/parent/call-prep': 'parent.prep.title',
   '/parent/account-data': 'parent.accountData.title',
+  // C4 manuals: 五份使用说明共用一个文档标题（手册名在正文 h1 里）。
+  '/parent/manual-zones': 'parent.manuals.docTitle',
+  '/parent/manual-pride': 'parent.manuals.docTitle',
+  '/parent/manual-planb': 'parent.manuals.docTitle',
+  '/parent/manual-thermometer': 'parent.manuals.docTitle',
+  '/parent/manual-schedule': 'parent.manuals.docTitle',
 }
 
 router.afterEach(to => {

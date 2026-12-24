@@ -75,6 +75,23 @@ export const baseMessages = {
       titleLabel: '标题',
     },
     parent: {
+      // C4 manuals: 使用说明页（参考 07_WEBSITE d22–d26 / m16–m20）的界面文案。
+      // 正文逐字内容在 src/constants/manuals.ts（参考稿自标注「草稿 · 待
+      // Dr Minna 审核」，暂只下发中文原稿，不另造繁/EN 译文）。
+      manuals: {
+        docTitle: '使用说明',
+        badge: '草稿 · 待 Dr Minna 审核',
+        what: '是什么',
+        when: '什么时候用',
+        how: '怎么做',
+        say: '可以这样说',
+        care: '要留意',
+        source: '出处',
+        print: '下载打印 · PDF',
+        chat: '回去和 Dr Minna 接着聊',
+        notFoundTitle: '这一页还在准备中',
+        notFoundBody: '没有找到这份使用说明，请从工具箱重新进入。',
+      },
       login: {
         title: '家长登录',
         subtitle: '请先登录。登录后，就可以看视频、听录音、用工具，也可以和 Dr Minna 的 AI 分身聊天。',
@@ -1281,6 +1298,24 @@ export const baseMessages = {
       titleLabel: 'Title',
     },
     parent: {
+      // C4 manuals: how-to page chrome (07_WEBSITE d22–d26 / m16–m20). The
+      // manual body copy lives verbatim in src/constants/manuals.ts — the
+      // reference marks it "draft, pending Dr Minna's review", so zh-only for
+      // now instead of inventing translations.
+      manuals: {
+        docTitle: 'How-to guides',
+        badge: 'Draft · pending Dr Minna\u2019s review',
+        what: 'What it is',
+        when: 'When to use it',
+        how: 'How to do it',
+        say: 'You can say it like this',
+        care: 'Things to keep in mind',
+        source: 'Source',
+        print: 'Download & print · PDF',
+        chat: 'Back to chat with Dr Minna',
+        notFoundTitle: 'This page is still in preparation',
+        notFoundBody: 'We couldn\u2019t find this guide. Please re-enter it from the toolbox.',
+      },
       login: {
         title: 'Parent sign-in',
         subtitle: 'Please sign in first. After signing in you can watch videos, listen to audio, use tools, and chat with Dr Minna\u2019s AI double.',
@@ -2486,6 +2521,23 @@ export const baseMessages = {
       titleLabel: '標題',
     },
     parent: {
+      // C4 manuals: 使用說明頁（參考 07_WEBSITE d22–d26 / m16–m20）的介面文案。
+      // 正文逐字內容在 src/constants/manuals.ts（參考稿自標註「草稿 · 待
+      // Dr Minna 審核」，暫只下發中文原稿，不另造繁/EN 譯文）。
+      manuals: {
+        docTitle: '使用說明',
+        badge: '草稿 · 待 Dr Minna 審核',
+        what: '是什麼',
+        when: '什麼時候用',
+        how: '怎麼做',
+        say: '可以這樣說',
+        care: '要留意',
+        source: '出處',
+        print: '下載列印 · PDF',
+        chat: '回去和 Dr Minna 接著聊',
+        notFoundTitle: '這一頁還在準備中',
+        notFoundBody: '沒有找到這份使用說明，請從工具箱重新進入。',
+      },
       login: {
         title: '家長登入',
         subtitle: '請先登入。登入後，就可以看影片、聽音檔、用工具，也可以和 Dr Minna 的 AI 分身聊天。',
