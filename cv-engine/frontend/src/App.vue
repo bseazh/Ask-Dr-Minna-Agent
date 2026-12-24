@@ -1,6 +1,48 @@
 <script setup lang="ts">
+// A2 全站页脚挂载点（UI 对齐 07_WEBSITE）：家长端滚动页（含占位页）底部统一
+// 出现 SiteFooter（d05 桌面 / m02 移动双版式，variant 按视口切换）。
+// 例外：沉浸页（文字聊天 / 语音 / 头像通话）有自己的满屏布局与底部输入区，
+// 登录/知情同意页由后续任务单独改版，管理后台不是家长面——都不挂页脚。
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { useRoute } from 'vue-router'
+import SiteFooter from './components/parent/SiteFooter.vue'
+
+const route = useRoute()
+
+// 移动版式阈值与旧底部导航一致（<900px），与 Header 的汉堡断点同源。
+const MOBILE_QUERY = '(max-width: 899px)'
+const isMobileViewport = ref(false)
+let mediaQuery: MediaQueryList | null = null
+
+function onMediaChange(event: MediaQueryListEvent): void {
+  isMobileViewport.value = event.matches
+}
+
+onMounted(() => {
+  mediaQuery = window.matchMedia(MOBILE_QUERY)
+  isMobileViewport.value = mediaQuery.matches
+  mediaQuery.addEventListener('change', onMediaChange)
+})
+
+onBeforeUnmount(() => {
+  mediaQuery?.removeEventListener('change', onMediaChange)
+  mediaQuery = null
+})
+
+// 沉浸页（满屏舞台 + 底部输入/控制）不挂页脚，避免顶掉输入区。
+const IMMERSIVE = /^\/parent\/(chat|voice|avatar-call\/)/
+
+const footerVariant = computed<'desktop' | 'mobile' | null>(() => {
+  const path = route.path
+  if (IMMERSIVE.test(path)) return null
+  if (path.startsWith('/parent') || path === '/disclaimer') {
+    return isMobileViewport.value ? 'mobile' : 'desktop'
+  }
+  return null
+})
 </script>
 
 <template>
   <router-view />
+  <SiteFooter v-if="footerVariant" :variant="footerVariant" />
 </template>

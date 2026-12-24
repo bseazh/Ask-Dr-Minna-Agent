@@ -18,9 +18,11 @@ type MsgNode = Record<string, unknown>
 
 const LOCALES = ['zh-CN', 'en-US', 'zh-TW'] as const
 const PINNED_LEAF_COUNTS: Record<(typeof LOCALES)[number], number> = {
-  'zh-CN': 1070,
-  'en-US': 1070,
-  'zh-TW': 1070,
+  // A2 (2026-12-24): -5 parent.bottomNav.*, -1 parent.header.minutesLeft,
+  // +3 header nav/signOutAction keys, +2 drawer, +4 footer, +1 placeholder.
+  'zh-CN': 1074,
+  'en-US': 1074,
+  'zh-TW': 1074,
 }
 
 /** Dot-joined paths of every leaf (non-object) value, e.g. `chat.task.status.running`. */

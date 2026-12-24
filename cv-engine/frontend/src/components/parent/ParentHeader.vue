@@ -1,40 +1,37 @@
 <script setup lang="ts">
-// Global parent-facing top bar (Spec 16 M-A2). Warm cream white + deep green
-// everywhere: brand on the left (back to /parent), the four quick nav links in
-// the middle, and on the right the face-to-face minutes badge, the
-// Simplified/Traditional/English switcher and the account capsule whose
-// dropdown covers account info, password change, consent withdrawal and
-// sign-out. Profile data comes from GET /auth/me; when that endpoint has not
-// shipped yet the badge degrades to the ledger balance and the capsule hides
-// the masked phone.
+// Global parent-facing top bar, rewritten for UI 对齐 07_WEBSITE (Task A2).
+// Desktop (d01, ≥900px): 107px cream bar on --color-card, two-line serif
+// wordmark "Ask / Dr Minna" + leaf asset (→ /parent), the six reference nav
+// items (active item carries the d11 sage underline), and on the right the
+// 「退出登录」outline pill PLUS our two intentional deviations per ruling R3:
+// the locale pills (简/繁/EN) and the account capsule (password change,
+// consent withdrawal, account & data, account switch sheets).
+// Mobile (<900px, m01): wordmark + leaf + hamburger ONLY — 100% reference
+// faithful; the account entries and locale pills live in MobileDrawer's
+// bottom section (R3), and per R4 the minutes badge is gone from the bar
+// (minutes render on the home quota card, avatar-call pill and myplan line).
+// Wave 15: the bar height keeps publishing as --parent-header-h so
+// fixed-viewport pages (text chat) can size themselves against it.
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { setLocale, type SupportedLocale } from '../../i18n'
 import { clearParentToken } from '../../services/parentAuth'
 import { withdrawConsent } from '../../services/parentAuth'
-import { getMyLedger } from '../../services/sessionHooks'
 import { fetchParentMe, setParentPassword, type ParentMe } from '../../services/parentAccount'
 import { isWeakPassword } from '../../utils/passwordRules'
-import ParentBottomNav from './ParentBottomNav.vue'
-
-// WP4: immersive pages (text chat, voice session, avatar call) run the bar
-// without the mobile bottom tab bar — their own input/controls live at the
-// bottom edge and the tab bar would cover them.
-const props = defineProps<{ immersive?: boolean }>()
+import { PARENT_NAV_ITEMS } from './navItems'
+import MobileDrawer from './MobileDrawer.vue'
+import leafUrl from '../../assets/ref/logo-leaf.png'
 
 const { t, locale } = useI18n()
 const route = useRoute()
 const router = useRouter()
 
 const me = ref<ParentMe | null>(null)
-const balanceSeconds = ref<number | null>(null)
 const menuOpen = ref(false)
+const drawerOpen = ref(false)
 const capsuleRef = ref<HTMLElement | null>(null)
-// Wave 15 (Spec 19): publish the live bar height as a page-level CSS var so
-// fixed-viewport pages (text chat) can size themselves to
-// `calc(100dvh - var(--parent-header-h))` and keep the input row on screen —
-// a static guess breaks whenever the collapsed nav panel changes the height.
 const headerEl = ref<HTMLElement | null>(null)
 let headerResizeObserver: ResizeObserver | null = null
 
@@ -49,13 +46,6 @@ const passwordBusy = ref(false)
 const withdrawOpen = ref(false)
 const withdrawBusy = ref(false)
 
-const NAV_ITEMS = [
-  { path: '/parent', labelKey: 'parent.header.navHome' },
-  { path: '/parent/library', labelKey: 'parent.header.navLibrary' },
-  { path: '/parent/toolbox', labelKey: 'parent.header.navToolbox' },
-  { path: '/parent/plan', labelKey: 'parent.header.navPlan' },
-] as const
-
 const languageOptions = [
   { locale: 'zh-CN' as const, badge: '简' },
   { locale: 'zh-TW' as const, badge: '繁' },
@@ -68,15 +58,6 @@ const schoolLabel = computed(() => {
 })
 
 const accountLabel = computed(() => me.value?.display_account || me.value?.phone_masked || '')
-
-/** "mm:ss" face-to-face minutes badge; hidden entirely when unknown. */
-const minutesBadge = computed(() => {
-  if (balanceSeconds.value === null) return ''
-  const total = Math.max(0, Math.floor(balanceSeconds.value))
-  const minutes = Math.floor(total / 60)
-  const seconds = total % 60
-  return `${minutes}:${String(seconds).padStart(2, '0')}`
-})
 
 const initials = computed(() => {
   const label = accountLabel.value
@@ -102,8 +83,17 @@ function closeMenu(): void {
   menuOpen.value = false
 }
 
+function toggleDrawer(): void {
+  drawerOpen.value = !drawerOpen.value
+}
+
+function closeDrawer(): void {
+  drawerOpen.value = false
+}
+
 function openPassword(): void {
   closeMenu()
+  closeDrawer()
   passwordDraft.value = ''
   passwordConfirm.value = ''
   passwordNote.value = ''
@@ -140,6 +130,7 @@ async function submitPassword(): Promise<void> {
 
 function openWithdraw(): void {
   closeMenu()
+  closeDrawer()
   withdrawOpen.value = true
 }
 
@@ -166,6 +157,7 @@ async function confirmWithdraw(): Promise<void> {
 
 function signOut(): void {
   closeMenu()
+  closeDrawer()
   clearParentToken()
   void router.push('/login')
 }
@@ -181,6 +173,7 @@ function onKeydown(event: KeyboardEvent): void {
     menuOpen.value = false
     passwordOpen.value = false
     withdrawOpen.value = false
+    drawerOpen.value = false
   }
 }
 
@@ -199,20 +192,9 @@ onMounted(async () => {
     headerResizeObserver.observe(headerEl.value)
     document.documentElement.style.setProperty('--parent-header-h', `${headerEl.value.offsetHeight}px`)
   }
-  // Preferred source: GET /auth/me (Spec 16 M-A1). Ledger fallback keeps the
-  // minutes badge alive while the endpoint ships in parallel.
-  const profile = await fetchParentMe()
-  if (profile) {
-    me.value = profile
-    balanceSeconds.value = profile.balance_seconds
-    return
-  }
-  try {
-    const ledger = await getMyLedger()
-    balanceSeconds.value = ledger.remaining_seconds
-  } catch {
-    balanceSeconds.value = null
-  }
+  // The account capsule still needs the profile (masked phone / school);
+  // the minutes badge it used to feed is gone from the header (R4).
+  me.value = await fetchParentMe()
 })
 
 onUnmounted(() => {
@@ -227,24 +209,26 @@ onUnmounted(() => {
 <template>
   <header ref="headerEl" class="ph-root">
     <div class="ph-inner">
+      <!-- d01 字标：衬线两行 + 叶标（移动端 m01 合成一行，叶标在行尾）。 -->
       <button type="button" class="ph-brand" @click="router.push('/parent')">
-        <span class="ph-brand-dot" aria-hidden="true">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M12 4.5c4.7 0 8 3 8 6.8 0 3.9-3.3 6.8-8 6.8-.8 0-1.6-.1-2.3-.3L6 19.5l.7-2.9c-1.6-1.2-2.7-3-2.7-5.3 0-3.8 3.3-6.8 8-6.8Z" />
-          </svg>
+        <span class="ph-wm">
+          <span class="ph-wm-line">
+            <span>Ask</span>
+            <img class="ph-leaf ph-leaf--desktop" :src="leafUrl" alt="" aria-hidden="true" />
+          </span>
+          <span class="ph-wm-line ph-wm-line--2">Dr Minna</span>
+          <img class="ph-leaf ph-leaf--mobile" :src="leafUrl" alt="" aria-hidden="true" />
         </span>
-        <span class="ph-brand-text">Ask Dr Minna</span>
       </button>
 
-      <!-- WP4: the phone-width nav moved to the fixed bottom tab bar; the
-           inline link row remains the desktop nav (<900px it hides). -->
       <nav class="ph-nav" :aria-label="t('parent.header.navAria')">
         <button
-          v-for="item in NAV_ITEMS"
+          v-for="item in PARENT_NAV_ITEMS"
           :key="item.path"
           type="button"
           class="ph-nav-link"
           :class="{ 'ph-nav-link--active': isActive(item.path) }"
+          :aria-current="isActive(item.path) ? 'page' : undefined"
           @click="router.push(item.path)"
         >
           {{ t(item.labelKey) }}
@@ -252,15 +236,22 @@ onUnmounted(() => {
       </nav>
 
       <div class="ph-right">
-        <span v-if="minutesBadge" class="ph-minutes" data-testid="ph-minutes">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true">
-            <path d="M12 7v5l3 2" />
-            <circle cx="12" cy="12" r="8" />
+        <!-- m01 汉堡（<900px 才出现）：移动端头部只有 字标+叶标+汉堡。 -->
+        <button
+          type="button"
+          class="ph-drawer-toggle"
+          data-testid="ph-drawer-toggle"
+          :aria-label="t('parent.drawer.open')"
+          :aria-expanded="drawerOpen"
+          @click="toggleDrawer"
+        >
+          <svg viewBox="0 0 36 30" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true">
+            <path d="M1 3h34M1 15h34M1 27h34" />
           </svg>
-          <span class="ph-minutes-label">{{ t('parent.header.minutesLeft') }}</span>
-          <strong>{{ minutesBadge }}</strong>
-        </span>
+        </button>
 
+        <!-- R3 有意偏离：参考站头部右侧只有「退出登录」胶囊；语言胶囊与账号
+             胶囊是我们保留的既有功能（桌面端）。 -->
         <div class="ph-langs" role="group" :aria-label="t('locale.switchLabel')">
           <button
             v-for="option in languageOptions"
@@ -299,20 +290,6 @@ onUnmounted(() => {
             <button type="button" class="ph-menu-item" role="menuitem" @click="openPassword">
               {{ t('parent.header.changePassword') }}
             </button>
-            <!-- Wave 11: language switching lives here too, so hiding the
-                 header pills on phone widths keeps the entry point. -->
-            <div class="ph-menu-langs" role="group" :aria-label="t('locale.switchLabel')">
-              <button
-                v-for="option in languageOptions"
-                :key="option.locale"
-                type="button"
-                class="ph-menu-lang"
-                :class="{ 'ph-menu-lang--active': locale === option.locale }"
-                @click="switchLocale(option.locale)"
-              >
-                {{ option.badge }}
-              </button>
-            </div>
             <button type="button" class="ph-menu-item" role="menuitem" @click="openWithdraw">
               {{ t('parent.header.withdrawConsent') }}
             </button>
@@ -326,12 +303,22 @@ onUnmounted(() => {
             </button>
           </div>
         </div>
+
+        <!-- d01：描边胶囊「退出登录」（参考站头部右侧的唯一元素）。 -->
+        <button type="button" class="ph-signout" data-testid="ph-signout" @click="signOut">
+          {{ t('parent.header.signOutAction') }}
+        </button>
       </div>
     </div>
 
-    <!-- WP4: fixed bottom tab bar (home / voice / chat / plan) on phone
-         widths; immersive pages keep their own bottom controls instead. -->
-    <ParentBottomNav v-if="!props.immersive" />
+    <!-- R3：移动端抽屉（字标+叶标+汉堡之外的一切入口都在这里）。 -->
+    <MobileDrawer
+      :open="drawerOpen"
+      @close="closeDrawer"
+      @password="openPassword"
+      @withdraw="openWithdraw"
+      @sign-out="signOut"
+    />
 
     <!-- Password change sheet -->
     <div v-if="passwordOpen" class="ph-sheet-backdrop" @click.self="passwordOpen = false">
@@ -380,26 +367,24 @@ onUnmounted(() => {
   position: sticky;
   top: 0;
   z-index: 60;
-  background: var(--color-page);
-  border-bottom: 1px solid var(--color-border);
-  box-shadow: 0 1px 0 rgba(27, 67, 50, 0.04);
+  background: var(--color-card);
+  /* d01 头部：无描边，只有一条极浅的暖褐投影。 */
+  box-shadow: 0 1px 0 rgba(120, 100, 60, 0.05);
 }
 
 .ph-inner {
-  max-width: 1080px;
+  max-width: 1440px;
   margin: 0 auto;
   display: flex;
   align-items: center;
-  gap: 18px;
-  padding: 10px 20px;
-  min-height: 58px;
+  padding: 0 52px;
+  min-height: 107px;
   box-sizing: border-box;
 }
 
+/* 字标：衬线两行「Ask / Dr Minna」+ 叶标（d01），点击回首页。 */
 .ph-brand {
   display: inline-flex;
-  align-items: center;
-  gap: 9px;
   border: none;
   background: transparent;
   padding: 0;
@@ -408,97 +393,98 @@ onUnmounted(() => {
   flex: none;
 }
 
-.ph-brand-dot {
-  width: 30px;
-  height: 30px;
-  border-radius: 10px;
-  display: grid;
-  place-items: center;
-  background: var(--color-primary);
-  color: var(--color-card);
-}
-
-.ph-brand-dot svg {
-  width: 18px;
-  height: 18px;
-}
-
-.ph-brand-text {
-  font-size: 15.5px;
-  font-weight: 700;
-  letter-spacing: 0.02em;
-  color: var(--color-heading);
+.ph-wm {
+  display: flex;
+  flex-direction: column;
+  font-family: var(--font-serif);
+  font-size: 36px;
+  line-height: 31px;
+  font-weight: 500;
+  color: var(--color-wordmark);
   white-space: nowrap;
 }
 
+.ph-wm-line {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 9px;
+}
+
+.ph-leaf--desktop {
+  width: 38px;
+  height: auto;
+}
+
+.ph-leaf--mobile {
+  display: none;
+}
+
+/* 六项导航（参考 d01）：20px 墨绿文字，当前项 sage 下划线（d11 active）。 */
 .ph-nav {
   display: flex;
   align-items: center;
-  gap: 4px;
-  margin-left: 8px;
+  gap: 34px;
+  margin-left: clamp(20px, 6.5vw, 96px);
   min-width: 0;
-  overflow: hidden;
 }
 
 .ph-nav-link {
+  position: relative;
   border: none;
   background: transparent;
-  border-radius: 999px;
   font-family: inherit;
-  font-size: 13.5px;
-  color: var(--color-body);
-  padding: 8px 14px;
+  font-size: 20px;
+  font-weight: 400;
+  line-height: 30px;
+  color: var(--color-heading);
+  padding: 6px 0;
   cursor: pointer;
   white-space: nowrap;
 }
 
 .ph-nav-link:hover {
-  background: rgba(27, 67, 50, 0.07);
+  color: var(--color-primary-active);
 }
 
 .ph-nav-link--active {
-  background: var(--color-primary);
-  color: var(--color-card);
-  font-weight: 600;
+  font-weight: 500;
 }
 
-/* WP4: the phone-width hamburger + collapsed panel are gone — navigation on
-   narrow screens is the fixed bottom tab bar (ParentBottomNav). */
+.ph-nav-link--active::after {
+  content: '';
+  position: absolute;
+  left: 1px;
+  right: 1px;
+  bottom: -6px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--color-primary);
+}
+
 .ph-right {
   margin-left: auto;
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
   min-width: 0;
 }
 
-.ph-minutes {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  border: 1px solid var(--color-border);
-  border-radius: 999px;
-  background: var(--color-card);
-  color: var(--color-heading);
-  padding: 5px 12px;
-  white-space: nowrap;
+/* 汉堡（m01）：桌面隐藏，<900px 出现。 */
+.ph-drawer-toggle {
+  display: none;
+  place-items: center;
+  width: 34px;
+  height: 30px;
+  border: none;
+  background: transparent;
+  color: var(--color-primary-active);
+  cursor: pointer;
+  padding: 0;
 }
 
-.ph-minutes svg {
-  width: 14px;
-  height: 14px;
-  color: var(--color-primary);
-}
-
-.ph-minutes-label {
-  font-size: 11px;
-  color: var(--color-secondary);
-}
-
-.ph-minutes strong {
-  font-size: 12.5px;
-  font-variant-numeric: tabular-nums;
-  font-family: var(--font-mono);
+.ph-drawer-toggle svg {
+  width: 22px;
+  height: 18px;
 }
 
 .ph-langs {
@@ -627,31 +613,6 @@ onUnmounted(() => {
   background: rgba(27, 67, 50, 0.06);
 }
 
-/* Wave 11: in-menu language pills — the phone-width fallback entry. */
-.ph-menu-langs {
-  display: flex;
-  gap: 6px;
-  padding: 6px 12px 4px;
-}
-
-.ph-menu-lang {
-  border: 1px solid var(--color-border);
-  border-radius: 999px;
-  background: var(--color-card);
-  font-family: inherit;
-  font-size: 12px;
-  color: var(--color-body);
-  padding: 4px 12px;
-  cursor: pointer;
-}
-
-.ph-menu-lang--active {
-  background: var(--color-primary);
-  border-color: var(--color-primary);
-  color: var(--color-card);
-  font-weight: 600;
-}
-
 .ph-menu-item--signout {
   color: var(--color-urgent);
   border-top: 1px solid var(--color-border);
@@ -659,10 +620,31 @@ onUnmounted(() => {
   margin-top: 2px;
 }
 
+/* d01「退出登录」描边胶囊：124×48，2px 深绿描边。 */
+.ph-signout {
+  flex: none;
+  height: 48px;
+  padding: 0 21px;
+  border: 2px solid var(--color-logout);
+  border-radius: 24px;
+  background: transparent;
+  font-family: inherit;
+  font-size: 20px;
+  font-weight: 500;
+  line-height: 30px;
+  color: var(--color-logout);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.ph-signout:hover {
+  background: rgba(74, 102, 80, 0.08);
+}
+
 .ph-sheet-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 90;
+  z-index: 130;
   background: rgba(27, 43, 34, 0.32);
   display: grid;
   place-items: center;
@@ -769,47 +751,56 @@ onUnmounted(() => {
   color: var(--color-secondary);
 }
 
-/* Narrow screens: the middle nav collapses into the hamburger panel and the
-   account capsule shortens so 375px stays single-row. */
-@media (max-width: 900px) {
+/* 移动端（m01，<900px）：头部只剩 字标（一行）+叶标+汉堡；导航、语言胶囊、
+   账号胶囊与「退出登录」胶囊全部让位（入口在抽屉里，R3）。 */
+@media (max-width: 899px) {
   .ph-inner {
+    padding: 0 14px;
+    min-height: 48px;
     gap: 10px;
-    padding: 8px 12px;
-    min-height: 52px;
   }
 
-  .ph-nav {
+  .ph-wm {
+    flex-direction: row;
+    align-items: center;
+    font-size: 20px;
+    line-height: 28px;
+    font-weight: 400;
+    color: var(--color-wordmark-mobile);
+    gap: 0;
+  }
+
+  /* 一行排布：「Ask Dr Minna」+ 行尾叶标（m01）。 */
+  .ph-wm-line {
+    display: inline;
+    gap: 0;
+  }
+
+  .ph-wm-line--2 {
+    margin-left: 0.34em;
+  }
+
+  .ph-leaf--desktop {
     display: none;
   }
 
-  .ph-minutes-label {
+  .ph-leaf--mobile {
+    display: inline;
+    width: 17px;
+    height: auto;
+    margin-left: 6px;
+    align-self: center;
+  }
+
+  .ph-nav,
+  .ph-langs,
+  .ph-capsule-wrap,
+  .ph-signout {
     display: none;
   }
 
-  .ph-capsule-name {
-    display: none;
-  }
-
-  .ph-capsule {
-    padding: 4px 9px 4px 5px;
-  }
-}
-
-/* Phone widths: keep one clean row — the header pills move into the account
-   menu (locale) and the brand text shrinks, so 375px never overflows even with
-   the Wave 11 hamburger in the row. */
-@media (max-width: 560px) {
-  .ph-brand-text {
-    font-size: 15px;
-  }
-
-  .ph-langs {
-    display: none;
-  }
-
-  .ph-minutes {
-    padding: 5px 10px;
-    gap: 5px;
+  .ph-drawer-toggle {
+    display: grid;
   }
 }
 </style>

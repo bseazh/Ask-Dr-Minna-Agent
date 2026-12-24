@@ -17,6 +17,10 @@
   --color-border: #e4ddd1; /* 边框/细线（line） */
   --color-footer: #4b654f; /* 页脚深绿（桌面 d05） */
   --color-footer-mobile: #586c57; /* 页脚深绿（移动 m02） */
+  --color-footer-text: #f1ebdf; /* 页脚浅字（d05/m02 深绿底上的米白） */
+  --color-wordmark: #2d4a35; /* 衬线字标/大标题深绿（d01 wm、title 采样） */
+  --color-wordmark-mobile: #364c40; /* 移动端字标绿（m01.wm 采样） */
+  --color-logout: #36543b; /* 「退出登录」描边胶囊（d01 GREEN 采样） */
   --color-urgent: #9b4a3c; /* 紧急（砖红） */
   --color-urgent-active: #8a4030; /* 紧急按钮按压态 */
   --color-urgent-bg: #f7e8de; /* 紧急提示底 */

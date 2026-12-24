@@ -14,9 +14,11 @@ test('parent home renders video library and toolbox', async ({ page, request }) 
   // The catalog seed ships at least the emotion_behavior category chip.
   await expect(page.locator('.topic-label').first()).toBeVisible({ timeout: 15_000 })
 
-  // Toolbox and library navigation entries exist.
-  await expect(page.locator('button', { hasText: '全部视频' })).toBeVisible()
-  await expect(page.locator('button', { hasText: '打开工具箱' })).toBeVisible()
+  // Toolbox and library navigation entries exist (A2: the header nav carries
+  // the reference labels; the old page footer with 全部视频 is replaced by the
+  // global site footer).
+  await expect(page.locator('.ph-nav-link', { hasText: '实用工具箱' })).toBeVisible()
+  await expect(page.locator('.ph-nav-link', { hasText: '育儿视频库' })).toBeVisible()
 
   await cleanupParent(request, token)
 })

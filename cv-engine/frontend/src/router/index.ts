@@ -42,6 +42,20 @@ const router = createRouter({
       name: 'parent-home',
       component: () => import('../pages/parent/HomePage.vue'),
     },
+    // ---- UI 对齐 A2：导航新目的地。认识 Dr Minna（参考 d07/m04）在 C2 前用
+    // 占位页顶住，保证 Header/Footer/抽屉的链接不 404。 ----
+    {
+      path: '/parent/about',
+      name: 'parent-about',
+      component: () => import('../pages/parent/AboutPage.vue'),
+    },
+    // ---- UI 对齐 A2/C1：家长知情与确认书（参考 d20/m14）。占位页，C1 插入
+    // 登录→disclaimer→consent 的正式流程。公开路由（无登录态也可看）。 ----
+    {
+      path: '/disclaimer',
+      name: 'parent-disclaimer',
+      component: () => import('../pages/parent/DisclaimerPage.vue'),
+    },
     {
       path: '/parent/library',
       name: 'parent-library',
@@ -229,6 +243,7 @@ installWave1Guards(router)
  */
 const PARENT_CATALOG_ROUTES = new Set([
   '/parent',
+  '/parent/about',
   '/parent/library',
   '/parent/articles',
   '/parent/audio',
@@ -251,6 +266,8 @@ const DEFAULT_TITLE = 'Ask Dr Minna · 育儿支持'
 const ROUTE_TITLES: Record<string, string> = {
   '/login': 'parent.login.title',
   '/parent': 'parent.header.navHome',
+  '/parent/about': 'parent.header.navAbout',
+  '/disclaimer': 'parent.login.disclaimerTitle',
   '/parent/chat': 'parent.textChat.title',
   '/parent/library': 'parent.library.title',
   '/parent/articles': 'parent.articles.title',

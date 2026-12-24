@@ -555,8 +555,8 @@ onUnmounted(() => {
 
 <template>
   <div class="call-shell">
-    <!-- WP4: immersive page — the bottom tab bar would cover the own controls. -->
-  <ParentHeader immersive />
+  <!-- 满屏舞台页：无底部导航可让位（A2 删除），头部仍发布 --parent-header-h。 -->
+  <ParentHeader />
 
     <!-- Missing / already-ended session: gentle cream card, no dark state. -->
     <main v-if="launchMissing" class="call-missing">

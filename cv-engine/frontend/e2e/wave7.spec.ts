@@ -111,9 +111,19 @@ test('eight category icons resolve and the talk button stays on one line', async
   expect(talk.scrollWidth, 'talk button does not wrap').toBeLessThanOrEqual(talk.clientWidth)
   expect(talk.clientHeight, 'talk button is one text line').toBeLessThan(60)
 
-  // Footer nav reaches billing and emergency (no orphan parent pages).
-  await expect(page.locator('.footer-nav .nav-link', { hasText: '分钟账单' })).toBeVisible()
-  await expect(page.locator('.footer-nav .nav-link--sos', { hasText: '紧急求助' })).toBeVisible()
+  // A2: the home page's own footer is replaced by the global site footer
+  // (d05/m02 copy), and billing/emergency stay reachable from the drawer
+  // (constraint 7 — no orphan parent pages).
+  const siteFooter = page.getByTestId('site-footer')
+  await expect(siteFooter).toBeVisible()
+  await expect(siteFooter).toContainText('遇到紧急情况，请马上拨打 999')
+  await page.getByTestId('ph-drawer-toggle').click()
+  const drawer = page.getByTestId('ph-drawer')
+  await expect(drawer).toBeVisible()
+  await expect(drawer).toContainText('分钟账单')
+  await expect(drawer).toContainText('紧急求助')
+  await page.keyboard.press('Escape')
+  await expect(drawer).not.toBeVisible()
 
   fs.mkdirSync(OUT_DIR, { recursive: true })
   await page.screenshot({ path: `${OUT_DIR}/w7_home_mobile_final.png`, fullPage: true })

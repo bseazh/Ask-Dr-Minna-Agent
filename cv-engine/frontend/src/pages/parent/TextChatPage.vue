@@ -202,8 +202,8 @@ onMounted(() => {
 </script>
 
 <template>
-  <!-- WP4: immersive page — the bottom tab bar would cover the own controls. -->
-  <ParentHeader immersive />
+  <!-- 满屏舞台页：无底部导航可让位（A2 删除），头部仍发布 --parent-header-h。 -->
+  <ParentHeader />
   <main class="chat-page">
     <div class="chat-shell mx-auto flex h-full w-full max-w-3xl flex-col px-4 py-6">
     <header class="chat-header">

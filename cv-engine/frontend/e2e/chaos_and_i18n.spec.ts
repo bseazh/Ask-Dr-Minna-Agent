@@ -40,8 +40,9 @@ test('chaos A: offline degrades to the error state, reconnect recovers', async (
 
   // Warm the lazy-loaded toolbox chunk first: an offline SPA navigation must
   // not be blocked by a dev-server module fetch, so the assertion stays on the
-  // API-degradation behaviour we actually want to cover.
-  await page.locator('button', { hasText: '打开工具箱' }).click()
+  // API-degradation behaviour we actually want to cover. (A2: the entry is the
+  // header nav 实用工具箱 — the old page footer button is gone.)
+  await page.locator('.ph-nav-link', { hasText: '实用工具箱' }).click()
   await page.waitForURL('**/parent/toolbox')
   await expect(page.locator('.state-block')).toHaveCount(0, { timeout: 20_000 })
   // Go back through SPA history so the loaded module graph survives.
@@ -53,7 +54,7 @@ test('chaos A: offline degrades to the error state, reconnect recovers', async (
 
   // Offline client-side navigation still renders; the toolbox call fails into
   // the shared load-failed + retry state instead of a white screen.
-  await page.locator('button', { hasText: '打开工具箱' }).click()
+  await page.locator('.ph-nav-link', { hasText: '实用工具箱' }).click()
   await page.waitForURL('**/parent/toolbox')
   await expect(page.getByText('加载失败，请稍后再试。')).toBeVisible({ timeout: 15_000 })
   await expect(page.locator('button', { hasText: '重试' }).first()).toBeVisible()

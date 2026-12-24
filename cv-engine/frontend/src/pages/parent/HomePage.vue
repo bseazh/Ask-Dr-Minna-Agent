@@ -4,7 +4,8 @@
 // full-bleed portrait hero, one centered minutes card with a single talk CTA
 // ("My plan" below it), the eight video categories as colored brand-icon
 // cards in a four-column grid, the calm-audio card with its track list always
-// visible, the toolbox expanded inline, and a deep-green brand footer.
+// visible, the toolbox expanded inline. The site-wide footer (d05/m02) now
+// mounts once in App.vue (A2), so the page no longer carries its own.
 // Voice and text-chat entries live in the bottom nav (WP4.0), so the hero
 // keeps exactly one primary action. Browsing is always free; the balance
 // shown above the talk button comes from GET /catalog/home and is never
@@ -144,14 +145,6 @@ function askNow(): void {
   if (!question) return
   quickAsk.value = ''
   void router.push({ path: '/parent/chat', query: { q: question } })
-}
-
-function openBilling(): void {
-  void router.push('/parent/billing')
-}
-
-function openEmergency(): void {
-  void router.push('/parent/emergency')
 }
 
 function openPlan(): void {
@@ -336,19 +329,6 @@ onMounted(() => {
         </ul>
       </section>
 
-      <footer class="home-footer">
-        <p class="footer-brand">Ask Dr Minna</p>
-        <nav class="footer-nav" aria-label="Ask Dr Minna">
-          <button type="button" class="nav-link" @click="openAudio()">{{ t('parent.home.navAudio') }}</button>
-          <button type="button" class="nav-link" @click="openToolbox()">{{ t('parent.home.navToolbox') }}</button>
-          <button type="button" class="nav-link" @click="openLibrary('')">{{ t('parent.home.navAllVideos') }}</button>
-          <!-- Spec 12: billing and emergency must be reachable from the home
-               page so no parent page is an orphan. -->
-          <button type="button" class="nav-link" @click="openBilling">{{ t('parent.home.navBilling') }}</button>
-          <button type="button" class="nav-link nav-link--sos" @click="openEmergency">{{ t('parent.home.navEmergency') }}</button>
-        </nav>
-        <p class="footer-emergency">{{ t('parent.home.footerEmergency') }}</p>
-      </footer>
     </template>
   </main>
 </template>
@@ -759,51 +739,6 @@ onMounted(() => {
   font-weight: 600;
 }
 
-/* Deep-green brand footer, like the customer mockup. */
-.home-footer {
-  margin: 28px -16px calc(-32px - env(safe-area-inset-bottom, 0px));
-  padding: 24px 20px calc(28px + env(safe-area-inset-bottom, 0px));
-  background: var(--color-primary);
-  color: rgba(255, 253, 245, 0.92);
-  text-align: center;
-}
-
-.footer-brand {
-  margin: 0 0 12px;
-  font-size: 20px;
-  font-weight: 600;
-  letter-spacing: 0.02em;
-}
-
-.footer-nav {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px 16px;
-  justify-content: center;
-}
-
-.nav-link {
-  border: none;
-  background: transparent;
-  font-family: inherit;
-  font-size: 13px;
-  color: rgba(255, 253, 245, 0.92);
-  text-decoration: underline;
-  text-underline-offset: 3px;
-  cursor: pointer;
-}
-
-.nav-link--sos {
-  font-weight: 600;
-}
-
-.footer-emergency {
-  margin: 14px auto 0;
-  max-width: 340px;
-  font-size: 11px;
-  line-height: 1.7;
-  color: rgba(255, 253, 245, 0.75);
-}
 
 .state-block {
   padding: 32px 0;
@@ -939,10 +874,6 @@ onMounted(() => {
     max-width: 180px;
   }
 
-  .home-footer {
-    margin: 32px -32px -48px;
-    padding-bottom: 40px;
-  }
 }
 
 @keyframes pulse {
