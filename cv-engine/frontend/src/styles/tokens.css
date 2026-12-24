@@ -158,4 +158,32 @@
   --shadow-plan-bubble: 0 2px 10px rgba(60, 70, 55, 0.05); /* d10 对话气泡 */
   --shadow-plan-card: 0 8px 28px rgba(60, 70, 55, 0.1); /* d10 计划卡 */
   --shadow-plan-card-mobile: 0 4px 14px rgba(80, 70, 50, 0.09); /* m07 计划卡 */
+
+  /* ---- B6 audio（07_WEBSITE d13/m09 逐屏采样；桌/移成对，B5 同惯例） ---- */
+  --color-audio-page: #f3ede0; /* d13 页面底（照片加载前的兜底底色） */
+  --color-audio-page-mobile: #f8f4ee; /* m09 页面底（顶图渐隐的目标色） */
+  --color-audio-row: rgba(252, 250, 244, 0.9); /* d13 行卡（照片上的半透明白） */
+  --color-audio-row-mobile: rgba(255, 255, 255, 0.8); /* m09 行卡 */
+  --color-audio-row-title: #2f4a37; /* m09 录音题名 */
+  --color-audio-play: #5f7d5f; /* d13 播放圆钮 */
+  --color-audio-play-mobile: #5a7157; /* m09 播放圆钮 / CTA / 听完引导主钮 */
+  --color-audio-title: #4a6650; /* d13 衬线大标题 */
+  --color-audio-title-mobile: #3f5a45; /* m09 标题 */
+  --color-audio-sub: #4a5a4a; /* d13 副题 */
+  --color-audio-sub-mobile: #4a6650; /* m09 副题 */
+  --color-audio-time: #3f4a40; /* d13 时长 */
+  --color-audio-time-mobile: #9a9c96; /* m09 时长灰 */
+  --color-audio-wave: #7d8f7d; /* d13 波形（第二行稿内 #b9c4b6 同族取深值） */
+  --color-audio-wave-mobile: #a9bca6; /* m09 波形 */
+  --color-audio-quota-bg: rgba(250, 247, 238, 0.93); /* d13 quota 整宽卡 */
+  --color-audio-quota-bg-mobile: #f3efe3; /* m09 quota 奶油卡 */
+  --color-audio-quota-text: #1f2a20; /* d13 quota 文字 */
+  --color-audio-quota-num: #5a7a5c; /* d13 quota 数字绿 */
+  --color-audio-quota-text-mobile: #4a6650; /* m09 cap 文字（同 primary） */
+  --color-audio-cta: #678765; /* d13 主按钮绿 */
+  --shadow-audio-row: 0 4px 16px rgba(120, 100, 60, 0.08); /* d13 行卡 */
+  --shadow-audio-row-mobile: 0 2px 12px rgba(120, 110, 90, 0.06); /* m09 行卡 */
+  --shadow-audio-quota: 0 6px 22px rgba(120, 100, 60, 0.1); /* d13 quota 卡 */
+  --shadow-audio-cta: 0 5px 12px rgba(70, 100, 75, 0.28); /* d13 主按钮 */
+  --shadow-audio-cta-mobile: 0 3px 8px rgba(70, 90, 60, 0.18); /* m09 圆钮/CTA */
 }

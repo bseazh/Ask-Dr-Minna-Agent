@@ -386,6 +386,11 @@ export const baseMessages = {
         pendingLine: '正在整理这次通话的笔记，几分钟后再来看。',
         failedLine: '这次笔记没有生成成功。',
         balanceAbout: '本月剩余约 {n} 分钟。',
+        // B6（UI 对齐 d13/m09）：分钟 quota 行逐字文案（audio 页底部 quota 条
+        // 与 myplan 问候行共用；d13 桌面拆 前/数字/后 三段，手机稿整行）。
+        minutesLeft: '本月面对面聊天还剩 {n} 分钟',
+        quotaPre: '本月面对面聊天还剩',
+        quotaPost: '分钟',
       },
       aiBadge: {
         label: 'AI 数字人',
@@ -1682,6 +1687,11 @@ export const baseMessages = {
         pendingLine: 'We are still writing this recap; check back in a few minutes.',
         failedLine: 'This recap could not be generated.',
         balanceAbout: 'About {n} minutes left this month.',
+        // B6 (d13/m09): the minutes-quota line, verbatim from the reference
+        // (shared by the audio page quota bar and the myplan greeting row).
+        minutesLeft: '{n} min of face-to-face chat left this month',
+        quotaPre: 'Face-to-face chat left this month:',
+        quotaPost: 'min',
       },
       aiBadge: {
         label: 'AI digital human',
@@ -2974,6 +2984,11 @@ export const baseMessages = {
         pendingLine: '正在整理這次通話的筆記，幾分鐘後再來看。',
         failedLine: '這次筆記沒有產生成功。',
         balanceAbout: '本月剩餘約 {n} 分鐘。',
+        // B6（UI 對齊 d13/m09）：分鐘 quota 行逐字文案（audio 頁底部 quota 條
+        // 與 myplan 问候行共用）。
+        minutesLeft: '本月面對面聊天還剩 {n} 分鐘',
+        quotaPre: '本月面對面聊天還剩',
+        quotaPost: '分鐘',
       },
       aiBadge: {
         label: 'AI 數位人',

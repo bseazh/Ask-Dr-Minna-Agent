@@ -42,9 +42,12 @@ const PINNED_LEAF_COUNTS: Record<(typeof LOCALES)[number], number> = {
   //   saveCta（d10/m07 逐字文案「Dr Minna 的 AI 分身」「记下来，下次接着聊」、
   //   参考气泡问句与「本次通话详情」折叠卡标题，三语同步）
   //   → 1153 + 4 = 1157.
-  'zh-CN': 1157,
-  'en-US': 1157,
-  'zh-TW': 1157,
+  // B6 (2026-12-24): +3 parent.plan.minutesLeft/quotaPre/quotaPost（d13/m09
+  //   逐字文案「本月面对面聊天还剩 N 分钟」整行 + 桌面 quota 条三段拆分，
+  //   audio 页与 myplan 问候行共用，三语同步）→ 1157 + 3 = 1160.
+  'zh-CN': 1160,
+  'en-US': 1160,
+  'zh-TW': 1160,
 }
 
 /** Dot-joined paths of every leaf (non-object) value, e.g. `chat.task.status.running`. */
