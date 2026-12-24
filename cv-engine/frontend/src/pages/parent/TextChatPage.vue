@@ -479,7 +479,9 @@ onMounted(() => {
 .chat-lang-pill--active {
   border-color: var(--color-primary);
   background: var(--color-mint-panel);
-  color: var(--color-primary-active);
+  /* B12M1 (deferred pool): static (non-pressed) text rides --color-primary;
+     -active is the press-state token, not a resting text colour. */
+  color: var(--color-primary);
 }
 
 .chat-empty-hint {

@@ -98,6 +98,7 @@ function printPage(): void {
           v-for="(item, index) in DISCLAIMER_ACKNOWLEDGMENTS"
           :key="item.id"
           class="disc-check-row"
+          :class="{ 'disc-check-row--readonly': readonly }"
           :data-testid="`disclaimer-check-row-${index + 1}`"
         >
           <input
@@ -226,6 +227,12 @@ function printPage(): void {
   gap: 11px;
   padding: 5px 0;
   cursor: pointer;
+}
+
+/* C1M2 (deferred pool): the readonly replay renders disabled checkboxes — the
+   row is no longer a click target, so the hand cursor goes. */
+.disc-check-row--readonly {
+  cursor: default;
 }
 
 .disc-check {

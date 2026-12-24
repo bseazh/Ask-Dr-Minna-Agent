@@ -299,7 +299,16 @@ onMounted(() => {
 
           <ul v-else class="plan-list">
             <li v-for="plan in plans" :key="plan.id" class="plan-item">
-              <template v-if="editingId === plan.id">
+              <!-- B8M1: the latest plan's edit/delete interactive states render
+                   in the last-plan card above; the fold shows a plain read-only
+                   copy so the form / delete-confirm never renders twice (twin
+                   v-model bindings, twin save/confirm buttons). -->
+              <template v-if="plan.id === latestPlan?.id && (editingId === plan.id || confirmDeleteId === plan.id)">
+                <p class="item-title">{{ plan.title }}</p>
+                <p class="item-detail">{{ plan.detail }}</p>
+              </template>
+
+              <template v-else-if="editingId === plan.id">
                 <label class="field-label" for="archive-edit-title">{{ t('parent.plan.nameLabel') }}</label>
                 <input id="archive-edit-title" v-model="editTitle" class="field-input" type="text" :maxlength="40" />
                 <label class="field-label" for="archive-edit-detail">{{ t('parent.plan.howLabel') }}</label>

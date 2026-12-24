@@ -377,7 +377,30 @@ const doctorThinking = computed(() => avatarStatus.value === 'processing' && !cu
 
 // Default captions ON so parents can follow both voice and text simultaneously
 // (the reference stage also shows the caption bubble by default).
-const captionsOn = ref(true)
+// B4M2 (deferred pool): the OFF choice rides sessionStorage so a reload or a
+// re-entered session keeps the parent's caption preference within the tab
+// instead of resetting to ON on every mount.
+const CAPTIONS_PREF_KEY = 'minna_captions_pref'
+
+function storedCaptionsPref(): boolean {
+  try {
+    return window.sessionStorage.getItem(CAPTIONS_PREF_KEY) !== 'off'
+  } catch {
+    // Storage unavailable (private mode): the default stands.
+    return true
+  }
+}
+
+const captionsOn = ref(storedCaptionsPref())
+
+function toggleCaptions(): void {
+  captionsOn.value = !captionsOn.value
+  try {
+    window.sessionStorage.setItem(CAPTIONS_PREF_KEY, captionsOn.value ? 'on' : 'off')
+  } catch {
+    // Storage unavailable: the choice stays in-page memory.
+  }
+}
 
 // B4: the caption bubble under the stage mirrors the latest conversation line;
 // before anything is said it shows the approved reference idle copy
@@ -746,7 +769,7 @@ onUnmounted(() => {
           class="ctl ctl--pill"
           data-testid="avatar-call-captions"
           :aria-pressed="captionsOn"
-          @click="captionsOn = !captionsOn"
+          @click="toggleCaptions"
         >
           {{ captionsOn ? t('parent.avatarCall.captionsHide') : t('parent.avatarCall.captionsShow') }}
         </button>

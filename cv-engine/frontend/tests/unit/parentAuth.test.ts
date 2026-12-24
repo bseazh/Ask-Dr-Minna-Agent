@@ -22,6 +22,9 @@ beforeEach(() => {
 })
 afterEach(() => {
   registerParentRedirect(null)
+  // Tests that simulate deep-links move the happy-dom URL; restore the root
+  // so the historical bare-funnel assertions below stay order-independent.
+  window.history.replaceState({}, '', '/')
   vi.unstubAllEnvs()
 })
 
@@ -60,6 +63,28 @@ describe('handleParentApiFailure maps failures onto the auth funnel', () => {
     registerParentRedirect(p => seen.push(p))
     expect(handleParentApiFailure(403, 'OTHER')).toBe(false)
     expect(handleParentApiFailure(500)).toBe(false)
+    expect(seen).toEqual([])
+  })
+
+  it('403 from a deep-linked parent page carries ?redirect (C1 residual fix)', () => {
+    // Logged-in un-consented parent deep-links /parent/plan: the gate must
+    // keep the target so acceptance returns there instead of /parent.
+    setParentToken('jwt')
+    window.history.replaceState({}, '', '/parent/plan')
+    const seen: string[] = []
+    registerParentRedirect(p => seen.push(p))
+    expect(handleParentApiFailure(403, 'CONSENT_REQUIRED')).toBe(true)
+    expect(seen).toEqual(['/consent?redirect=%2Fparent%2Fplan'])
+  })
+
+  it('a sibling 403 after the funnel landed on /consent is a no-op (keeps the attached redirect)', () => {
+    // Page mounts fire parallel calls; once the first 403 navigated to
+    // /consent?redirect=…, re-navigating bare would strip the query.
+    setParentToken('jwt')
+    window.history.replaceState({}, '', '/consent?redirect=%2Fparent%2Fplan')
+    const seen: string[] = []
+    registerParentRedirect(p => seen.push(p))
+    expect(handleParentApiFailure(403, 'CONSENT_REQUIRED')).toBe(true)
     expect(seen).toEqual([])
   })
 })

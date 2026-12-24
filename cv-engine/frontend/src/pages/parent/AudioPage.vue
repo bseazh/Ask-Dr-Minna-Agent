@@ -780,10 +780,13 @@ onMounted(() => {
     fill: var(--color-audio-wave);
   }
 
-  /* d13 quota 条：1332×157 r40 整宽卡，分钟三段在左、CTA 349×86 在右。 */
+  /* d13 quota 条：1332×157 r40 整宽卡，分钟三段在左、CTA 349×86 在右。
+     B6M2：内容盒被 .audio-inner 的 66/54 padding 压到 1320，卡片左右各负
+     margin 6px 洇出内边距，桌面渲染恰好回到稿面的 1332（1280–1439 视口下
+     仍是 vw−108px，不会触发横向溢出）。 */
   .quota-bar {
     max-width: 1332px;
-    margin-top: 46px;
+    margin: 46px -6px 0;
     border-radius: 40px;
     background: var(--color-audio-quota-bg);
     box-shadow: var(--shadow-audio-quota);

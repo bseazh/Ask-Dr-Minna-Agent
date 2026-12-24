@@ -130,8 +130,9 @@ function localPhoneValid(countryCode: string, digits: string): boolean {
  *     /disclaimer?redirect=… → agree() → /consent?redirect=… → ConsentPage
  *     goAfterAccept → redirect || '/parent'。
  *   fix round 1（评审 Important）：不得让未同意用户裸跳目标页——那会被
- *   业务接口 403 CONSENT_REQUIRED 漏斗送去不带 query 的 /consent
- *   （parentAuth.handleParentApiFailure），原目标在同意后就丢了。
+ *   业务接口 403 CONSENT_REQUIRED 漏斗送进 /consent
+ *   （parentAuth.handleParentApiFailure）。deferred pool（2026-12-24）补齐了
+ *   漏斗自身：403 弹 /consent 现在带上 ?redirect=当前页，原目标不再丢。
  */
 async function enterApp(res: SmsVerifyResponse) {
   setParentToken(res.access_token)
