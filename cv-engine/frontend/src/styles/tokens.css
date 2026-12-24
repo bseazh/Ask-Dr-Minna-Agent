@@ -158,4 +158,29 @@
   --shadow-plan-bubble: 0 2px 10px rgba(60, 70, 55, 0.05); /* d10 对话气泡 */
   --shadow-plan-card: 0 8px 28px rgba(60, 70, 55, 0.1); /* d10 计划卡 */
   --shadow-plan-card-mobile: 0 4px 14px rgba(80, 70, 50, 0.09); /* m07 计划卡 */
+
+  /* ---- B11 library+video（07_WEBSITE d11/d12/m08 逐屏采样；视频库大卡 + 播放态） ---- */
+  --color-cat-page: #f9f6ef; /* d11 页面渐变浅端 */
+  --color-cat-page-alt: #f8f4ec; /* d11 页面渐变深端 */
+  --color-cat-page-mobile: #fcf7ee; /* m08 移动端页面底 */
+  --color-cat-card: #fdfcf9; /* d11 大卡底 */
+  --color-cat-badge: #55664f; /* d11 时长 badge 底 */
+  --color-cat-heading: #3f5a45; /* d11 分类页题 / m08 topic 绿 */
+  --color-cat-title: #3f4a40; /* d11 卡题 / d12 提示文字 */
+  --color-cat-back: #6b8570; /* m08 返回箭头灰绿 */
+  --color-video-title: #2f4a38; /* d12 播放页页题深绿 */
+  --color-video-prompt-card: #f9f6f0; /* d12 提示卡底 */
+  --color-video-chat: #5f7d61; /* d12 「和 Dr Minna 聊聊」实心钮（桌面） */
+  --color-video-chat-mobile: #617458; /* m08 同钮（移动） */
+  --color-video-next-border: #6f8f76; /* d12 「下一支视频」描边（桌面） */
+  --color-video-next-border-mobile: #617458; /* m08 描边（移动） */
+  --color-video-caption: #9a9b94; /* d12 分钟小字 */
+  --color-video-caption-mobile: #7b7e76; /* m08 分钟小字 */
+  --color-video-dur: #8d9088; /* m08 下一支行卡时长灰 */
+  --color-video-progress: #8aa88b; /* d12 进度条已播段 */
+  --color-video-progress-dot: #6f8f72; /* d12 进度圆点 */
+  --shadow-cat-card: 0 4px 18px rgba(120, 100, 60, 0.1), 0 0 0 1px rgba(255, 255, 255, 0.9); /* d11 大卡（含 1px 白描边） */
+  --shadow-cat-card-mobile: 0 3px 14px rgba(120, 100, 70, 0.1); /* m08 卡（暖褐阴影，与 --shadow-card 同族） */
+  --shadow-video-player: 0 10px 30px rgba(90, 80, 50, 0.18); /* d12 播放器 */
+  --shadow-video-prompt: 0 4px 18px rgba(120, 100, 60, 0.08); /* d12 提示卡 */
 }

@@ -42,9 +42,13 @@ const PINNED_LEAF_COUNTS: Record<(typeof LOCALES)[number], number> = {
   //   saveCta（d10/m07 逐字文案「Dr Minna 的 AI 分身」「记下来，下次接着聊」、
   //   参考气泡问句与「本次通话详情」折叠卡标题，三语同步）
   //   → 1153 + 4 = 1157.
-  'zh-CN': 1157,
-  'en-US': 1157,
-  'zh-TW': 1157,
+  // B11 (2026-12-24): +4 parent.library.promptGeneric/minutesLeft/backAria/
+  //   nextVideoAria（d11/d12/m08 改版：提示卡通用提示 = texts/d12.prompt 逐字、
+  //   分钟小字 = texts/d12.caption 逐字、返回/下一支无障碍标签，三语同步）
+  //   → 1157 + 4 = 1161.
+  'zh-CN': 1161,
+  'en-US': 1161,
+  'zh-TW': 1161,
 }
 
 /** Dot-joined paths of every leaf (non-object) value, e.g. `chat.task.status.running`. */
