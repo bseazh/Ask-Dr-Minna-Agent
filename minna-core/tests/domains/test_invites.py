@@ -7,10 +7,13 @@ UPDATE、生命周期（每校一个在用码、停用即拒）、注册落校�
 """
 from __future__ import annotations
 
+import threading
+
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
+from db_helpers import db_execute, db_scalar
 from minna.db.models import SchoolInvite, User, UserIdentity
 from minna.db.session import get_session_factory
 from minna.domains.admin_users import invites
@@ -253,3 +256,79 @@ class TestAdminInviteEndpoints:
         assert client.get("/api/v1/admin/invites", headers=parent_h).status_code == 403
         assert client.post("/api/v1/admin/invites", json={"school_id": "sz_pilot"}, headers=parent_h).status_code == 403
         assert client.post("/api/v1/admin/invites/X/disable", headers=parent_h).status_code == 403
+
+
+# ---------------------------------------------------------------------------
+# N3 (audit-day4): the member-cap check was an unlocked count-then-insert
+# inside the redeem transaction — two registrations hitting the cap at the
+# same moment could both read ``parents < cap`` and both insert. The fix
+# fences the count behind a transaction-scoped advisory lock
+# (``member_cap:{school_id}``), so the second registration necessarily
+# re-reads the first one's committed row. This test makes the race visible
+# deterministically with a Barrier seam: both registrations READ before
+# either INSERTS, so the unlocked code must oversubscribe.
+# ---------------------------------------------------------------------------
+
+
+class TestMemberCapConcurrency:
+    def test_member_cap_concurrent_registrations_yield_one(self, client, monkeypatch):
+        from concurrent.futures import ThreadPoolExecutor
+
+        from minna.domains.admin_users import service as admin_users_service
+
+        # Two ACTIVE codes for the same school (create_invite would retire
+        # the first, so the rows are minted directly).
+        _mk_invite_row("CAPCONA01", school_id="sz_pilot", max_uses=1)
+        _mk_invite_row("CAPCONB01", school_id="sz_pilot", max_uses=1)
+        db_execute("UPDATE schools SET member_cap = 1 WHERE id = 'sz_pilot'")
+        try:
+            real_count = admin_users_service._count_school_parents
+            both_counted = threading.Barrier(2)
+
+            def counted_together(db, school_id):
+                parents = real_count(db, school_id)  # both read the OLD count first
+                try:
+                    both_counted.wait(timeout=10)  # neither inserts before both have looked
+                except threading.BrokenBarrierError:
+                    # Post-fix, the loser serialises behind the winner on the
+                    # advisory lock and never reaches the fence — expected.
+                    pass
+                return parents
+
+            monkeypatch.setattr(
+                admin_users_service, "_count_school_parents", counted_together
+            )
+
+            def register(suffix: str, code: str):
+                return _register(client, suffix, code)
+
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                futures = [
+                    pool.submit(register, "81", "CAPCONA01"),
+                    pool.submit(register, "82", "CAPCONB01"),
+                ]
+                responses = [f.result(timeout=30) for f in futures]
+
+            statuses = sorted(r.status_code for r in responses)
+            assert statuses == [200, 403], [r.text for r in responses]
+            refused = next(r for r in responses if r.status_code == 403)
+            assert refused.json()["detail"]["code"] == "PILOT_MEMBER_CAP_REACHED"
+        finally:
+            db_execute("UPDATE schools SET member_cap = NULL WHERE id = 'sz_pilot'")
+
+        # Exactly one parent landed at the cap ...
+        assert (
+            db_scalar(
+                "SELECT count(*) FROM users "
+                "WHERE school_id = 'sz_pilot' AND role = 'parent'"
+            )
+            == 1
+        )
+        # ... and the blocked registration did not burn its code: exactly one
+        # invite shows used_count 1 (the winner), the other stayed at 0 (the
+        # rejected transaction rolled its redeem back), both still active
+        # with their full remaining quota — the state stays consistent no
+        # matter which thread won the race.
+        row_a, row_b = _invite_row("CAPCONA01"), _invite_row("CAPCONB01")
+        assert sorted([row_a.used_count, row_b.used_count]) == [0, 1]
+        assert row_a.status == "active" and row_b.status == "active"

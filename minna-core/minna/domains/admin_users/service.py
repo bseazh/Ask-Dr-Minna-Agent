@@ -16,7 +16,7 @@ from typing import Any
 from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError
 
-from minna.db.models import ConsentRecord, MinuteLedger, User, UserIdentity
+from minna.db.models import ConsentRecord, MinuteLedger, SchoolInvite, User, UserIdentity
 from minna.db.session import get_session_factory
 from minna.domains.admin_users import invites
 from minna.domains.auth_consent import service as auth_service
@@ -703,6 +703,20 @@ def adjust_user_minutes(
 # Phone registration (WP2 step 6: invite-code registration)
 # ---------------------------------------------------------------------------
 
+def _count_school_parents(db: Any, school_id: str) -> int:
+    """Live parent-account headcount for the P6 member cap, on the caller's
+    transaction (module-level so tests can fence concurrent reads)."""
+    return int(
+        db.execute(
+            text(
+                "SELECT count(*) FROM users "
+                "WHERE school_id = :sid AND role = 'parent'"
+            ),
+            {"sid": school_id},
+        ).scalar_one()
+    )
+
+
 def register_phone_account(
     store: StateStore,
     *,
@@ -740,6 +754,26 @@ def register_phone_account(
 
     with get_session_factory()() as db:
         try:
+            # N3: serialise registrations per school behind a
+            # transaction-scoped advisory lock (the queue-admit /
+            # memory-switch precedent), taken as the first statement of the
+            # redeem transaction — before the invite quota increment and the
+            # member-cap count. The key needs the invite's school, so the row
+            # is resolved read-only first; an unknown code skips the lock and
+            # re-enters redeem_invite's classification below. Lock order is
+            # cap lock → count → insert: two concurrent registrations at the
+            # cap can no longer both read parents < cap and both insert —
+            # the second necessarily re-reads the first one's committed row.
+            invite_row = db.scalar(
+                select(SchoolInvite).where(
+                    SchoolInvite.code == invites.normalize_code(invite_code)
+                )
+            )
+            if invite_row is not None:
+                db.execute(
+                    text("SELECT pg_advisory_xact_lock(hashtext(:key))"),
+                    {"key": f"member_cap:{invite_row.school_id}"},
+                )
             invite = invites.redeem_invite(db, invite_code)
             # WP6.2b (P6/Q-5): the pilot member cap counts parent accounts per
             # school; registration is the only door that creates them. Checked
@@ -750,14 +784,8 @@ def register_phone_account(
                 {"sid": invite.school_id},
             ).first()
             if cap_row is not None and cap_row[0] is not None:
-                parents = db.execute(
-                    text(
-                        "SELECT count(*) FROM users "
-                        "WHERE school_id = :sid AND role = 'parent'"
-                    ),
-                    {"sid": invite.school_id},
-                ).scalar_one()
-                if int(parents) >= int(cap_row[0]):
+                parents = _count_school_parents(db, invite.school_id)
+                if parents >= int(cap_row[0]):
                     raise auth_service.ServiceError(
                         403,
                         "PILOT_MEMBER_CAP_REACHED",

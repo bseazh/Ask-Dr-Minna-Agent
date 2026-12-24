@@ -781,6 +781,14 @@ def internal_admit_session(
     store: StateStore = Depends(get_store),
 ):
     """Engine-side admit: same queue/balance gates, engine id as the row id."""
+    # N1: the engine hook is a second door into the same rooms, so it runs
+    # the SAME pilot admission gate as the parent admit (P6/Q-5), with the
+    # SAME refusal shape (403 + {"code": ...}) — a paused or out-of-window
+    # school cannot start NEW conversations through either door, and the
+    # engine can explain the refusal exactly the way the parent app does.
+    pilot_block = safety_persistence.pilot_admission_error(req.school_id)
+    if pilot_block is not None:
+        raise HTTPException(status_code=403, detail={"code": pilot_block})
     existing = pg.fetch_session(req.session_id)
     if existing:
         # Idempotent re-admit of the same engine session (hook retries, restarts).

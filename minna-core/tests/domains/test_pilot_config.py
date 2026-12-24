@@ -16,6 +16,8 @@ from minna.domains.safety_admin import persistence as safety
 from minna.domains.sessions_ledger import persistence as pg
 from minna.domains.sessions_ledger import router as sessions_router
 
+from db_helpers import db_scalar
+
 from tests.conftest import login_and_consent
 
 SCHOOL = "sz_pilot"
@@ -610,3 +612,75 @@ def test_pilot_gate_uses_school_timezone(client, monkeypatch):
     # divergence is the anchor, nothing else.
     assert safety.pilot_admission_error(SCHOOL, today=date(2026, 6, 15)) is None
     assert safety.pilot_admission_error(SCHOOL) == "PILOT_ENDED"
+
+
+# ---------------------------------------------------------------------------
+# N1 (audit-day4): the ENGINE admit channel checked balance/queue but never
+# the pilot gate — a paused or out-of-window school could start fresh L3
+# sessions through ``/api/v1/internal/sessions/admit``, bypassing the gate
+# the parent door enforces (its docstring even claimed "same gates"). The
+# engine refusal must carry the SAME status and code as the parent admit
+# (403 + {"code": ...}) so the engine can explain it the same way.
+# ---------------------------------------------------------------------------
+
+
+def _internal_headers(monkeypatch, token="pilot-gate-internal-token") -> dict[str, str]:
+    monkeypatch.setenv("MINNA_CORE_INTERNAL_TOKEN", token)
+    return {"X-Internal-Token": token}
+
+
+def test_engine_admit_respects_pilot_gate(client, monkeypatch):
+    token_h = _internal_headers(monkeypatch)
+    user_id, parent_h = login_and_consent(client, phone="+861777010028")
+    _, ops_h = login_and_consent(client, phone="+861777010029", role="ops")
+
+    def engine_admit(session_id: str):
+        return client.post(
+            "/api/v1/internal/sessions/admit",
+            json={"session_id": session_id, "user_id": user_id, "school_id": SCHOOL},
+            headers=token_h,
+        )
+
+    # Control: the unconfigured school (the autouse fixture reset the pilot
+    # columns) still admits through the engine channel exactly as before —
+    # the new gate must not over-block schools the pilot never configured.
+    control = engine_admit("engine-pilot-control")
+    assert control.status_code == 200, control.text
+    assert control.json()["status"] == "ready"
+    # Hang the control session up so the later refusals below are judged by
+    # the pilot gate alone (not the one-live-avatar-per-parent rule).
+    pg.update_session("engine-pilot-control", status="ended", ended_at=None)
+
+    # Paused: BOTH doors refuse, same status, same code.
+    assert _put_pilot(client, ops_h, paused=True).status_code == 200
+    parent_blocked = client.post(
+        "/api/v1/sessions/admit", json={"mode": "text"}, headers=parent_h
+    )
+    assert parent_blocked.status_code == 403
+    assert parent_blocked.json()["detail"]["code"] == "PILOT_PAUSED"
+    engine_blocked = engine_admit("engine-pilot-paused")
+    assert engine_blocked.status_code == 403, engine_blocked.text
+    assert engine_blocked.json()["detail"]["code"] == "PILOT_PAUSED"
+
+    # Expired and not-yet-started windows refuse the engine door too (fixed
+    # far-past / far-future windows — never reads the wall clock, the Task 7
+    # N4 discipline).
+    assert _put_pilot(client, ops_h, paused=False).status_code == 200
+    _set_window(client, ops_h, date(2019, 1, 1), date(2020, 1, 1))
+    ended = engine_admit("engine-pilot-ended")
+    assert ended.status_code == 403, ended.text
+    assert ended.json()["detail"]["code"] == "PILOT_ENDED"
+
+    _set_window(client, ops_h, date(2099, 1, 1), date(2099, 12, 31))
+    not_started = engine_admit("engine-pilot-not-started")
+    assert not_started.status_code == 403, not_started.text
+    assert not_started.json()["detail"]["code"] == "PILOT_NOT_STARTED"
+
+    # No refused admit left a session row behind.
+    assert (
+        db_scalar(
+            "SELECT count(*) FROM chat_sessions WHERE id IN "
+            "('engine-pilot-paused', 'engine-pilot-ended', 'engine-pilot-not-started')"
+        )
+        == 0
+    )
