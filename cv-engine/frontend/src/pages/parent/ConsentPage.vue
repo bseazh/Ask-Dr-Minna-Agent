@@ -28,6 +28,15 @@ import {
 } from '../../services/parentAuth'
 
 const { t } = useI18n()
+// H1 (fix round 1, 2026-12-24 review): renders t('parent.consent.title') in
+// every state — it must NEVER derive from the policy payload. The first B3
+// cut computed the heading from the payload's zh title unconditionally, so
+// after load en-US / zh-TW parents read a simplified-Chinese H1. Post-B3
+// this page's copy (cards, checkbox, label) is i18n-driven anyway; zh-TW
+// also gets its proper traditional title, which the backend payload has no
+// field for. If the backend ever rewords the policy title (WP7 flow),
+// messages.ts parent.consent.title must be re-synced with it — pinned by
+// tests/unit/consentPage.test.ts.
 const router = useRouter()
 
 const policy = ref<ConsentLatest | null>(null)
@@ -45,11 +54,6 @@ const cards = computed(() => [
   { icon: iconShieldLockUrl, title: t('parent.consent.cardDataTitle'), body: t('parent.consent.cardDataBody') },
   { icon: iconPeopleUrl, title: t('parent.consent.cardNamesTitle'), body: t('parent.consent.cardNamesBody') },
 ])
-
-const title = computed(() => {
-  if (!policy.value) return t('parent.consent.title')
-  return policy.value.title_zh || t('parent.consent.title')
-})
 
 onMounted(async () => {
   try {
@@ -114,7 +118,7 @@ async function onAccept() {
       </template>
 
       <template v-else>
-        <h1 class="consent-title">{{ title }}</h1>
+        <h1 class="consent-title">{{ t('parent.consent.title') }}</h1>
 
         <!-- Load failure (offline / API down): plain error line, no fake form. -->
         <p v-if="errorMessage && !policy" class="error-line">{{ errorMessage }}</p>

@@ -102,6 +102,24 @@ test('already-consented parent visiting /consent sees the accepted card, not a b
   await cleanupParent(request, token)
 })
 
+test('H1 follows the active locale after the policy payload loads (en-US pin)', async ({ page, request }) => {
+  // B3 fix round 1 (review Important): the first cut derived the H1 from
+  // policy.title_zh once /consent/latest resolved, so en-US parents saw the
+  // simplified-Chinese heading. With en-US active the H1 must be the EN
+  // title — before AND after the policy has loaded (nickname input visible
+  // proves the payload resolved).
+  const { token } = await registerParentOnly(request)
+  await setParentToken(page, token)
+  await page.addInitScript(([k, v]) => localStorage.setItem(k, v), ['cyberverse.locale', 'en-US'])
+
+  await page.goto('/consent')
+  await expect(page.locator('.nick-input')).toBeVisible({ timeout: 15_000 })
+  await expect(page.getByRole('heading', { name: 'Before we start, please read this' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: '开始之前，请先读一读' })).toHaveCount(0)
+
+  await cleanupParent(request, token)
+})
+
 test('consent accept API also works headless without the UI', async ({ request }) => {
   const phone = randomPhone()
   const { token } = await registerParentOnly(request, phone)
