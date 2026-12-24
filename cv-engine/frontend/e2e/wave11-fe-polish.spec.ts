@@ -14,6 +14,11 @@ import { cleanupParent, createConsentedParent, ensureUploader, setAdminToken, se
 //  3. admin upload center: the two-tone FileTypeIcon SVG set renders on the
 //     lane cards / dropzones, shelf statuses read as Chinese pills (no raw
 //     English enums), and "试检索" scrolls in a visible probe panel
+//  4. (B7, 2026-12-24) toolbox hub rebuild (07_WEBSITE d21/m15): draft badge +
+//     big photo with 5 desktop-only hotspots + exactly 5 fixed tool cards
+//     routed to /parent/manual-<id> (C4), no 390px horizontal overflow, and
+//     the legacy demo-video/PDF functionality folded into a page-bottom
+//     collapsible that stays reachable (default-open).
 const OUT_DIR = path.resolve(new URL('.', import.meta.url).pathname, '../../../docs/reports/screenshots')
 const STORAGE_ROOT = process.env.MINNA_STORAGE_LOCAL_DIR || '/tmp/minna_storage'
 
@@ -201,4 +206,62 @@ test('w11: upload center renders two-tone SVG icons, Chinese status pills and a 
   ).toBeVisible({ timeout: 20_000 })
 
   await page.screenshot({ path: path.join(OUT_DIR, 'w11_upload_center_icons.png') })
+})
+
+// B7 (2026-12-24): the toolbox page is the curated 5-tool hub of 07_WEBSITE
+// d21 (desktop) / m15 (mobile). The hub itself is static (titles/blurbs live in
+// constants/toolboxTools.ts, verbatim from texts/d21), so this test needs no
+// seeded catalog rows — the legacy demo/PDF collapsible tolerates an empty or
+// failed catalog fetch (chaos_and_i18n covers that path).
+test('w11/B7: toolbox hub shows draft badge, photo hotspots and 5 manual cards', async ({
+  page,
+}) => {
+  const { token } = await createConsentedParent(page.request)
+  await setParentToken(page, token)
+
+  // Desktop (1440, d21): the big photo exposes exactly 5 click hotspots, one
+  // per reference tool, and every hotspot lands on its C4 manual route.
+  await page.goto('/parent/toolbox')
+  const photo = page.locator('.toolbox-photo')
+  await expect(photo).toBeVisible({ timeout: 20_000 })
+  await expect(photo.locator('.toolbox-photo-img')).toHaveJSProperty('naturalWidth', 1536)
+
+  await expect(page.locator('.toolbox-badge', { hasText: '草稿 · 待 Dr Minna 审核' })).toBeVisible()
+  await expect(page.locator('.toolbox-title', { hasText: '实用工具箱' })).toBeVisible()
+
+  const hotspots = page.locator('.toolbox-hot')
+  await expect(hotspots).toHaveCount(5)
+  const ROUTES = ['/parent/manual-zones', '/parent/manual-pride', '/parent/manual-planb', '/parent/manual-thermometer', '/parent/manual-schedule']
+  for (let i = 0; i < 5; i += 1) {
+    await expect(hotspots.nth(i)).toHaveAttribute('href', ROUTES[i])
+    await expect(hotspots.nth(i)).toBeVisible()
+  }
+
+  // The 5 fixed tool cards carry the same routes in reference order (zones,
+  // pride, planb, thermometer, schedule — d21 TOOLS table).
+  const cards = page.locator('.toolbox-card')
+  await expect(cards).toHaveCount(5)
+  for (let i = 0; i < 5; i += 1) {
+    await expect(cards.nth(i)).toHaveAttribute('href', ROUTES[i])
+  }
+  await cards.first().click()
+  await page.waitForURL('**/parent/manual-zones')
+
+  // Mobile (390, m15): hotspots hide, the hub stacks without horizontal
+  // overflow (diff-report review focus #1), and the legacy demo/PDF section
+  // stays reachable at the page bottom (default-open collapsible). The inner
+  // content is catalog-driven: either tool rows or the explicit empty state.
+  await page.goto('/parent/toolbox')
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect(page.locator('.toolbox-photo')).toBeVisible()
+  await expect(page.locator('.toolbox-hot').first()).toBeHidden()
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth)
+  expect(overflow).toBeLessThanOrEqual(392)
+  await expect(page.locator('.toolbox-demo[open]')).toBeVisible()
+  await expect(
+    page.locator('.demo-body .tool-row, .demo-body .empty-text').first(),
+  ).toBeVisible({ timeout: 20_000 })
+
+  await page.screenshot({ path: path.join(OUT_DIR, 'w11_b7_toolbox_hub_mobile.png') })
+  await cleanupParent(page.request, token)
 })

@@ -259,6 +259,12 @@ export const baseMessages = {
         noPrintable: '这件工具暂无练习卡。',
         downloadPdf: '下载练习卡（PDF）',
         backToChat: '返回继续聊天',
+        // B7（2026-12-24）：参考稿 d21/m15 工具箱 hub 逐字文案（草稿胶囊 = d21.badge、
+        // 大照片提示行 = d21.hint）；页尾折叠区标题为 brief 指定的融合元素文案
+        // （参考稿无此节，沿用现有 zh 文案惯例）。
+        draftBadge: '草稿 · 待 Dr Minna 审核',
+        hubHint: '点一点工具箱里的工具，打开使用说明。',
+        hubSection: '演示视频与打印卡',
       },
       // C3 checklist：孩子发展检查清单（参考 d15/m11）。tab/题干/分类/三选为
       // 参考稿逐字（texts/d15-checklist.json，zh-CN 与题库常量逐字对齐，测试钉死）；
@@ -1557,6 +1563,12 @@ export const baseMessages = {
         noPrintable: 'No practice card for this tool.',
         downloadPdf: 'Download the practice card (PDF)',
         backToChat: 'Back to the chat',
+        // B7 (2026-12-24): d21/m15 toolbox hub strings (draft badge = d21.badge,
+        // photo hint = d21.hint); the bottom section title is the brief-specified
+        // collapsible (not in the reference screens, so a plain translation).
+        draftBadge: 'Draft · pending Dr Minna\u2019s review',
+        hubHint: 'Tap a tool in the photo to open its how-to.',
+        hubSection: 'Demo videos & printable cards',
       },
       // C3 checklist：见 zh-CN 块同名注释（参考稿逐字 + 任务接口的统计卡文案）。
       checklist: {
@@ -2849,6 +2861,11 @@ export const baseMessages = {
         noPrintable: '這件工具暫無練習卡。',
         downloadPdf: '下載練習卡（PDF）',
         backToChat: '返回繼續聊天',
+        // B7（2026-12-24）：參考稿 d21/m15 工具箱 hub 逐字文案（繁體按既有翻譯慣例，
+        // 示範影片/列印 同 admin 與 toolbox 舊譯）；摺疊區標題為 brief 指定的融合元素。
+        draftBadge: '草稿 · 待 Dr Minna 審核',
+        hubHint: '點一點工具箱裡的工具，打開使用說明。',
+        hubSection: '示範影片與列印卡',
       },
       // C3 checklist：見 zh-CN 塊同名註釋（參考稿逐字 + 任務接口的統計卡文案）。
       checklist: {

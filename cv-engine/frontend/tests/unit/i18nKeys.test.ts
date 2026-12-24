@@ -42,9 +42,13 @@ const PINNED_LEAF_COUNTS: Record<(typeof LOCALES)[number], number> = {
   //   saveCta（d10/m07 逐字文案「Dr Minna 的 AI 分身」「记下来，下次接着聊」、
   //   参考气泡问句与「本次通话详情」折叠卡标题，三语同步）
   //   → 1153 + 4 = 1157.
-  'zh-CN': 1157,
-  'en-US': 1157,
-  'zh-TW': 1157,
+  // B7 (2026-12-24): +3 parent.toolbox.draftBadge/hubHint/hubSection（d21/m15
+  //   工具箱 hub：草稿胶囊/大照片提示行逐字文案 + 页尾「演示视频与打印卡」
+  //   折叠区标题，三语同步；页题复用既有 parent.toolbox.title 不计 key 数）
+  //   → 1157 + 3 = 1160.
+  'zh-CN': 1160,
+  'en-US': 1160,
+  'zh-TW': 1160,
 }
 
 /** Dot-joined paths of every leaf (non-object) value, e.g. `chat.task.status.running`. */
