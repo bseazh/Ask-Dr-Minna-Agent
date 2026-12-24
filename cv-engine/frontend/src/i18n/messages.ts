@@ -569,6 +569,11 @@ export const baseMessages = {
         hint: '排到你的位置时，会自动进入通话，不需要一直盯着屏幕。',
         browseVideos: '先看看育儿视频',
         footnote: '排队不扣时间，计时从你开口说话开始。',
+        // B10（2026-12-24）：排队页对齐参考稿 d17 + 新增离线态（texts/d17 逐字）。
+        waitLine: '等 {min} 分钟 · 前面还有 {ahead} 位',
+        offlineMsg: '不好意思，网络断了一下。刚才聊的我都记着，计时也停了。',
+        reconnecting: '正在重新连接…',
+        reconnect: '重新连接',
       },
       prompts: {
         chatBarTitle: '换个话题试试',
@@ -1874,6 +1879,12 @@ export const baseMessages = {
         hint: 'When your turn comes the call starts by itself; you do not have to watch the screen.',
         browseVideos: '先看看育儿视频',
         footnote: 'Waiting costs nothing; the clock starts when you speak.',
+        // B10 (2026-12-24): queue page realigned to the approved reference d17
+        // plus the new offline state (verbatim copy from texts/d17).
+        waitLine: 'About {min} min to wait · {ahead} ahead of you',
+        offlineMsg: 'Sorry, the network dropped for a moment. I still remember everything we talked about, and the clock is paused.',
+        reconnecting: 'Reconnecting…',
+        reconnect: 'Reconnect',
       },
       prompts: {
         chatBarTitle: 'Try another topic',
@@ -3173,6 +3184,11 @@ export const baseMessages = {
         hint: '排到你的位置時，會自動進入通話，不需要一直盯著螢幕。',
         browseVideos: '先看看育兒影片',
         footnote: '排隊不扣時間，計時從你開口說話開始。',
+        // B10（2026-12-24）：排隊頁對齊參考稿 d17 + 新增離線態（texts/d17 逐字）。
+        waitLine: '等 {min} 分鐘 · 前面還有 {ahead} 位',
+        offlineMsg: '不好意思，網路斷了一下。剛才聊的我都記著，計時也停了。',
+        reconnecting: '正在重新連接…',
+        reconnect: '重新連接',
       },
       prompts: {
         chatBarTitle: '換個話題試試',

@@ -45,9 +45,12 @@ const PINNED_LEAF_COUNTS: Record<(typeof LOCALES)[number], number> = {
   // B9 (2026-12-24): +6 parent.emergency.contactTitle/referralHk/referralMo/
   //   referralCn/markedLine/continueChat（d18/m13 逐字文案「可以联系」三条转介、
   //   「这段对话已经标记…」「继续聊」，三语同步）→ 1157 + 6 = 1163.
-  'zh-CN': 1163,
-  'en-US': 1163,
-  'zh-TW': 1163,
+  // B10 (2026-12-24): +4 parent.queue.waitLine/offlineMsg/reconnecting/
+  //   reconnect（d17 大字等位行「等 {min} 分钟 · 前面还有 {ahead} 位」+ 离线卡
+  //   断网文案/重新连接，三语同步）→ 1163 + 4 = 1167.
+  'zh-CN': 1167,
+  'en-US': 1167,
+  'zh-TW': 1167,
 }
 
 /** Dot-joined paths of every leaf (non-object) value, e.g. `chat.task.status.running`. */
