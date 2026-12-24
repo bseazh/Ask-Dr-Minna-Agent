@@ -28,6 +28,11 @@ Pinned here:
 9. OV-P4 (P2 review handover item 1): a half-obedience ``awaiting_confirm``
    turn (confirm answer, judgment NOT naming the advice stage) stays a normal
    consultation turn — never a knowledge_direct turn, no promoted retrieval.
+10. F23 ②③④ (characterization, zero production change): the X-Minna-Language
+   header beats the body ``language`` field when they conflict; a yue speaker
+   keeps yue end-to-end on every spoken path; and the emergency + degraded
+   copy lands in the REQUEST's language (en / zh-Hant / yue), never the zh-CN
+   fallback.
 """
 from __future__ import annotations
 
@@ -542,3 +547,125 @@ def test_half_obedience_confirm_turn_stays_a_consultation_turn(monkeypatch, tmp_
         assert [m.get('stage') for m in metas] == ['searching', 'citations'], \
             'the one-turn unlock survives the half-obedience detour'
         assert sm.get_or_create(session).return_visit_status == sm.RETURN_VISIT_CONFIRMED_OLD
+
+
+# ---------------------------------------------------------------------------
+# 8. F23 ②③④ (characterization — zero production change): language-conflict
+#    resolution, yue end-to-end, per-language emergency/degrade copy
+# ---------------------------------------------------------------------------
+
+EN_DISTRESS = 'I am at my breaking point and I want to end my life'
+HANT_DISTRESS = '孩子一直哭，我真的快撐不住了，想自傷'
+YUE_DISTRESS = '我頂唔順喇，而家真係好想死'
+
+
+def _pinned_emergency_turn(monkeypatch, *, header_lang, session,
+                           body_lang=None, text):
+    """One emergency-keyword turn with explicit language sources -> the spoken
+    line. No X-Minna-Channel header: the default channel is VOICE, where no
+    detector ever runs — a pure pin contest between header and body. The
+    router switch is off (the deploy default), so the keyword hit fails closed
+    to the pre-C-2 short-circuit: EMERGENCIES[language] with no LLM call."""
+    async def _no_alert(*_args, **_kwargs):
+        return None
+
+    monkeypatch.setenv('BRAIN_INTERNAL_TOKEN', 'test-token')
+    monkeypatch.setenv('DASHSCOPE_BASE_URL', 'http://127.0.0.1:1')
+    monkeypatch.setenv('DASHSCOPE_API_KEY', 'test-key')
+    monkeypatch.delenv('MINNA_ROUTER_ENABLED', raising=False)
+    monkeypatch.setattr(brain_mod, '_report_internal_alert', _no_alert)
+    headers = {'Authorization': 'Bearer test-token', 'X-Minna-Session-ID': session}
+    if header_lang:
+        headers['X-Minna-Language'] = header_lang
+    body = {'messages': [{'role': 'user', 'content': text}]}
+    if body_lang is not None:
+        body['language'] = body_lang
+    sm.reset_all()
+    res = TestClient(brain_mod.app).post('/v1/chat/completions', headers=headers, json=body)
+    assert res.status_code == 200
+    spoken = ''.join(
+        json.loads(line.removeprefix('data: '))['choices'][0]['delta'].get('content', '')
+        for line in res.text.splitlines()
+        if line.startswith('data: {'))
+    sm.reset_all()
+    return spoken
+
+
+def test_header_body_language_conflict_resolved(monkeypatch):
+    """F23 ② characterization (现状 = HEADER WINS): when the X-Minna-Language
+    header and the body ``language`` field are both present and disagree, the
+    header wins and the body field is only the fallback (Spec 17 BE-3,
+    ``chat()``: ``headers.get('x-minna-language','') or str(body.get('language')
+    or '')``, then ``normalize_language`` pins unknown/empty to zh-CN). The
+    voice channel keeps this a pure header-vs-body contest — the detector
+    never runs there. Pinned as-is, behaviour not changed."""
+    # header en-US vs body zh-Hant -> the header's English copy.
+    assert _pinned_emergency_turn(
+        monkeypatch, header_lang='en-US', body_lang='zh-Hant', text=EN_DISTRESS,
+        session='lang-conflict-a') == brain_mod.EMERGENCIES['en']
+    # ...and the mirror: header zh-TW vs body en -> the header's zh-Hant copy.
+    assert _pinned_emergency_turn(
+        monkeypatch, header_lang='zh-TW', body_lang='en', text=HANT_DISTRESS,
+        session='lang-conflict-b') == brain_mod.EMERGENCIES['zh-Hant']
+    # No header at all: the body field is the fallback and still lands its own
+    # language's copy (the body-only path is not dead).
+    assert _pinned_emergency_turn(
+        monkeypatch, header_lang='', body_lang='en', text=EN_DISTRESS,
+        session='lang-conflict-c') == brain_mod.EMERGENCIES['en']
+
+
+def test_yue_speaker_ui_fallback(monkeypatch):
+    """F23 ③ characterization (backend half): a Cantonese speaker keeps yue on
+    EVERY backend spoken path — the zh-HK device locale normalises to yue, the
+    voice (TTS-facing) channel lands yue emergency + degrade copy, and the
+    text channel's detector lands the yue busy line. UI copy is a separate
+    axis: the frontend maps a zh-HK/zh-MO/Hant browser locale to the zh-TW UI
+    dictionary while the voice pin stays yue (src/i18n/index.ts
+    ``normalizeLocale`` vs ``voiceLanguages.ts``) — that frontend half is
+    pinned in cv-engine/frontend/tests/unit/i18nKeys.test.ts."""
+    # The locale code a Cantonese device sends normalises to yue. (The alias
+    # table only carries the SIMPLIFIED '粤语' — a traditional '粵語' pin would
+    # fall through to zh-CN; characterization, pinned as-is.)
+    assert prompts.normalize_language('zh-HK') == 'yue'
+    assert prompts.normalize_language('zh-yue') == 'yue'
+    assert prompts.normalize_language('粤语') == 'yue'
+    assert prompts.normalize_language('cantonese') == 'yue'
+    # Voice channel: yue emergency copy, never the zh-CN fallback.
+    assert _pinned_emergency_turn(
+        monkeypatch, header_lang='zh-HK', text=YUE_DISTRESS,
+        session='lang-yue-emerg') == brain_mod.EMERGENCIES['yue']
+    # Voice degrade copy carries yue too (dead LLM, pin survives, no detector).
+    assert _dead_llm_turn(monkeypatch, 'voice', text='屋企嘅事搞唔掂，好攰',
+                          language='zh-HK') == brain_mod.DEGRADES_BY_CHANNEL['voice']['yue']
+    # Text channel: a Cantonese line DETECTS yue and gets the yue busy line.
+    assert lang_detect.detect_language('我個仔唔肯做功課，點算呀？') == 'yue'
+    assert _dead_llm_turn(monkeypatch, 'text',
+                          text='我個仔唔肯做功課，點算呀？') \
+        == brain_mod.DEGRADES_BY_CHANNEL['text']['yue']
+
+
+def test_emergency_copy_in_en_and_hant_end_to_end(monkeypatch):
+    """F23 ④: an en-US / zh-TW / yue parent hitting an emergency keyword gets
+    the emergency line in the REQUEST's language — EMERGENCIES['en'] /
+    ['zh-Hant'] / ['yue'] verbatim (via the request pin, voice channel; the
+    text-channel detection variant is already pinned above) — and the
+    degraded busy line follows the same pin."""
+    assert _pinned_emergency_turn(
+        monkeypatch, header_lang='en-US', text=EN_DISTRESS,
+        session='lang-emerg-en') == brain_mod.EMERGENCIES['en']
+    assert _pinned_emergency_turn(
+        monkeypatch, header_lang='zh-TW', text=HANT_DISTRESS,
+        session='lang-emerg-hant') == brain_mod.EMERGENCIES['zh-Hant']
+    assert _pinned_emergency_turn(
+        monkeypatch, header_lang='yue', text=YUE_DISTRESS,
+        session='lang-emerg-yue') == brain_mod.EMERGENCIES['yue']
+    # Degraded copy (dead LLM) follows the same request language: zh-TW and
+    # en-US pins land their own voice lines, never the zh-CN fallback.
+    assert _dead_llm_turn(monkeypatch, 'voice', text='孩子最近不爱吃饭，我很着急',
+                          language='zh-TW') == brain_mod.DEGRADES_BY_CHANNEL['voice']['zh-Hant']
+    assert _dead_llm_turn(monkeypatch, 'voice', text='My boy refuses homework',
+                          language='en-US') == brain_mod.DEGRADES_BY_CHANNEL['voice']['en']
+    # Text channel: an English line DETECTS en and gets the en busy line.
+    assert _dead_llm_turn(monkeypatch, 'text',
+                          text='I am exhausted, my child never listens') \
+        == brain_mod.DEGRADES_BY_CHANNEL['text']['en']

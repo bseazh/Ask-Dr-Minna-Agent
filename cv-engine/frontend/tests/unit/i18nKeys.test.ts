@@ -1,0 +1,109 @@
+// tests/unit/i18nKeys.test.ts
+// F23 ①: the three locale blocks of baseMessages must carry IDENTICAL key
+// sets — a missing (or extra) key in any locale shows up as a blank render or
+// a raw vue-i18n key fallback at runtime, so parity is pinned structurally
+// here instead of per-string spot checks. Values may differ freely (they are
+// translations); only the key STRUCTURE is locked.
+//
+// Pinned leaf-key counts are the real numbers at the time of writing
+// (1070/1070/1070 — the plan's 1032 estimate was stale): any locale gaining
+// or losing a leaf key flips this test red, forcing all three blocks to be
+// edited together.
+import { describe, expect, it } from 'vitest'
+import { baseMessages } from '../../src/i18n/messages'
+import { detectInitialLocale } from '../../src/i18n/index'
+import { isVoiceLanguage, storedVoiceLanguage, VOICE_LANGUAGE_STORAGE_KEY } from '../../src/constants/voiceLanguages'
+
+type MsgNode = Record<string, unknown>
+
+const LOCALES = ['zh-CN', 'en-US', 'zh-TW'] as const
+const PINNED_LEAF_COUNTS: Record<(typeof LOCALES)[number], number> = {
+  'zh-CN': 1070,
+  'en-US': 1070,
+  'zh-TW': 1070,
+}
+
+/** Dot-joined paths of every leaf (non-object) value, e.g. `chat.task.status.running`. */
+function leafPaths(node: MsgNode, prefix = ''): string[] {
+  return Object.entries(node).flatMap(([key, value]) =>
+    typeof value === 'object' && value !== null
+      ? leafPaths(value as MsgNode, `${prefix}${key}.`)
+      : [`${prefix}${key}`],
+  )
+}
+
+function block(locale: (typeof LOCALES)[number]): MsgNode {
+  return (baseMessages as Record<string, MsgNode>)[locale]
+}
+
+describe('i18n trilingual key parity (F23 ①)', () => {
+  it('pins the exact leaf-key count of every locale', () => {
+    for (const locale of LOCALES) {
+      expect(leafPaths(block(locale)), locale).toHaveLength(PINNED_LEAF_COUNTS[locale])
+    }
+  })
+
+  it('has byte-identical leaf key PATH SETS across all three locales', () => {
+    const [zhCn, enUs, zhTw] = LOCALES.map((locale) => leafPaths(block(locale)).sort())
+    // Same size AND same membership (sorted, so a one-by-one walk suffices).
+    expect(zhCn).toEqual(enUs)
+    expect(zhCn).toEqual(zhTw)
+  })
+
+  it('has an empty two-by-two diff for every locale pair', () => {
+    const paths = new Map(LOCALES.map((locale) => [locale, new Set(leafPaths(block(locale)))]))
+    for (let i = 0; i < LOCALES.length; i++) {
+      for (let j = i + 1; j < LOCALES.length; j++) {
+        const a = paths.get(LOCALES[i])!
+        const b = paths.get(LOCALES[j])!
+        const onlyInA = [...a].filter((key) => !b.has(key))
+        const onlyInB = [...b].filter((key) => !a.has(key))
+        expect(onlyInA, `keys only in ${LOCALES[i]}`).toEqual([])
+        expect(onlyInB, `keys only in ${LOCALES[j]}`).toEqual([])
+      }
+    }
+  })
+
+  it('leaves no leaf empty or non-string in any locale', () => {
+    for (const locale of LOCALES) {
+      const node = block(locale)
+      const empties = leafPaths(node).filter((path) => {
+        let value: unknown = node
+        for (const part of path.split('.')) value = (value as MsgNode)[part]
+        return typeof value !== 'string' || value.trim().length === 0
+      })
+      expect(empties, locale).toEqual([])
+    }
+  })
+})
+
+describe('yue speaker UI fallback vs voice pin (F23 ③, frontend half)', () => {
+  it('maps a Cantonese browser locale to the zh-TW UI dictionary', () => {
+    // No stored UI locale: detection falls through to navigator.language.
+    window.localStorage.removeItem('cyberverse.locale')
+    const original = window.navigator.language
+    Object.defineProperty(window.navigator, 'language', {
+      value: 'zh-HK',
+      configurable: true,
+    })
+    try {
+      // zh-HK (also zh-MO / zh-Hant-HK …) carries traditional characters, so
+      // the UI dictionary resolves to zh-TW — the zh-CN dict would be wrong.
+      expect(detectInitialLocale()).toBe('zh-TW')
+    } finally {
+      Object.defineProperty(window.navigator, 'language', {
+        value: original,
+        configurable: true,
+      })
+    }
+  })
+
+  it('keeps the voice session pin yue — independent of the UI locale', () => {
+    window.localStorage.setItem(VOICE_LANGUAGE_STORAGE_KEY, 'yue')
+    // The spoken-language axis only offers zh-CN | yue | en; yue survives as
+    // its own value (it is never collapsed into a UI locale).
+    expect(isVoiceLanguage('yue')).toBe(true)
+    expect(storedVoiceLanguage()).toBe('yue')
+    window.localStorage.removeItem(VOICE_LANGUAGE_STORAGE_KEY)
+  })
+})
