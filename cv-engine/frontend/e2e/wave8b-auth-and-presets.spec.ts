@@ -92,6 +92,13 @@ test('register tab signs a brand-new +86 parent up and back in', async ({ page }
   await page.getByLabel('设置登录密码').fill(password)
   await page.getByLabel('学校邀请码').fill(inviteCode)
   await page.getByRole('button', { name: /立即注册并领取 20 分钟面对面额度/ }).click()
+  // C1: registration lands on the informed-consent document first
+  // (登录 → /disclaimer → /consent), four boxes then the CTA.
+  await page.waitForURL('**/disclaimer', { timeout: 20_000 })
+  const discBoxes = page.getByTestId(/^disclaimer-check-\d$/)
+  await expect(discBoxes).toHaveCount(4)
+  for (let i = 0; i < 4; i += 1) await discBoxes.nth(i).check()
+  await page.getByTestId('disclaimer-cta').click()
   await page.waitForURL('**/consent', { timeout: 20_000 })
   await page.locator('input[type="checkbox"]').check()
   await page.locator('button', { hasText: '同意并继续' }).click()

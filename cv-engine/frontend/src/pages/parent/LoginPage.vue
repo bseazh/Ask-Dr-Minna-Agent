@@ -16,12 +16,17 @@
 // 获取邀请码」 opens the panel on the register sub-tab. Everything that
 // existed before is preserved: password sign-in, invite-code registration,
 // the disclaimer sheet, three locales.
+// C1 (2026-12-24): success no longer goes straight to /consent — the funnel
+// is 登录 → /disclaimer (informed-consent document) → /consent → home;
+// already-consented parents skip the document and land on their target
+// (see enterApp).
 // Layout: mobile-first = m03 (blob top, card below); ≥1280px = d06
 // (portrait left, card right) — the same single breakpoint the shell uses.
 import { computed, ref, onBeforeUnmount } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import {
+  getLatestConsent,
   parentPasswordLogin,
   registerParentAccount,
   setParentToken,
@@ -115,15 +120,37 @@ function localPhoneValid(countryCode: string, digits: string): boolean {
   return countryCode === '+86' ? isMainlandMobile(digits) : isHkMoMobile(digits)
 }
 
-function enterApp(res: SmsVerifyResponse) {
+/**
+ * C1（2026-12-24）同意链：登录 → /disclaimer（家长知情与确认书，逐条勾选）
+ * → /consent（开始之前）→ 目标页。登录成功后的去向：
+ *   - 已同意（needs_consent=false 且 /consent/latest accepted=true；读取失败
+ *     按未确认走——不拦登录，宁可再看一次确认书）→ 直达 redirect ||
+ *     '/parent'，不再重复确认书；
+ *   - 未同意（含新注册）→ /disclaimer，query.redirect 挂在链上逐棒透传：
+ *     /disclaimer?redirect=… → agree() → /consent?redirect=… → ConsentPage
+ *     goAfterAccept → redirect || '/parent'。
+ *   fix round 1（评审 Important）：不得让未同意用户裸跳目标页——那会被
+ *   业务接口 403 CONSENT_REQUIRED 漏斗送去不带 query 的 /consent
+ *   （parentAuth.handleParentApiFailure），原目标在同意后就丢了。
+ */
+async function enterApp(res: SmsVerifyResponse) {
   setParentToken(res.access_token)
   const redirect = typeof route.query.redirect === 'string' ? route.query.redirect : ''
-  // Carry the redirect hint through the consent gate so the parent lands where
-  // they were heading before being stopped; otherwise the home page.
-  const target = res.needs_consent
-    ? { path: '/consent', query: redirect ? { redirect } : {} }
-    : redirect || '/parent'
-  void router.push(target)
+  let consented = !res.needs_consent
+  if (consented) {
+    try {
+      consented = (await getLatestConsent()).accepted === true
+    } catch {
+      consented = false
+    }
+  }
+  if (consented) {
+    // 已同意：确认书不再重复，直达目标（缺省首页）。
+    void router.push(redirect || '/parent')
+    return
+  }
+  // 未同意：先进确认书，redirect 提示随链透传（disclaimer → consent）。
+  void router.push(redirect ? { path: '/disclaimer', query: { redirect } } : '/disclaimer')
 }
 
 function friendlyError(error: unknown): string {
@@ -166,7 +193,7 @@ async function submitPasswordLogin() {
   }
   submitting.value = true
   try {
-    enterApp(await parentPasswordLogin(account.value.trim(), password.value))
+    await enterApp(await parentPasswordLogin(account.value.trim(), password.value))
   } catch (error) {
     errorMessage.value = friendlyError(error)
   } finally {
@@ -215,7 +242,7 @@ async function onRegister() {
   }
   registering.value = true
   try {
-    enterApp(
+    await enterApp(
       await registerParentAccount({
         phone: regDigits.value,
         country_code: countryCode.value,

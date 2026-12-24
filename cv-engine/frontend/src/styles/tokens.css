@@ -276,4 +276,7 @@
   --shadow-cat-card-mobile: 0 3px 14px rgba(120, 100, 70, 0.1); /* m08 卡（暖褐阴影，与 --shadow-card 同族） */
   --shadow-video-player: 0 10px 30px rgba(90, 80, 50, 0.18); /* d12 播放器 */
   --shadow-video-prompt: 0 4px 18px rgba(120, 100, 60, 0.08); /* d12 提示卡 */
+  /* ---- C1 disclaimer（07_WEBSITE d20/m14 逐屏采样；家长知情与确认书） ---- */
+  --color-disclaimer-cta: #51725d; /* d20 「同意并继续」按钮绿（比主钮浅一档） */
+  --shadow-disclaimer-cta: 0 4px 12px rgba(60, 90, 70, 0.25); /* d20 可点态按钮投影 */
 }

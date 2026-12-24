@@ -180,6 +180,14 @@ export const baseMessages = {
         acceptedTitle: '你已同意，可以开始使用',
         acceptedCta: '开始使用',
       },
+      // C1（2026-12-24）：家长知情与确认书页外壳（/disclaimer，参考 d20/m14）。
+      // 确认书正文逐字在 constants/disclaimerSections.ts（客户校对稿只下发
+      // 中文原稿，同 C4 手册惯例）；此处只有页面外壳，三语齐全。
+      disclaimer: {
+        docTitle: '家长知情与确认书',
+        print: '下载打印 · PDF',
+        acceptedNotice: '您已完成本确认书的确认。以下内容为只读存档，勾选框不可再更改。',
+      },
       home: {
         preparing: '正在准备首页…',
         avatarAlt: 'Dr Minna 数字人头像',
@@ -1520,6 +1528,15 @@ export const baseMessages = {
         acceptedTitle: 'You have accepted — you are ready to start',
         acceptedCta: 'Start',
       },
+      // C1 (2026-12-24): disclaimer page chrome (/disclaimer, ref d20/m14).
+      // The document body itself is the customer-approved zh copy in
+      // constants/disclaimerSections.ts (C4-manual convention); chrome only.
+      disclaimer: {
+        docTitle: 'Parent Notice & Confirmation',
+        print: 'Download & print · PDF',
+        acceptedNotice:
+          'You have already confirmed this notice. It is shown read-only below, and the boxes can no longer be changed.',
+      },
       home: {
         preparing: 'Preparing your home…',
         avatarAlt: 'Dr Minna avatar',
@@ -2855,6 +2872,14 @@ export const baseMessages = {
         nicknameLabel: '你希望 AI 分身怎麼稱呼你？',
         acceptedTitle: '你已同意，可以開始使用',
         acceptedCta: '開始使用',
+      },
+      // C1（2026-12-24）：家長知情與確認書頁外殼（/disclaimer，參考 d20/m14）。
+      // 確認書正文逐字在 constants/disclaimerSections.ts（客戶校對稿只下發
+      // 中文原稿，同 C4 手冊慣例）；此處只有頁面外殼，三語齊全。
+      disclaimer: {
+        docTitle: '家長知情與確認書',
+        print: '下載列印 · PDF',
+        acceptedNotice: '您已完成本確認書的確認。以下內容為唯讀存檔，勾選框不可再更改。',
       },
       home: {
         preparing: '正在準備首頁…',

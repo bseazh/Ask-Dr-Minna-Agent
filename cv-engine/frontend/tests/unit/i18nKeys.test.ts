@@ -71,9 +71,13 @@ const PINNED_LEAF_COUNTS: Record<(typeof LOCALES)[number], number> = {
   //   「文字」，plan B12 modern 对齐；无参考稿页沿用现有 zh 文案惯例，三语同步）
   //   → 1157 + 1 = 1158.
   //   merge(B12): 1184 + 1 = 1185.
-  'zh-CN': 1185,
-  'en-US': 1185,
-  'zh-TW': 1185,
+// C1 (2026-12-24): +3 parent.disclaimer.*（确认书页外壳：docTitle 标签题/
+  //   print 下载打印/acceptedNotice 已同意只读提示；正文逐字在 constants，
+  //   不占 i18n key，三语同步）→ 1157 + 3 = 1160.
+  //   merge(C1): 1185 + 3 = 1188.
+  'zh-CN': 1188,
+  'en-US': 1188,
+  'zh-TW': 1188,
 }
 
 /** Dot-joined paths of every leaf (non-object) value, e.g. `chat.task.status.running`. */
