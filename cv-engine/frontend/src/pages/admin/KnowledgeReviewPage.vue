@@ -39,6 +39,8 @@ const loadingQueue = ref(false)
 const queueError = ref('')
 const preview = ref<KnowledgePreview | null>(null)
 const comment = ref('')
+// C5: 「Dr Minna 已看过并确认内容」确认框（d19.check）；批准发布时随 payload 上报。
+const minnaConfirmed = ref(false)
 const acting = ref(false)
 const actionMessage = ref('')
 const actionError = ref('')
@@ -130,13 +132,19 @@ async function decide(decision: Decision) {
   actionError.value = ''
   actionMessage.value = ''
   try {
-    const result = await reviewVersion(preview.value.version_id, decision, comment.value.trim())
+    const result = await reviewVersion(
+      preview.value.version_id,
+      decision,
+      comment.value.trim(),
+      decision === 'approved' && minnaConfirmed.value,
+    )
     actionMessage.value = t('admin.review.decidedMsg', {
       decision: decisionLabel(decision),
       status: result.publish_status,
       extra: result.ov_delete_queued ? t('admin.review.ovDeleteQueued') : '',
     })
     comment.value = ''
+    minnaConfirmed.value = false
     preview.value = await fetchPreview(preview.value.version_id)
     await refreshQueue()
   } catch (error) {
@@ -338,6 +346,25 @@ function contentTitle(item: AdminCatalogItem): string {
             <label class="comment-field">
               <span class="field-label">{{ t('admin.review.commentLabel') }}</span>
               <textarea v-model="comment" rows="2" class="comment-input" />
+            </label>
+
+            <!-- C5: d19.check「Dr Minna 已看过并确认内容」确认框（发布面板新增） -->
+            <label class="confirm-row" data-testid="minna-confirm-row">
+              <input v-model="minnaConfirmed" type="checkbox" class="confirm-input" />
+              <span class="confirm-box" aria-hidden="true">
+                <svg
+                  v-if="minnaConfirmed"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="3"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                >
+                  <path d="m5 12.5 4.5 4.5L19 7.5" />
+                </svg>
+              </span>
+              <span class="confirm-text">{{ t('admin.review.minnaConfirmed') }}</span>
             </label>
 
             <div class="decision-row">
@@ -701,14 +728,16 @@ function contentTitle(item: AdminCatalogItem): string {
   font-size: 11.5px;
 }
 
+/* C5: 徽章三态贴 d19 —— 已发布 #e4ecdd/#335a3d、待审核 #fae7c0/#7a4200、
+   草稿 toolbox #f6ead8/#8a5a2b（草稿态 token 备用，当前数据模型暂无 draft 状态）。 */
 .tag--green {
-  background: #e6efe4;
-  color: #3d6b4f;
+  background: var(--color-admin-badge-published);
+  color: var(--color-admin-badge-published-text);
 }
 
 .tag--amber {
-  background: #f4ead6;
-  color: #92641c;
+  background: var(--color-admin-badge-pending);
+  color: var(--color-admin-badge-pending-text);
 }
 
 .preview-body {
@@ -754,6 +783,52 @@ function contentTitle(item: AdminCatalogItem): string {
 
 .comment-input:focus {
   border-color: #2d6a4f;
+}
+
+/* C5: 发布面板确认框，d19.checkbox 采样（28px 方框 / #c9c9c4 描边 / sage 勾） */
+.confirm-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-top: 14px;
+  cursor: pointer;
+}
+
+.confirm-input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.confirm-box {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  flex: none;
+  border: 2px solid var(--color-admin-check-border);
+  border-radius: 7px;
+  background: var(--color-panel);
+  color: var(--color-admin-sage);
+  box-sizing: border-box;
+}
+
+.confirm-box svg {
+  width: 20px;
+  height: 20px;
+}
+
+.confirm-input:focus-visible + .confirm-box {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+
+.confirm-text {
+  font-size: 13px;
+  color: var(--color-heading);
 }
 
 .decision-row {

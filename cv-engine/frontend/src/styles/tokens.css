@@ -107,4 +107,20 @@
   --color-login-b-bg-mobile: #fdfbf8; /* m03 方式B钮底 */
   --shadow-login-card: 0 10px 40px rgba(60, 70, 55, 0.1), 0 1px 4px rgba(60, 70, 55, 0.06); /* d06 白卡柔阴影 */
   --shadow-login-card-mobile: 0 4px 16px rgba(80, 70, 50, 0.08); /* m03 白卡柔阴影 */
+
+  /* ---- C5 admin（07_WEBSITE d19-admin 逐屏采样；草稿徽章取 toolbox.tsx badge） ---- */
+  --color-admin-sidebar-top: #4d6952; /* d19.sidebar 侧栏渐变深端（180deg 顶端） */
+  --color-admin-sidebar-bottom: #4e6a53; /* d19.sidebar 侧栏渐变浅端（底端） */
+  --color-admin-nav-text: #f1ebdf; /* d19 侧栏非选中项/字标米白（wm/nav2-4 同值） */
+  --color-admin-nav-active: #cbcbb9; /* d19.nav-active 选中项胶囊底 */
+  --color-admin-nav-active-text: #3a4a3d; /* d19.nav1 选中项深绿文字 */
+  --color-admin-sage: #4f6b54; /* d19 SAGE：确认勾选/发布类钮 */
+  --color-admin-check-border: #c9c9c4; /* d19.checkbox 未勾选描边 */
+  --color-admin-badge-pending: #fae7c0; /* d19.r1-pill 待审核徽章底 */
+  --color-admin-badge-pending-text: #7a4200; /* d19.r1-pill-t 待审核文字 */
+  --color-admin-badge-published: #e4ecdd; /* d19.r2-pill 已发布徽章底 */
+  --color-admin-badge-published-text: #335a3d; /* d19.r2-pill-t 已发布文字 */
+  --color-admin-badge-draft: #f6ead8; /* toolbox.tsx badge 草稿徽章底 */
+  --color-admin-badge-draft-text: #8a5a2b; /* d21-toolbox badge 草稿文字 */
+  --color-admin-badge-draft-border: #ead6b8; /* toolbox.tsx badge 草稿描边 */
 }

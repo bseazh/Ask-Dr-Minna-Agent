@@ -179,14 +179,14 @@ function signOut(): void {
   box-sizing: border-box;
 }
 
-/* ---- left sidebar: 220px, warm deep green ---- */
+/* ---- left sidebar: 220px, warm deep green (C5: d19.sidebar 渐变) ---- */
 .sidebar {
   width: 220px;
   flex: none;
   display: flex;
   flex-direction: column;
-  background: var(--color-primary-active);
-  color: var(--color-card);
+  background: linear-gradient(180deg, var(--color-admin-sidebar-top) 0%, var(--color-admin-sidebar-bottom) 100%);
+  color: var(--color-admin-nav-text);
   padding: 20px 14px 16px;
   box-sizing: border-box;
 }
@@ -196,7 +196,7 @@ function signOut(): void {
   align-items: center;
   gap: 10px;
   padding: 2px 6px 18px;
-  border-bottom: 1px solid rgba(232, 240, 230, 0.16);
+  border-bottom: 1px solid rgba(241, 235, 223, 0.16);
 }
 
 .brand-mark {
@@ -207,7 +207,7 @@ function signOut(): void {
   flex: none;
   border-radius: 12px;
   background: rgba(255, 253, 245, 0.12);
-  color: var(--color-card);
+  color: var(--color-admin-nav-text);
 }
 
 .brand-mark svg {
@@ -224,13 +224,13 @@ function signOut(): void {
 .brand-copy strong {
   font-size: 15px;
   line-height: 1.2;
-  color: var(--color-card);
+  color: var(--color-admin-nav-text);
   letter-spacing: 0.02em;
 }
 
 .brand-copy small {
   font-size: 11px;
-  color: rgba(232, 240, 230, 0.72);
+  color: rgba(241, 235, 223, 0.72);
 }
 
 .side-nav {
@@ -246,21 +246,23 @@ function signOut(): void {
   padding: 10px 12px;
   border-radius: 12px;
   font-size: 13.5px;
-  color: rgba(236, 242, 234, 0.85);
+  color: var(--color-admin-nav-text);
   text-decoration: none;
   transition: background 0.15s ease, color 0.15s ease;
 }
 
 .nav-item:hover {
   background: rgba(255, 253, 245, 0.08);
-  color: var(--color-card);
+  color: var(--color-admin-nav-text);
 }
 
+/* C5: d19.nav-active 选中胶囊灰绿底 + 深绿字（参考站非「主绿实底」） */
 .nav-item--active,
 .nav-item--active:hover {
-  background: var(--color-primary);
-  color: var(--color-card);
+  background: var(--color-admin-nav-active);
+  color: var(--color-admin-nav-active-text);
   font-weight: 600;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
 }
 
 .nav-icon {

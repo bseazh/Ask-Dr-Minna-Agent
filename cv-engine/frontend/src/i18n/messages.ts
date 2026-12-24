@@ -1214,6 +1214,7 @@ export const baseMessages = {
         kpiPending: '待审核版本',
         kpiParsed: '解析就绪',
         kpiWhitelist: '白名单资源',
+        minnaConfirmed: 'Dr Minna 已看过并确认内容',
       },
       upload: {
         kicker: '知识库 · 上传与解析',
@@ -2489,6 +2490,7 @@ export const baseMessages = {
         kpiPending: 'Pending review',
         kpiParsed: 'Parse ready',
         kpiWhitelist: 'Whitelist resources',
+        minnaConfirmed: 'Dr Minna has reviewed and confirmed this content',
       },
       upload: {
         kicker: 'Knowledge base · Upload & parse',
@@ -3761,6 +3763,7 @@ export const baseMessages = {
         kpiPending: '待審核版本',
         kpiParsed: '解析就緒',
         kpiWhitelist: '白名單資源',
+        minnaConfirmed: 'Dr Minna 已看過並確認內容',
       },
       upload: {
         kicker: '知識庫 · 上傳與解析',
