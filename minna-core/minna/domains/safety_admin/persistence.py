@@ -143,16 +143,29 @@ def insert_alert(
     The triage tier (P7/Q-6) is decided here from ``source`` + ``alert_type``
     so every writer (guardrail endpoint, manual trigger) lands in the right
     band without having to know the rule.
+
+    D-F18-4: while an alert for the same ``(session_id, alert_type)`` is
+    unarchived (``open``/``acknowledged`` — the partial unique index
+    ``uq_safety_alerts_open_session``, migration 0014), the repeat INSERT is
+    a no-op and the EXISTING row is returned instead of a phantom new id —
+    five 「想死」 in one session land as one row. Archiving (``resolved``)
+    releases the slot, so a post-archive re-trigger really creates the next
+    alert. Rows with ``session_id IS NULL`` never conflict (Postgres: NULLs
+    are distinct) — the manual path keeps one alert per registration. Only a
+    row that was actually created writes the ``alert_created`` audit entry.
     """
     tier = tier_for(source, alert_type)
+    effective_id = alert_id
     with get_session_factory()() as session:
-        session.execute(
+        result = session.execute(
             text(
                 "INSERT INTO safety_alerts "
                 "(id, school_id, user_id, session_id, alert_type, status, delivery_status, "
                 "notified_channels, source, handled_note, tier) "
                 "VALUES (:id, :school_id, :user_id, :session_id, :alert_type, 'open', 'pending', "
-                "'{}'::jsonb, :source, :note, :tier)"
+                "'{}'::jsonb, :source, :note, :tier) "
+                "ON CONFLICT (session_id, alert_type) "
+                "WHERE status IN ('open', 'acknowledged') DO NOTHING"
             ),
             {
                 "id": alert_id,
@@ -165,19 +178,32 @@ def insert_alert(
                 "tier": tier,
             },
         )
-        session.add(
-            AuditLog(
-                id=new_id("aud"),
-                school_id=school_id,
-                actor_id=user_id,
-                action="alert_created",
-                target_type="safety_alert",
-                target_id=alert_id,
-                detail={"source": source, "reason_code": alert_type},
+        if (result.rowcount or 0) == 0:
+            # The index rejected a repeat: answer with the live row.
+            existing = session.execute(
+                text(
+                    "SELECT id FROM safety_alerts "
+                    "WHERE session_id IS NOT DISTINCT FROM :session_id "
+                    "AND alert_type = :alert_type AND status IN ('open', 'acknowledged') "
+                    "ORDER BY created_at DESC, id DESC LIMIT 1"
+                ),
+                {"session_id": session_id, "alert_type": alert_type},
+            ).scalar()
+            effective_id = str(existing) if existing is not None else alert_id
+        else:
+            session.add(
+                AuditLog(
+                    id=new_id("aud"),
+                    school_id=school_id,
+                    actor_id=user_id,
+                    action="alert_created",
+                    target_type="safety_alert",
+                    target_id=alert_id,
+                    detail={"source": source, "reason_code": alert_type},
+                )
             )
-        )
         session.commit()
-    return fetch_alert(alert_id) or {}
+    return fetch_alert(effective_id) or {}
 
 
 def fetch_alert(alert_id: str) -> dict[str, Any] | None:

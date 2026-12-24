@@ -377,6 +377,23 @@ class PaymentProof(Base):
 
 class SafetyAlert(Base):
     __tablename__ = "safety_alerts"
+    # F18 (D-F18-4): at most one UNARCHIVED alert per (session, reason code).
+    # ``insert_alert`` repeats report the same emergency line as five
+    # identical rows without it; the partial predicate keeps only the two
+    # unarchived statuses in the constraint (migration 0014, same shape as
+    # 0012), so archiving (resolved) releases the slot and a re-trigger after
+    # a human closed the incident opens a legitimately new alert. Rows with
+    # ``session_id IS NULL`` (manual registrations) never conflict — Postgres
+    # treats NULLs as distinct — which is the intended manual-path behaviour.
+    __table_args__ = (
+        Index(
+            "uq_safety_alerts_open_session",
+            "session_id",
+            "alert_type",
+            unique=True,
+            postgresql_where=sa_text("status IN ('open', 'acknowledged')"),
+        ),
+    )
 
     id: Mapped[str] = mapped_column(String(40), primary_key=True)
     school_id: Mapped[str] = mapped_column(String(40), default="sz_pilot")

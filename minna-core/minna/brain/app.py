@@ -486,6 +486,20 @@ async def _fetch_return_block(parent_user_id: str) -> str:
         return ''
 
 
+# D-F18-5: a dropped emergency report must not die on one request. The POST
+# is retried in-process — 3 attempts with a 2s/8s backoff — which rides out a
+# brief core restart or blip. A 5xx counts as a failure (raise_for_status):
+# the pre-retry code swallowed it as a silent success even though no alert
+# row had landed. A process crash between attempts can still lose the report;
+# the durable fallback queue is a REGISTERED KNOWN ISSUE (brain stays DB-less
+# by design — D-21: table structures never leave minna-core — so the queue
+# needs either a brain-side DB exception or a core-side failure-notification
+# path, i.e. a Leader architecture ruling). Tests zero the backoff via these
+# module constants; the suite must never sleep 10s for this path.
+ALERT_REPORT_ATTEMPTS = 3
+ALERT_REPORT_BACKOFF_S = (2.0, 8.0)
+
+
 async def _report_internal_alert(parent_user_id: str, session_id: str, school_id: str = '') -> None:
     """M14 linkage: best-effort safety alert to the duty desk (reason codes only).
 
@@ -494,27 +508,51 @@ async def _report_internal_alert(parent_user_id: str, session_id: str, school_id
     report is logged (status/ids only, never content) — a silently dropped
     emergency line used to be undetectable; the school id rides the
     ``X-School-Id`` header set by the minna-core relays (empty for callers
-    that do not send it, e.g. the engine channels).
+    that do not send it, e.g. the engine channels). D-F18-5: failures are
+    retried ``ALERT_REPORT_ATTEMPTS`` times with ``ALERT_REPORT_BACKOFF_S``
+    between attempts, and a missing token — which skips the attempt entirely
+    — is now an ERROR line instead of an invisible return.
     """
     token = os.environ.get('MINNA_CORE_INTERNAL_TOKEN', '')
     if not token:
+        # D-F18-5: still no attempt (local dev / tests keep the surface off),
+        # but the skip is observable now — ids hashed, never content.
+        logger.error('safety alert report skipped no_token session_hash=%s',
+                     hash_text(session_id) if session_id else '')
         return
+    last_error: Exception | None = None
     try:
         async with httpx.AsyncClient(timeout=3, trust_env=False) as client:
-            await client.post(
-                f'{CORE_BASE}/api/v1/admin/alerts/internal-report',
-                headers={'X-Internal-Token': token},
-                json={
-                    'user_id': parent_user_id,
-                    'session_id': session_id,
-                    'school_id': school_id,
-                    'reason_code': 'self_harm_or_abuse',
-                },
-            )
+            for attempt in range(1, ALERT_REPORT_ATTEMPTS + 1):
+                if attempt > 1:
+                    delay = ALERT_REPORT_BACKOFF_S[min(attempt - 2, len(ALERT_REPORT_BACKOFF_S) - 1)]
+                    await asyncio.sleep(delay)
+                try:
+                    r = await client.post(
+                        f'{CORE_BASE}/api/v1/admin/alerts/internal-report',
+                        headers={'X-Internal-Token': token},
+                        json={
+                            'user_id': parent_user_id,
+                            'session_id': session_id,
+                            'school_id': school_id,
+                            'reason_code': 'self_harm_or_abuse',
+                        },
+                    )
+                    r.raise_for_status()
+                    return
+                except Exception as exc:
+                    last_error = exc
+                    if attempt < ALERT_REPORT_ATTEMPTS:
+                        logger.warning('safety alert report retry attempt=%s session_hash=%s error_type=%s',
+                                       attempt, hash_text(session_id) if session_id else '',
+                                       type(exc).__name__)
     except Exception as exc:
-        # G-16: never silent. Log the failure shape only — no utterance text.
-        logger.error('safety alert report failed session_hash=%s error_type=%s',
-                     hash_text(session_id) if session_id else '', type(exc).__name__)
+        # Client setup/teardown itself failed — counts as the final failure.
+        last_error = exc
+    # G-16: never silent. Log the failure shape only — no utterance text.
+    logger.error('safety alert report failed attempts=%s session_hash=%s error_type=%s',
+                 ALERT_REPORT_ATTEMPTS, hash_text(session_id) if session_id else '',
+                 type(last_error).__name__ if last_error else 'unknown')
 
 
 # ---------------------------------------------------------------------------
