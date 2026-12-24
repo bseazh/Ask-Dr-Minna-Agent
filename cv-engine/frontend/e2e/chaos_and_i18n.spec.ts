@@ -111,7 +111,10 @@ test('chaos C: empty plan and report states show the four-state copy', async ({ 
   await setParentToken(page, token)
 
   await page.goto('/parent/plan')
-  await expect(page.getByText('还没有保存过方案。')).toBeVisible({ timeout: 20_000 })
+  // B8 改版后：空方案文案在「上次保存的计划」卡内（默认可见，折叠区里还有一份）；
+  // 复盘笔记空文案在折叠的「全部计划与复盘」里，展开后可见。
+  await expect(page.getByTestId('last-plan-card').getByText('还没有保存过方案。')).toBeVisible({ timeout: 20_000 })
+  await page.getByText('全部计划与复盘').click()
   await expect(page.getByText('通话结束后，笔记会出现在这里。')).toBeVisible()
 
   // Loading skeleton resolved into the empty state, not stuck.

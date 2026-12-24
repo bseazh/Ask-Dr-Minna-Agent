@@ -186,4 +186,30 @@
   --shadow-audio-quota: 0 6px 22px rgba(120, 100, 60, 0.1); /* d13 quota 卡 */
   --shadow-audio-cta: 0 5px 12px rgba(70, 100, 75, 0.28); /* d13 主按钮 */
   --shadow-audio-cta-mobile: 0 3px 8px rgba(70, 90, 60, 0.18); /* m09 圆钮/CTA */
+
+  /* ---- B8 myplan（07_WEBSITE d16/m12 逐屏采样；桌/移成对，B6 同惯例） ---- */
+  --color-myplan-page-mobile: #fdf8ed; /* m12 页面底 */
+  --color-myplan-card: #fdfbf8; /* d16 计划卡/人像卡 */
+  --color-myplan-card-mobile: #fdfaf5; /* m12 卡片 */
+  --color-myplan-greet: #46604b; /* d16 称呼问候/分钟行 */
+  --color-myplan-greet-mobile: #2d4b3a; /* m12 大问候 */
+  --color-myplan-minutes-mobile: #4a6650; /* m12 分钟行 */
+  --color-myplan-label: #5f6e61; /* d16 「上次保存的计划」 */
+  --color-myplan-label-mobile: #2d4b3a; /* m12 卡题（衬线） */
+  --color-myplan-line: #3c423d; /* d16 计划一句话 */
+  --color-myplan-line-mobile: #3a4a3d; /* m12 计划一句话 */
+  --color-myplan-caption: #686d66; /* d16 人像卡说明 */
+  --color-myplan-caption-mobile: #3a3a36; /* m12 人像卡说明 */
+  --color-myplan-pill-border: #4f6650; /* d16 修改/删除描边 */
+  --color-myplan-pill-text: #3f5a45; /* d16 修改/删除文字 */
+  --color-myplan-pill-border-mobile: #5f7d67; /* m12 修改/删除描边 */
+  --color-myplan-pill-text-mobile: #4a6650; /* m12 修改/删除文字 */
+  --color-myplan-cta: #536852; /* d16 「和 Dr Minna 聊聊」（SAGE） */
+  --color-myplan-cta-mobile: #5f7455; /* m12 「和 Dr Minna 聊聊」 */
+  --color-myplan-sprig: #4f7352; /* m12 卡内 sprig（备用装饰色） */
+  --color-myplan-sprig-top: #5d7a60; /* m12 顶部装饰 sprig（备用装饰色） */
+  --color-myplan-divider: #eeeae1; /* d16 计划卡分隔线 */
+  --shadow-myplan-card: 0 8px 28px rgba(90, 80, 50, 0.08); /* d16 双卡 */
+  --shadow-myplan-card-mobile: 0 6px 24px rgba(130, 110, 70, 0.1); /* m12 双卡 */
+  --shadow-myplan-cta-mobile: 0 3px 8px rgba(70, 90, 60, 0.18); /* m12 CTA */
 }

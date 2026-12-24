@@ -355,7 +355,8 @@ export const baseMessages = {
         saveCta: '记下来，下次接着聊',
       },
       plan: {
-        title: '我的方案',
+        // B8：与导航一致改「我的计划」（原「我的方案」不计 key 数）。
+        title: '我的计划',
         copy: '你保存过的行动方案，和每次通话后的复盘笔记。',
         plansTitle: '行动方案',
         plansEmpty: '还没有保存过方案。',
@@ -391,6 +392,14 @@ export const baseMessages = {
         minutesLeft: '本月面对面聊天还剩 {n} 分钟',
         quotaPre: '本月面对面聊天还剩',
         quotaPost: '分钟',
+        // B8（UI 对齐 d16/m12）：称呼问候 + 上次计划卡 + 人像卡逐字文案。
+        greetNickname: '你好，{nickname}。',
+        greetPlain: '你好。',
+        lastSaved: '上次保存的计划',
+        editPill: '修改计划',
+        deletePill: '删除计划',
+        caption: '你开始说话时才计时。\n面对面时间用完后，还可以用语音聊。',
+        allArchive: '全部计划与复盘',
       },
       aiBadge: {
         label: 'AI 数字人',
@@ -1692,6 +1701,14 @@ export const baseMessages = {
         minutesLeft: '{n} min of face-to-face chat left this month',
         quotaPre: 'Face-to-face chat left this month:',
         quotaPost: 'min',
+        // B8 (d16/m12): nickname greeting + last-saved plan card + portrait card.
+        greetNickname: 'Hello, {nickname}.',
+        greetPlain: 'Hello.',
+        lastSaved: 'Last saved plan',
+        editPill: 'Edit plan',
+        deletePill: 'Delete plan',
+        caption: 'The clock starts when you start talking.\nAfter the face-to-face time is used up, you can keep chatting by voice.',
+        allArchive: 'All plans & recap notes',
       },
       aiBadge: {
         label: 'AI digital human',
@@ -2953,7 +2970,8 @@ export const baseMessages = {
         saveCta: '記下來，下次接著聊',
       },
       plan: {
-        title: '我的方案',
+        // B8：與導航一致改「我的計畫」。
+        title: '我的計畫',
         copy: '你儲存過的行動方案，和每次通話後的複盤筆記。',
         plansTitle: '行動方案',
         plansEmpty: '還沒有儲存過方案。',
@@ -2989,6 +3007,14 @@ export const baseMessages = {
         minutesLeft: '本月面對面聊天還剩 {n} 分鐘',
         quotaPre: '本月面對面聊天還剩',
         quotaPost: '分鐘',
+        // B8（UI 對齊 d16/m12）：稱呼问候 + 上次計畫卡 + 人像卡逐字文案。
+        greetNickname: '你好，{nickname}。',
+        greetPlain: '你好。',
+        lastSaved: '上次儲存的計畫',
+        editPill: '修改計畫',
+        deletePill: '刪除計畫',
+        caption: '你開始說話時才計時。\n面對面時間用完後，還可以用語音聊。',
+        allArchive: '全部計畫與複盤',
       },
       aiBadge: {
         label: 'AI 數位人',

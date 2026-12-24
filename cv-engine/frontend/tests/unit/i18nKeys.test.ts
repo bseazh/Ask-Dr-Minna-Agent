@@ -45,9 +45,14 @@ const PINNED_LEAF_COUNTS: Record<(typeof LOCALES)[number], number> = {
   // B6 (2026-12-24): +3 parent.plan.minutesLeft/quotaPre/quotaPost（d13/m09
   //   逐字文案「本月面对面聊天还剩 N 分钟」整行 + 桌面 quota 条三段拆分，
   //   audio 页与 myplan 问候行共用，三语同步）→ 1157 + 3 = 1160.
-  'zh-CN': 1160,
-  'en-US': 1160,
-  'zh-TW': 1160,
+  // B8 (2026-12-24): +7 parent.plan.greetNickname/greetPlain/lastSaved/
+  //   editPill/deletePill/caption/allArchive（d16/m12 逐字文案「你好，{nickname}。」
+  //   「上次保存的计划」「修改计划/删除计划」「你开始说话时才计时。……」与
+  //   「全部计划与复盘」折叠卡题；plan.title 改「我的计划」只改值不计 key 数，
+  //   三语同步）→ 1160 + 7 = 1167.
+  'zh-CN': 1167,
+  'en-US': 1167,
+  'zh-TW': 1167,
 }
 
 /** Dot-joined paths of every leaf (non-object) value, e.g. `chat.task.status.running`. */
