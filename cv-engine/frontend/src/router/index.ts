@@ -66,13 +66,6 @@ const router = createRouter({
       name: 'parent-library',
       component: () => import('../pages/parent/LibraryPage.vue'),
     },
-    // ---- B13 (2026-12-24): 未知路径兜底。参考语言的居中小卡 + 「返回首页」，
-    // 让拼错的链接不再是白屏/控制台报错。404 页本身不进守卫表（不需要登录）。 ----
-    {
-      path: '/:pathMatch(.*)*',
-      name: 'not-found',
-      component: () => import('../pages/parent/NotFoundPage.vue'),
-    },
     // ---- WP3b: parent article reader (list + one article, same page). ----
     {
       path: '/parent/articles',
@@ -257,6 +250,15 @@ const router = createRouter({
           meta: { workbenchKicker: 'admin.schools.kicker', workbenchTitle: 'admin.schools.title' },
         },
       ],
+    },
+    // ---- B13 (2026-12-24): 未知路径兜底。参考语言的居中小卡 + 「返回首页」，
+    // 让拼错的链接不再是白屏/控制台报错。404 页本身不进守卫表（不需要登录）。
+    // 放在路由表最末（fix round 1）：vue-router 按分数匹配、位置不影响结果，
+    // 但 catch-all 垫底是惯例，读表人不会误以为它会截胡上面的路由。 ----
+    {
+      path: '/:pathMatch(.*)*',
+      name: 'not-found',
+      component: () => import('../pages/parent/NotFoundPage.vue'),
     },
   ],
 })

@@ -95,19 +95,21 @@ test('already-consented parent visiting /consent sees the accepted card, not a b
   await page.locator('button', { hasText: '开始使用' }).click()
   await page.waitForURL('**/parent**', { timeout: 15_000 })
   // The home must stick (no CONSENT_REQUIRED bounce back to the gate).
-  // B13: sampled watch instead of the old 3s hard sleep — keep polling the
-  // pathname for the same window and fail the moment a bounce is observed.
-  let bouncedTo = ''
-  await expect
-    .poll(
-      async () => {
-        const path = new URL(page.url()).pathname
-        if (path !== '/parent' && !bouncedTo) bouncedTo = path
-        return bouncedTo || '/parent'
-      },
-      { timeout: 3_000 },
-    )
-    .toBe('/parent')
+  // B13: sampled watch over the FULL bounce window. Fix round 1 (review
+  // Important): the first cut's expect.poll passed on sample #1 (waitForURL
+  // already guarantees /parent at that instant), collapsing the window to
+  // zero — so sample on a fixed 12 × 250ms loop instead and fail if ANY
+  // sample catches a non-/parent pathname (the old 3s sleep, but observed).
+  const bounced: string[] = []
+  for (let i = 0; i < 12; i++) {
+    await page.waitForTimeout(250)
+    const url = page.url()
+    if (!new URL(url).pathname.startsWith('/parent')) bounced.push(url)
+  }
+  expect(
+    bounced,
+    `home bounced back off /parent within the 3s window: ${bounced.join(' , ')}`,
+  ).toEqual([])
   await expect(page.getByText('你已同意，可以开始使用')).toHaveCount(0)
 
   await cleanupParent(request, token)
