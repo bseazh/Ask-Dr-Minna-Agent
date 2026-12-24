@@ -1,0 +1,47 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font: 13px/1.55 -apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
+         background: #f4f2ec; color: #26312b; padding: 18px; width: 1360px; }
+  .card { background: #fffdf8; border: 1px solid #d8d2c2; border-radius: 10px; overflow: hidden; }
+  .head { padding: 14px 20px; border-bottom: 2px solid #2e4a3a; display: flex; justify-content: space-between; align-items: baseline; gap: 16px; }
+  .head h1 { font-size: 16px; color: #22352a; }
+  .head .meta { font-size: 11px; color: #7a7466; white-space: nowrap; }
+  table { border-collapse: collapse; width: 100%; table-layout: fixed; }
+  th, td { border-bottom: 1px solid #e4decf; padding: 10px 14px; vertical-align: top; word-break: break-word; }
+  thead th { font-size: 12px; text-align: left; background: #ece7d8; color: #4d4a40; }
+  thead th.before { background: #f6e3df; color: #7c3030; }
+  thead th.after { background: #e2efe3; color: #275136; }
+  tbody th { width: 110px; background: #f4f1e6; font-weight: 600; color: #55524a; font-size: 12px; }
+  .rowlabel { font-size: 12px; }
+  td pre { font: 12px/1.6 'SF Mono', Menlo, Consolas, monospace; white-space: pre-wrap; word-break: break-all; color: #333; }
+  .badge { display: inline-block; font-size: 11px; border-radius: 999px; padding: 1px 10px; margin-left: 8px; vertical-align: 1px; }
+  .badge.bad { background: #7c3030; color: #fff; }
+  .badge.good { background: #275136; color: #fff; }
+  .only-note { margin: 10px 20px 14px; font-size: 11px; color: #8a8474; }
+  .db-list dt { font-size: 11px; color: #7a7466; margin-top: 6px; font-family: 'SF Mono', Menlo, monospace; }
+  .db-list dd { font-family: 'SF Mono', Menlo, monospace; font-size: 12px; white-space: pre-wrap; word-break: break-all; }
+  .steps { margin-top: 8px; border-top: 1px dashed #d8d2c2; padding-top: 6px; }
+  .steps div { font-family: 'SF Mono', Menlo, monospace; font-size: 11px; color: #5c6b60; white-space: pre-wrap; }
+</style></head>
+<body><div class="card">
+  <div class="head"><h1>C-1 · 注册月周期重置顶回 1200s（改前无机制，余额停在低位）</h1><div class="meta">改前 = 76930f6 @ minna_base4_evidence · 改后 = b7fd106 @ minna_evidence</div></div>
+  <table>
+    <thead><tr>
+      <th style="width:110px">对比项</th>
+      <th class="before" style="display:none">改前（基线 76930f6）<span class="badge bad">缺陷</span></th>
+      <th class="after">改后（本分支 b7fd106）<span class="badge good">修复</span></th>
+    </tr></thead>
+    <tbody>
+      <tr><th class="rowlabel">输入</th>
+        <td style="display:none"><pre>家长注册时刻回拨 35 天（users.created_at）+ 预置已用 500s（账本行 seed_deduct:c1）→ 触发注册月周期重置（改后 ensure_registration_period_grant；改前无此机制）</pre></td>
+        <td><pre>家长注册时刻回拨 35 天（users.created_at）+ 预置已用 500s（账本行 seed_deduct:c1）→ 触发注册月周期重置（改后 ensure_registration_period_grant；改前无此机制）</pre></td></tr>
+      <tr><th class="rowlabel">状态码或返回</th>
+        <td style="display:none"><pre>触发前余额=700s；触发 → 无机制可触发（n/a）；触发后余额=700s；账本行 2 → 2</pre><div class="steps"><div>回拨 created_at=now-35d + 预置 -500s → 200（余额 700s（1200-500））</div><div>ensure_registration_period_grant(uid)（改前不存在） → 0（返回 n/a（改前无该机制）；余额 700s）</div></div></td>
+        <td><pre>触发前余额=700s；触发 → True；触发后余额=1200s；账本行 2 → 3</pre><div class="steps"><div>回拨 created_at=now-35d + 预置 -500s → 200（余额 700s（1200-500））</div><div>ensure_registration_period_grant(uid) → 200（返回 True；余额 1200s）</div></div></td></tr>
+      <tr><th class="rowlabel">库里的结果</th>
+        <td style="display:none"><dl class="db-list"><dt>minute_ledger 行数（该家长）</dt><dd>2 → 2</dd><dt>grant:% 行</dt><dd>[grant:usr_c0848622f182:initial] delta=1200 balance_after=1200 event=monthly_grant</dd></dl></td>
+        <td><dl class="db-list"><dt>minute_ledger 行数（该家长）</dt><dd>2 → 3</dd><dt>grant:% 行</dt><dd>[grant:usr_43079a070b48:initial] delta=1200 balance_after=1200 event=monthly_grant; [grant:usr_43079a070b48:period:1] delta=500 balance_after=1200 event=monthly_grant_period</dd></dl></td></tr>
+    </tbody>
+  </table>
+  <div class="only-note">场景键 C-1 · 证据来自真实运行（capture.py，TestClient 对 PYTHONPATH 指向的那套代码 + 独立证据库）· 手机号均为假号段，卡面不含对话正文</div>
+</div></body></html>

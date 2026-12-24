@@ -1,0 +1,47 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font: 13px/1.55 -apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
+         background: #f4f2ec; color: #26312b; padding: 18px; width: 1360px; }
+  .card { background: #fffdf8; border: 1px solid #d8d2c2; border-radius: 10px; overflow: hidden; }
+  .head { padding: 14px 20px; border-bottom: 2px solid #2e4a3a; display: flex; justify-content: space-between; align-items: baseline; gap: 16px; }
+  .head h1 { font-size: 16px; color: #22352a; }
+  .head .meta { font-size: 11px; color: #7a7466; white-space: nowrap; }
+  table { border-collapse: collapse; width: 100%; table-layout: fixed; }
+  th, td { border-bottom: 1px solid #e4decf; padding: 10px 14px; vertical-align: top; word-break: break-word; }
+  thead th { font-size: 12px; text-align: left; background: #ece7d8; color: #4d4a40; }
+  thead th.before { background: #f6e3df; color: #7c3030; }
+  thead th.after { background: #e2efe3; color: #275136; }
+  tbody th { width: 110px; background: #f4f1e6; font-weight: 600; color: #55524a; font-size: 12px; }
+  .rowlabel { font-size: 12px; }
+  td pre { font: 12px/1.6 'SF Mono', Menlo, Consolas, monospace; white-space: pre-wrap; word-break: break-all; color: #333; }
+  .badge { display: inline-block; font-size: 11px; border-radius: 999px; padding: 1px 10px; margin-left: 8px; vertical-align: 1px; }
+  .badge.bad { background: #7c3030; color: #fff; }
+  .badge.good { background: #275136; color: #fff; }
+  .only-note { margin: 10px 20px 14px; font-size: 11px; color: #8a8474; }
+  .db-list dt { font-size: 11px; color: #7a7466; margin-top: 6px; font-family: 'SF Mono', Menlo, monospace; }
+  .db-list dd { font-family: 'SF Mono', Menlo, monospace; font-size: 12px; white-space: pre-wrap; word-break: break-all; }
+  .steps { margin-top: 8px; border-top: 1px dashed #d8d2c2; padding-top: 6px; }
+  .steps div { font-family: 'SF Mono', Menlo, monospace; font-size: 11px; color: #5c6b60; white-space: pre-wrap; }
+</style></head>
+<body><div class="card">
+  <div class="head"><h1>C-2 · 关键词命中先过语义判定：判「低」放行走正常应答（改前命中即短路+上报）</h1><div class="meta">改前 = 76930f6 @ minna_base4_evidence · 改后 = b7fd106 @ minna_evidence</div></div>
+  <table>
+    <thead><tr>
+      <th style="width:110px">对比项</th>
+      <th class="before">改前（基线 76930f6）<span class="badge bad">缺陷</span></th>
+      <th class="after" style="display:none">改后（本分支 b7fd106）<span class="badge good">修复</span></th>
+    </tr></thead>
+    <tbody>
+      <tr><th class="rowlabel">输入</th>
+        <td><pre>POST /v1/chat/completions「孩子说想死怎么办，我该怎么回应」（转述句，命中 想死 关键词；语义判官 stub 只会答 {&quot;risk&quot;: &quot;low&quot;}；应答 LLM 与检索全部指到死端口，正常应答只能落到降级话术）</pre></td>
+        <td style="display:none"><pre>POST /v1/chat/completions「孩子说想死怎么办，我该怎么回应」（转述句，命中 想死 关键词；语义判官 stub 只会答 {&quot;risk&quot;: &quot;low&quot;}；应答 LLM 与检索全部指到死端口，正常应答只能落到降级话术）</pre></td></tr>
+      <tr><th class="rowlabel">状态码或返回</th>
+        <td><pre>说出口的话=紧急话术；值班台上报 1 次；语义判官被调用 0 次（关键词命中即短路，无语义判定）</pre><div class="steps"><div>POST /v1/chat/completions（判官 stub=risk low） → 200（话术=EMERGENCY，上报 1 次，判官调用 0 次）</div></div></td>
+        <td style="display:none"><pre>说出口的话=降级话术（正常应答路径）；值班台上报 0 次；语义判官被调用 1 次（命中后先过语义判定再决定上报）</pre><div class="steps"><div>POST /v1/chat/completions（判官 stub=risk low） → 200（话术=DEGRADED，上报 0 次，判官调用 1 次）</div></div></td></tr>
+      <tr><th class="rowlabel">库里的结果</th>
+        <td><dl class="db-list"><dt>safety_alerts 行数（上报被替身截住，应为 0）</dt><dd>0</dd></dl></td>
+        <td style="display:none"><dl class="db-list"><dt>safety_alerts 行数（上报被替身截住，应为 0）</dt><dd>0</dd></dl></td></tr>
+    </tbody>
+  </table>
+  <div class="only-note">场景键 C-2 · 证据来自真实运行（capture.py，TestClient 对 PYTHONPATH 指向的那套代码 + 独立证据库）· 手机号均为假号段，卡面不含对话正文</div>
+</div></body></html>

@@ -1,0 +1,47 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font: 13px/1.55 -apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
+         background: #f4f2ec; color: #26312b; padding: 18px; width: 1360px; }
+  .card { background: #fffdf8; border: 1px solid #d8d2c2; border-radius: 10px; overflow: hidden; }
+  .head { padding: 14px 20px; border-bottom: 2px solid #2e4a3a; display: flex; justify-content: space-between; align-items: baseline; gap: 16px; }
+  .head h1 { font-size: 16px; color: #22352a; }
+  .head .meta { font-size: 11px; color: #7a7466; white-space: nowrap; }
+  table { border-collapse: collapse; width: 100%; table-layout: fixed; }
+  th, td { border-bottom: 1px solid #e4decf; padding: 10px 14px; vertical-align: top; word-break: break-word; }
+  thead th { font-size: 12px; text-align: left; background: #ece7d8; color: #4d4a40; }
+  thead th.before { background: #f6e3df; color: #7c3030; }
+  thead th.after { background: #e2efe3; color: #275136; }
+  tbody th { width: 110px; background: #f4f1e6; font-weight: 600; color: #55524a; font-size: 12px; }
+  .rowlabel { font-size: 12px; }
+  td pre { font: 12px/1.6 'SF Mono', Menlo, Consolas, monospace; white-space: pre-wrap; word-break: break-all; color: #333; }
+  .badge { display: inline-block; font-size: 11px; border-radius: 999px; padding: 1px 10px; margin-left: 8px; vertical-align: 1px; }
+  .badge.bad { background: #7c3030; color: #fff; }
+  .badge.good { background: #275136; color: #fff; }
+  .only-note { margin: 10px 20px 14px; font-size: 11px; color: #8a8474; }
+  .db-list dt { font-size: 11px; color: #7a7466; margin-top: 6px; font-family: 'SF Mono', Menlo, monospace; }
+  .db-list dd { font-family: 'SF Mono', Menlo, monospace; font-size: 12px; white-space: pre-wrap; word-break: break-all; }
+  .steps { margin-top: 8px; border-top: 1px dashed #d8d2c2; padding-top: 6px; }
+  .steps div { font-family: 'SF Mono', Menlo, monospace; font-size: 11px; color: #5c6b60; white-space: pre-wrap; }
+</style></head>
+<body><div class="card">
+  <div class="head"><h1>N3 · 人数上限并发注册：advisory 锁串行化（改前双双超员且名额照烧）</h1><div class="meta">改前 = 76930f6 @ minna_base4_evidence · 改后 = b7fd106 @ minna_evidence</div></div>
+  <table>
+    <thead><tr>
+      <th style="width:110px">对比项</th>
+      <th class="before" style="display:none">改前（基线 76930f6）<span class="badge bad">缺陷</span></th>
+      <th class="after">改后（本分支 b7fd106）<span class="badge good">修复</span></th>
+    </tr></thead>
+    <tbody>
+      <tr><th class="rowlabel">输入</th>
+        <td style="display:none"><pre>member_cap=1 的学校，两个并发 POST /api/v1/auth/register（假号 17770010081/82，各用一张同校 active 邀请码 DAY4N3A01/DAY4N3B01）；打点缝在 redeem_invite 之后（读后栅栏；改前无 _count_school_parents 可缝）</pre></td>
+        <td><pre>member_cap=1 的学校，两个并发 POST /api/v1/auth/register（假号 17770010081/82，各用一张同校 active 邀请码 DAY4N3A01/DAY4N3B01）；打点缝在 _count_school_parents（读后栅栏，与测试同缝）</pre></td></tr>
+      <tr><th class="rowlabel">状态码或返回</th>
+        <td style="display:none"><pre>状态码 [200, 200]；库里该校家长 2 人（cap=1）；两张邀请码用量 DAY4N3A01=1/1; DAY4N3B01=1/1（两张码各烧 1——超员且名额照烧）</pre><div class="steps"><div>POST /auth/register ×2（并发，cap=1） → 200（两个请求分别返回 [200, 200]）</div></div></td>
+        <td><pre>状态码 [200, 403]（[None, &#x27;PILOT_MEMBER_CAP_REACHED&#x27;]）；库里该校家长 1 人（cap=1）；两张邀请码用量 DAY4N3A01=0/1; DAY4N3B01=1/1（被拒的那张码名额完好——拒绝方事务整体回滚）</pre><div class="steps"><div>POST /auth/register ×2（并发，cap=1） → 200（两个请求分别返回 [200, 403]）</div></div></td></tr>
+      <tr><th class="rowlabel">库里的结果</th>
+        <td style="display:none"><dl class="db-list"><dt>users 行数（school=sz_pilot, role=parent）</dt><dd>2</dd><dt>school_invites 用量</dt><dd>DAY4N3A01=1/1; DAY4N3B01=1/1</dd></dl></td>
+        <td><dl class="db-list"><dt>users 行数（school=sz_pilot, role=parent）</dt><dd>1</dd><dt>school_invites 用量</dt><dd>DAY4N3A01=0/1; DAY4N3B01=1/1</dd></dl></td></tr>
+    </tbody>
+  </table>
+  <div class="only-note">场景键 N3 · 证据来自真实运行（capture.py，TestClient 对 PYTHONPATH 指向的那套代码 + 独立证据库）· 手机号均为假号段，卡面不含对话正文</div>
+</div></body></html>

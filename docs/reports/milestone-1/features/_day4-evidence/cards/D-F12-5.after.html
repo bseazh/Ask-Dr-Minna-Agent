@@ -1,0 +1,47 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font: 13px/1.55 -apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
+         background: #f4f2ec; color: #26312b; padding: 18px; width: 1360px; }
+  .card { background: #fffdf8; border: 1px solid #d8d2c2; border-radius: 10px; overflow: hidden; }
+  .head { padding: 14px 20px; border-bottom: 2px solid #2e4a3a; display: flex; justify-content: space-between; align-items: baseline; gap: 16px; }
+  .head h1 { font-size: 16px; color: #22352a; }
+  .head .meta { font-size: 11px; color: #7a7466; white-space: nowrap; }
+  table { border-collapse: collapse; width: 100%; table-layout: fixed; }
+  th, td { border-bottom: 1px solid #e4decf; padding: 10px 14px; vertical-align: top; word-break: break-word; }
+  thead th { font-size: 12px; text-align: left; background: #ece7d8; color: #4d4a40; }
+  thead th.before { background: #f6e3df; color: #7c3030; }
+  thead th.after { background: #e2efe3; color: #275136; }
+  tbody th { width: 110px; background: #f4f1e6; font-weight: 600; color: #55524a; font-size: 12px; }
+  .rowlabel { font-size: 12px; }
+  td pre { font: 12px/1.6 'SF Mono', Menlo, Consolas, monospace; white-space: pre-wrap; word-break: break-all; color: #333; }
+  .badge { display: inline-block; font-size: 11px; border-radius: 999px; padding: 1px 10px; margin-left: 8px; vertical-align: 1px; }
+  .badge.bad { background: #7c3030; color: #fff; }
+  .badge.good { background: #275136; color: #fff; }
+  .only-note { margin: 10px 20px 14px; font-size: 11px; color: #8a8474; }
+  .db-list dt { font-size: 11px; color: #7a7466; margin-top: 6px; font-family: 'SF Mono', Menlo, monospace; }
+  .db-list dd { font-family: 'SF Mono', Menlo, monospace; font-size: 12px; white-space: pre-wrap; word-break: break-all; }
+  .steps { margin-top: 8px; border-top: 1px dashed #d8d2c2; padding-top: 6px; }
+  .steps div { font-family: 'SF Mono', Menlo, monospace; font-size: 11px; color: #5c6b60; white-space: pre-wrap; }
+</style></head>
+<body><div class="card">
+  <div class="head"><h1>D-F12-5 · 终态会话冻结：ENDED 上四操作 409（改前照常改状态复活会话）</h1><div class="meta">改前 = 76930f6 @ minna_base4_evidence · 改后 = b7fd106 @ minna_evidence</div></div>
+  <table>
+    <thead><tr>
+      <th style="width:110px">对比项</th>
+      <th class="before" style="display:none">改前（基线 76930f6）<span class="badge bad">缺陷</span></th>
+      <th class="after">改后（本分支 b7fd106）<span class="badge good">修复</span></th>
+    </tr></thead>
+    <tbody>
+      <tr><th class="rowlabel">输入</th>
+        <td style="display:none"><pre>admit(avatar_video)+first-utterance 后把会话置为 ended（终态夹具）→ 依次 POST pause / resume / tick(elapsed=1300) / first-utterance</pre></td>
+        <td><pre>admit(avatar_video)+first-utterance 后把会话置为 ended（终态夹具）→ 依次 POST pause / resume / tick(elapsed=1300) / first-utterance</pre></td></tr>
+      <tr><th class="rowlabel">状态码或返回</th>
+        <td style="display:none"><pre>四个操作状态码：pause=200 resume=200 tick=200 first-utterance=200；终态后 resume 后的行状态=active；行完全未动=False</pre><div class="steps"><div>POST pause（ENDED 会话） → 200</div><div>POST resume（ENDED 会话） → 200</div><div>POST tick elapsed=1300（ENDED 会话） → 200</div><div>POST first-utterance（ENDED 会话） → 200</div></div></td>
+        <td><pre>四个操作状态码：pause=409（INVALID_SESSION_STATE） resume=409（INVALID_SESSION_STATE） tick=409（INVALID_SESSION_STATE） first-utterance=409（INVALID_SESSION_STATE）；终态后 resume 后的行状态=ended；行完全未动=True</pre><div class="steps"><div>POST pause（ENDED 会话） → 409（INVALID_SESSION_STATE）</div><div>POST resume（ENDED 会话） → 409（INVALID_SESSION_STATE）</div><div>POST tick elapsed=1300（ENDED 会话） → 409（INVALID_SESSION_STATE）</div><div>POST first-utterance（ENDED 会话） → 409（INVALID_SESSION_STATE）</div></div></td></tr>
+      <tr><th class="rowlabel">库里的结果</th>
+        <td style="display:none"><dl class="db-list"><dt>chat_sessions.status（操作后）</dt><dd>active</dd><dt>整行与操作前逐列相同</dt><dd>False</dd></dl></td>
+        <td><dl class="db-list"><dt>chat_sessions.status（操作后）</dt><dd>ended</dd><dt>整行与操作前逐列相同</dt><dd>True</dd></dl></td></tr>
+    </tbody>
+  </table>
+  <div class="only-note">场景键 D-F12-5 · 证据来自真实运行（capture.py，TestClient 对 PYTHONPATH 指向的那套代码 + 独立证据库）· 手机号均为假号段，卡面不含对话正文</div>
+</div></body></html>
