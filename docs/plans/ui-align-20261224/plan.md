@@ -60,7 +60,7 @@
 - Modify: `cv-engine/frontend/src/styles/tokens.css`、`cv-engine/frontend/index.html`（删 Google Fonts link）、`cv-engine/frontend/src/style.css`（字体栈引用处）
 
 **Interfaces:**
-- Produces: `import pin from '@/assets/ref/pins.json'`（`{name: {file,w,h}}` 形状，后续任务取图用）；token 名沿用现有 `--color-*`/`--font-*`/`--radius-*`/`--shadow-*` 命名，值换成 Global Constraint 3 的采样值；新增 `--color-footer: #4b654f`、`--color-footer-mobile: #586c57`、`--color-brick: #9b4a3c`。
+- Produces: 相对路径引 pins.json（如 `import pins from '../../assets/ref/pins.json'`；**真实形状 `{name: {src, size: [w, h]}}`**，后续任务取图用）；token 名沿用现有 `--color-*`/`--font-*`/`--radius-*`/`--shadow-*` 命名，值换成 Global Constraint 3 的采样值；新增 `--color-footer: #4b654f`、`--color-footer-mobile: #586c57`、`--color-brick: #9b4a3c`。hex 闸为**棘轮**：基线 1205，只许降（Step 4b 的实际形态）。
 
 - [ ] **Step 1: 写失败测试** `tests/unit/tokens.test.ts`：断言 tokens.css 文本包含 `--color-page: #f7f3ec`、`--color-primary: #4a6650`、`--font-serif: 'Iowan Old Style'`，且 `index.html` 不含 `fonts.googleapis.com`。
 - [ ] **Step 2: 跑红** `npm test -- tokens`。
