@@ -54,6 +54,8 @@ const ROUTES: GateRoute[] = [
   { name: 'emergency', path: '/parent/emergency', auth: true, gate: true },
   { name: 'billing', path: '/parent/billing', auth: true, gate: true },
   { name: 'account-data', path: '/parent/account-data', auth: true, gate: true },
+  // C2：about 正式页（d07/m04）入闸（占位期未在表；追加行，不动既有条目）。
+  { name: 'about', path: '/parent/about', auth: true, gate: true },
 ]
 
 const OVERFLOW_LIMIT = 392 // 390 视口 + 2px 取整容差
