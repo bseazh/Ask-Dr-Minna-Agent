@@ -315,6 +315,13 @@ export const baseMessages = {
         reportAgain: '再次上报',
         errConsent: '请先同意最新免责声明，再使用求助上报。',
         errReport: '上报失败，请立即拨打热线。',
+        // B9（2026-12-24）：紧急求助页对齐参考稿 d18/m13 新增文案（texts/m13+d18 逐字）。
+        contactTitle: '可以联系',
+        referralHk: '香港 · 卫生署儿童体能智力测验服务',
+        referralMo: '澳门 · 儿童综合评估中心',
+        referralCn: '内地 · 当地的公立医院',
+        markedLine: '这段对话已经标记，Dr Minna 或当值的工作人员会马上收到通知。',
+        continueChat: '继续聊',
       },
       billing: {
         kicker: '分钟与付费',
@@ -582,6 +589,11 @@ export const baseMessages = {
         hint: '排到你的位置时，会自动进入通话，不需要一直盯着屏幕。',
         browseVideos: '先看看育儿视频',
         footnote: '排队不扣时间，计时从你开口说话开始。',
+        // B10（2026-12-24）：排队页对齐参考稿 d17 + 新增离线态（texts/d17 逐字）。
+        waitLine: '等 {min} 分钟 · 前面还有 {ahead} 位',
+        offlineMsg: '不好意思，网络断了一下。刚才聊的我都记着，计时也停了。',
+        reconnecting: '正在重新连接…',
+        reconnect: '重新连接',
       },
       prompts: {
         chatBarTitle: '换个话题试试',
@@ -1631,6 +1643,15 @@ export const baseMessages = {
         reportAgain: 'Report again',
         errConsent: 'Please accept the latest disclaimer before reporting.',
         errReport: 'The report failed. Please call a hotline now.',
+        // B9 (2026-12-24): emergency page realigned to the approved reference
+        // d18/m13 (verbatim copy from texts/m13 + texts/d18).
+        contactTitle: 'You can also reach out to',
+        referralHk: 'Hong Kong · Child Assessment Service (Department of Health)',
+        referralMo: 'Macau · Child Comprehensive Assessment Centre',
+        referralCn: 'Mainland · Your local public hospital',
+        markedLine:
+          'This conversation has been flagged; Dr Minna or the on-call staff will receive the alert right away.',
+        continueChat: 'Keep chatting',
       },
       billing: {
         kicker: 'Minutes & billing',
@@ -1897,6 +1918,12 @@ export const baseMessages = {
         hint: 'When your turn comes the call starts by itself; you do not have to watch the screen.',
         browseVideos: '先看看育儿视频',
         footnote: 'Waiting costs nothing; the clock starts when you speak.',
+        // B10 (2026-12-24): queue page realigned to the approved reference d17
+        // plus the new offline state (verbatim copy from texts/d17).
+        waitLine: 'About {min} min to wait · {ahead} ahead of you',
+        offlineMsg: 'Sorry, the network dropped for a moment. I still remember everything we talked about, and the clock is paused.',
+        reconnecting: 'Reconnecting…',
+        reconnect: 'Reconnect',
       },
       prompts: {
         chatBarTitle: 'Try another topic',
@@ -2941,6 +2968,13 @@ export const baseMessages = {
         reportAgain: '再次上報',
         errConsent: '請先同意最新免責聲明，再使用求助上報。',
         errReport: '上報失敗，請立即撥打熱線。',
+        // B9（2026-12-24）：緊急求助頁對齊參考稿 d18/m13 新增文案（texts/m13+d18 逐字）。
+        contactTitle: '可以聯繫',
+        referralHk: '香港 · 衛生署兒童體能智力測驗服務',
+        referralMo: '澳門 · 兒童綜合評估中心',
+        referralCn: '內地 · 當地的公立醫院',
+        markedLine: '這段對話已經標記，Dr Minna 或當值的工作人員會馬上收到通知。',
+        continueChat: '繼續聊',
       },
       billing: {
         kicker: '分鐘與付費',
@@ -3208,6 +3242,11 @@ export const baseMessages = {
         hint: '排到你的位置時，會自動進入通話，不需要一直盯著螢幕。',
         browseVideos: '先看看育兒影片',
         footnote: '排隊不扣時間，計時從你開口說話開始。',
+        // B10（2026-12-24）：排隊頁對齊參考稿 d17 + 新增離線態（texts/d17 逐字）。
+        waitLine: '等 {min} 分鐘 · 前面還有 {ahead} 位',
+        offlineMsg: '不好意思，網路斷了一下。剛才聊的我都記著，計時也停了。',
+        reconnecting: '正在重新連接…',
+        reconnect: '重新連接',
       },
       prompts: {
         chatBarTitle: '換個話題試試',

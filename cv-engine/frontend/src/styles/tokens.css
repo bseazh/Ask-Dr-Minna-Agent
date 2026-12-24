@@ -212,4 +212,44 @@
   --shadow-myplan-card: 0 8px 28px rgba(90, 80, 50, 0.08); /* d16 双卡 */
   --shadow-myplan-card-mobile: 0 6px 24px rgba(130, 110, 70, 0.1); /* m12 双卡 */
   --shadow-myplan-cta-mobile: 0 3px 8px rgba(70, 90, 60, 0.18); /* m12 CTA */
+  /* ---- B9 emergency（07_WEBSITE m13/d18 逐屏采样；紧急求助页） ---- */
+  --color-emergency-page: #f8f4ee; /* m13 移动页底 */
+  --color-emergency-page-desktop: #f6f4f0; /* d18 桌面页底 */
+  --color-on-brick: #ffffff; /* 砖红胶囊/实心钮上的白字（m13.b1-b3/d18.r-b1-b3 纯白） */
+  --color-emergency-danger-border: #b0695a; /* m13.danger 砖红描边 */
+  --color-emergency-title: #a65745; /* m13.h1/flag 砖红标题与标记行 */
+  --color-emergency-title-desktop: #935047; /* d18.r-title/r-h/r-note 桌面砖红 */
+  --color-emergency-pill: #ab5f4c; /* m13 实心砖红胶囊（999/110/120） */
+  --color-emergency-pill-desktop: #935047; /* d18.r-btn1-3 桌面实心砖红钮 */
+  --color-emergency-hotline-card: #fcfbf7; /* m13.hotline 情绪支援白卡 */
+  --color-emergency-hotline-text: #34483a; /* m13 热线行深字 */
+  --color-emergency-hotline-text-desktop: #5c6564; /* d18.r-l1/l2 热线行灰绿 */
+  --color-emergency-support-title: #3f5a45; /* m13.h2/h3 卡题深绿（=primary-active 同值） */
+  --color-emergency-contact-bg: #f8f5ef; /* m13.contact 可以联系描边卡底 */
+  --color-emergency-contact-border: #7d947e; /* m13.contact/返回首页 灰绿描边 */
+  --color-emergency-referral-text: #4a6650; /* m13.c1-c3 转介行绿字 */
+  --color-emergency-referral-panel: #edefea; /* d18.l-list 转介面板底 */
+  --color-emergency-msg-text: #4d5553; /* d18.l-msg/l-hk… 转介正文 */
+  --color-emergency-rule: #dcdfd8; /* d18.l-rule 转介面板分隔线 */
+  --color-emergency-rule-desktop: #e7e2dc; /* d18.r-rule 热线行分隔线 */
+  --color-emergency-card-desktop: #f8f6f2; /* d18.card-l/r 桌面双卡底 */
+  --color-emergency-card-border-sage: #94a892; /* d18.card-l/返回首页 桌面灰绿描边 */
+  --color-emergency-card-border-brick: #cba49a; /* d18.card-r 桌面砖红卡描边 */
+  --color-emergency-home-bg: #fcfaf6; /* m13.home 返回首页钮底 */
+  --color-emergency-home-text-desktop: #5a7260; /* d18.l-b2 返回首页字 */
+  --color-emergency-go: #6d8b6f; /* m13.go 继续聊实心绿（移动） */
+  --color-emergency-go-desktop: #607861; /* d18.l-btn1 继续聊实心绿（桌面） */
+  --shadow-emergency-hotline: 0 3px 14px rgba(120, 110, 90, 0.1); /* m13.hotline 白卡阴影 */
+  --shadow-emergency-pill: 0 2px 4px rgba(120, 60, 40, 0.15); /* m13 砖红胶囊投影 */
+
+  /* ---- B10 queue + 离线态（07_WEBSITE d17-connection-queue 逐屏采样） ---- */
+  --color-queue-page: #f6f3ec; /* d17.bg 径向渐变深端 */
+  --color-queue-page-hero: #f8f6f0; /* d17.bg 径向渐变浅端 */
+  --color-queue-card: #fbf9f6; /* d17.card-l/r 白卡 */
+  --color-on-sage: #ffffff; /* 鼠尾草实心钮上的白字（d17.l-btn1-t/r-btn1-t 纯白） */
+  --color-queue-btn: #5d775e; /* d17.l-btn1/r-btn1 实心鼠尾草钮（重新连接/先看看育儿视频） */
+  --color-queue-outline: #7f967f; /* d17.l-btn2/r-btn2 描边 */
+  --color-queue-outline-text: #4f6b54; /* d17.l-btn2-t/r-btn2-t 描边钮文字 */
+  --color-queue-small: #7a7a76; /* d17.r-small/l-small 次要小字灰 */
+  --shadow-queue-card: 0 8px 30px rgba(90, 80, 50, 0.08); /* d17 白卡柔阴影 */
 }
