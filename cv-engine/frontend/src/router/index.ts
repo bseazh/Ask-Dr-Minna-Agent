@@ -60,12 +60,6 @@ const router = createRouter({
     // （d15/m11 检查清单、d26/m20 视觉时间表说明），C3 / C4 建成前用居中
     // 「建设中」占位卡顶住（标题由路由静态 props 注入 i18n key）。 ----
     {
-      path: '/parent/checklist',
-      name: 'parent-checklist',
-      component: () => import('../pages/parent/ComingSoonPage.vue'),
-      props: { titleKey: 'parent.home.toolChecklist' },
-    },
-    {
       path: '/parent/library',
       name: 'parent-library',
       component: () => import('../pages/parent/LibraryPage.vue'),
@@ -99,6 +93,13 @@ const router = createRouter({
       path: '/parent/manual-:id',
       name: 'parent-manual',
       component: () => import('../pages/parent/ManualPage.vue'),
+    },
+    // ---- C3 checklist：孩子发展检查清单真页（参考 d15/m11）。B1 曾用
+    // ComingSoonPage 占位注册同一路径，合并时已删除占位块，仅保留真页。 ----
+    {
+      path: '/parent/checklist',
+      name: 'parent-checklist',
+      component: () => import('../pages/parent/ChecklistPage.vue'),
     },
     // ---- Wave 2: L2 web voice session (owned by sessions_ledger domain) ----
     {
@@ -262,11 +263,12 @@ installWave1Guards(router)
 const PARENT_CATALOG_ROUTES = new Set([
   '/parent',
   '/parent/about',
-  '/parent/checklist',
   '/parent/library',
   '/parent/articles',
   '/parent/audio',
   '/parent/toolbox',
+  // C3 checklist：与 B1 的同名行重复时只留一条（见上方路由块的合并提示）。
+  '/parent/checklist',
   '/parent/voice',
   '/parent/call-prep',
   '/parent/queue',
@@ -291,13 +293,15 @@ const ROUTE_TITLES: Record<string, string> = {
   '/login': 'parent.login.title',
   '/parent': 'parent.header.navHome',
   '/parent/about': 'parent.header.navAbout',
-  '/parent/checklist': 'parent.home.toolChecklist',
   '/disclaimer': 'parent.login.disclaimerTitle',
   '/parent/chat': 'parent.textChat.title',
   '/parent/library': 'parent.library.title',
   '/parent/articles': 'parent.articles.title',
   '/parent/audio': 'parent.audio.title',
   '/parent/toolbox': 'parent.toolbox.title',
+  // C3 checklist：标题用本页自己的 i18n 段（B1 占位版用的是 parent.home.toolChecklist
+  // —— 合并时两条 '/parent/checklist' 键只留一条，两把 key 都存在，取哪条都能出标题）。
+  '/parent/checklist': 'parent.checklist.title',
   '/parent/voice': 'parent.voice.title',
   '/parent/call-prep': 'parent.prep.title',
   '/parent/account-data': 'parent.accountData.title',
