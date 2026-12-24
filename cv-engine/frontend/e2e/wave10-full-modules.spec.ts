@@ -10,9 +10,10 @@ import { createConsentedParent, setAdminToken, setParentToken, staffLogin } from
 //     16:9 theater player, course card grid)
 //  3. /parent/voice renders the polished realtime stage (centered avatar
 //     halo, free-realtime badge, two-state transcript pill, wrapped presets)
-//  4. /parent/avatar-call/:id renders the cream face-to-face call stage with
-//     a synthesized launch state (layout proof: status pill, minutes badge,
-//     master controls, conversation card — the Baidu H5 iframe stays on its
+//  4. /parent/avatar-call/:id renders the immersive face-to-face call stage
+//     (B4, d09/m06) with a synthesized launch state (layout proof: status
+//     pill, minutes pill, three reference controls, caption bubble,
+//     conversation overlay — the Baidu H5 iframe stays on its
 //     connecting veil, exactly like a real cold start)
 //  5. /admin/upload drives the real 4-stage pipeline on a tiny AV fixture and
 //     screenshots the true transcript chars + reader + inline replay
@@ -119,12 +120,21 @@ test('avatar call: cream stage with status pill, controls and conversation card'
   await expect(page.getByTestId('avatar-call-page')).toBeVisible()
   await expect(page.getByTestId('avatar-call-status')).toContainText(/正在连接|欢迎词/)
   await expect(page.getByTestId('avatar-call-minutes')).toContainText(/\d{1,2}:\d{2}/)
-  await expect(page.getByTestId('avatar-call-controls').locator('.ctl')).toHaveCount(5)
-  await expect(page.getByTestId('avatar-call-chat-toggle')).toBeVisible()
-  await expect(page.getByTestId('avatar-call-chat-toggle')).toContainText('展开对话记录')
 
-  // Desktop keeps the conversation panel permanently open (the toggle is
-  // pointer-inert there), so the log and composer are asserted directly.
+  // B4 immersive chrome: no site header; the reference control row is exactly
+  // 显示字幕 pill | big mic | 返回首页 pill (the pill keeps the hangup→小结
+  // flow), and the caption bubble shows the approved idle copy.
+  await expect(page.locator('header.ph-root')).toHaveCount(0)
+  await expect(page.getByTestId('avatar-call-controls').locator('.ctl')).toHaveCount(3)
+  await expect(page.getByTestId('avatar-call-captions')).toContainText('隐藏字幕')
+  await expect(page.getByTestId('avatar-call-mic')).toBeVisible()
+  await expect(page.getByTestId('avatar-call-end')).toContainText('返回首页')
+  await expect(page.getByTestId('avatar-call-caption')).toContainText('我还在听，你可以接着说。')
+
+  // The conversation overlay opens from the 对话记录 chip (log + composer).
+  const chatToggle = page.getByTestId('avatar-call-chat-toggle')
+  await expect(chatToggle).toContainText('展开对话记录')
+  await chatToggle.click()
   await expect(page.getByTestId('avatar-call-chat')).toBeVisible()
   await expect(page.locator('.chat-form .chat-input')).toBeVisible()
 

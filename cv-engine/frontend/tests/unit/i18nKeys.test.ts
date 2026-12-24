@@ -35,9 +35,12 @@ const PINNED_LEAF_COUNTS: Record<(typeof LOCALES)[number], number> = {
   //   acceptedCta，参考稿 d08/m05 三语同步；agreeCheckbox 改文案不计 key 数）
   // C5 (2026-12-24): +1 admin.review.minnaConfirmed（d19 发布面板确认框文案，
   //   三语同步）→ 1141 + 9 + 1 = 1151.
-  'zh-CN': 1151,
-  'en-US': 1151,
-  'zh-TW': 1151,
+  // B4 (2026-12-24): +2 parent.avatarCall.minutesPill/captionIdle（d09/m06
+  //   逐字文案「本月面对面聊天还剩 {time}」「我还在听，你可以接着说。」，
+  //   三语同步；captionsShow/Hide/OffNote 仅改值不计 key 数）→ 1151 + 2 = 1153.
+  'zh-CN': 1153,
+  'en-US': 1153,
+  'zh-TW': 1153,
 }
 
 /** Dot-joined paths of every leaf (non-object) value, e.g. `chat.task.status.running`. */

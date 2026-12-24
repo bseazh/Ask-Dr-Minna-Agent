@@ -5,8 +5,9 @@
 // citations), the follow-up carries none. The pill must appear only on the
 // cited reply and the reply text must never name the book (red line).
 //
-// Call page: the captions toggle defaults OFF (WP5) — the conversation log
-// stays hidden until the parent turns it on from the top bar.
+// Call page: the captions toggle defaults ON since the B4 immersive restyle
+// (the reference stage shows the caption bubble by default); the pill hides
+// the bubble and swaps the log for the off note when the parent turns it off.
 import { expect, test } from '@playwright/test'
 import { createConsentedParent, setParentToken } from './helpers'
 
@@ -83,7 +84,7 @@ test('text page shows the citation pill only for the cited reply', async ({
   await expect(page.getByTestId('citation-pill')).toHaveCount(pillCountAfterTurn1)
 })
 
-test('call page captions default off and reveal the log when enabled', async ({
+test('call page captions default on with the reference bubble; toggle hides them', async ({
   page,
   request,
 }) => {
@@ -118,18 +119,25 @@ test('call page captions default off and reveal the log when enabled', async ({
   await page.goto(`/parent/avatar-call/${sessionId}`)
   await expect(page.getByTestId('avatar-call-page')).toBeVisible()
 
-  // Default OFF: the toggle reads "打开字幕" and the log shows the off note.
+  // Default ON (B4 immersive, matching the reference stage): the caption
+  // bubble shows the approved idle copy and the pill reads 隐藏字幕.
   const toggle = page.getByTestId('avatar-call-captions')
+  const bubble = page.getByTestId('avatar-call-caption')
   await expect(toggle).toBeVisible()
-  await expect(toggle).toContainText('打开字幕')
+  await expect(toggle).toContainText('隐藏字幕')
+  await expect(toggle).toHaveAttribute('aria-pressed', 'true')
+  await expect(bubble).toContainText('我还在听，你可以接着说。')
+
+  // Opening the conversation overlay reveals the (empty) log — captions on.
+  await page.getByTestId('avatar-call-chat-toggle').click()
+  await expect(page.getByTestId('avatar-call-chat')).toContainText('对话开始后会显示在这里')
+
+  // Turning captions off hides the bubble, flips the label, and the log
+  // shows the off note instead of any bubbles.
+  await toggle.click()
+  await expect(toggle).toContainText('显示字幕')
   await expect(toggle).toHaveAttribute('aria-pressed', 'false')
+  await expect(bubble).toHaveCount(0)
   await expect(page.getByTestId('avatar-call-chat')).toContainText('字幕已关闭')
   await expect(page.locator('.chat-log .bubble')).toHaveCount(0)
-
-  // Turning it on reveals the (empty) log and flips the label.
-  await toggle.click()
-  await expect(toggle).toContainText('关闭字幕')
-  await expect(toggle).toHaveAttribute('aria-pressed', 'true')
-  await expect(page.getByTestId('avatar-call-chat')).toContainText('对话开始后会显示在这里')
-  await expect(page.getByTestId('avatar-call-chat')).not.toContainText('字幕已关闭')
 })

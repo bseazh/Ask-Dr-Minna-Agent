@@ -123,4 +123,19 @@
   --color-admin-badge-draft: #f6ead8; /* toolbox.tsx badge 草稿徽章底 */
   --color-admin-badge-draft-text: #8a5a2b; /* d21-toolbox badge 草稿文字 */
   --color-admin-badge-draft-border: #ead6b8; /* toolbox.tsx badge 草稿描边 */
+
+  /* ---- B4 avatar-call（07_WEBSITE d09/m06 逐屏采样；沉浸式通话页） ---- */
+  --color-call-page: #faf6ed; /* d09 通话页底 */
+  --color-call-page-mobile: #f4f0e8; /* m06 通话页底 */
+  --color-call-chip: #e7e6dc; /* m06 顶部分钟胶囊底（手机端计时 pill） */
+  --color-call-timer: #fcf8ee; /* d09 计时胶囊底（桌面叠舞台右上） */
+  --color-call-timer-text: #4c5a4f; /* d09 计时文字（时钟图标同色吸收） */
+  --color-call-caption: #4b6550; /* m06 字幕气泡底（d09 rgba(66,92,72,.88) 吸收同族） */
+  --color-call-mic: #4e6753; /* m06 大麦克风圆钮 */
+  --color-call-mic-desktop: #5a7560; /* d09 大麦克风圆钮（桌面） */
+  --color-call-on-green: #fbf8f0; /* 深绿底上的图标/文字（d09 mic icon；气泡白字同族吸收） */
+  --shadow-call-stage: 0 8px 30px rgba(60, 70, 50, 0.12); /* d09 舞台 */
+  --shadow-call-stage-mobile: 0 6px 18px rgba(60, 50, 30, 0.12); /* m06 舞台 */
+  --shadow-call-timer: 0 2px 8px rgba(0, 0, 0, 0.08); /* d09 计时胶囊 */
+  --shadow-call-mic: 0 4px 12px rgba(60, 80, 60, 0.2); /* d09 麦克风圆钮 */
 }

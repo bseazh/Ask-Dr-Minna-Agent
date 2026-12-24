@@ -1,15 +1,20 @@
 <script setup lang="ts">
-// Parent face-to-face avatar call page (Spec 16 M-E2). A warm cream stage
-// with the Baidu Xiling real-time avatar in a large rounded card, a cream
-// conversation panel beside it, and the full commercial loop. The call rides
-// the LiveKit room (Phase 6 / FR-026): the parent mic publishes into the room,
-// the voice-agent does ASR / brain / TTS, and its lossless 16kHz mono PCM16
-// stream is relayed over /ws/chat as baidu_xiling_audio events to feed the
-// Baidu player — picture + lip-sync render locally while the ledger lifecycle
-// (first utterance / pause / tick / finish) is reported by the voice-agent
-// against the session-center conversation (FR-027). The browser never reports
-// duration; the two-minute reminder is spoken by the agent from the
-// server-side copy (FR-028).
+// Parent face-to-face avatar call page (Spec 16 M-E2), restyled B4 to the
+// client-approved immersive layout (07_WEBSITE d09 desktop / m06 mobile): no
+// site header during the call — just the in-page minutes pill 「本月面对面聊天
+// 还剩 mm:ss」, one big rounded portrait stage, the caption bubble, and the
+// three reference controls (显示字幕 outline pill | big green mic | 返回首页
+// outline pill). The extra Wave-13 features survive as capsule chips above the
+// caption bubble (status / language / AI badge / conversation log / interrupt /
+// toolbox / output mute); the hangup → summary flow and the toolbox drawer are
+// untouched. The call rides the LiveKit room (Phase 6 / FR-026): the parent
+// mic publishes into the room, the voice-agent does ASR / brain / TTS, and its
+// lossless 16kHz mono PCM16 stream is relayed over /ws/chat as
+// baidu_xiling_audio events to feed the Baidu player — picture + lip-sync
+// render locally while the ledger lifecycle (first utterance / pause / tick /
+// finish) is reported by the voice-agent against the session-center
+// conversation (FR-027). The browser never reports duration; the two-minute
+// reminder is spoken by the agent from the server-side copy (FR-028).
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import ParentHeader from '../../components/parent/ParentHeader.vue'
 import AiIdentityBadge from '../../components/parent/AiIdentityBadge.vue'
@@ -349,7 +354,10 @@ watch(baiduAvatarReady, (ready) => {
 
 // --- conversation panel -----------------------------------------------------
 const chatDraft = ref('')
-const chatExpanded = ref(true)
+// B4 immersive: the full log + composer live in an overlay card, closed by
+// default (the reference stage shows only the caption bubble); the 对话记录
+// chip above the caption bubble opens it.
+const chatExpanded = ref(false)
 
 const logTurns = computed(() => {
   const list: { key: string; role: 'parent' | 'doctor'; content: string; citations?: ChatKnowledgeCitation[] }[] = []
@@ -367,8 +375,19 @@ const logTurns = computed(() => {
 
 const doctorThinking = computed(() => avatarStatus.value === 'processing' && !currentLLMResponse.value.trim())
 
-// Default captions ON so parents can follow both voice and text simultaneously.
+// Default captions ON so parents can follow both voice and text simultaneously
+// (the reference stage also shows the caption bubble by default).
 const captionsOn = ref(true)
+
+// B4: the caption bubble under the stage mirrors the latest conversation line;
+// before anything is said it shows the approved reference idle copy
+// (texts/d09 caption-text 「我还在听，你可以接着说。」).
+const captionLine = computed(() => {
+  const turns = logTurns.value
+  if (turns.length) return turns[turns.length - 1].content
+  if (doctorThinking.value) return t('parent.avatarCall.thinking')
+  return t('parent.avatarCall.captionIdle')
+})
 
 function sendChatText() {
   const text = chatDraft.value.trim()
@@ -555,23 +574,67 @@ onUnmounted(() => {
 
 <template>
   <div class="call-shell">
-  <!-- 满屏舞台页：无底部导航可让位（A2 删除），头部仍发布 --parent-header-h。 -->
-  <ParentHeader />
+    <!-- Not-ready / already-ended session: keep the site header so the parent
+         can still navigate; only the ACTIVE call state is immersive (B4). -->
+    <template v-if="launchMissing">
+      <ParentHeader />
+      <main class="call-missing">
+        <div class="missing-card">
+          <p class="missing-title">{{ t('parent.avatarCall.missingTitle') }}</p>
+          <p class="missing-copy">{{ t('parent.avatarCall.missingCopy') }}</p>
+          <button type="button" class="btn btn--primary" @click="backHome">
+            {{ t('parent.avatarCall.backHome') }}
+          </button>
+        </div>
+      </main>
+    </template>
 
-    <!-- Missing / already-ended session: gentle cream card, no dark state. -->
-    <main v-if="launchMissing" class="call-missing">
-      <div class="missing-card">
-        <p class="missing-title">{{ t('parent.avatarCall.missingTitle') }}</p>
-        <p class="missing-copy">{{ t('parent.avatarCall.missingCopy') }}</p>
-        <button type="button" class="btn btn--primary" @click="backHome">
-          {{ t('parent.avatarCall.backHome') }}
-        </button>
-      </div>
-    </main>
-
+    <!-- Immersive call state (d09/m06): no site header — the in-page timer
+         pill, stage, chips, caption bubble and the three reference controls. -->
     <main v-else class="call-page" data-testid="avatar-call-page">
-      <!-- Top status bar: minutes badge + live status pill. -->
-      <div class="call-topbar">
+      <!-- Top in-page pill: 本月面对面聊天还剩 mm:ss (m06 chip / d09 timer). -->
+      <div class="call-timer" data-testid="avatar-call-minutes">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="8.5" />
+          <path d="M12 7.5V12l3 2" />
+        </svg>
+        <span class="call-timer-text">{{ t('parent.avatarCall.minutesPill', { time: remainingBadge }) }}</span>
+      </div>
+
+      <!-- Big rounded portrait stage (m06: 2:3 portrait / d09: wide). -->
+      <section class="stage-card">
+        <div class="stage-screen">
+          <BaiduXilingPlayer
+            v-if="baiduConfig"
+            ref="baiduPlayerRef"
+            :config="baiduConfig"
+            class="stage-player"
+            @state-changed="handleBaiduStateChanged"
+            @render-error="handleBaiduRenderError"
+          />
+          <!-- F22 (NFR-C-02): persistent "AI-generated" corner badge on
+               the avatar picture itself. -->
+          <span class="stage-ai-tag" data-testid="avatar-call-ai-tag">{{
+            t('parent.aiBadge.generated')
+          }}</span>
+          <div v-if="!baiduAvatarReady" class="stage-veil">
+            <template v-if="!baiduAvatarError">
+              <span class="veil-ring" aria-hidden="true"></span>
+              <p class="veil-copy">{{ t('parent.avatarCall.statusConnecting') }}</p>
+            </template>
+            <template v-else>
+              <p class="veil-copy veil-copy--warn">{{ baiduAvatarError }}</p>
+              <button type="button" class="btn btn--ghost" @click="goFreeVoice">
+                {{ t('parent.avatarCall.degradeVoice') }}
+              </button>
+            </template>
+          </div>
+        </div>
+      </section>
+
+      <!-- Capsule chips row: Wave-13 extras kept above the caption bubble,
+           restyled to the reference capsule look. -->
+      <div class="chip-row" data-testid="avatar-call-chips">
         <span class="status-pill" :class="`status-pill--${statusPill}`" data-testid="avatar-call-status">
           <span class="status-dot" aria-hidden="true"></span>
           {{ t(STATUS_KEY[statusPill]) }}
@@ -582,144 +645,135 @@ onUnmounted(() => {
         <!-- F22 (NFR-C-02): the avatar surface says who it is — AI, not the
              human doctor. Read-only, always visible while the call page is. -->
         <AiIdentityBadge note data-testid="avatar-call-ai-badge" />
-        <!-- WP5: captions toggle, default off, lives in the top bar. -->
         <button
           type="button"
-          class="captions-toggle"
-          :class="{ 'captions-toggle--on': captionsOn }"
-          :aria-pressed="captionsOn"
+          class="chip-btn"
+          data-testid="avatar-call-chat-toggle"
+          :aria-expanded="chatExpanded"
+          @click="chatExpanded = !chatExpanded"
+        >
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M4 7a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H10l-4.5 3.5V17H6a2 2 0 0 1-2-2V7Z" />
+          </svg>
+          {{ chatExpanded ? t('parent.avatarCall.collapseChat') : t('parent.avatarCall.expandChat') }}
+        </button>
+        <button type="button" class="chip-btn" @click="interruptSpeaking">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
+            <path d="M9 6.5v11M14.5 6.5v11" />
+          </svg>
+          {{ t('parent.avatarCall.interrupt') }}
+        </button>
+        <button type="button" class="chip-btn" @click="openToolbox">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M4 8.5h16v10a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 18.5v-10Z" />
+            <path d="M9 8.5V6a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2.5" />
+          </svg>
+          {{ t('parent.avatarCall.toolbox') }}
+        </button>
+        <button
+          type="button"
+          class="chip-btn"
+          :class="{ 'chip-btn--active': baiduOutputMuted }"
+          @click="toggleOutputMute"
+        >
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M5 10v4h3l4 3.5v-11L8 10H5Z" />
+            <path v-if="!baiduOutputMuted" d="M15.5 9.5a3.5 3.5 0 0 1 0 5" />
+            <path v-else d="m15.5 9.5 4 5m0-5-4 5" />
+          </svg>
+          {{ baiduOutputMuted ? t('parent.avatarCall.unmute') : t('parent.avatarCall.mute') }}
+        </button>
+      </div>
+
+      <!-- Caption bubble (d09/m06): idle copy is the approved reference
+           string; live it mirrors the latest conversation line. -->
+      <p v-if="captionsOn" class="caption-bubble" data-testid="avatar-call-caption">{{ captionLine }}</p>
+
+      <!-- Conversation overlay: full log + composer (功能保留, opens from the
+           对话记录 chip; closed in the immersive default). -->
+      <div v-if="chatExpanded" class="chat-card" data-testid="avatar-call-chat">
+        <header class="chat-head">
+          <button
+            type="button"
+            class="chat-close"
+            :aria-label="t('parent.avatarCall.collapseChat')"
+            @click="chatExpanded = false"
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+              <path d="m6.5 6.5 11 11m0-11-11 11" />
+            </svg>
+          </button>
+        </header>
+        <div class="chat-log">
+          <template v-if="captionsOn">
+            <p v-if="logTurns.length === 0 && !doctorThinking" class="chat-empty">
+              {{ t('parent.avatarCall.chatEmpty') }}
+            </p>
+            <template v-for="turn in logTurns" :key="turn.key">
+              <p v-if="turn.role === 'parent'" class="bubble bubble--parent">{{ turn.content }}</p>
+              <template v-else>
+                <p class="bubble bubble--doctor">{{ turn.content }}</p>
+                <!-- WP5 (O7): show the source pill only when citations exist. -->
+                <CitationPill v-if="turn.citations?.length" :citations="turn.citations" />
+              </template>
+            </template>
+            <CitationPill v-if="kbSearching && !doctorThinking" searching />
+            <p v-if="doctorThinking" class="bubble bubble--doctor bubble--thinking">
+              {{ t('parent.avatarCall.thinking') }}
+            </p>
+          </template>
+          <p v-else class="chat-empty">{{ t('parent.avatarCall.captionsOffNote') }}</p>
+        </div>
+        <form class="chat-form" @submit.prevent="sendChatText">
+          <input
+            v-model="chatDraft"
+            type="text"
+            class="chat-input"
+            :placeholder="t('parent.avatarCall.chatPlaceholder')"
+            :aria-label="t('parent.avatarCall.chatPlaceholder')"
+          >
+          <button type="submit" class="btn btn--primary chat-send" :disabled="!chatDraft.trim()">
+            {{ t('u.send') }}
+          </button>
+        </form>
+      </div>
+
+      <!-- Reference control row: 显示字幕 (outline pill) | big green mic |
+           返回首页 (outline pill). The end pill keeps the hangup→小结 flow. -->
+      <div class="control-row" data-testid="avatar-call-controls">
+        <button
+          type="button"
+          class="ctl ctl--pill"
           data-testid="avatar-call-captions"
+          :aria-pressed="captionsOn"
           @click="captionsOn = !captionsOn"
         >
           {{ captionsOn ? t('parent.avatarCall.captionsHide') : t('parent.avatarCall.captionsShow') }}
         </button>
-        <span class="minutes-badge" data-testid="avatar-call-minutes">
-          {{ t('parent.avatarCall.minutesLeft') }}
-          <strong>{{ remainingBadge }}</strong>
-        </span>
-      </div>
-
-      <div class="call-layout">
-        <!-- Stage column -->
-        <section class="stage-col">
-          <div class="stage-card">
-            <div class="stage-screen">
-              <BaiduXilingPlayer
-                v-if="baiduConfig"
-                ref="baiduPlayerRef"
-                :config="baiduConfig"
-                class="stage-player"
-                @state-changed="handleBaiduStateChanged"
-                @render-error="handleBaiduRenderError"
-              />
-              <!-- F22 (NFR-C-02): persistent "AI-generated" corner badge on
-                   the avatar picture itself. -->
-              <span class="stage-ai-tag" data-testid="avatar-call-ai-tag">{{
-                t('parent.aiBadge.generated')
-              }}</span>
-              <div v-if="!baiduAvatarReady" class="stage-veil">
-                <template v-if="!baiduAvatarError">
-                  <span class="veil-ring" aria-hidden="true"></span>
-                  <p class="veil-copy">{{ t('parent.avatarCall.statusConnecting') }}</p>
-                </template>
-                <template v-else>
-                  <p class="veil-copy veil-copy--warn">{{ baiduAvatarError }}</p>
-                  <button type="button" class="btn btn--ghost" @click="goFreeVoice">
-                    {{ t('parent.avatarCall.degradeVoice') }}
-                  </button>
-                </template>
-              </div>
-            </div>
-
-            <!-- Master control bar -->
-            <div class="control-bar" data-testid="avatar-call-controls">
-              <button type="button" class="ctl" :class="{ 'ctl--active': !isMuted }" @click="toggleMic">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <path d="M12 4a3 3 0 0 1 3 3v5a3 3 0 0 1-6 0V7a3 3 0 0 1 3-3Z" />
-                  <path d="M6.5 11.5a5.5 5.5 0 0 0 11 0M12 17v3.5" />
-                </svg>
-                <span>{{ isMuted ? t('parent.avatarCall.micOff') : t('parent.avatarCall.micOn') }}</span>
-              </button>
-              <button type="button" class="ctl" @click="interruptSpeaking">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
-                  <path d="M9 6.5v11M14.5 6.5v11" />
-                </svg>
-                <span>{{ t('parent.avatarCall.interrupt') }}</span>
-              </button>
-              <button type="button" class="ctl" @click="openToolbox">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <path d="M4 8.5h16v10a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 18.5v-10Z" />
-                  <path d="M9 8.5V6a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2.5" />
-                </svg>
-                <span>{{ t('parent.avatarCall.toolbox') }}</span>
-              </button>
-              <button type="button" class="ctl" :class="{ 'ctl--active': baiduOutputMuted }" @click="toggleOutputMute">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <path d="M5 10v4h3l4 3.5v-11L8 10H5Z" />
-                  <path v-if="!baiduOutputMuted" d="M15.5 9.5a3.5 3.5 0 0 1 0 5" />
-                  <path v-else d="m15.5 9.5 4 5m0-5-4 5" />
-                </svg>
-                <span>{{ baiduOutputMuted ? t('parent.avatarCall.unmute') : t('parent.avatarCall.mute') }}</span>
-              </button>
-              <button type="button" class="ctl ctl--end" data-testid="avatar-call-end" @click="endCall">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true">
-                  <path d="M4 14.5c4.8-4.6 11.2-4.6 16 0l-2.2 2.6c-1-.8-2.3-1.4-3.6-1.7l-.4-2.6a10 10 0 0 0-3.6 0l-.4 2.6c-1.3.3-2.6.9-3.6 1.7L4 14.5Z" />
-                </svg>
-                <span>{{ t('parent.avatarCall.endCall') }}</span>
-              </button>
-            </div>
-          </div>
-        </section>
-
-        <!-- Conversation column -->
-        <section class="chat-col" :class="{ 'chat-col--open': chatExpanded }">
-          <div class="chat-card">
-            <button
-              type="button"
-              class="chat-toggle"
-              data-testid="avatar-call-chat-toggle"
-              :aria-expanded="chatExpanded"
-              @click="chatExpanded = !chatExpanded"
-            >
-              {{ chatExpanded ? t('parent.avatarCall.collapseChat') : t('parent.avatarCall.expandChat') }}
-              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" :class="{ flip: chatExpanded }" aria-hidden="true">
-                <path d="m4 6 4 4 4-4" stroke-linecap="round" stroke-linejoin="round" />
-              </svg>
-            </button>
-            <div class="chat-log" data-testid="avatar-call-chat">
-              <template v-if="captionsOn">
-                <p v-if="logTurns.length === 0 && !doctorThinking" class="chat-empty">
-                  {{ t('parent.avatarCall.chatEmpty') }}
-                </p>
-                <template v-for="turn in logTurns" :key="turn.key">
-                  <p v-if="turn.role === 'parent'" class="bubble bubble--parent">{{ turn.content }}</p>
-                  <template v-else>
-                    <p class="bubble bubble--doctor">{{ turn.content }}</p>
-                    <!-- WP5 (O7): show the source pill only when citations exist. -->
-                    <CitationPill v-if="turn.citations?.length" :citations="turn.citations" />
-                  </template>
-                </template>
-                <CitationPill v-if="kbSearching && !doctorThinking" searching />
-                <p v-if="doctorThinking" class="bubble bubble--doctor bubble--thinking">
-                  {{ t('parent.avatarCall.thinking') }}
-                </p>
-              </template>
-              <p v-else class="chat-empty">{{ t('parent.avatarCall.captionsOffNote') }}</p>
-            </div>
-            <form class="chat-form" @submit.prevent="sendChatText">
-              <input
-                v-model="chatDraft"
-                type="text"
-                class="chat-input"
-                :placeholder="t('parent.avatarCall.chatPlaceholder')"
-                :aria-label="t('parent.avatarCall.chatPlaceholder')"
-              >
-              <button type="submit" class="btn btn--primary chat-send" :disabled="!chatDraft.trim()">
-                {{ t('u.send') }}
-              </button>
-            </form>
-          </div>
-        </section>
+        <button
+          type="button"
+          class="ctl ctl--mic"
+          :class="{ 'ctl--mic-muted': isMuted }"
+          :aria-pressed="!isMuted"
+          :aria-label="isMuted ? t('parent.avatarCall.micOff') : t('parent.avatarCall.micOn')"
+          data-testid="avatar-call-mic"
+          @click="toggleMic"
+        >
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 3.5a3 3 0 0 1 3 3v5a3 3 0 0 1-6 0v-5a3 3 0 0 1 3-3Z" />
+            <path d="M6.5 11.5a5.5 5.5 0 0 0 11 0M12 17v3.5" />
+            <path v-if="isMuted" d="M4.5 4 19.5 20" />
+          </svg>
+        </button>
+        <button
+          type="button"
+          class="ctl ctl--pill"
+          data-testid="avatar-call-end"
+          :title="t('parent.avatarCall.endCall')"
+          @click="endCall"
+        >
+          {{ t('parent.avatarCall.backHome') }}
+        </button>
       </div>
 
       <!-- Zero-balance hand-off card -->
@@ -763,13 +817,17 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
+/* Immersive call shell (d09/m06). Mobile-first = m06 geometry; the single
+   desktop tier starts at 1280 (AM8: same breakpoint as the site shell, so no
+   hamburger-header + desktop-body mismatch in the 900–1279 band). */
 .call-shell {
   min-height: 100dvh;
-  background: var(--color-page);
+  background: var(--color-call-page-mobile);
   color: var(--color-body);
-  font-family: 'Noto Serif SC', 'Songti SC', serif;
+  font-family: var(--font-sans);
 }
 
+/* --- not-ready state (header kept, card restyled to tokens) --------------- */
 .call-missing {
   display: grid;
   place-items: center;
@@ -781,16 +839,17 @@ onUnmounted(() => {
   max-width: 380px;
   width: 100%;
   border: 1px solid var(--color-border);
-  border-radius: 20px;
+  border-radius: var(--radius-card);
   background: var(--color-card);
   padding: 26px 22px;
   text-align: center;
-  box-shadow: 0 14px 34px rgba(27, 67, 50, 0.1);
+  box-shadow: var(--shadow-card);
 }
 
 .missing-title {
   margin: 0;
-  font-size: 17px;
+  font-family: var(--font-serif);
+  font-size: 19px;
   font-weight: 700;
   color: var(--color-heading);
 }
@@ -802,20 +861,71 @@ onUnmounted(() => {
   color: var(--color-secondary);
 }
 
+/* --- immersive call page --------------------------------------------------- */
 .call-page {
   position: relative;
-  max-width: 1180px;
+  max-width: 1200px;
   margin: 0 auto;
-  padding: 14px 16px 26px;
+  padding: 14px 12px 18px;
   box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  min-height: 100dvh;
 }
 
-.call-topbar {
-  display: flex;
+/* m06 timer chip: centered above the stage, cream-green capsule. */
+.call-timer {
+  align-self: center;
+  display: inline-flex;
   align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-  margin-bottom: 12px;
+  gap: 8px;
+  border-radius: var(--radius-pill);
+  background: var(--color-call-chip);
+  color: var(--color-primary-active);
+  font-size: 15px;
+  font-weight: 500;
+  padding: 10px 22px;
+  white-space: nowrap;
+}
+
+.call-timer svg {
+  width: 20px;
+  height: 20px;
+  flex: none;
+}
+
+.call-timer-text {
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.3px;
+}
+
+/* m06 stage: 2:3 portrait, radius 20, warm shadow. */
+.stage-card {
+  margin-top: 14px;
+  border-radius: 20px;
+  background: var(--color-stage);
+  overflow: hidden;
+  box-shadow: var(--shadow-call-stage-mobile);
+}
+
+.stage-screen {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 2 / 3;
+  max-height: 68vh;
+  overflow: hidden;
+}
+
+.stage-player {
+  position: absolute;
+  inset: 0;
+}
+
+.stage-player :deep(iframe) {
+  width: 100%;
+  height: 100%;
+  border: none;
+  display: block;
 }
 
 /* F22: corner badge on the avatar picture (NFR-C-02 「AI 生成」角标). */
@@ -826,7 +936,7 @@ onUnmounted(() => {
   z-index: 2;
   border-radius: 999px;
   background: rgba(47, 82, 67, 0.78);
-  color: #f4f1e6;
+  color: var(--color-call-on-green);
   font-size: 11px;
   font-weight: 600;
   letter-spacing: 0.04em;
@@ -834,51 +944,97 @@ onUnmounted(() => {
   pointer-events: none;
 }
 
-/* Wave 12: read-only language chip (pinned on the prep page before minting). */
-.call-lang-chip {
-  display: inline-flex;
-  align-items: center;
-  border: 1px solid var(--color-border);
-  border-radius: 999px;
-  background: var(--color-panel);
-  color: var(--color-secondary);
-  font-size: 11.5px;
-  font-weight: 600;
-  padding: 5px 12px;
-  white-space: nowrap;
+.stage-veil {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  align-content: center;
+  gap: 14px;
+  background: linear-gradient(150deg, rgba(27, 67, 50, 0.92), rgba(41, 77, 57, 0.88));
+  text-align: center;
+  padding: 20px;
 }
 
-/* WP5: captions toggle — quiet chip when off, brand green when on. */
-.captions-toggle {
+.veil-ring {
+  width: 54px;
+  height: 54px;
+  border-radius: 50%;
+  border: 3px solid rgba(246, 244, 236, 0.25);
+  border-top-color: var(--color-border);
+  animation: veil-spin 1.1s linear infinite;
+}
+
+@keyframes veil-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.veil-copy {
+  margin: 0;
+  color: var(--color-card);
+  font-size: 14px;
+}
+
+.veil-copy--warn {
+  line-height: 1.7;
+  max-width: 420px;
+}
+
+/* --- chips row (Wave-13 extras, reference capsule look) -------------------- */
+.chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin: 16px 0 10px;
+}
+
+.chip-btn {
   display: inline-flex;
   align-items: center;
+  gap: 6px;
   border: 1px solid var(--color-border);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: var(--color-card);
-  color: var(--color-secondary);
-  font-size: 11.5px;
+  color: var(--color-body);
+  font-family: inherit;
+  font-size: 13px;
   font-weight: 600;
-  padding: 5px 12px;
-  white-space: nowrap;
+  padding: 8px 14px;
   cursor: pointer;
+  white-space: nowrap;
 }
 
-.captions-toggle--on {
+.chip-btn svg {
+  width: 15px;
+  height: 15px;
+  flex: none;
+}
+
+.chip-btn:active {
+  background: var(--color-panel);
+}
+
+.chip-btn--active {
   border-color: var(--color-primary);
   background: var(--color-panel);
   color: var(--color-heading);
 }
 
+/* Status capsule (live call state). */
 .status-pill {
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   border: 1px solid var(--color-border);
   background: var(--color-card);
   color: var(--color-heading);
   font-size: 12.5px;
-  padding: 6px 14px;
+  padding: 8px 14px;
 }
 
 .status-dot {
@@ -886,15 +1042,6 @@ onUnmounted(() => {
   height: 8px;
   border-radius: 50%;
   background: var(--color-secondary);
-}
-
-.status-pill--welcome {
-  background: var(--color-panel);
-  border-color: var(--color-border);
-}
-
-.status-pill--welcome .status-dot {
-  background: var(--color-success);
 }
 
 .status-pill--listening .status-dot {
@@ -943,219 +1090,98 @@ onUnmounted(() => {
   }
 }
 
-.minutes-badge {
-  margin-left: auto;
+/* Wave 12: read-only language chip (pinned on the prep page before minting). */
+.call-lang-chip {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
   border: 1px solid var(--color-border);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: var(--color-card);
-  color: var(--color-heading);
+  color: var(--color-secondary);
   font-size: 12px;
-  padding: 6px 14px;
+  font-weight: 600;
+  padding: 8px 14px;
   white-space: nowrap;
 }
 
-.minutes-badge strong {
-  font-family: 'Azeret Mono', ui-monospace, monospace;
-  font-size: 13px;
-  font-variant-numeric: tabular-nums;
-}
-
-.reminder-banner {
-  border: 1px solid var(--color-warn-border);
-  border-radius: 14px;
-  background: linear-gradient(115deg, #f9f1dd, #f4e7c3);
-  color: var(--color-warn);
-  font-size: 13px;
-  line-height: 1.7;
-  padding: 10px 16px;
-  margin-bottom: 12px;
-  box-shadow: 0 8px 20px rgba(200, 154, 60, 0.16);
-}
-
-.call-layout {
-  display: grid;
-  grid-template-columns: 1fr;
-  gap: 14px;
-}
-
-.stage-card {
-  border: 1px solid var(--color-border);
-  border-radius: 24px;
-  background: var(--color-card);
-  overflow: hidden;
-  box-shadow: 0 18px 44px rgba(27, 67, 50, 0.12);
-}
-
-.stage-screen {
-  position: relative;
-  width: 100%;
-  aspect-ratio: 4 / 3;
-  background: var(--color-stage);
-  overflow: hidden;
-}
-
-.stage-player {
-  position: absolute;
-  inset: 0;
-}
-
-.stage-player :deep(iframe) {
-  width: 100%;
-  height: 100%;
-  border: none;
-  display: block;
-}
-
-.stage-veil {
-  position: absolute;
-  inset: 0;
-  display: grid;
-  place-items: center;
-  align-content: center;
-  gap: 14px;
-  background: linear-gradient(150deg, rgba(27, 67, 50, 0.92), rgba(41, 77, 57, 0.88));
+/* --- caption bubble (d09/m06): deep green pill under the stage ------------ */
+.caption-bubble {
+  margin: 0 auto 12px;
+  max-width: min(620px, 94%);
+  box-sizing: border-box;
+  border-radius: var(--radius-pill);
+  background: var(--color-call-caption);
+  color: var(--color-call-on-green);
+  font-size: 16px;
+  font-weight: 500;
+  line-height: 1.5;
   text-align: center;
-  padding: 20px;
+  padding: 11px 22px;
+  white-space: pre-wrap;
+  word-break: break-word;
 }
 
-.veil-ring {
-  width: 54px;
-  height: 54px;
-  border-radius: 50%;
-  border: 3px solid rgba(246, 244, 236, 0.25);
-  border-top-color: var(--color-border);
-  animation: veil-spin 1.1s linear infinite;
-}
-
-@keyframes veil-spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-
-.veil-copy {
-  margin: 0;
-  color: var(--color-card);
-  font-size: 14px;
-}
-
-.veil-copy--warn {
-  line-height: 1.7;
-  max-width: 420px;
-}
-
-/* Master control bar */
-.control-bar {
-  display: flex;
-  align-items: stretch;
-  justify-content: center;
-  gap: 8px;
-  padding: 12px;
-  background: var(--color-panel);
-  border-top: 1px solid var(--color-border);
-  flex-wrap: wrap;
-}
-
-.ctl {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  border: 1px solid var(--color-border);
-  border-radius: 999px;
-  background: var(--color-card);
-  color: var(--color-body);
-  font-family: inherit;
-  font-size: 12.5px;
-  padding: 10px 16px;
-  cursor: pointer;
-  white-space: nowrap;
-}
-
-.ctl svg {
-  width: 17px;
-  height: 17px;
-  flex: none;
-}
-
-.ctl:active {
-  background: var(--color-panel);
-}
-
-.ctl--active {
-  background: var(--color-panel);
-  border-color: var(--color-border);
-  color: var(--color-heading);
-}
-
-.ctl--end {
-  background: var(--color-urgent);
-  border-color: var(--color-urgent);
-  color: var(--color-card);
-  font-weight: 700;
-  padding: 10px 22px;
-}
-
-.ctl--end:active {
-  background: var(--color-urgent-active);
-}
-
-/* Conversation card */
+/* --- conversation overlay --------------------------------------------------
+   Full log + composer in a floating card; the 对话记录 chip opens it above
+   the controls. Kept from Wave 13 (功能保留), restyled to tokens. */
 .chat-card {
-  border: 1px solid var(--color-border);
-  border-radius: 24px;
-  background: var(--color-card);
-  overflow: hidden;
+  position: fixed;
+  left: 50%;
+  bottom: 150px;
+  transform: translateX(-50%);
+  z-index: 70;
+  width: min(620px, calc(100vw - 24px));
+  max-height: 46vh;
   display: flex;
   flex-direction: column;
-  min-height: 220px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-card);
+  background: var(--color-card);
+  box-shadow: var(--shadow-card);
+  overflow: hidden;
+  box-sizing: border-box;
 }
 
-.chat-toggle {
+.chat-head {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  width: 100%;
-  border: none;
-  background: var(--color-panel);
-  color: var(--color-body);
-  font-family: inherit;
-  font-size: 13px;
-  font-weight: 600;
-  padding: 12px 18px;
-  cursor: pointer;
+  justify-content: flex-end;
+  padding: 10px 12px 0;
 }
 
-.chat-toggle svg {
+.chat-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border: 1px solid var(--color-border);
+  border-radius: 50%;
+  background: var(--color-panel);
+  color: var(--color-secondary);
+  cursor: pointer;
+  padding: 0;
+}
+
+.chat-close svg {
   width: 14px;
   height: 14px;
-  transition: transform 140ms ease;
-}
-
-.chat-toggle svg.flip {
-  transform: rotate(180deg);
 }
 
 .chat-log {
-  display: none;
   flex: 1;
+  display: flex;
   flex-direction: column;
   gap: 8px;
-  padding: 14px 16px;
+  padding: 10px 16px 14px;
   overflow-y: auto;
-  max-height: 300px;
-}
-
-.chat-col--open .chat-log {
-  display: flex;
+  min-height: 0;
 }
 
 .chat-empty {
   margin: 6px 0;
   text-align: center;
-  font-size: 12px;
+  font-size: 12.5px;
   color: var(--color-secondary);
 }
 
@@ -1189,20 +1215,17 @@ onUnmounted(() => {
 }
 
 .chat-form {
-  display: none;
+  display: flex;
   gap: 8px;
   padding: 10px 12px 14px;
-}
-
-.chat-col--open .chat-form {
-  display: flex;
+  border-top: 1px solid var(--color-border);
 }
 
 .chat-input {
   flex: 1;
   min-width: 0;
   border: 1px solid var(--color-border);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: var(--color-card);
   padding: 10px 16px;
   font-family: inherit;
@@ -1215,8 +1238,12 @@ onUnmounted(() => {
   border-color: var(--color-primary);
 }
 
+.chat-send {
+  padding: 10px 16px;
+}
+
 .btn {
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   font-family: inherit;
   font-size: 13px;
   font-weight: 600;
@@ -1242,11 +1269,76 @@ onUnmounted(() => {
   color: var(--color-secondary);
 }
 
-.chat-send {
-  padding: 10px 16px;
+/* --- reference control row (显示字幕 | mic | 返回首页) --------------------- */
+.control-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 20px;
+  margin-top: auto;
+  padding: 10px 0 8px;
 }
 
-/* Zero-balance hand-off card */
+.ctl {
+  cursor: pointer;
+}
+
+/* Outline pills (m06: 108×47.5 → practical 108×48). */
+.ctl--pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 108px;
+  min-height: 48px;
+  box-sizing: border-box;
+  padding: 0 18px;
+  border: 2px solid var(--color-primary);
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--color-primary-active);
+  font-family: inherit;
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: 0.5px;
+  white-space: nowrap;
+}
+
+.ctl--pill:active {
+  background: var(--color-call-chip);
+}
+
+/* Big green mic circle (m06: 99px). */
+.ctl--mic {
+  width: 99px;
+  height: 99px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: 50%;
+  background: var(--color-call-mic);
+  color: var(--color-call-on-green);
+  box-shadow: var(--shadow-call-mic);
+}
+
+.ctl--mic svg {
+  width: 42px;
+  height: 42px;
+}
+
+.ctl--mic:active {
+  background: var(--color-primary-active);
+}
+
+.ctl--mic-muted {
+  background: transparent;
+  border: 2px solid var(--color-primary);
+  color: var(--color-primary-active);
+  box-shadow: none;
+}
+
+/* --- zero-balance hand-off card (unchanged behaviour, tokens only) --------- */
 .degrade-card {
   position: fixed;
   left: 50%;
@@ -1255,11 +1347,12 @@ onUnmounted(() => {
   z-index: 80;
   width: min(420px, calc(100vw - 32px));
   border: 1px solid var(--color-border);
-  border-radius: 20px;
+  border-radius: var(--radius-card);
   background: var(--color-card);
-  box-shadow: 0 24px 60px rgba(27, 67, 50, 0.28);
+  box-shadow: var(--shadow-card);
   padding: 20px 20px 18px;
   text-align: center;
+  box-sizing: border-box;
 }
 
 .degrade-title {
@@ -1280,7 +1373,7 @@ onUnmounted(() => {
   width: 100%;
 }
 
-/* Toolbox drawer */
+/* --- in-call toolbox drawer (kept from Wave 13) ----------------------------- */
 .toolbox-drawer {
   position: fixed;
   top: 0;
@@ -1322,7 +1415,7 @@ onUnmounted(() => {
 
 .toolbox-close {
   border: 1px solid var(--color-border);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: transparent;
   color: var(--color-secondary);
   font-family: inherit;
@@ -1384,57 +1477,123 @@ onUnmounted(() => {
   margin-top: 10px;
 }
 
-/* Desktop: stage left, conversation right. */
-@media (min-width: 900px) {
-  .call-layout {
-    grid-template-columns: minmax(0, 1.7fr) minmax(300px, 1fr);
-    align-items: start;
+/* --- desktop ≥1280: d09 geometry -------------------------------------------
+   AM8 sweep: the page's old 900/899 queries move to the shell's 1280/1279
+   breakpoints — 900–1279 now renders the (hamburger-header-consistent) mobile
+   composition instead of pairing a hamburger header with a desktop body. */
+@media (min-width: 1280px) {
+  .call-shell {
+    background: var(--color-call-page);
+  }
+
+  .call-page {
+    padding: 14px 16px 20px;
+  }
+
+  /* d09 timer pill: overlaid on the stage's top-right, 22px inside the frame. */
+  .call-timer {
+    position: absolute;
+    top: 58px;
+    right: 30px;
+    z-index: 3;
+    background: var(--color-call-timer);
+    color: var(--color-call-timer-text);
+    font-size: 25px;
+    font-weight: 400;
+    letter-spacing: 0.7px;
+    padding: 16px 34px;
+    box-shadow: var(--shadow-call-timer);
+  }
+
+  .call-timer svg {
+    width: 30px;
+    height: 30px;
+  }
+
+  /* d09 stage: 1197×612 on a 1440 screen, radius 36. */
+  .stage-card {
+    margin-top: 14px;
+    border-radius: 36px;
+    box-shadow: var(--shadow-call-stage);
   }
 
   .stage-screen {
-    aspect-ratio: 16 / 10;
-  }
-
-  .chat-col--open .chat-log,
-  .chat-log {
-    display: flex;
+    aspect-ratio: 1197 / 612;
     max-height: none;
-    min-height: 320px;
   }
 
-  .chat-form {
-    display: flex;
+  /* The timer pill owns the stage's top-right (d09); the F22 AI 生成 tag
+     moves to the top-left corner so both stay visible. */
+  .stage-ai-tag {
+    font-size: 13px;
+    top: 18px;
+    right: auto;
+    left: 20px;
   }
 
-  .chat-toggle {
-    cursor: default;
-    pointer-events: none;
-  }
-}
-
-/* Phones: big stage on top, chat opens over it. */
-@media (max-width: 899px) {
-  .stage-screen {
-    aspect-ratio: auto;
-    height: 46vh;
-    min-height: 300px;
+  .veil-copy {
+    font-size: 16px;
   }
 
-  .ctl {
-    flex: 1 1 30%;
-    justify-content: center;
-    padding: 12px 8px;
-    font-size: 12px;
+  .chip-btn,
+  .status-pill,
+  .call-lang-chip {
+    font-size: 13.5px;
+    padding: 9px 16px;
   }
 
-  .ctl--end {
-    flex-basis: 100%;
-    order: 9;
-    min-height: 50px;
+  .chip-row {
+    margin: 14px 0 10px;
   }
 
-  .chat-col--open .chat-log {
-    max-height: 38vh;
+  /* d09 caption line is a single 33px line in the mock; live replies are
+     multi-line, so 24px keeps the pill readable without covering the stage. */
+  .caption-bubble {
+    font-size: 24px;
+    padding: 14px 30px;
+    max-width: min(760px, 80%);
+    margin-bottom: 14px;
+  }
+
+  .chat-card {
+    bottom: 190px;
+    max-height: 50vh;
+  }
+
+  /* d09 controls: mic 127px circle, 198×86 pills, 28px labels. */
+  .control-row {
+    gap: 40px;
+    padding: 12px 0 10px;
+  }
+
+  .ctl--pill {
+    min-width: 198px;
+    min-height: 86px;
+    font-size: 28px;
+    font-weight: 500;
+    letter-spacing: 1px;
+    padding: 0 26px;
+  }
+
+  .ctl--mic {
+    width: 127px;
+    height: 127px;
+    background: var(--color-call-mic-desktop);
+    box-shadow: var(--shadow-call-mic);
+  }
+
+  .ctl--mic svg {
+    width: 56px;
+    height: 56px;
+  }
+
+  .ctl--mic-muted {
+    background: transparent;
+  }
+
+  .ctl--mic-muted svg {
+    width: 50px;
+    height: 50px;
   }
 }
 
