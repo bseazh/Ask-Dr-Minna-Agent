@@ -5,8 +5,9 @@ import { createConsentedParent, setParentToken } from './helpers'
 // B5 · call-summary → 参考版「记下计划」（d10 / m07）钉死三条：
 //   1) 沉浸式版式：无站点 header（参考稿 d10/m07 无导航），人像卡 +
 //      对话气泡 + 一句话计划卡 + 主/描边双按钮 + 「本次通话详情」折叠卡。
-//   2) 保存红线：计划只在家长显式点击「记下来」时写入（请求体带
-//      opt_in_confirmed: true）；「这次不保存」绝不发任何 /plans 请求。
+//   2) 保存红线：计划只在家长显式点击「记下来」时写入——本 spec 拦截
+//      /plans 的 POST 并断言请求体（opt_in_confirmed: true、detail=计划行）；
+//      「这次不保存」绝不发任何 /plans 请求。
 //   3) AI 镜像：复盘报告就绪后，气泡显示 summary_zh 首句、计划行预填
 //      next_step_try（后台异步生成，页面用 404→轮询兜底）。
 // 保存成功 → /parent/plan；不保存 → /parent（replace，返回键不回小结页）。
@@ -30,11 +31,14 @@ const REPORT_FIXTURE = {
 const SUMMARY_URL = '/parent/call-summary?session_id=sess_b5&duration_seconds=120'
 
 let planPostCount = 0
+/** 最近一次拦截到的 POST /plans 请求体（红线断言用）。 */
+let lastPlanPost: Record<string, unknown> | null = null
 
 /** 合成报告接口（GET pending→ready / POST queued）与 /plans 保存计数。
  * 只拦这两条窄路径，账本等其他请求照走真实 e2e 后端。 */
 function stubReportAndPlans(page: Page, { reportReady = true } = {}) {
   planPostCount = 0
+  lastPlanPost = null
   const json = (body: unknown) => ({
     status: 200,
     contentType: 'application/json',
@@ -52,6 +56,7 @@ function stubReportAndPlans(page: Page, { reportReady = true } = {}) {
   void page.route('**/business-api/api/v1/plans', (route) => {
     if (route.request().method() !== 'POST') return route.continue()
     planPostCount += 1
+    lastPlanPost = route.request().postDataJSON() as Record<string, unknown>
     return route.fulfill(json({
       saved: true,
       plan: {
@@ -109,6 +114,10 @@ test.describe('B5 call-summary 记下计划', () => {
     await page.locator('.save-button').click()
     await page.waitForURL('**/parent/plan')
     expect(planPostCount).toBe(1)
+    // 红线逐字断言：显式 opt-in 的请求体。
+    expect(lastPlanPost?.opt_in_confirmed).toBe(true)
+    expect(lastPlanPost?.detail).toBe(REPORT_FIXTURE.next_step_try)
+    expect(lastPlanPost?.session_id).toBe('sess_b5')
   })
 
   test('「这次不保存」→ /parent，且绝不写 /plans', async ({ page }) => {
@@ -132,5 +141,8 @@ test.describe('B5 call-summary 记下计划', () => {
     await page.locator('.save-button').click()
     await page.waitForURL('**/parent/plan')
     expect(planPostCount).toBe(1)
+    // 手填路径同样必须显式 opt-in，且写入的正是家长敲的那句话。
+    expect(lastPlanPost?.opt_in_confirmed).toBe(true)
+    expect(lastPlanPost?.detail).toBe('睡前先讲一本绘本')
   })
 })
