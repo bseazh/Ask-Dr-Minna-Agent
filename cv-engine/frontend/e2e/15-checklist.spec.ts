@@ -35,6 +35,17 @@ test.describe('C3 checklist · mobile 390 (m11)', () => {
     await expect(page.getByTestId('cl-tab-asd')).toHaveAttribute('aria-selected', 'true')
     await expect(page.getByTestId('cl-card-q4')).toHaveCount(0)
 
+    // fix round 1 钉死：390 下 ACTIVE tab 的标签不许溢出胶囊（溢出即奶油字落在
+    // 奶油轨道上隐形）。逐个 tab 点过去，各自在选中态量 scrollWidth/clientWidth。
+    for (const tab of ['development', 'adhd', 'asd']) {
+      await page.getByTestId(`cl-tab-${tab}`).click()
+      await expect(page.getByTestId(`cl-tab-${tab}`)).toHaveAttribute('aria-selected', 'true')
+      const overflow = await page
+        .getByTestId(`cl-tab-${tab}`)
+        .evaluate((el) => el.scrollWidth - el.clientWidth)
+      expect(overflow, `active tab ${tab} label overflows its pill`).toBeLessThanOrEqual(2)
+    }
+
     // Review Focus 1：390 下整页不得横向滚动。
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
 
