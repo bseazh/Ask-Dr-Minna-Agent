@@ -309,6 +309,13 @@ export const baseMessages = {
         reportAgain: '再次上报',
         errConsent: '请先同意最新免责声明，再使用求助上报。',
         errReport: '上报失败，请立即拨打热线。',
+        // B9（2026-12-24）：紧急求助页对齐参考稿 d18/m13 新增文案（texts/m13+d18 逐字）。
+        contactTitle: '可以联系',
+        referralHk: '香港 · 卫生署儿童体能智力测验服务',
+        referralMo: '澳门 · 儿童综合评估中心',
+        referralCn: '内地 · 当地的公立医院',
+        markedLine: '这段对话已经标记，Dr Minna 或当值的工作人员会马上收到通知。',
+        continueChat: '继续聊',
       },
       billing: {
         kicker: '分钟与付费',
@@ -1605,6 +1612,15 @@ export const baseMessages = {
         reportAgain: 'Report again',
         errConsent: 'Please accept the latest disclaimer before reporting.',
         errReport: 'The report failed. Please call a hotline now.',
+        // B9 (2026-12-24): emergency page realigned to the approved reference
+        // d18/m13 (verbatim copy from texts/m13 + texts/d18).
+        contactTitle: 'You can also reach out to',
+        referralHk: 'Hong Kong · Child Assessment Service (Department of Health)',
+        referralMo: 'Macau · Child Comprehensive Assessment Centre',
+        referralCn: 'Mainland · Your local public hospital',
+        markedLine:
+          'This conversation has been flagged; Dr Minna or the on-call staff will receive the alert right away.',
+        continueChat: 'Keep chatting',
       },
       billing: {
         kicker: 'Minutes & billing',
@@ -2897,6 +2913,13 @@ export const baseMessages = {
         reportAgain: '再次上報',
         errConsent: '請先同意最新免責聲明，再使用求助上報。',
         errReport: '上報失敗，請立即撥打熱線。',
+        // B9（2026-12-24）：緊急求助頁對齊參考稿 d18/m13 新增文案（texts/m13+d18 逐字）。
+        contactTitle: '可以聯繫',
+        referralHk: '香港 · 衛生署兒童體能智力測驗服務',
+        referralMo: '澳門 · 兒童綜合評估中心',
+        referralCn: '內地 · 當地的公立醫院',
+        markedLine: '這段對話已經標記，Dr Minna 或當值的工作人員會馬上收到通知。',
+        continueChat: '繼續聊',
       },
       billing: {
         kicker: '分鐘與付費',
