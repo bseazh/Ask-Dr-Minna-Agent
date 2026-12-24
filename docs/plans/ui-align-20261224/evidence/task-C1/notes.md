@@ -29,3 +29,13 @@
 - `target-mobile.png` —— 客户参考手机稿 m14（390，对照目标）
 - 改前图：无（改前只有「建设中」占位卡，A3 基线存档未给占位页单独截图——见 evidence/README「6 个客户要的页面我们根本没有」；改前=占位页）
 - `after-desktop.png` / `after-mobile.png` —— 待合并后由控制器用 scripts/ui_capture.mjs 补抓（本工作区无 Playwright）
+
+## 补记（最终修复波 2026-12-24）
+
+- `after-desktop-disclaimer.png` —— 已补抓（Playwright，1440×900 全页）。内容为
+  **已同意家长的只读存档态**（provisioning 走真实链路：ops 登录 → 发邀请码 →
+  注册 → consent/accept 后带 token 直访 /disclaimer，与既有
+  `after-mobile-disclaimer-readonly.png` 同一状态）：六节正文 + 四框预勾禁用 +
+  「已确认」提示 + 站点页脚，对照 `target-desktop.png`（d20）。
+- 上节「after-desktop.png / after-mobile.png 待补抓」的命名未落地；实际文件名
+  以本补记为准（mobile 端此前已由 `after-mobile-disclaimer-readonly.png` 落库）。

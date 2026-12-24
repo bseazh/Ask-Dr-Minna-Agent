@@ -647,9 +647,6 @@ export const baseMessages = {
         aboutLink: '认识 Dr Minna',
         signOutLink: '退出登录',
       },
-      placeholder: {
-        title: '建设中',
-      },
       // ---- B13 (2026-12-24)：404 兜底页（/:pathMatch catch-all → NotFoundPage）。
       // 参考站无 404 屏，zh 文案按现有惯例自拟，繁/EN 同步转写。 ----
       notFound: {
@@ -1988,9 +1985,6 @@ export const baseMessages = {
         aboutLink: 'About Dr Minna',
         signOutLink: 'Sign out',
       },
-      placeholder: {
-        title: 'Under construction',
-      },
       // ---- B13 (2026-12-24)：404 兜底页（同 zh，按现有翻译惯例转写）。 ----
       notFound: {
         title: 'Page not found',
@@ -3317,9 +3311,6 @@ export const baseMessages = {
         phone: '電話 +852 2563 4800\nWhatsApp +852 6022 9088',
         aboutLink: '認識 Dr Minna',
         signOutLink: '登出',
-      },
-      placeholder: {
-        title: '建設中',
       },
       // ---- B13 (2026-12-24)：404 兜底页（同 zh，繁体按现有惯例转写）。 ----
       notFound: {

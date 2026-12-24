@@ -1189,7 +1189,8 @@ onMounted(() => {
   .cat-back {
     width: 50px;
     height: 50px;
-    /* d11 的 chevron 描边 #4a6650（m08 是灰绿 #6b8570，移动端保留）。 */
+    /* d11 的 chevron 描边为深鼠尾草绿（= tokens.css 的 --color-primary；
+       m08 是更浅的灰绿，移动端保留深色）。 */
     color: var(--color-primary);
   }
 

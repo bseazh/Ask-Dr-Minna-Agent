@@ -42,8 +42,8 @@ const router = createRouter({
       name: 'parent-home',
       component: () => import('../pages/parent/HomePage.vue'),
     },
-    // ---- UI 对齐 A2：导航新目的地。认识 Dr Minna（参考 d07/m04）在 C2 前用
-    // 占位页顶住，保证 Header/Footer/抽屉的链接不 404。 ----
+    // ---- UI 对齐 A2/C2：导航新目的地「认识 Dr Minna」真页（参考 d07/m04），
+    // 保证 Header/Footer/抽屉的链接不 404。 ----
     {
       path: '/parent/about',
       name: 'parent-about',
@@ -58,9 +58,8 @@ const router = createRouter({
       name: 'parent-disclaimer',
       component: () => import('../pages/parent/DisclaimerPage.vue'),
     },
-    // ---- UI 对齐 B1：home 实用工具箱两张 teaser 卡的目的地。参考站有这两页
-    // （d15/m11 检查清单、d26/m20 视觉时间表说明），C3 / C4 建成前用居中
-    // 「建设中」占位卡顶住（标题由路由静态 props 注入 i18n key）。 ----
+    // ---- UI 对齐 B1：home 实用工具箱两张 teaser 卡的目的地（B11 建成真页，
+    // 此前的「建设中」占位注册随 ComingSoonPage 下线一并移除）。 ----
     {
       path: '/parent/library',
       name: 'parent-library',

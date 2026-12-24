@@ -1,6 +1,6 @@
 // A2：家长端导航唯一来源（桌面 Header 与移动抽屉共用，D1/R3）。
 // 顺序与文案对齐参考站 d01 顶栏：首页/认识 Dr Minna/育儿视频库/给疲惫的你/实用工具箱/我的计划。
-// 「认识 Dr Minna」在 C2 前指向占位页，「给疲惫的你」对齐现有 /parent/audio。
+// 「认识 Dr Minna」指向 C2 真页 /parent/about，「给疲惫的你」对齐现有 /parent/audio。
 export interface KeyedNavItem {
   path: string
   labelKey: string

@@ -87,9 +87,13 @@ const PINNED_LEAF_COUNTS: Record<(typeof LOCALES)[number], number> = {
   //   admin.review.signInTitle/enterDesk 与 parent.contentReview.selfReviewKpi/
   //   colPending（B9 复核时点名的 4 个审核台死 key，复核后仍零引用）
   //   → 1191 - 14 = 1177.
-  'zh-CN': 1177,
-  'en-US': 1177,
-  'zh-TW': 1177,
+  // final fix wave (2026-12-24): -1 parent.placeholder.title（死 key：B1 的
+  //   ComingSoonPage 占位页下线后零引用，删除前全仓 grep 复核，三语同步；
+  //   钉数为单 locale 计，故每个 locale 各减 1）
+  //   → 1177 - 1 = 1176.
+  'zh-CN': 1176,
+  'en-US': 1176,
+  'zh-TW': 1176,
 }
 
 /** Dot-joined paths of every leaf (non-object) value, e.g. `chat.task.status.running`. */

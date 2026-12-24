@@ -2,7 +2,8 @@
 // A2 全站页脚挂载点（UI 对齐 07_WEBSITE）：家长端滚动页（含占位页）底部统一
 // 出现 SiteFooter（d05 桌面 / m02 移动双版式，variant 按视口切换）。
 // 例外：沉浸页（文字聊天 / 语音 / 头像通话）有自己的满屏布局与底部输入区，
-// 登录/知情同意页由后续任务单独改版，管理后台不是家长面——都不挂页脚。
+// 登录/知情同意页（B2/B3 已按参考站改版，参考稿无站点页脚）、管理后台
+// （不是家长面）——都不挂页脚；/disclaimer（C1 真页）照 d20 挂页脚。
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import SiteFooter from './components/parent/SiteFooter.vue'
