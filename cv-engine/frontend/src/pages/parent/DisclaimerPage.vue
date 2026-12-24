@@ -7,7 +7,9 @@
 // 正文逐字在 constants/disclaimerSections.ts（texts/d20，与 m14 零漂移）；
 // 外壳文案走 i18n parent.disclaimer.*（按钮沿用 parent.consent.submit 的
 // 同一句参考稿文案「同意并继续」）。
-// 流程（D4 拍板）：登录 → 本页逐条知情 → /consent 开始之前 → 首页。
+// 流程（D4 拍板）：登录 → 本页逐条知情 → /consent 开始之前 → 目标页（缺省
+// 首页）；?redirect 提示由 LoginPage 挂上后经本页 agree() 原样带到 /consent
+// （fix round 1：提示不得半路丢失）。
 // 已同意家长直访（B3 的 /consent/latest accepted）：只读态——四只勾选框
 // 预勾并禁用，顶部一条只读说明；没有确认过的家长四框全空。
 // AM7 修复（挂账项）：占位页曾挂 ParentHeader，其账号胶囊在未登录时会

@@ -121,31 +121,36 @@ function localPhoneValid(countryCode: string, digits: string): boolean {
 }
 
 /**
- * C1（2026-12-24）同意链改造：登录 → /disclaimer（家长知情与确认书，逐条
- * 勾选）→ /consent（开始之前）→ 首页。登录成功后的去向优先级：
- *   1. query.redirect —— 登录前被打断的目标，直送（未同意账号进页后会被
- *      业务接口 403 CONSENT_REQUIRED 漏斗送去 /consent，同意后落地原目标）；
- *   2. 登录应答 needs_consent=true（新注册/未同意）→ 先看确认书；
- *   3. 其余查 /consent/latest（B3 的 accepted 位）：已同意的老用户跳过
- *      确认书直达首页；未同意（或查询失败——读取失败不拦登录，宁可再看
- *      一次确认书）→ /disclaimer。
+ * C1（2026-12-24）同意链：登录 → /disclaimer（家长知情与确认书，逐条勾选）
+ * → /consent（开始之前）→ 目标页。登录成功后的去向：
+ *   - 已同意（needs_consent=false 且 /consent/latest accepted=true；读取失败
+ *     按未确认走——不拦登录，宁可再看一次确认书）→ 直达 redirect ||
+ *     '/parent'，不再重复确认书；
+ *   - 未同意（含新注册）→ /disclaimer，query.redirect 挂在链上逐棒透传：
+ *     /disclaimer?redirect=… → agree() → /consent?redirect=… → ConsentPage
+ *     goAfterAccept → redirect || '/parent'。
+ *   fix round 1（评审 Important）：不得让未同意用户裸跳目标页——那会被
+ *   业务接口 403 CONSENT_REQUIRED 漏斗送去不带 query 的 /consent
+ *   （parentAuth.handleParentApiFailure），原目标在同意后就丢了。
  */
 async function enterApp(res: SmsVerifyResponse) {
   setParentToken(res.access_token)
   const redirect = typeof route.query.redirect === 'string' ? route.query.redirect : ''
-  if (redirect) {
-    void router.push(redirect)
-    return
-  }
-  let needsDisclaimer = res.needs_consent
-  if (!needsDisclaimer) {
+  let consented = !res.needs_consent
+  if (consented) {
     try {
-      needsDisclaimer = (await getLatestConsent()).accepted !== true
+      consented = (await getLatestConsent()).accepted === true
     } catch {
-      needsDisclaimer = true
+      consented = false
     }
   }
-  void router.push(needsDisclaimer ? '/disclaimer' : '/parent')
+  if (consented) {
+    // 已同意：确认书不再重复，直达目标（缺省首页）。
+    void router.push(redirect || '/parent')
+    return
+  }
+  // 未同意：先进确认书，redirect 提示随链透传（disclaimer → consent）。
+  void router.push(redirect ? { path: '/disclaimer', query: { redirect } } : '/disclaimer')
 }
 
 function friendlyError(error: unknown): string {

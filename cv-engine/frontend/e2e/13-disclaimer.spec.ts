@@ -94,3 +94,40 @@ test('an already-consented parent sees the readonly archive (pre-ticked, disable
 
   await cleanupParent(request, token)
 })
+
+test('the redirect hint survives the whole gate: 登录?redirect → disclaimer → consent → 原目标', async ({ page, request }) => {
+  // C1 fix round 1 pin (评审 Important): the first cut sent an un-consented
+  // user straight to the redirect target; the page's 403 CONSENT_REQUIRED
+  // funnel then bounced them to /consent with NO query (parentAuth
+  // handleParentApiFailure) and the original target died at accept time.
+  // The hint must now ride every hop: /disclaimer?redirect → /consent?redirect
+  // → ConsentPage goAfterAccept lands on the ORIGINAL target.
+  const parent = await registerParentOnly(request) // fresh account: needs_consent = true
+  const digits = parent.phone.replace(/^\+86/, '')
+
+  await page.goto('/login?redirect=/parent/plan')
+  await page.getByTestId('method-a').click()
+  await page.locator('input[autocomplete="username"]').fill(digits)
+  await page.locator('input[autocomplete="current-password"]').fill(parent.password)
+  await page.locator('form button[type="submit"]').click()
+
+  // Hop 1: un-consented login lands on the disclaimer with the hint attached.
+  await page.waitForURL(/\/disclaimer\?redirect=/, { timeout: 20_000 })
+  expect(new URL(page.url()).searchParams.get('redirect')).toBe('/parent/plan')
+
+  // Hop 2: 同意并继续 carries the hint into the consent gate.
+  const boxes = page.getByTestId(/^disclaimer-check-\d$/)
+  await expect(boxes).toHaveCount(4)
+  for (let i = 0; i < 4; i += 1) await boxes.nth(i).check()
+  await page.getByTestId('disclaimer-cta').click()
+  await page.waitForURL(/\/consent\?redirect=/, { timeout: 15_000 })
+  expect(new URL(page.url()).searchParams.get('redirect')).toBe('/parent/plan')
+  await expect(page.getByRole('heading', { name: '开始之前，请先读一读' })).toBeVisible()
+
+  // Hop 3: accept lands on the ORIGINAL target, not the bare home.
+  await page.locator('input[type="checkbox"]').check()
+  await page.locator('button', { hasText: '同意并继续' }).click()
+  await page.waitForURL(/\/parent\/plan$/, { timeout: 20_000 })
+
+  await cleanupParent(request, parent.token)
+})
