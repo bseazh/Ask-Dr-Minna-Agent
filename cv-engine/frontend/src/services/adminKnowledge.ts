@@ -182,11 +182,22 @@ export function tickJobs(): Promise<{ job: { job_id: string; status: string } | 
   return request('/admin/knowledge/jobs/tick', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })
 }
 
-export function reviewVersion(versionId: string, decision: 'approved' | 'rejected' | 'unpublished', comment = ''): Promise<KnowledgeReviewResult> {
+export function reviewVersion(
+  versionId: string,
+  decision: 'approved' | 'rejected' | 'unpublished',
+  comment = '',
+  confirmedByMinna = false,
+): Promise<KnowledgeReviewResult> {
   return request(`/admin/knowledge/versions/${versionId}/review`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ decision, comment }),
+    body: JSON.stringify({
+      decision,
+      comment,
+      // TODO(backend): persist minna-confirmed flag — the review endpoint has no
+      // such column yet; sent frontend-only per UI-align C5 (C4 nickname precedent).
+      ...(confirmedByMinna ? { confirmed_by_minna: true } : {}),
+    }),
   })
 }
 

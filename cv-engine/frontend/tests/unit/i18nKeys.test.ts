@@ -33,10 +33,11 @@ const PINNED_LEAF_COUNTS: Record<(typeof LOCALES)[number], number> = {
   // B3 (2026-12-24): +9 parent.consent.*（cardAiTitle/cardAiBody/cardDataTitle/
   //   cardDataBody/cardNamesTitle/cardNamesBody/nicknameLabel/acceptedTitle/
   //   acceptedCta，参考稿 d08/m05 三语同步；agreeCheckbox 改文案不计 key 数）
-  //   → 1141 + 9 = 1150.
-  'zh-CN': 1150,
-  'en-US': 1150,
-  'zh-TW': 1150,
+  // C5 (2026-12-24): +1 admin.review.minnaConfirmed（d19 发布面板确认框文案，
+  //   三语同步）→ 1141 + 9 + 1 = 1151.
+  'zh-CN': 1151,
+  'en-US': 1151,
+  'zh-TW': 1151,
 }
 
 /** Dot-joined paths of every leaf (non-object) value, e.g. `chat.task.status.running`. */
