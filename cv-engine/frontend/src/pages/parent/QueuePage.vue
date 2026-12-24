@@ -263,7 +263,7 @@ onUnmounted(() => {
   padding: 32px 16px 40px;
 }
 
-/* ---- 排队卡 / 离线卡（d17 CARD：#fbf9f6 r40 柔阴影） ---- */
+/* ---- 排队卡 / 离线卡（d17 CARD：采样卡底色 r40 柔阴影） ---- */
 .queue-card,
 .offline-card {
   box-sizing: border-box;
@@ -476,12 +476,6 @@ onUnmounted(() => {
   .queue-notice,
   .queue-error {
     font-size: 16px;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .solid-button:active {
-    transition: none;
   }
 }
 </style>

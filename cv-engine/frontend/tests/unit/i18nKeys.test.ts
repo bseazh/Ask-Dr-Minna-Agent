@@ -78,9 +78,18 @@ const PINNED_LEAF_COUNTS: Record<(typeof LOCALES)[number], number> = {
   // B13 (2026-12-24): +3 parent.notFound.*（404 兜底页 title/copy/backHome，
   //   catch-all 路由 NotFoundPage；参考站无 404 屏，文案按现有惯例三语同步）
   //   → 1188 + 3 = 1191.（随后 B13 死 key 清扫单独减，见下一条日期注释。）
-  'zh-CN': 1191,
-  'en-US': 1191,
-  'zh-TW': 1191,
+  // B13 sweep (2026-12-24): -14 死 key（每个都先 grep 全仓零引用才删）——
+  //   parent.home.quickAskPlaceholder/quickAskButton/quickAskHint（D3 快捷提问条
+  //   已移除）、parent.home.navAllVideos（B1 导航卡重排后无消费者）、
+  //   parent.consent.versionLabel/withdrawNote（B3 参考稿改版后无消费者）、
+  //   parent.avatarCall.minutesLeft（B4 用 minutesPill 替代）、
+  //   parent.emergency.kicker/title/reportTitle（B9 d18/m13 重排后弃用）、
+  //   admin.review.signInTitle/enterDesk 与 parent.contentReview.selfReviewKpi/
+  //   colPending（B9 复核时点名的 4 个审核台死 key，复核后仍零引用）
+  //   → 1191 - 14 = 1177.
+  'zh-CN': 1177,
+  'en-US': 1177,
+  'zh-TW': 1177,
 }
 
 /** Dot-joined paths of every leaf (non-object) value, e.g. `chat.task.status.running`. */

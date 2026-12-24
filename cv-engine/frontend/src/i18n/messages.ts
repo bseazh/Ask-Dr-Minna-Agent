@@ -159,14 +159,12 @@ export const baseMessages = {
         forgotHint: '忘记密码？联系学校老师或运营客服重置。',
       },
       consent: {
-        versionLabel: '免责声明版本',
         title: '开始之前，请先读一读',
         loadFailed: '免责声明加载失败。',
         // B3（2026-12-24）：文案对齐客户参考稿 d08/m05（逐字）。
         agreeCheckbox: '我已阅读并同意以上关于 AI 使用和隐私的说明。',
         submit: '同意并继续',
         submitting: '提交中…',
-        withdrawNote: '你可以随时撤回同意；撤回后所有服务立即停止，数据会按约定删除。',
         errStale: '免责声明已更新，请重新阅读并同意。',
         errSubmit: '提交失败，请稍后再试。',
         // B3（2026-12-24）：三张参考卡（texts/d08 逐字）+ 称呼输入 + 已同意兜底卡。
@@ -193,9 +191,6 @@ export const baseMessages = {
         avatarAlt: 'Dr Minna 数字人头像',
         minuteRule:
           '每月有 20 分钟可以和 Dr Minna 的 AI 分身面对面聊。你开始说话时才计时。用完后，还可以和 AI 分身接着用语音聊。',
-        quickAskPlaceholder: '快速问问 Dr Minna，比如：孩子写作业总是拖拉怎么办？',
-        quickAskButton: '问问',
-        quickAskHint: '输入问题按回车，马上得到 Dr Minna 的回答。',
         minutesHeading: '本月面对面聊天还剩',
         minutesUnit: '分钟',
         footerEmergency: '遇到紧急情况，请马上拨打 999（香港、澳门），或 110、120（内地）。',
@@ -206,7 +201,6 @@ export const baseMessages = {
         myPlan: '我的计划',
         navAudio: '去听音频',
         navToolbox: '打开工具箱',
-        navAllVideos: '全部视频',
         navBilling: '分钟账单',
         navEmergency: '紧急求助',
         // B1：育儿视频库八格 + 实用工具箱三卡的参考逐字文案（d02/m01、d04/m02）。
@@ -309,8 +303,6 @@ export const baseMessages = {
         backHome: '返回首页',
       },
       emergency: {
-        kicker: '紧急求助',
-        title: '紧急求助',
         resLoadFailed: '求助信息加载失败。',
         callNow: '如有即时危险，请马上拨打',
         supportTitle: '情绪支援热线',
@@ -318,7 +310,6 @@ export const baseMessages = {
           '在哪里就拨哪里的紧急号码，不用加区号。在内地拨香港或澳门热线，号码前要加 +852 或 +853，点按上面的号码会自动加上。12356 只能在内地拨打。',
         timerPaused: '面对面聊天计时已暂停。',
         hotlineNote: '热线由专业机构值守，比应用内求助更快。',
-        reportTitle: '在应用里上报值班台',
         reportCopy: '上报后进入值班队列，由值守人员查看。不适合需要立即救助的情况。',
         reportBtn: '上报给值班台',
         reportConfirm: '再按一次，确认上报',
@@ -565,7 +556,6 @@ export const baseMessages = {
         captionsShow: '显示字幕',
         captionsHide: '隐藏字幕',
         captionsOffNote: '字幕已关闭。点「显示字幕」可以看到对话文字。',
-        minutesLeft: '本月面对面剩余',
         minutesPill: '本月面对面聊天还剩 {time}',
         captionIdle: '我还在听，你可以接着说。',
         avatarError: '数字人画面暂时没连上，可以先继续语音或文字交流。',
@@ -745,7 +735,6 @@ export const baseMessages = {
         empty: '内容队列为空。新上传与文章都会先进这里。',
         errQueue: '内容队列加载失败：{msg}',
         pendingKpi: '待审内容',
-        selfReviewKpi: '队列里我的上传',
         uploaderLabel: '上传人',
         articleBodyTitle: '文章正文',
         decideApproved: '通过并发布',
@@ -756,7 +745,6 @@ export const baseMessages = {
         errDecide: '操作失败：{msg}',
         errSelfApproval: '上传人不能审核自己的内容，请让其他审核员处理。',
         pickHint: '从左侧队列选择一条内容开始审核。',
-        colPending: '待审',
         linkFailed: '预览链接暂时取不到，可稍后重试。',
       },
       articles: {
@@ -1260,8 +1248,6 @@ export const baseMessages = {
       review: {
         kicker: '知识库 · 审核发布',
         title: '知识审核台',
-        signInTitle: '审核员登录',
-        enterDesk: '进入审核台',
         queueTitle: '待审核队列',
         queueEmpty: '队列为空。',
         errQueue: '队列加载失败：{msg}',
@@ -1514,14 +1500,12 @@ export const baseMessages = {
         forgotHint: 'Forgot your password? Ask your school contact or the ops desk to reset it.',
       },
       consent: {
-        versionLabel: 'Disclaimer version',
         title: 'Before we start, please read this',
         loadFailed: 'Failed to load the disclaimer.',
         // B3 (2026-12-24): copy aligned to the approved reference d08/m05.
         agreeCheckbox: 'I have read and accept the notes above about AI use and privacy.',
         submit: 'Agree and continue',
         submitting: 'Submitting…',
-        withdrawNote: 'You can withdraw consent anytime; services stop immediately and data is deleted as agreed.',
         errStale: 'The disclaimer was updated. Please read and accept the new version.',
         errSubmit: 'Submitting failed. Please try again later.',
         // B3 (2026-12-24): three reference cards + nickname input + accepted card.
@@ -1549,9 +1533,6 @@ export const baseMessages = {
         avatarAlt: 'Dr Minna avatar',
         minuteRule:
           'Each month you have 20 minutes of face-to-face time with the Dr Minna avatar. The timer starts when you begin to speak. Afterwards you can continue by voice chat.',
-        quickAskPlaceholder: 'Ask Dr Minna right away, e.g. my child keeps procrastinating on homework',
-        quickAskButton: 'Ask',
-        quickAskHint: 'Type a question and press Enter to get Dr Minnaʼs answer right away.',
         minutesHeading: 'Face-to-face chat minutes left this month',
         minutesUnit: 'min',
         footerEmergency: 'In an emergency, call 999 (Hong Kong / Macau) or 110 / 120 (mainland China) right away.',
@@ -1562,7 +1543,6 @@ export const baseMessages = {
         myPlan: 'My plan',
         navAudio: 'Listen to audio',
         navToolbox: 'Open toolbox',
-        navAllVideos: 'All videos',
         navBilling: 'Minutes & billing',
         navEmergency: 'Emergency help',
         catEmotion: 'Emotions & behaviour',
@@ -1662,8 +1642,6 @@ export const baseMessages = {
         backHome: 'Back to home',
       },
       emergency: {
-        kicker: 'Emergency help',
-        title: 'Emergency help',
         resLoadFailed: 'Failed to load the emergency info.',
         callNow: '如有即时危险，请马上拨打',
         supportTitle: '情绪支援热线',
@@ -1671,7 +1649,6 @@ export const baseMessages = {
           '在哪里就拨哪里的紧急号码，不用加区号。在内地拨香港或澳门热线，号码前要加 +852 或 +853，点按上面的号码会自动加上。12356 只能在内地拨打。',
         timerPaused: '面对面聊天计时已暂停。',
         hotlineNote: '热线由专业机构值守，比应用内求助更快。',
-        reportTitle: 'Report to the on-call desk',
         reportCopy: 'Your report joins the on-call queue for staff to review. Not for situations that need immediate help.',
         reportBtn: 'Report to the on-call desk',
         reportConfirm: 'Press again to confirm',
@@ -1919,7 +1896,6 @@ export const baseMessages = {
         captionsShow: 'Show captions',
         captionsHide: 'Hide captions',
         captionsOffNote: 'Captions are off. Tap "Show captions" to read the conversation.',
-        minutesLeft: 'Face-to-face left this month',
         minutesPill: 'Face-to-face left this month: {time}',
         captionIdle: 'I\'m still listening — go on.',
         avatarError: 'The avatar video did not connect. You can keep going with voice or text.',
@@ -2099,7 +2075,6 @@ export const baseMessages = {
         empty: 'The content queue is empty. New uploads and articles arrive here first.',
         errQueue: 'Failed to load the content queue: {msg}',
         pendingKpi: 'Pending content',
-        selfReviewKpi: 'My uploads in queue',
         uploaderLabel: 'Uploader',
         articleBodyTitle: 'Article body',
         decideApproved: 'Approve & publish',
@@ -2110,7 +2085,6 @@ export const baseMessages = {
         errDecide: 'Action failed: {msg}',
         errSelfApproval: 'Uploaders cannot review their own content; ask another reviewer.',
         pickHint: 'Pick an item from the queue to start the review.',
-        colPending: 'Pending',
         linkFailed: 'The preview link is not ready yet; try again later.',
       },
       articles: {
@@ -2614,8 +2588,6 @@ export const baseMessages = {
       review: {
         kicker: 'Knowledge base · Review & publish',
         title: 'Knowledge Review Desk',
-        signInTitle: 'Reviewer sign-in',
-        enterDesk: 'Enter review desk',
         queueTitle: 'Pending review',
         queueEmpty: 'Queue is empty.',
         errQueue: 'Failed to load the queue: {msg}',
@@ -2865,14 +2837,12 @@ export const baseMessages = {
         forgotHint: '忘記密碼？聯絡學校老師或營運客服重置。',
       },
       consent: {
-        versionLabel: '免責聲明版本',
         title: '開始之前，請先讀一讀',
         loadFailed: '免責聲明載入失敗。',
         // B3（2026-12-24）：文案對齊客戶參考稿 d08/m05（逐字）。
         agreeCheckbox: '我已閱讀並同意以上關於 AI 使用和隱私的說明。',
         submit: '同意並繼續',
         submitting: '提交中…',
-        withdrawNote: '你可以隨時撤回同意；撤回後所有服務立即停止，資料會按約定刪除。',
         errStale: '免責聲明已更新，請重新閱讀並同意。',
         errSubmit: '提交失敗，請稍後再試。',
         // B3（2026-12-24）：三張參考卡（texts/d08 逐字）+ 稱呼輸入 + 已同意兜底卡。
@@ -2899,9 +2869,6 @@ export const baseMessages = {
         avatarAlt: 'Dr Minna 數位人頭像',
         minuteRule:
           '每月有 20 分鐘可以和 Dr Minna 的 AI 分身面對面聊。你開始說話時才計時。用完後，還可以和 AI 分身接著用語音聊。',
-        quickAskPlaceholder: '快速問問 Dr Minna，比如：孩子寫作業總是拖拉怎麼辦？',
-        quickAskButton: '問問',
-        quickAskHint: '輸入問題按 Enter，馬上得到 Dr Minna 的回答。',
         minutesHeading: '本月面對面聊天還剩',
         minutesUnit: '分鐘',
         footerEmergency: '遇到緊急情況，請馬上撥打 999（香港、澳門），或 110、120（內地）。',
@@ -2912,7 +2879,6 @@ export const baseMessages = {
         myPlan: '我的計劃',
         navAudio: '去聽音訊',
         navToolbox: '開啟工具箱',
-        navAllVideos: '全部影片',
         navBilling: '分鐘帳單',
         navEmergency: '緊急求助',
         catEmotion: '情緒與行為',
@@ -3008,8 +2974,6 @@ export const baseMessages = {
         backHome: '返回首頁',
       },
       emergency: {
-        kicker: '緊急求助',
-        title: '緊急求助',
         resLoadFailed: '求助資訊載入失敗。',
         callNow: '如有即時危險，請馬上撥打',
         supportTitle: '情緒支援熱線',
@@ -3017,7 +2981,6 @@ export const baseMessages = {
           '在哪裡就撥哪裡的緊急號碼，不用加區號。在內地撥香港或澳門熱線，號碼前要加 +852 或 +853，點按上面的號碼會自動加上。12356 只能在內地撥打。',
         timerPaused: '面對面聊天計時已暫停。',
         hotlineNote: '熱線由專業機構值守，比應用內求助更快。',
-        reportTitle: '在應用裡上報值班台',
         reportCopy: '上報後進入值班佇列，由值守人員查看。不適合需要立即救助的情況。',
         reportBtn: '上報給值班台',
         reportConfirm: '再按一次，確認上報',
@@ -3264,7 +3227,6 @@ export const baseMessages = {
         captionsShow: '顯示字幕',
         captionsHide: '隱藏字幕',
         captionsOffNote: '字幕已關閉。點「顯示字幕」可以看到對話文字。',
-        minutesLeft: '本月面對面剩餘',
         minutesPill: '本月面對面聊天還剩 {time}',
         captionIdle: '我還在聽，你可以接著說。',
         avatarError: '數字人畫面暫時沒連上，可以先繼續語音或文字交流。',
@@ -3442,7 +3404,6 @@ export const baseMessages = {
         empty: '內容隊列為空。新上傳與文章都會先進這裡。',
         errQueue: '內容隊列載入失敗：{msg}',
         pendingKpi: '待審內容',
-        selfReviewKpi: '隊列裡我的上傳',
         uploaderLabel: '上傳人',
         articleBodyTitle: '文章正文',
         decideApproved: '通過並發布',
@@ -3453,7 +3414,6 @@ export const baseMessages = {
         errDecide: '操作失敗：{msg}',
         errSelfApproval: '上傳人不能審核自己的內容，請讓其他審核員處理。',
         pickHint: '從左側隊列選擇一條內容開始審核。',
-        colPending: '待審',
         linkFailed: '預覽連結暫時取不到，可稍後重試。',
       },
       articles: {
@@ -3957,8 +3917,6 @@ export const baseMessages = {
       review: {
         kicker: '知識庫 · 審核發布',
         title: '知識審核台',
-        signInTitle: '審核員登入',
-        enterDesk: '進入審核台',
         queueTitle: '待審核佇列',
         queueEmpty: '佇列為空。',
         errQueue: '佇列載入失敗：{msg}',

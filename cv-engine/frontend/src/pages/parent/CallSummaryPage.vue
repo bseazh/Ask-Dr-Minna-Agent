@@ -383,7 +383,7 @@ onUnmounted(stopReportPolling)
   overflow-wrap: anywhere;
 }
 
-/* ---- 计划区（m07：图标+一句话在 #fdfaf5 圆角 18 卡内，按钮独立卡外） ---- */
+/* ---- 计划区（m07：图标+一句话在采样卡底色圆角 18 卡内，按钮独立卡外） ---- */
 .plan-card {
   margin-top: 24px;
 }

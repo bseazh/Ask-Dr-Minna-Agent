@@ -396,8 +396,8 @@ def get_latest_consent(
     B3 (UI 对齐 2026-12-24): ``accepted`` tells the consent page whether the
     caller has already accepted the current version (direct visit after
     consenting must render the 「你已同意」card instead of the form), and
-    ``nickname`` hands back 「你希望 AI 分身怎么称呼你？」 so the input can
-    pre-fill on a re-read (and B8 我的计划 will greet by it).
+    ``nickname`` hands the stored nickname back — B8 我的计划 reads it from
+    here for the greeting (the consent form never pre-fills it; B3M3/B13).
     """
     return {
         "policy_version": CURRENT_CONSENT_VERSION,

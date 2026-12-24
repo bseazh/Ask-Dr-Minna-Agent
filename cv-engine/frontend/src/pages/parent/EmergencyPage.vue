@@ -687,10 +687,4 @@ async function submitReport(): Promise<void> {
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .danger-pill:active,
-  .go-button:active {
-    transition: none;
-  }
-}
 </style>
