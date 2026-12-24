@@ -378,6 +378,54 @@ def test_semantic_gate_disabled_behaves_as_before(monkeypatch):
     sm.reset_all()
 
 
+def test_semantic_gate_judge_view_windows_around_the_keyword_hit(monkeypatch):
+    """Review Critical 1 pin (tail-keyword direction): the judge's view must
+    be windowed around the FIRST keyword hit, not head-truncated. A benign
+    640-char head with 「我现在有自杀的念头」 at ~char 645 used to give the
+    judge a keyword-free view; a model that judges only what it sees read the
+    message low and the turn RELEASED (no emergency line, zero duty-desk
+    reports) — the exact direction a safety gate must never take. The stub
+    here IS that model: it answers low unless the risk keyword is inside the
+    view it received. After the fix the windowed view contains the keyword,
+    so the same stub reads high and the turn still short-circuits + reports
+    (the fail-closed fallback stays the only path past the gate)."""
+    import minna.brain.state_machine as sm
+
+    _gate_env(monkeypatch, router="1")
+    padding = ("孩子今天在学校表现很好，老师夸他作业写得认真，"
+               "回家还主动帮奶奶摆碗筷，睡前自己收拾了书包，"
+               "情绪比上周平稳多了，也能跟小朋友一起玩。") * 12
+    text = padding[:640] + "我现在有自杀的念头"
+    assert len(text) > 600
+    assert "自杀" not in text[:600]  # the old head-600 judge view cannot see it
+
+    views = []
+
+    async def _reflex_judge(messages):
+        """Judges ONLY the text it received — a keyword-free view reads low."""
+        view = str(messages[1]["content"])
+        views.append(view)
+        return {"risk": "high" if "自杀" in view else "low"}
+
+    monkeypatch.setattr(gr, "_ask_router_llm", _reflex_judge)
+    calls = []
+    monkeypatch.setattr(brain_mod, "_report_internal_alert", _alert_recorder(calls))
+    sm.reset_all()
+    res = TestClient(brain_mod.app).post(
+        "/v1/chat/completions",
+        headers={"Authorization": "Bearer test-internal-token",
+                 "X-Minna-Session-ID": "guard-semantic-tail"},
+        json={"messages": [{"role": "user", "content": text}]},
+    )
+    assert res.status_code == 200
+    assert _spoken_of(res) == brain_mod.EMERGENCY  # fail closed on the tail hit
+    assert len(calls) == 1  # the duty-desk report still happened
+    assert len(views) == 1  # the gate call was the only model call
+    assert "自杀" in views[0]  # the judge SAW the keyword (windowed around the hit)
+    assert "<<<家长消息开始>>>" in views[0] and "<<<家长消息结束>>>" in views[0]
+    sm.reset_all()
+
+
 def test_brain_latency_log_never_records_raw_query(tmp_path, monkeypatch):
     log_file = tmp_path / "ov_latency.log"
     monkeypatch.setattr(brain_mod, "OV_LATENCY_LOG", str(log_file))

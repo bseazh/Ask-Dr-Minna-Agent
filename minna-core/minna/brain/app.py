@@ -795,11 +795,11 @@ async def chat(request: Request):
     # in Python re and only constrain the 想死 alternative, while 「不想活了」
     # wording is still caught directly by the new 不想活 keyword. Everything
     # downstream (emergency copy + fire-and-forget duty-desk report) is
-    # unchanged.
-    if re.search(
-            r'自杀|自傷|自伤|杀死|正在受虐|(?<![不别])想死|suicide|kill myself'
-            r'|自残|轻生|不想活|活着没意思|家暴|hurt myself|self-harm|end my life',
-            user_full, re.I):
+    # unchanged. C-2 fix (review Critical 1): the pattern is the SHARED
+    # compiled ``guideline_router.EMERGENCY_KEYWORD_PATTERN`` — the semantic
+    # judge windows its view around the first hit of the very same pattern,
+    # so gate and judge can never see different hits.
+    if guideline_router.EMERGENCY_KEYWORD_PATTERN.search(user_full):
         # C-2 (RT2): a keyword hit is a SCREEN, not a verdict. The negation
         # guard already ran (the (?<![不别]) lookbehind above excused the
         # figure-of-speech 想死 before this branch was even entered), so what

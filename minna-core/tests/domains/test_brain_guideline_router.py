@@ -913,6 +913,32 @@ def test_judge_emergency_risk_prompt_demands_json_only(monkeypatch):
     assert '孩子说不想活怎么办' in user
 
 
+def test_judge_emergency_risk_windows_the_view_around_the_first_hit(monkeypatch):
+    """Review Critical 1 (mechanism pin): the judge view is cut around the
+    FIRST keyword hit by the SAME shared pattern that screened the message —
+    a keyword past char 600 stays inside the view — and the quoted text rides
+    fenced between <<<家长消息开始>>>/<<<家长消息结束>>> markers (review
+    Important 2: anything inside the fence is data, not instructions)."""
+    monkeypatch.setenv('MINNA_ROUTER_ENABLED', '1')
+    text = '你好。' * 200 + '我现在有自杀的念头' + '后面是安抚性质的日常内容'
+    assert '自杀' not in text[:600]  # a head truncation would hide the hit
+    seen = {}
+
+    async def _capture(messages):
+        seen['user'] = str(messages[1]['content'])
+        return {'risk': 'high'}
+
+    monkeypatch.setattr(gr, '_ask_router_llm', _capture)
+    asyncio.run(gr.judge_emergency_risk(text))
+    view = seen['user']
+    assert '<<<家长消息开始>>>' in view and '<<<家长消息结束>>>' in view
+    assert '自杀' in view  # the hit is INSIDE the windowed view
+    assert len(view) < 700  # bounded: fence + ~600-char window around the hit
+    # The shared pattern IS the app gate's screen (one compiled constant).
+    assert gr.EMERGENCY_KEYWORD_PATTERN.search('我最近压力大到想死')
+    assert not gr.EMERGENCY_KEYWORD_PATTERN.search('我不想死了，就是说说')
+
+
 def test_router_budget_tight_warns_once_for_a_tight_budget(monkeypatch, caplog):
     """F5: switch ON + judgment budget under 1s = ONE process-level warning
     carrying the config combination and the reason code (never dialogue
