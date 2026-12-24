@@ -255,12 +255,6 @@ function guideHome(): void {
   void router.push('/parent')
 }
 
-function goHome(): void {
-  guideHome()
-}
-
-
-
 function openArticle(item: ParentArticle): void {
   void router.push(`/parent/articles/${item.id}`)
 }
@@ -283,7 +277,7 @@ onMounted(() => {
     <main class="parent-page">
       <!-- d11/m08 页题行：返回 + 心形 + 分类名（参考稿无独立「视频库」页名）。 -->
       <header v-if="state === 'ready'" class="cat-head">
-        <button type="button" class="cat-back" :aria-label="t('parent.library.backAria')" @click="goHome">
+        <button type="button" class="cat-back" :aria-label="t('parent.library.backAria')" @click="guideHome">
           <svg viewBox="6 3.5 11 17" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="m15 5-7 7 7 7" />
           </svg>
@@ -386,21 +380,23 @@ onMounted(() => {
                 </div>
               </div>
               <div class="meta-actions">
-                <button type="button" class="talk-button" @click="openTalk">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <path d="M20 11.5a7.5 7.5 0 0 1-11 6.6L4.5 19.5l1.4-4A7.5 7.5 0 1 1 20 11.5z" />
-                  </svg>
-                  <span>{{ t('parent.library.guideTalk') }}</span>
-                </button>
-                <button
-                  v-if="nextItem"
-                  type="button"
-                  class="next-button"
-                  :aria-label="t('parent.library.nextVideoAria')"
-                  @click="play(nextItem)"
-                >
-                  {{ itemTitle(nextItem) }}
-                </button>
+                <div class="meta-buttons">
+                  <button type="button" class="talk-button" @click="openTalk">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M20 11.5a7.5 7.5 0 0 1-11 6.6L4.5 19.5l1.4-4A7.5 7.5 0 1 1 20 11.5z" />
+                    </svg>
+                    <span>{{ t('parent.library.guideTalk') }}</span>
+                  </button>
+                  <button
+                    v-if="nextItem"
+                    type="button"
+                    class="next-button"
+                    :aria-label="t('parent.library.nextVideoAria')"
+                    @click="play(nextItem)"
+                  >
+                    {{ itemTitle(nextItem) }}
+                  </button>
+                </div>
                 <p class="meta-caption">{{ t('parent.library.minutesLeft', { n: remaining }) }}</p>
               </div>
             </div>
@@ -751,11 +747,15 @@ onMounted(() => {
   cursor: pointer;
 }
 
-/* 聊聊主钮 / 下一支描边钮 / 分钟小字（m08 全宽列）。 */
+/* 聊聊主钮 / 下一支描边钮 / 分钟小字（m08 全宽列；meta-buttons 摊平进网格）。 */
 .meta-actions {
   display: grid;
   gap: 10px;
   margin-top: 14px;
+}
+
+.meta-buttons {
+  display: contents;
 }
 
 .talk-button {
@@ -1173,8 +1173,10 @@ onMounted(() => {
     background: linear-gradient(180deg, var(--color-cat-page) 0%, var(--color-cat-page-alt) 100%);
   }
 
+  /* 桌面容器对齐 d11/d12 画布：max-width 1440 + border-box 48px 内边距 →
+     内容 1344（卡片 (1344-35)/2 = 654.5 ≈ d11 的 654；播放器 1244 居中 x=98）。 */
   .parent-page {
-    max-width: 1344px;
+    max-width: 1440px;
     padding: 0 48px 56px;
   }
 
@@ -1187,6 +1189,8 @@ onMounted(() => {
   .cat-back {
     width: 50px;
     height: 50px;
+    /* d11 的 chevron 描边 #4a6650（m08 是灰绿 #6b8570，移动端保留）。 */
+    color: var(--color-primary);
   }
 
   .cat-back svg {
@@ -1234,11 +1238,10 @@ onMounted(() => {
     font-weight: 600;
     color: var(--color-video-title);
     text-align: center;
+    /* 单行省略（-webkit-line-clamp 截断无省略号提示）。 */
     overflow: hidden;
     text-overflow: ellipsis;
-    display: -webkit-box;
-    -webkit-line-clamp: 1;
-    -webkit-box-orient: vertical;
+    white-space: nowrap;
   }
 
   .theater-screen {
@@ -1313,11 +1316,17 @@ onMounted(() => {
   .meta-actions {
     flex: none;
     display: flex;
-    flex-wrap: wrap;
-    justify-content: center;
+    flex-direction: column;
+    align-items: center;
+    gap: 0;
+    margin-top: 0;
+  }
+
+  /* d12：分钟小字居中在按钮组正下方（caption 盒 320 宽，中心对齐按钮组）。 */
+  .meta-buttons {
+    display: flex;
     align-items: flex-start;
     gap: 23px;
-    margin-top: 0;
   }
 
   .talk-button {
@@ -1347,7 +1356,6 @@ onMounted(() => {
   }
 
   .meta-caption {
-    flex-basis: 100%;
     margin-top: 8px;
     font-size: 20px;
     color: var(--color-video-caption);
