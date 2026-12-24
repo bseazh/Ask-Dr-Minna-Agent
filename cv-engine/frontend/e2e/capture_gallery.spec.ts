@@ -81,9 +81,9 @@ test.describe('m1 capture gallery', () => {
     await expectNoHorizontalOverflow(mp)
     await shoot(mp, 'm1_home_catalog_mobile')
 
-    // 4. toolbox, expanded inline since WP4.2 (the drawer is gone)
+    // 4. toolbox as the three fixed teaser cards (B1, reference d04/m02)
     await expect(mp.getByRole('heading', { name: '实用工具箱' })).toBeVisible({ timeout: 15_000 })
-    await expect(mp.locator('.tool-list .tool-row').first()).toBeVisible({ timeout: 15_000 })
+    await expect(mp.locator('.tool-teaser').first()).toBeVisible({ timeout: 15_000 })
     // Scroll the toolbox into view so the shot centers on the block.
     await mp.getByRole('heading', { name: '实用工具箱' }).scrollIntoViewIfNeeded()
     await expectNoHorizontalOverflow(mp)

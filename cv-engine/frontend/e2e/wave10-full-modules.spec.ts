@@ -23,7 +23,9 @@ const FIXTURE_DIR = path.resolve(new URL('.', import.meta.url).pathname, 'fixtur
 
 test.use({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 })
 
-test('parent home: cream header with reference nav, sign-out pill and quick ask', async ({ page }) => {
+test('parent home: cream header with reference nav, minutes hero and sign-out pill', async ({
+  page,
+}) => {
   const { token } = await createConsentedParent(page.request)
   await setParentToken(page, token)
   await page.goto('/parent')
@@ -38,16 +40,13 @@ test('parent home: cream header with reference nav, sign-out pill and quick ask'
   const navLinks = page.locator('.ph-nav-link')
   await expect(navLinks).toHaveCount(6)
 
-  // Quick ask Dr Minna: typing and pressing Enter routes to /parent/chat?q=.
-  const quickInput = page.getByTestId('quick-ask-input')
-  await expect(quickInput).toBeVisible()
-  await quickInput.fill('孩子不愿意分享怎么办')
-  await quickInput.press('Enter')
-  // TextChatPage seeds the question from ?q= then strips it from the URL,
-  // so only the landing path is asserted here.
-  await expect(page).toHaveURL(/\/parent\/chat/)
+  // B1 (D3): the quick-ask bar is gone — the eight fixed reference tiles and
+  // the minutes hero remain the home's interactive surface.
+  await expect(page.getByTestId('quick-ask-input')).toHaveCount(0)
+  await expect(page.getByTestId('home-category-card').first()).toBeVisible({ timeout: 15_000 })
+  await expect(page.getByTestId('home-category-card')).toHaveCount(8)
+  await expect(page.locator('.home-hero .talk-button')).toBeVisible()
 
-  await page.goto('/parent')
   await expect(page.getByTestId('site-footer')).toBeVisible()
   fs.mkdirSync(OUT_DIR, { recursive: true })
   await page.screenshot({ path: `${OUT_DIR}/w10_home_and_header.png` })
@@ -174,7 +173,10 @@ test.describe('mobile 375', () => {
     // R4 (A2): the minutes chip left the header — minutes live on the home
     // quota card / avatar-call pill / myplan line only.
     await expect(page.getByTestId('ph-minutes')).toHaveCount(0)
-    await expect(page.getByTestId('quick-ask-input')).toBeVisible()
+    // B1 (D3): no quick-ask bar on mobile either; the stacked reference flow
+    // (photo card + minutes card + eight tiles) fills the page instead.
+    await expect(page.getByTestId('quick-ask-input')).toHaveCount(0)
+    await expect(page.getByTestId('home-category-card').first()).toBeVisible({ timeout: 15_000 })
     // D1 (A2): phone navigation is the hamburger drawer — the WP4 bottom tab
     // bar is gone, and the header shows wordmark + hamburger only (m01).
     await expect(page.locator('.ph-nav')).toBeHidden()

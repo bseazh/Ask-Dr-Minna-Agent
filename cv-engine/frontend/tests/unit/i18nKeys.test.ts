@@ -20,9 +20,11 @@ const LOCALES = ['zh-CN', 'en-US', 'zh-TW'] as const
 const PINNED_LEAF_COUNTS: Record<(typeof LOCALES)[number], number> = {
   // A2 (2026-12-24): -5 parent.bottomNav.*, -1 parent.header.minutesLeft,
   // +3 header nav/signOutAction keys, +2 drawer, +4 footer, +1 placeholder.
-  'zh-CN': 1074,
-  'en-US': 1074,
-  'zh-TW': 1074,
+  // B1 (2026-12-24): +8 parent.home.cat* (library tiles) +3 parent.home.tool*
+  // (toolbox teasers; the two placeholder pages reuse the same titles).
+  'zh-CN': 1085,
+  'en-US': 1085,
+  'zh-TW': 1085,
 }
 
 /** Dot-joined paths of every leaf (non-object) value, e.g. `chat.task.status.running`. */

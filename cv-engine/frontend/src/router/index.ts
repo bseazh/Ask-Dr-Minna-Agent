@@ -56,6 +56,21 @@ const router = createRouter({
       name: 'parent-disclaimer',
       component: () => import('../pages/parent/DisclaimerPage.vue'),
     },
+    // ---- UI 对齐 B1：home 实用工具箱两张 teaser 卡的目的地。参考站有这两页
+    // （d15/m11 检查清单、d26/m20 视觉时间表说明），C3 / C4 建成前用居中
+    // 「建设中」占位卡顶住（标题由路由静态 props 注入 i18n key）。 ----
+    {
+      path: '/parent/checklist',
+      name: 'parent-checklist',
+      component: () => import('../pages/parent/ComingSoonPage.vue'),
+      props: { titleKey: 'parent.home.toolChecklist' },
+    },
+    {
+      path: '/parent/manual-schedule',
+      name: 'parent-manual-schedule',
+      component: () => import('../pages/parent/ComingSoonPage.vue'),
+      props: { titleKey: 'parent.home.toolSchedule' },
+    },
     {
       path: '/parent/library',
       name: 'parent-library',
@@ -244,6 +259,8 @@ installWave1Guards(router)
 const PARENT_CATALOG_ROUTES = new Set([
   '/parent',
   '/parent/about',
+  '/parent/checklist',
+  '/parent/manual-schedule',
   '/parent/library',
   '/parent/articles',
   '/parent/audio',
@@ -267,6 +284,8 @@ const ROUTE_TITLES: Record<string, string> = {
   '/login': 'parent.login.title',
   '/parent': 'parent.header.navHome',
   '/parent/about': 'parent.header.navAbout',
+  '/parent/checklist': 'parent.home.toolChecklist',
+  '/parent/manual-schedule': 'parent.home.toolSchedule',
   '/disclaimer': 'parent.login.disclaimerTitle',
   '/parent/chat': 'parent.textChat.title',
   '/parent/library': 'parent.library.title',
