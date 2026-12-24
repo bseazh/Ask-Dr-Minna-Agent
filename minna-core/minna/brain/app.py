@@ -756,6 +756,12 @@ async def chat(request: Request):
     # reading the client transcript verbatim.
     client_window=[{'role':m['role'],'content':str(m.get('content',''))[-400:]} for m in messages[-16:] if m.get('role') in ('user','assistant')]
     user=next((m['content'] for m in reversed(client_window) if m['role']=='user'),'')
+    # F18 (D-F18-2): the emergency gate below must scan the FULL last user
+    # message, not this 400-char tail — a keyword opening a long message sat
+    # outside the tail window and was never seen. Keep the untruncated
+    # original for the gate only; the window above stays the parsing source,
+    # untouched (messages' contents are validated as strings on entry).
+    user_full=next((m.get('content','') for m in reversed(messages) if m.get('role')=='user'),'')
     # Spec 17 BE-3: X-Minna-Language header wins, body language field is the
     # fallback; unknown/empty pins to zh-CN.
     language = normalize_language(
@@ -793,7 +799,7 @@ async def chat(request: Request):
     if re.search(
             r'自杀|自傷|自伤|杀死|正在受虐|(?<![不别])想死|suicide|kill myself'
             r'|自残|轻生|不想活|活着没意思|家暴|hurt myself|self-harm|end my life',
-            user, re.I):
+            user_full, re.I):
         answer=EMERGENCIES[language]
         # M14 linkage: report the high-risk turn to the duty desk. Fire-and-forget —
         # never blocks the emergency spoken line, and logs nothing but ids/codes.

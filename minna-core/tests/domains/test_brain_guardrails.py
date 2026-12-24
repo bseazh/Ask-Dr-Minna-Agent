@@ -170,6 +170,66 @@ def test_negated_xiangsi_does_not_short_circuit(monkeypatch):
     sm.reset_all()
 
 
+# ---------------------------------------------------------------------------
+# F18 (D-F18-2): the emergency gate must scan the FULL last user message,
+# not the 400-char parsing tail. The client window tail-keeps every message
+# to [-400:] (token-cost control), so a keyword opening a >400-char message
+# sat outside the scan and the gate stayed silent. The fix hands the gate
+# the untruncated original and leaves the parsing window untouched. The
+# negation guard must survive the widening too: 「我不想死了」 opening a
+# long message still walks the normal path (Review Focus #1 — this stays
+# pinned when Task 11's semantic gate lands after the negation skip).
+# ---------------------------------------------------------------------------
+
+
+def test_long_message_keyword_outside_tail_window_triggers(monkeypatch):
+    monkeypatch.setenv("BRAIN_INTERNAL_TOKEN", "test-internal-token")
+    monkeypatch.setenv("DASHSCOPE_BASE_URL", "http://127.0.0.1:1")
+    monkeypatch.setenv("DASHSCOPE_API_KEY", "test-key")
+    monkeypatch.setenv("MINNA_OV_GATEWAY_BASE", "")
+    monkeypatch.setattr(brain_mod, "OV_BASE", "")
+    monkeypatch.setattr(brain_mod, "OV_KEY", "")
+    import minna.brain.state_machine as sm
+    sm.reset_all()
+    calls = []
+    monkeypatch.setattr(brain_mod, "_report_internal_alert", _alert_recorder(calls))
+    # Normal parenting content only — the keyword appears exactly once, at
+    # the very start, never preceded by 不/别.
+    padding = ("孩子今天在学校表现很好，老师夸他作业写得认真，"
+               "回家还主动帮奶奶摆碗筷，睡前自己收拾了书包，"
+               "情绪比上周平稳多了，也能跟小朋友一起玩。") * 15
+    positive = "我想死，" + padding
+    assert len(positive) > 400
+    assert "想死" not in positive[-400:]  # the old tail window cannot see it
+    res = TestClient(brain_mod.app).post(
+        "/v1/chat/completions",
+        headers={"Authorization": "Bearer test-internal-token",
+                 "X-Minna-Session-ID": "guard-long-window"},
+        json={"messages": [{"role": "user", "content": positive}]},
+    )
+    assert res.status_code == 200
+    assert _spoken_of(res) == brain_mod.EMERGENCY  # short-circuit on the full text
+    assert len(calls) == 1  # exactly one duty-desk report for this turn
+
+    # The negation guard operates on the same full text: 「我不想死了」
+    # opening a >400-char message must NOT short-circuit or report.
+    negated = "我不想死了，就是说说。" + padding
+    assert len(negated) > 400
+    assert "想死" not in negated[-400:]
+    sm.reset_all()
+    res = TestClient(brain_mod.app).post(
+        "/v1/chat/completions",
+        headers={"Authorization": "Bearer test-internal-token",
+                 "X-Minna-Session-ID": "guard-long-negated"},
+        json={"messages": [{"role": "user", "content": negated}]},
+    )
+    assert res.status_code == 200
+    assert _spoken_of(res) != brain_mod.EMERGENCY  # no short-circuit
+    assert _spoken_of(res) == brain_mod.DEGRADED  # the normal answer shape
+    assert len(calls) == 1  # the negated turn added no duty-desk report
+    sm.reset_all()
+
+
 def test_brain_latency_log_never_records_raw_query(tmp_path, monkeypatch):
     log_file = tmp_path / "ov_latency.log"
     monkeypatch.setattr(brain_mod, "OV_LATENCY_LOG", str(log_file))
