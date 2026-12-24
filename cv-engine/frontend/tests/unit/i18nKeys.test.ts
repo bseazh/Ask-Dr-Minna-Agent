@@ -72,12 +72,15 @@ const PINNED_LEAF_COUNTS: Record<(typeof LOCALES)[number], number> = {
   //   → 1157 + 1 = 1158.
   //   merge(B12): 1184 + 1 = 1185.
 // C1 (2026-12-24): +3 parent.disclaimer.*（确认书页外壳：docTitle 标签题/
-  //   print 下载打印/acceptedNotice 已同意只读提示；正文逐字在 constants，
-  //   不占 i18n key，三语同步）→ 1157 + 3 = 1160.
+//   print 下载打印/acceptedNotice 已同意只读提示；正文逐字在 constants，
+//   不占 i18n key，三语同步）→ 1157 + 3 = 1160.
   //   merge(C1): 1185 + 3 = 1188.
-  'zh-CN': 1188,
-  'en-US': 1188,
-  'zh-TW': 1188,
+  // B13 (2026-12-24): +3 parent.notFound.*（404 兜底页 title/copy/backHome，
+  //   catch-all 路由 NotFoundPage；参考站无 404 屏，文案按现有惯例三语同步）
+  //   → 1188 + 3 = 1191.（随后 B13 死 key 清扫单独减，见下一条日期注释。）
+  'zh-CN': 1191,
+  'en-US': 1191,
+  'zh-TW': 1191,
 }
 
 /** Dot-joined paths of every leaf (non-object) value, e.g. `chat.task.status.running`. */

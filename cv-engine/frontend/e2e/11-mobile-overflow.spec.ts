@@ -19,8 +19,7 @@ import { createConsentedParent, setParentToken } from './helpers'
 // 跳过项（有意为之，非遗漏）：
 //   /parent/avatar-call/:id —— 路由带动态 session id，需要一条真实通话会话才
 //   能渲染；溢出检查由 B 系列通话相关任务在会话内自查。此处不设用例。
-//   /parent/about、/disclaimer —— A2 的「建设中」占位卡，C1/C2 做成正式页时
-//   各自把这两行加进本表。
+//   （/parent/about 与 /disclaimer 已由 C2/C1 转正入表；C4 五份手册由 B13 入表。）
 // ---------------------------------------------------------------------------
 
 interface GateRoute {
@@ -59,6 +58,14 @@ const ROUTES: GateRoute[] = [
   // C1：确认书真页（d20/m14）入闸——长正文段落是重点检查对象（占位期未在表；
   // 追加行，不动既有条目；auth=true 走已同意账号，验证只读态渲染）。
   { name: 'disclaimer', path: '/disclaimer', auth: true, gate: true },
+  // B13 (2026-12-24)：C4 五份手册入闸（/disclaimer 真页此前已入闸）。手册
+  // 正文是长段落 + 大标题，是 390 溢出的重点检查对象；C4 时已在 16-manual
+  // 里逐条量过 390，这里补进总表让冒烟闸常态覆盖。
+  { name: 'manual-zones', path: '/parent/manual-zones', auth: true, gate: true },
+  { name: 'manual-pride', path: '/parent/manual-pride', auth: true, gate: true },
+  { name: 'manual-planb', path: '/parent/manual-planb', auth: true, gate: true },
+  { name: 'manual-thermometer', path: '/parent/manual-thermometer', auth: true, gate: true },
+  { name: 'manual-schedule', path: '/parent/manual-schedule', auth: true, gate: true },
 ]
 
 const OVERFLOW_LIMIT = 392 // 390 视口 + 2px 取整容差

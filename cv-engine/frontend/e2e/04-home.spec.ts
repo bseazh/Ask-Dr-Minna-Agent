@@ -96,16 +96,18 @@ test.describe('B1 home · desktop 1440 (d01–d04)', () => {
     await page.getByTestId('home-category-card').first().click()
     await expect(page).toHaveURL(/\/parent\/library\?category=emotion_behavior/)
 
-    // Toolbox teasers → manual-schedule placeholder / toolbox / checklist placeholder.
+    // Toolbox teasers → REAL destinations since C3/C4 (B13 2026-12-24: the old
+    // 建设中 placeholder assertions here went stale when the placeholder pages
+    // were replaced — assert each destination actually renders now).
     await page.goto('/parent')
     await page.locator('.tool-teaser', { hasText: '视觉时间表' }).click()
     await expect(page).toHaveURL(/\/parent\/manual-schedule/)
-    await expect(page.getByText('建设中')).toBeVisible()
+    await expect(page.getByRole('heading', { level: 1, name: '视觉时间表' })).toBeVisible()
 
     await page.goto('/parent')
     await page.locator('.tool-teaser', { hasText: '孩子发展检查清单' }).click()
     await expect(page).toHaveURL(/\/parent\/checklist/)
-    await expect(page.getByText('建设中')).toBeVisible()
+    await expect(page.getByTestId('cl-title')).toContainText('孩子发展检查清单')
 
     await cleanupParent(request, token)
   })

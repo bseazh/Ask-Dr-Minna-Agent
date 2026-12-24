@@ -660,6 +660,13 @@ export const baseMessages = {
       placeholder: {
         title: '建设中',
       },
+      // ---- B13 (2026-12-24)：404 兜底页（/:pathMatch catch-all → NotFoundPage）。
+      // 参考站无 404 屏，zh 文案按现有惯例自拟，繁/EN 同步转写。 ----
+      notFound: {
+        title: '这一页不存在',
+        copy: '你访问的链接可能已过期，回到首页继续吧。',
+        backHome: '返回首页',
+      },
       // ---- C2 about（认识 Dr Minna，d07/m04；文案逐字取 texts/d07-about.json、
       // m04-about.json，两稿 zh 值一致；繁/EN 按现有翻译惯例） ----
       about: {
@@ -2008,6 +2015,12 @@ export const baseMessages = {
       placeholder: {
         title: 'Under construction',
       },
+      // ---- B13 (2026-12-24)：404 兜底页（同 zh，按现有翻译惯例转写）。 ----
+      notFound: {
+        title: 'Page not found',
+        copy: 'This link may be out of date — head back to the home page to continue.',
+        backHome: 'Back to home',
+      },
       // ---- C2 about（About Dr Minna，d07/m04；zh approved strings translated
       // per existing conventions; phone/WhatsApp lines mirror parent.footer） ----
       about: {
@@ -3345,6 +3358,12 @@ export const baseMessages = {
       },
       placeholder: {
         title: '建設中',
+      },
+      // ---- B13 (2026-12-24)：404 兜底页（同 zh，繁体按现有惯例转写）。 ----
+      notFound: {
+        title: '這一頁不存在',
+        copy: '你造訪的連結可能已過期，回首頁繼續吧。',
+        backHome: '返回首頁',
       },
       // ---- C2 about（認識 Dr Minna，d07/m04；繁体按 zh approved strings 转写） ----
       about: {

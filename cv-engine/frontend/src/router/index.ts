@@ -66,6 +66,13 @@ const router = createRouter({
       name: 'parent-library',
       component: () => import('../pages/parent/LibraryPage.vue'),
     },
+    // ---- B13 (2026-12-24): 未知路径兜底。参考语言的居中小卡 + 「返回首页」，
+    // 让拼错的链接不再是白屏/控制台报错。404 页本身不进守卫表（不需要登录）。 ----
+    {
+      path: '/:pathMatch(.*)*',
+      name: 'not-found',
+      component: () => import('../pages/parent/NotFoundPage.vue'),
+    },
     // ---- WP3b: parent article reader (list + one article, same page). ----
     {
       path: '/parent/articles',
@@ -286,6 +293,10 @@ const PARENT_CATALOG_ROUTES = new Set([
   '/parent/manual-pride',
   '/parent/manual-planb',
   '/parent/manual-thermometer',
+  // B13 (2026-12-24)：补回合并时掉行的第五份手册（视觉时间表）。它是 home
+  // d04 teaser 的目的地（ROUTE_TITLES 早已有标题行），缺这行会让未登录直访
+  // 直接渲染页面而不是去 /login——e2e/16-manual 已钉死这条守卫行为。
+  '/parent/manual-schedule',
 ])
 
 // Wave 11: the browser tab follows the route — the bare "frontend" build

@@ -19,7 +19,7 @@ import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { setLocale, type SupportedLocale } from '../../i18n'
-import { clearParentToken } from '../../services/parentAuth'
+import { clearParentToken, getParentToken } from '../../services/parentAuth'
 import { withdrawConsent } from '../../services/parentAuth'
 import { fetchParentMe, setParentPassword, type ParentMe } from '../../services/parentAccount'
 import { isWeakPassword } from '../../utils/passwordRules'
@@ -197,7 +197,10 @@ onMounted(async () => {
   }
   // The account capsule still needs the profile (masked phone / school);
   // the minutes badge it used to feed is gone from the header (R4).
-  me.value = await fetchParentMe()
+  // B13 (2026-12-24): only fetch with a token. The header also renders on the
+  // router catch-all 404 page (unguarded), and a tokenless /auth/me 401 was
+  // hijacking every unauthenticated render into the /login funnel.
+  if (getParentToken()) me.value = await fetchParentMe()
 })
 
 onUnmounted(() => {

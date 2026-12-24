@@ -57,3 +57,19 @@ test('five manual pages render the shared template on desktop and mobile', async
 
   await cleanupParent(request, token)
 })
+
+// B13 (2026-12-24)：守卫钉子。五份手册都走「无 token → /login?redirect=…」的
+// 目录守卫（PARENT_CATALOG_ROUTES）；合并时 /parent/manual-schedule 一行被
+// 掉过，未登录直访会直接渲染页面。逐条钉死五条路径，缺一行本测试就红。
+test('manual routes are guard-protected: unauthenticated visits land on /login', async ({
+  page,
+}) => {
+  for (const { id } of MANUALS) {
+    await page.goto(`/parent/manual-${id}`)
+    await page.waitForURL('**/login**', { timeout: 15_000 })
+    expect(
+      new URL(page.url()).searchParams.get('redirect'),
+      `/parent/manual-${id} must ride the redirect hint`,
+    ).toBe(`/parent/manual-${id}`)
+  }
+})

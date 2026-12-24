@@ -41,8 +41,10 @@ const tools = computed<CatalogItem[]>(() => catalog.value?.toolbox ?? [])
 const activeTool = computed<CatalogItem | null>(() => tools.value.find(tool => tool.id === activeId.value) ?? null)
 
 // Spec 12: entering from a live session (?from=session&session_id=...) turns
-// the back button into "返回继续聊天" so the parent returns to the same
-// conversation instead of the home page.
+// the back button into "返回继续聊天". B13 (2026-12-24): the target used to be
+// /session/:id — a route that was never registered (dead link, silent no-op
+// in the router). Text chat lives at /parent/chat (D3), so both the session
+// path and the toolbox hub now return there.
 const fromSession = computed(() => route.query.from === 'session')
 const sessionBackId = computed(() =>
   typeof route.query.session_id === 'string' ? route.query.session_id : '',
@@ -93,11 +95,8 @@ async function reloadActive(): Promise<void> {
 }
 
 function goBack(): void {
-  if (fromSession.value && sessionBackId.value) {
-    void router.push(`/session/${sessionBackId.value}`)
-    return
-  }
-  void router.push('/parent')
+  // B13：/session/:id 从未注册（死链）——「返回继续聊天」改指保留的文字聊天页。
+  void router.push('/parent/chat')
 }
 
 onMounted(() => {
