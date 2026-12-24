@@ -1929,9 +1929,13 @@ onUnmounted(() => {
   color: #2f6b4c;
 }
 
-/* ==================== Wave 13: desktop two-column call ==================== */
+/* ==================== Wave 13: desktop two-column call ====================
+   AM8 sweep (B12): the page-owned 900px query moves to the shell's 1280
+   breakpoint — 900–1279 (hamburger-header windows) now render the same
+   mobile composition instead of pairing a hamburger header with a desktop
+   two-column body. */
 
-@media (min-width: 900px) {
+@media (min-width: 1280px) {
   .voice-shell {
     max-width: 1020px;
   }

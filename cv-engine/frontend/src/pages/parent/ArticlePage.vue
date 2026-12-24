@@ -151,7 +151,7 @@ watch(articleId, id => {
           <ul v-else class="article-grid" data-testid="article-list" :aria-label="t('parent.articles.sectionAria')">
             <li v-for="item in list" :key="item.id">
               <button type="button" class="article-card" @click="open(item)">
-                <span class="article-cover" :style="cover(item) ? undefined : { background: 'linear-gradient(135deg, #dde9d5, #f0e9d8)' }">
+                <span class="article-cover" :class="{ 'article-cover--fallback': !cover(item) }">
                   <img v-if="cover(item)" :src="cover(item)" alt="" loading="lazy">
                   <span v-else class="article-cover-fallback">{{ title(item) }}</span>
                 </span>
@@ -170,17 +170,21 @@ watch(articleId, id => {
 </template>
 
 <style scoped>
+/* B12 modern 对齐（UI 对齐 07_WEBSITE）：颜色只引用 token（hex 闸：本页
+   24 → 0，含模板内联渐变改 CSS 类）；标题桌面宋体衬线（d13/d15 惯例）；
+   卡片 --radius-card/--shadow-card；AM8：页内 900px 断点并入壳 1280。
+   功能不动：列表/阅读双视图、骨架屏、未发布 404 兜底。 */
 .article-shell {
   min-height: 100dvh;
-  background: #f6f4ec;
+  background: var(--color-page);
 }
 
 .parent-page {
   max-width: 760px;
   margin: 0 auto;
   padding: 24px 18px 48px;
-  color: #294d39;
-  font-family: 'Noto Serif SC', 'Songti SC', serif;
+  color: var(--color-heading);
+  font-family: var(--font-sans);
   box-sizing: border-box;
 }
 
@@ -191,25 +195,24 @@ watch(articleId, id => {
 .page-mark,
 .reader-head .page-mark {
   margin: 0;
-  font-family: 'Azeret Mono', ui-monospace, monospace;
   font-size: 11px;
   letter-spacing: 0.18em;
   text-transform: uppercase;
-  color: #7d8b80;
+  color: var(--color-muted-soft);
 }
 
 .page-title {
   margin: 6px 0 0;
-  font-size: 24px;
-  color: #1b4332;
-  font-weight: 700;
+  font-size: var(--text-title);
+  color: var(--color-heading);
+  font-weight: 600;
 }
 
 .page-sub {
   margin: 6px 0 0;
-  font-size: 13px;
+  font-size: var(--text-note);
   line-height: 1.6;
-  color: #6b7a6f;
+  color: var(--color-body);
 }
 
 /* ---- reading view ---- */
@@ -221,26 +224,26 @@ watch(articleId, id => {
   margin: 8px 0 0;
   font-size: 26px;
   line-height: 1.4;
-  color: #1b4332;
-  font-weight: 700;
+  color: var(--color-heading);
+  font-weight: 600;
 }
 
 .reader-summary {
   margin: 10px 0 0;
   font-size: 14px;
   line-height: 1.7;
-  color: #6b7a6f;
+  color: var(--color-body);
 }
 
 .reader-cover {
   width: 100%;
-  border-radius: 18px;
+  border-radius: var(--radius-card);
   display: block;
   margin-bottom: 16px;
 }
 
 .reader-body {
-  border-top: 1px solid #e3ddc9;
+  border-top: 1px solid var(--color-border);
   padding-top: 18px;
 }
 
@@ -248,7 +251,7 @@ watch(articleId, id => {
   margin: 0 0 16px;
   font-size: 15px;
   line-height: 1.9;
-  color: #2f4a3a;
+  color: var(--color-body);
 }
 
 .back-button {
@@ -267,20 +270,21 @@ watch(articleId, id => {
 
 .article-card {
   width: 100%;
-  border: 1px solid #e3ddc9;
-  border-radius: 18px;
-  background: #fffdf7;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-card);
+  background: var(--color-card);
+  box-shadow: var(--shadow-card);
   padding: 0;
   overflow: hidden;
   font-family: inherit;
   text-align: left;
   cursor: pointer;
-  transition: transform 120ms ease, box-shadow 120ms ease;
+  transition: transform 120ms ease, border-color 120ms ease;
 }
 
 .article-card:hover {
   transform: translateY(-2px);
-  box-shadow: 0 12px 26px rgba(27, 67, 50, 0.12);
+  border-color: var(--color-primary);
 }
 
 .article-cover {
@@ -288,6 +292,11 @@ watch(articleId, id => {
   display: block;
   aspect-ratio: 16 / 9;
   overflow: hidden;
+}
+
+/* 无封面时的占位底：token 渐变（原模板内联 hex 改入 CSS，hex 闸归零）。 */
+.article-cover--fallback {
+  background: linear-gradient(135deg, var(--color-chip-bg), var(--color-note-bg));
 }
 
 .article-cover img {
@@ -306,7 +315,7 @@ watch(articleId, id => {
   place-items: center;
   padding: 12px;
   text-align: center;
-  color: #294d39;
+  color: var(--color-heading);
   font-size: 12.5px;
   line-height: 1.5;
   font-weight: 600;
@@ -321,7 +330,7 @@ watch(articleId, id => {
   display: block;
   font-size: 14.5px;
   line-height: 1.5;
-  color: #1b4332;
+  color: var(--color-heading);
   font-weight: 600;
 }
 
@@ -330,25 +339,26 @@ watch(articleId, id => {
   margin-top: 5px;
   font-size: 12px;
   line-height: 1.6;
-  color: #6b7a6f;
+  color: var(--color-body);
 }
 
 .article-read {
   display: inline-block;
   margin-top: 10px;
-  border: 1px solid #cfe0cf;
-  border-radius: 999px;
-  background: #e7f2e4;
-  color: #2f6b4c;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-pill);
+  background: var(--color-mint-panel);
+  color: var(--color-primary);
   font-size: 11.5px;
   padding: 3px 11px;
 }
 
+/* 描边胶囊按参考惯例走主绿描边（d09/B4 语言）。 */
 .ghost-button {
-  border: 1px solid #3f7a5e;
-  border-radius: 999px;
+  border: 1px solid var(--color-primary);
+  border-radius: var(--radius-pill);
   background: transparent;
-  color: #3f7a5e;
+  color: var(--color-primary);
   font-family: inherit;
   font-size: 13px;
   padding: 7px 16px;
@@ -362,7 +372,7 @@ watch(articleId, id => {
 
 .skeleton {
   border-radius: 12px;
-  background: #e4e9dd;
+  background: var(--color-border);
   animation: pulse 1.4s ease-in-out infinite;
 }
 
@@ -380,16 +390,19 @@ watch(articleId, id => {
   margin: 14px 0;
   font-size: 13px;
   line-height: 1.6;
-  color: #6b7a6f;
+  color: var(--color-body);
 }
 
 .empty-text {
   margin: 0;
   font-size: 13px;
-  color: #6b7a6f;
+  color: var(--color-body);
 }
 
-@media (min-width: 900px) {
+/* AM8 sweep：页内 900px 查询并入壳的 1280/1279 —— 900–1279（汉堡头
+   窗口）渲染与手机一致的单列版式；桌面宽栏/衬线标题只属于 ≥1280，
+   列表走双列卡栅（参考卡片语言），阅读视图保持舒适单列。 */
+@media (min-width: 1280px) {
   .parent-page {
     max-width: 1080px;
     padding: 30px 32px 56px;
@@ -399,6 +412,21 @@ watch(articleId, id => {
   .reader {
     max-width: 720px;
     margin: 0 auto;
+  }
+
+  .article-grid {
+    grid-template-columns: 1fr 1fr;
+    gap: 16px;
+  }
+
+  .page-title,
+  .reader-title {
+    font-family: var(--font-serif);
+    font-weight: 700;
+  }
+
+  .page-title {
+    font-size: 34px;
   }
 }
 

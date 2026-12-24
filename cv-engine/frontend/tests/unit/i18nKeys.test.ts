@@ -67,9 +67,13 @@ const PINNED_LEAF_COUNTS: Record<(typeof LOCALES)[number], number> = {
   //   分钟小字 = texts/d12.caption 逐字、返回/下一支无障碍标签，三语同步）
   //   → 1157 + 4 = 1161.
   //   merge(B11): 1180 + 4 = 1184.
-  'zh-CN': 1184,
-  'en-US': 1184,
-  'zh-TW': 1184,
+// B12 (2026-12-24): +1 parent.textChat.titleShort（文字聊天页顶返回+短标题
+  //   「文字」，plan B12 modern 对齐；无参考稿页沿用现有 zh 文案惯例，三语同步）
+  //   → 1157 + 1 = 1158.
+  //   merge(B12): 1184 + 1 = 1185.
+  'zh-CN': 1185,
+  'en-US': 1185,
+  'zh-TW': 1185,
 }
 
 /** Dot-joined paths of every leaf (non-object) value, e.g. `chat.task.status.running`. */
