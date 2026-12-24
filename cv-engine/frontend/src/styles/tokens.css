@@ -1,37 +1,41 @@
 /*
- * 全站设计变量（Intent 附录 C：界面设计准则）。
- * 九色取客户原型主题 B（暖绿）；换任何颜色只改这里，不要在页面里写十六进制字面量。
+ * 全站设计变量（UI 对齐 07_WEBSITE：值取客户参考站采样，kit.tsx COLORS + replica screens）。
+ * 换任何颜色只改这里，不要在页面里写十六进制字面量 ——
+ * scripts/ci.sh 的 hex-literal ratchet 闸强制执行（存量放行，只减不增）。
  */
 
 :root {
-  /* ---- 色板 ---- */
-  --color-primary: #2b5c2e; /* 主按钮 */
-  --color-primary-active: #1b4332; /* 主按钮按压态 / 深绿面板（后台侧栏） */
-  --color-heading: #2c5026; /* 标题 */
-  --color-body: #213f22; /* 正文 */
-  --color-secondary: #556b50; /* 次要文字 */
-  --color-page: #f5ede0; /* 页面底色 */
-  --color-card: #fffcf8; /* 卡片 */
-  --color-panel: #f9eede; /* 浅底面板 */
-  --color-border: #c8ceba; /* 边框 */
+  /* ---- 色板（07_WEBSITE src/kit.tsx 采样） ---- */
+  --color-primary: #4a6650; /* 主按钮（sage）；参考站「描边」同色 */
+  --color-primary-active: #3f5a45; /* 主按钮按压态 / 深绿面板（后台侧栏） */
+  --color-heading: #2f3b31; /* 标题（ink） */
+  --color-body: #6b6f68; /* 正文（grey） */
+  --color-secondary: #6b6f68; /* 次要文字（参考站正文同为 grey） */
+  --color-page: #f7f3ec; /* 页面底色（cream） */
+  --color-card: #fdfaf4; /* 卡片 */
+  --color-panel: #fefdfb; /* 浅底面板（卡片面更亮一档） */
+  --color-border: #e4ddd1; /* 边框/细线（line） */
+  --color-footer: #4b654f; /* 页脚深绿（桌面 d05） */
+  --color-footer-mobile: #586c57; /* 页脚深绿（移动 m02） */
   --color-urgent: #9b4a3c; /* 紧急（砖红） */
   --color-urgent-active: #8a4030; /* 紧急按钮按压态 */
   --color-urgent-bg: #f7e8de; /* 紧急提示底 */
   --color-urgent-border: #e0c5ac; /* 紧急提示边框 */
+  --color-brick: #9b4a3c; /* 砖红强调（brick，与紧急同值：参考站命名） */
 
-  /* ---- 功能色（九色覆盖不到的语义） ---- */
+  /* ---- 功能色（参考站未采样处沿用旧值；警示底取 d14 banner 采样） ---- */
   --color-warn: #8a6d3b; /* 提醒文字（黄褐） */
-  --color-warn-bg: #f9f1dd; /* 提醒底 */
+  --color-warn-bg: #faecd6; /* 警示底 */
   --color-warn-border: #e6cf9d; /* 提醒边框 */
   --color-success: #2d6a4f; /* 成功 / 在线状态点 */
   --color-success-on-dark: #74c69d; /* 深底上的成功点 */
   --color-disabled: #9db8a6; /* 禁用按钮底 */
   --color-stage: #14241b; /* 视频舞台深底 */
 
-  /* ---- 字体 ---- */
-  --font-serif: 'Noto Serif SC', 'Songti SC', Georgia, serif; /* 标题衬线 */
-  --font-sans: 'Inter', 'PingFang SC', system-ui, -apple-system, sans-serif; /* 正文无衬线 */
-  --font-mono: 'Azeret Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; /* 只给计时数字 */
+  /* ---- 字体（系统栈，2026-12 起去掉 Google Fonts CDN） ---- */
+  --font-serif: 'Iowan Old Style', Georgia, 'Songti SC', serif; /* 标题衬线 */
+  --font-sans: 'PingFang SC', system-ui, sans-serif; /* 正文无衬线 */
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; /* 只给计时数字 */
 
   /* ---- 字号 ---- */
   --text-display: 32px; /* 大标题 */
@@ -44,5 +48,5 @@
   --radius-pill: 999px; /* 胶囊按钮 */
 
   /* ---- 阴影 ---- */
-  --shadow-card: 0 8px 24px rgba(43, 92, 46, 0.08); /* 卡片柔阴影 */
+  --shadow-card: 0 8px 24px rgba(120, 100, 70, 0.1); /* 卡片柔阴影（暖褐，m08 卡片采样） */
 }

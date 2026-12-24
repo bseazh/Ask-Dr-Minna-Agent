@@ -20,6 +20,10 @@ else
   echo "=== Voice-agent tests: SKIP (no .venv; CI 有独立 job；本地先按该目录 README 建 venv) ==="
 fi
 step "Frontend type-check + unit + build" bash -c "cd '$ROOT/cv-engine/frontend' && npm run type-check && npx vitest run && npm run build"
+# UI 对齐约束 2 反回潮闸：src/pages src/components 禁止新增十六进制色字面量，
+# 色值一律写进 src/styles/tokens.css（白名单=token 文件与 scripts/，均不在扫描路径内）。
+# 存量（A1 时点 2026-12-24：30 文件 1205 处）按基线放行，只许减不许增；改版页面随改随降基线。
+step "Frontend hex-literal ratchet" bash -c "cd '$ROOT/cv-engine/frontend' && n=\$(grep -rEn '#[0-9a-fA-F]{6}' src/pages src/components --include='*.vue' --include='*.ts' | wc -l | tr -d ' ') && echo \"hex literals in src/pages+src/components: \$n (baseline 1205, 只减不增)\" && [ \"\$n\" -le 1205 ]"
 step "Cross-service contracts" bash -c "cd '$ROOT' && cv-engine/.venv/bin/python -m pytest tests/contract -q -p no:cacheprovider"
 step "Docs index" bash -c "cd '$ROOT' && python3 -I scripts/check_docs_index.py"
 step "Spec matrix" bash -c "cd '$ROOT' && python3 -I scripts/check_spec_matrix.py"

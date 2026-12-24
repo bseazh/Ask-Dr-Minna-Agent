@@ -1,8 +1,8 @@
-@import url('https://fonts.googleapis.com/css2?family=Azeret+Mono:wght@400;500;600;700&family=Inter:wght@400;500;600;700;800;900&family=Noto+Serif+SC:wght@600;700;900&display=swap');
+/* 字体=系统栈（tokens.css 三族；2026-12 UI 对齐起不再加载 Google Fonts CDN）。 */
 @import "tailwindcss";
 
 /*
- * 设计变量在 src/styles/tokens.css（Intent 附录 C 九色暖绿主题 + 字体三族），
+ * 设计变量在 src/styles/tokens.css（UI 对齐 07_WEBSITE 采样暖绿主题 + 字体三族），
  * 由 main.ts 引入；本文件只放全局基础样式，颜色一律引用变量，不写字面量。
  */
 

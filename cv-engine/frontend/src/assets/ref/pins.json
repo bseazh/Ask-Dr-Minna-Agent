@@ -1,0 +1,962 @@
+{
+  "d01-portrait": {
+    "src": "d01-portrait.jpg",
+    "size": [
+      1066,
+      892
+    ],
+    "visible": [
+      0,
+      0,
+      1066,
+      892
+    ],
+    "hasTransparency": false,
+    "hash": "f79c8a387acee925d7a70c8401c74b1bba49552e3d340a453fe4c3459be2af47"
+  },
+  "d03-photo": {
+    "src": "d03-photo.jpg",
+    "size": [
+      1536,
+      1014
+    ],
+    "visible": [
+      0,
+      0,
+      1536,
+      1014
+    ],
+    "hasTransparency": false,
+    "hash": "7234593ab90490fda7467b33eade96091af1b314a073916327a657a8d597d5a9"
+  },
+  "d04-behaviour": {
+    "src": "d04-behaviour.jpg",
+    "size": [
+      1049,
+      1024
+    ],
+    "visible": [
+      0,
+      0,
+      1049,
+      1024
+    ],
+    "hasTransparency": false,
+    "hash": "3bb9c2f948edb5621c5239088fb6eb4438b66582d5779f4e58475faaaa4084ba"
+  },
+  "d04-checklist": {
+    "src": "d04-checklist.jpg",
+    "size": [
+      1049,
+      1024
+    ],
+    "visible": [
+      0,
+      0,
+      1049,
+      1024
+    ],
+    "hasTransparency": false,
+    "hash": "5aea41524125ff02d142938e75549fba746a9bb94e08dc44c040471a3f0cbc27"
+  },
+  "d04-schedule": {
+    "src": "d04-schedule.jpg",
+    "size": [
+      1049,
+      1024
+    ],
+    "visible": [
+      0,
+      0,
+      1049,
+      1024
+    ],
+    "hasTransparency": false,
+    "hash": "21fc78848ee216d86635127db04b740f6dbe112ea4db4ef33ea1ec96cbcef960"
+  },
+  "d06-portrait": {
+    "src": "d06-portrait.jpg",
+    "size": [
+      625,
+      702
+    ],
+    "visible": [
+      0,
+      0,
+      625,
+      702
+    ],
+    "hasTransparency": false,
+    "hash": "b70c683cdb019e4968540fdf33b0ac7a9b12b764af5337b34e0ae4307863b719"
+  },
+  "d07-portrait": {
+    "src": "d07-portrait.jpg",
+    "size": [
+      482,
+      715
+    ],
+    "visible": [
+      0,
+      0,
+      482,
+      715
+    ],
+    "hasTransparency": false,
+    "hash": "d2d99288b8270653bb03221e0147cf48a82ee0024320eeb0f3f98f200fdf2fe1"
+  },
+  "d09-portrait": {
+    "src": "d09-portrait.jpg",
+    "size": [
+      1197,
+      612
+    ],
+    "visible": [
+      0,
+      0,
+      1197,
+      612
+    ],
+    "hasTransparency": false,
+    "hash": "ec5a936bf16a9f681048124fd1075b27187a50342624fce3f75e9bd824717635"
+  },
+  "d10-portrait": {
+    "src": "d10-portrait.jpg",
+    "size": [
+      371,
+      413
+    ],
+    "visible": [
+      0,
+      0,
+      371,
+      413
+    ],
+    "hasTransparency": false,
+    "hash": "82722bdad833d36a9fba737be23d5d0b8ceae694ba16ced7539e266e025dc759"
+  },
+  "d11-card1": {
+    "src": "d11-card1.jpg",
+    "size": [
+      1672,
+      879
+    ],
+    "visible": [
+      0,
+      0,
+      1672,
+      879
+    ],
+    "hasTransparency": false,
+    "hash": "8a50a7737916a25e406125c0e534c1567283a1d5185ac24fe33bdea5227cdf7e"
+  },
+  "d11-card2": {
+    "src": "d11-card2.jpg",
+    "size": [
+      1522,
+      799
+    ],
+    "visible": [
+      0,
+      0,
+      1522,
+      799
+    ],
+    "hasTransparency": false,
+    "hash": "1a0941ef0857381b311bbcfb252242d091dc1591cf14505e3b46bdda897e1960"
+  },
+  "d12-portrait": {
+    "src": "d12-portrait.jpg",
+    "size": [
+      700,
+      700
+    ],
+    "visible": [
+      0,
+      0,
+      700,
+      700
+    ],
+    "hasTransparency": false,
+    "hash": "937cd358a19f0789c894dae740ac2e19cf50b94f5183d06730e465e5947719a3"
+  },
+  "d12-video": {
+    "src": "d12-video.jpg",
+    "size": [
+      1514,
+      535
+    ],
+    "visible": [
+      0,
+      0,
+      1514,
+      535
+    ],
+    "hasTransparency": false,
+    "hash": "9bc670c27a2a5896565a2956560b0b29d01fbf362f5ede2e0babd4187a4b5745"
+  },
+  "d13-bg": {
+    "src": "d13-bg.jpg",
+    "size": [
+      1440,
+      810
+    ],
+    "visible": [
+      0,
+      0,
+      1440,
+      810
+    ],
+    "hasTransparency": false,
+    "hash": "37e5311cbf1c5ae4e96bd0ab5300c9854719cc4cd97e15b221866db76a3758fb"
+  },
+  "d14-video": {
+    "src": "d14-video.jpg",
+    "size": [
+      1286,
+      426
+    ],
+    "visible": [
+      0,
+      0,
+      1286,
+      426
+    ],
+    "hasTransparency": false,
+    "hash": "3e37c2e1dd1ceb6707e4903504a27c1066ad01f43a96e44708bbd9d747bd9008"
+  },
+  "d16-portrait": {
+    "src": "d16-portrait.jpg",
+    "size": [
+      830,
+      736
+    ],
+    "visible": [
+      0,
+      0,
+      830,
+      736
+    ],
+    "hasTransparency": false,
+    "hash": "4ef0eaaca342835b6f1eba5cf4b6e09716e6592f2c1da89c96ced6836a58f085"
+  },
+  "decor-leaves": {
+    "src": "decor-leaves.png",
+    "size": [
+      1024,
+      1486
+    ],
+    "visible": [
+      0,
+      0,
+      1024,
+      1486
+    ],
+    "hasTransparency": true,
+    "hash": "0435fb87af2201807bdf7aedf537d5e77880ca5a9a29efc23cc56aa6e2ca1a79"
+  },
+  "icon-ai-head": {
+    "src": "icon-ai-head.png",
+    "size": [
+      566,
+      636
+    ],
+    "visible": [
+      0,
+      0,
+      566,
+      636
+    ],
+    "hasTransparency": true,
+    "hash": "6f9ad869a0e43509297dd59b09ce5d62dd431bb69de011fb9b3ce14fe964f544"
+  },
+  "icon-book": {
+    "src": "icon-book.png",
+    "size": [
+      755,
+      625
+    ],
+    "visible": [
+      0,
+      0,
+      755,
+      625
+    ],
+    "hasTransparency": true,
+    "hash": "2e1b790b8e168636e45c5168499cd616a373767dd204c30e9b710e8306cfe354"
+  },
+  "icon-brain": {
+    "src": "icon-brain.png",
+    "size": [
+      922,
+      870
+    ],
+    "visible": [
+      0,
+      0,
+      922,
+      870
+    ],
+    "hasTransparency": true,
+    "hash": "db5eaaeca3c1394c31d0e202df32eb8792e98a177879de8cd3dcbe3a6378230f"
+  },
+  "icon-cap": {
+    "src": "icon-cap.png",
+    "size": [
+      850,
+      666
+    ],
+    "visible": [
+      0,
+      0,
+      850,
+      666
+    ],
+    "hasTransparency": true,
+    "hash": "abca492eea1b1a2f9e36a2f251d7a9794e10f74ee8f11e7861b32aa0eb08c03a"
+  },
+  "icon-group": {
+    "src": "icon-group.png",
+    "size": [
+      890,
+      699
+    ],
+    "visible": [
+      0,
+      0,
+      890,
+      699
+    ],
+    "hasTransparency": true,
+    "hash": "38c0050a94841c475037c85b5fd5d0f193902abf16092ca6a693c0bdfa58bddc"
+  },
+  "icon-heart": {
+    "src": "icon-heart.png",
+    "size": [
+      918,
+      816
+    ],
+    "visible": [
+      0,
+      0,
+      918,
+      816
+    ],
+    "hasTransparency": true,
+    "hash": "a86569d86812d248b700e6330e2aebfada6894d2b0538c9b1ca885c8ca560b71"
+  },
+  "icon-hourglass": {
+    "src": "icon-hourglass.png",
+    "size": [
+      545,
+      753
+    ],
+    "visible": [
+      0,
+      0,
+      545,
+      753
+    ],
+    "hasTransparency": true,
+    "hash": "f6a3b26795647604c28e888a67128a50d0ff570609f296f0279cf173952c5810"
+  },
+  "icon-monitor": {
+    "src": "icon-monitor.png",
+    "size": [
+      876,
+      756
+    ],
+    "visible": [
+      0,
+      0,
+      876,
+      756
+    ],
+    "hasTransparency": true,
+    "hash": "a414c333ffbd5eb839b58947d79c30ca96a7edf9ce05ffb50ae0696dcce465b5"
+  },
+  "icon-parents": {
+    "src": "icon-parents.png",
+    "size": [
+      909,
+      767
+    ],
+    "visible": [
+      0,
+      0,
+      909,
+      767
+    ],
+    "hasTransparency": true,
+    "hash": "ede558f83cfd8fd77d9db7be84d6d6a4160ec6e9eea05c761eade5dc22297196"
+  },
+  "icon-people": {
+    "src": "icon-people.png",
+    "size": [
+      844,
+      611
+    ],
+    "visible": [
+      0,
+      0,
+      844,
+      611
+    ],
+    "hasTransparency": true,
+    "hash": "b97f0dccc1749fd6ebc74ab0912cc2d230f1d312e6f5836422d75e53df65c269"
+  },
+  "icon-plan-leaf": {
+    "src": "icon-plan-leaf.png",
+    "size": [
+      690,
+      618
+    ],
+    "visible": [
+      0,
+      0,
+      690,
+      618
+    ],
+    "hasTransparency": true,
+    "hash": "15181bb7d82d057fc32fd5a0acd0567ac5ef20bd7a73ee50b2f2f7460395d17c"
+  },
+  "icon-plan-sprig": {
+    "src": "icon-plan-sprig.png",
+    "size": [
+      764,
+      715
+    ],
+    "visible": [
+      0,
+      0,
+      764,
+      715
+    ],
+    "hasTransparency": true,
+    "hash": "d2343a8d5e781bbb23e447057a2504e3e3ba4b3c0c2af7b7ab154313978aebba"
+  },
+  "icon-puzzle": {
+    "src": "icon-puzzle.png",
+    "size": [
+      864,
+      866
+    ],
+    "visible": [
+      0,
+      0,
+      864,
+      866
+    ],
+    "hasTransparency": true,
+    "hash": "6e226e49e050ec227e8ef979332444262344ab4bcc2ac185814f655527ff2875"
+  },
+  "icon-shield-lock": {
+    "src": "icon-shield-lock.png",
+    "size": [
+      779,
+      948
+    ],
+    "visible": [
+      0,
+      0,
+      779,
+      948
+    ],
+    "hasTransparency": true,
+    "hash": "ae004a13e983652a9b97fa82d4559b47c7515f193ad2dd726111944137133259"
+  },
+  "icon-wifi-off": {
+    "src": "icon-wifi-off.png",
+    "size": [
+      915,
+      719
+    ],
+    "visible": [
+      0,
+      0,
+      915,
+      719
+    ],
+    "hasTransparency": true,
+    "hash": "12ac459dc32eacf0006936d9f374a7985223b0db1cfa3958a2b9b09ba4b37654"
+  },
+  "logo-leaf": {
+    "src": "logo-leaf.png",
+    "size": [
+      653,
+      563
+    ],
+    "visible": [
+      0,
+      0,
+      653,
+      563
+    ],
+    "hasTransparency": true,
+    "hash": "f61a38ad8e4f806f186a57b837cfc3f65cf22656d6f733a85e8a3eb51c556663"
+  },
+  "m01-portrait": {
+    "src": "m01-portrait.jpg",
+    "size": [
+      742,
+      378
+    ],
+    "visible": [
+      0,
+      0,
+      742,
+      378
+    ],
+    "hasTransparency": false,
+    "hash": "8cad8b732907657ba485c5e3ba8ea3dd81cc39109953cba1c6dabdbac99b13a9"
+  },
+  "m02-headphones": {
+    "src": "m02-headphones.jpg",
+    "size": [
+      652,
+      380
+    ],
+    "visible": [
+      0,
+      0,
+      652,
+      380
+    ],
+    "hasTransparency": false,
+    "hash": "df0073d78292c55edd8413645481294a690e35336d2289774e177fcf15628d0b"
+  },
+  "m02-tool-1": {
+    "src": "m02-tool-1.jpg",
+    "size": [
+      642,
+      254
+    ],
+    "visible": [
+      0,
+      0,
+      642,
+      254
+    ],
+    "hasTransparency": false,
+    "hash": "e5ffee7dcf5bb7b5a07172c6bce88a04f75f8f5bd83b1bb5ceb89f95ff698476"
+  },
+  "m02-tool-2": {
+    "src": "m02-tool-2.jpg",
+    "size": [
+      642,
+      254
+    ],
+    "visible": [
+      0,
+      0,
+      642,
+      254
+    ],
+    "hasTransparency": false,
+    "hash": "232e7aa8127033d672bac3f8db3667dda5747b2a9f87677c23a0404a6e80cab6"
+  },
+  "m02-tool-3": {
+    "src": "m02-tool-3.jpg",
+    "size": [
+      642,
+      254
+    ],
+    "visible": [
+      0,
+      0,
+      642,
+      254
+    ],
+    "hasTransparency": false,
+    "hash": "e5c3017b6a962d7909cf6a37227fa7897009439416da00d235d6d14098493d74"
+  },
+  "m03-portrait": {
+    "src": "m03-portrait.jpg",
+    "size": [
+      730,
+      565
+    ],
+    "visible": [
+      0,
+      0,
+      730,
+      565
+    ],
+    "hasTransparency": false,
+    "hash": "5ebf534847b5d23aaac60416acbfe19703154f94989e9ce9d085e4a92af12d9d"
+  },
+  "m04-portrait": {
+    "src": "m04-portrait.jpg",
+    "size": [
+      577,
+      478
+    ],
+    "visible": [
+      0,
+      0,
+      577,
+      478
+    ],
+    "hasTransparency": false,
+    "hash": "38db559153e770b164eb89d5fa85a00e11aebbb5fcc60e2a1f56b735ead00c0e"
+  },
+  "m06-portrait": {
+    "src": "m06-portrait.jpg",
+    "size": [
+      730,
+      1092
+    ],
+    "visible": [
+      0,
+      0,
+      730,
+      1092
+    ],
+    "hasTransparency": false,
+    "hash": "78beb36bbc2d7c71c36d118e121a9229be9dec897c69c222f19bc272bdc317c3"
+  },
+  "m07-portrait": {
+    "src": "m07-portrait.jpg",
+    "size": [
+      138,
+      138
+    ],
+    "visible": [
+      0,
+      0,
+      138,
+      138
+    ],
+    "hasTransparency": false,
+    "hash": "7503628c1f83a7bfbeab5694e13253b5a05a5b06bf55806c4af4a77f9088c4c1"
+  },
+  "m08-player": {
+    "src": "m08-player.jpg",
+    "size": [
+      1067,
+      656
+    ],
+    "visible": [
+      0,
+      0,
+      1067,
+      656
+    ],
+    "hasTransparency": false,
+    "hash": "9f775e779f7f604f5b4adc9aa0b79f9ee110edf5f050fc81559f149c69c3776d"
+  },
+  "m08-portrait-card": {
+    "src": "m08-portrait-card.jpg",
+    "size": [
+      528,
+      528
+    ],
+    "visible": [
+      0,
+      0,
+      528,
+      528
+    ],
+    "hasTransparency": false,
+    "hash": "97c73b04db188dde36c1b3680af34e00b85bec9b7fab2c367854756f6917163e"
+  },
+  "m08-thumb": {
+    "src": "m08-thumb.jpg",
+    "size": [
+      1141,
+      703
+    ],
+    "visible": [
+      0,
+      0,
+      1141,
+      703
+    ],
+    "hasTransparency": false,
+    "hash": "5fb2309f036546fd5d4c5a04fa5973b28a16d0eb42694a04ac23f567d818e6bb"
+  },
+  "m09-photo": {
+    "src": "m09-photo.jpg",
+    "size": [
+      1141,
+      1024
+    ],
+    "visible": [
+      0,
+      0,
+      1141,
+      1024
+    ],
+    "hasTransparency": false,
+    "hash": "28766b7f7438a5a032514ea3470bb49ba87cf631fb56893358a4b7e0cd44dde9"
+  },
+  "m10-video": {
+    "src": "m10-video.jpg",
+    "size": [
+      1228,
+      874
+    ],
+    "visible": [
+      0,
+      0,
+      1228,
+      874
+    ],
+    "hasTransparency": false,
+    "hash": "de54ab3dadc786e830a713032c12861e65e59b57793efa09cc6f856d26d92e71"
+  },
+  "m12-portrait": {
+    "src": "m12-portrait.jpg",
+    "size": [
+      600,
+      600
+    ],
+    "visible": [
+      0,
+      0,
+      600,
+      600
+    ],
+    "hasTransparency": false,
+    "hash": "869e313ebce78c7901406fcd681fa5314d6dc5f3ed1556bb59acd12581edd2a8"
+  },
+  "photo-fridge-schedule": {
+    "src": "photo-fridge-schedule.jpg",
+    "size": [
+      1536,
+      656
+    ],
+    "visible": [
+      0,
+      0,
+      1536,
+      656
+    ],
+    "hasTransparency": false,
+    "hash": "743ece43cb69452a0ca97e851e1629bfa7bcdd96cbaa3ea79127507d420b4627"
+  },
+  "photo-headphones-tall": {
+    "src": "photo-headphones-tall.jpg",
+    "size": [
+      1536,
+      1024
+    ],
+    "visible": [
+      0,
+      0,
+      1536,
+      1024
+    ],
+    "hasTransparency": false,
+    "hash": "da0816fb34cea4336f260894db3bcd8f2ffffdc9d825d80661891b9650f5c75b"
+  },
+  "photo-headphones-wide": {
+    "src": "photo-headphones-wide.jpg",
+    "size": [
+      1536,
+      1152
+    ],
+    "visible": [
+      0,
+      0,
+      1536,
+      1152
+    ],
+    "hasTransparency": false,
+    "hash": "b4af460d13e600baf3a7bec358cf965eb1362e57e98350c0e17d92376e0d1ae9"
+  },
+  "photo-tool-behaviour": {
+    "src": "photo-tool-behaviour.jpg",
+    "size": [
+      1536,
+      1024
+    ],
+    "visible": [
+      0,
+      0,
+      1536,
+      1024
+    ],
+    "hasTransparency": false,
+    "hash": "bc4a5d093af7116dd28a146bfdf6894527382d3febf8a11a18df6611bf704ca4"
+  },
+  "photo-tool-checklist": {
+    "src": "photo-tool-checklist.jpg",
+    "size": [
+      1536,
+      1024
+    ],
+    "visible": [
+      0,
+      0,
+      1536,
+      1024
+    ],
+    "hasTransparency": false,
+    "hash": "06b9d271e7aa84d48fe74b651dc9c6b5c7b9f0c592dd331e1e7366edfe2bdb75"
+  },
+  "photo-tool-schedule": {
+    "src": "photo-tool-schedule.jpg",
+    "size": [
+      1536,
+      1024
+    ],
+    "visible": [
+      0,
+      0,
+      1536,
+      1024
+    ],
+    "hasTransparency": false,
+    "hash": "4e6b1d4339f7d8ddf97ae0a38067c5d50b3c0dbdd1a4ce8b0bedb5bea24ec754"
+  },
+  "photo-video-reading": {
+    "src": "photo-video-reading.jpg",
+    "size": [
+      1536,
+      864
+    ],
+    "visible": [
+      0,
+      0,
+      1536,
+      864
+    ],
+    "hasTransparency": false,
+    "hash": "bbf20e8e46dff47afce2896f62152aef6e243ba3f93713db576d8e0a299aef89"
+  },
+  "photo-video-sofa": {
+    "src": "photo-video-sofa.jpg",
+    "size": [
+      1536,
+      656
+    ],
+    "visible": [
+      0,
+      0,
+      1536,
+      656
+    ],
+    "hasTransparency": false,
+    "hash": "b050f8f511364a1cc675662be8480b517e375c8926ab073ad338358c20f739fa"
+  },
+  "photo-video-tantrum": {
+    "src": "photo-video-tantrum.jpg",
+    "size": [
+      1672,
+      941
+    ],
+    "visible": [
+      0,
+      0,
+      1672,
+      941
+    ],
+    "hasTransparency": false,
+    "hash": "cbfcfee69034caa74125ec21117d66d14b8945153525d2904caf9b44bf9765ac"
+  },
+  "portrait-source": {
+    "src": "portrait-source.jpg",
+    "size": [
+      1066,
+      1600
+    ],
+    "visible": [
+      0,
+      0,
+      1066,
+      1600
+    ],
+    "hasTransparency": false,
+    "hash": "3c9ec38ca717ec0df8c04a20d83f9991cd05f38357a413635ee4a74ebaea3935"
+  },
+  "tool-planb": {
+    "src": "tool-planb.jpg",
+    "size": [
+      512,
+      512
+    ],
+    "visible": [
+      0,
+      0,
+      512,
+      512
+    ],
+    "hasTransparency": false,
+    "hash": "e90824202f0585176ba201d47a95eaeb4901d9813df9fab790f0511b1323ba09"
+  },
+  "tool-pride": {
+    "src": "tool-pride.jpg",
+    "size": [
+      512,
+      512
+    ],
+    "visible": [
+      0,
+      0,
+      512,
+      512
+    ],
+    "hasTransparency": false,
+    "hash": "d7c7e193484d50fdc14b03498338aa3186e58f355a980a5608519c8185142fdf"
+  },
+  "tool-schedule": {
+    "src": "tool-schedule.jpg",
+    "size": [
+      512,
+      512
+    ],
+    "visible": [
+      0,
+      0,
+      512,
+      512
+    ],
+    "hasTransparency": false,
+    "hash": "49b51598909632b9454e95ad4f8f0eb483f9cb5e3becc7fac9cc473ee303f551"
+  },
+  "tool-thermometer": {
+    "src": "tool-thermometer.jpg",
+    "size": [
+      512,
+      512
+    ],
+    "visible": [
+      0,
+      0,
+      512,
+      512
+    ],
+    "hasTransparency": false,
+    "hash": "ff40f4a6259cbf163d6219b4e87463cee639994e8b4cad0c29068d878d071441"
+  },
+  "tool-zones": {
+    "src": "tool-zones.jpg",
+    "size": [
+      512,
+      512
+    ],
+    "visible": [
+      0,
+      0,
+      512,
+      512
+    ],
+    "hasTransparency": false,
+    "hash": "98dd6c9c65bf17d80a8dcefda8642d8cf9defc09e119bcae26ee1c9addb58a4f"
+  },
+  "toolbox-open": {
+    "src": "toolbox-open.jpg",
+    "size": [
+      1536,
+      1152
+    ],
+    "visible": [
+      0,
+      0,
+      1536,
+      1152
+    ],
+    "hasTransparency": false,
+    "hash": "b566b6a05c37a0c7547912f8be15f5c48ffb7181472f08f74c4bf77ab01fe29f"
+  }
+}
