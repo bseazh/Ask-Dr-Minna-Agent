@@ -394,6 +394,8 @@ export const baseMessages = {
       },
       textChat: {
         title: '文字问答',
+        // B12 (2026-12-24): 页顶返回 + 短标题「文字」（plan B12 modern 对齐）。
+        titleShort: '文字',
         freeNote: '文字问答免费，不扣减面对面分钟。',
         emptyHint: '想到什么就问，比如：孩子不肯写作业怎么办？',
         placeholder: '输入你的问题…',
@@ -1690,6 +1692,8 @@ export const baseMessages = {
       },
       textChat: {
         title: 'Text Q&A',
+        // B12 (2026-12-24): back button + short page title (plan B12).
+        titleShort: 'Text',
         freeNote: 'Text Q&A is free; it never uses face-to-face minutes.',
         emptyHint: 'Ask anything, e.g. what if my child refuses to do homework?',
         placeholder: 'Type your question…',
@@ -2982,6 +2986,8 @@ export const baseMessages = {
       },
       textChat: {
         title: '文字問答',
+        // B12 (2026-12-24): 頁頂返回 + 短標題「文字」（plan B12 modern 對齊）。
+        titleShort: '文字',
         freeNote: '文字問答免費，不扣減面對面分鐘。',
         emptyHint: '想到什麼就問，比如：孩子不肯寫作業怎麼辦？',
         placeholder: '輸入你的問題…',

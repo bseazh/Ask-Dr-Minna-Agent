@@ -23,6 +23,9 @@ import { computed, onMounted, onUnmounted, ref } from 'vue'
 import ParentHeader from '../../components/parent/ParentHeader.vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
+import iconHourglassUrl from '../../assets/ref/icon-hourglass.png'
+import iconShieldLockUrl from '../../assets/ref/icon-shield-lock.png'
+import iconAiHeadUrl from '../../assets/ref/icon-ai-head.png'
 import { getParentToken } from '../../services/parentAuth'
 import {
   VOICE_LANGUAGES,
@@ -208,17 +211,19 @@ onUnmounted(() => {
         {{ t('parent.prep.checkChecking') }}
       </p>
 
+      <!-- B12：三条规则改三张图标卡（A1 资产 icon-hourglass/shield-lock/ai-head），
+           规则文案逐字不动（parent.prep.rule1-3）。 -->
       <section class="prep-rules" aria-live="polite">
-        <div class="rule">
-          <span class="rule-index">1</span>
+        <div class="rule-card">
+          <img class="rule-icon" :src="iconHourglassUrl" alt="" aria-hidden="true" />
           <p class="rule-text">{{ t('parent.prep.rule1') }}</p>
         </div>
-        <div class="rule">
-          <span class="rule-index">2</span>
+        <div class="rule-card">
+          <img class="rule-icon" :src="iconShieldLockUrl" alt="" aria-hidden="true" />
           <p class="rule-text">{{ t('parent.prep.rule2') }}</p>
         </div>
-        <div class="rule">
-          <span class="rule-index">3</span>
+        <div class="rule-card">
+          <img class="rule-icon" :src="iconAiHeadUrl" alt="" aria-hidden="true" />
           <p class="rule-text">{{ t('parent.prep.rule3') }}</p>
         </div>
       </section>
@@ -274,21 +279,24 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
-/* Soft green on cream white, 375px mobile-first (same family as /parent/voice). */
+/* B12 modern 对齐（UI 对齐 07_WEBSITE）：390 移动基准 + ≥1280 桌面版式
+   （标题宋体衬线，d13/d15 处理惯例）；三条规则改三张图标卡；颜色只引用
+   token（hex 闸：本页 4 → 0）。功能不动：设备检查门、admit/降级/排队流。 */
 .prep-page {
-  min-height: 100vh;
+  min-height: 100dvh;
   background: var(--color-page);
   color: var(--color-body);
-  font-family: 'Inter', system-ui, -apple-system, sans-serif;
+  font-family: var(--font-sans);
 }
 
 .prep-shell {
   margin: 0 auto;
   display: flex;
-  min-height: 100vh;
-  max-width: 375px;
+  min-height: 100dvh;
+  max-width: 520px;
   flex-direction: column;
-  padding: 24px 16px 28px;
+  padding: 24px 16px 32px;
+  box-sizing: border-box;
 }
 
 .prep-header {
@@ -305,14 +313,15 @@ onUnmounted(() => {
 }
 
 .prep-title {
-  font-size: 21px;
-  font-weight: 700;
+  font-size: var(--text-title);
+  font-weight: 600;
+  line-height: 1.3;
   color: var(--color-heading);
   margin: 6px 0 6px;
 }
 
 .prep-sub {
-  font-size: 13px;
+  font-size: var(--text-note);
   line-height: 1.6;
   color: var(--color-secondary);
   margin: 0;
@@ -326,10 +335,11 @@ onUnmounted(() => {
 
 .prep-check {
   margin-top: 16px;
-  border: 1px solid var(--color-warn);
-  border-radius: 14px;
+  border: 1px solid var(--color-warn-border);
+  border-radius: var(--radius-card);
   background: var(--color-card);
-  padding: 14px;
+  box-shadow: var(--shadow-card);
+  padding: 14px 16px;
 }
 
 .check-title {
@@ -367,6 +377,7 @@ onUnmounted(() => {
   color: var(--color-secondary);
 }
 
+/* 三条规则 = 三张图标卡（移动纵排，≥1280 三列）。 */
 .prep-rules {
   margin-top: 16px;
   display: flex;
@@ -374,28 +385,22 @@ onUnmounted(() => {
   gap: 10px;
 }
 
-.rule {
+.rule-card {
   display: flex;
-  align-items: flex-start;
-  gap: 10px;
+  align-items: center;
+  gap: 12px;
   border: 1px solid var(--color-border);
-  border-radius: 14px;
+  border-radius: var(--radius-card);
   background: var(--color-card);
-  padding: 12px 14px;
+  box-shadow: var(--shadow-card);
+  padding: 14px 16px;
 }
 
-.rule-index {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 20px;
-  height: 20px;
+.rule-icon {
+  width: 40px;
+  height: 40px;
   flex: none;
-  border-radius: 999px;
-  background: var(--color-panel);
-  color: var(--color-heading);
-  font-size: 11px;
-  font-weight: 700;
+  object-fit: contain;
 }
 
 .rule-text {
@@ -410,12 +415,17 @@ onUnmounted(() => {
   width: 100%;
   min-height: 50px;
   border: none;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: var(--color-primary);
   color: var(--color-card);
+  font-family: inherit;
   font-size: 15px;
   font-weight: 600;
   cursor: pointer;
+}
+
+.primary:active {
+  background: var(--color-primary-active);
 }
 
 .primary:disabled {
@@ -460,11 +470,13 @@ onUnmounted(() => {
   gap: 10px;
 }
 
+/* 描边胶囊按参考惯例走主绿描边（d09/B4 语言），不再是灰线。 */
 .ghost {
-  border: 1px solid var(--color-border);
-  border-radius: 999px;
+  border: 1px solid var(--color-primary);
+  border-radius: var(--radius-pill);
   background: transparent;
-  color: var(--color-secondary);
+  color: var(--color-primary);
+  font-family: inherit;
   font-size: 13px;
   padding: 10px 18px;
   cursor: pointer;
@@ -500,8 +512,9 @@ onUnmounted(() => {
   padding: 10px 12px;
   border-radius: 12px;
   border: 1.5px solid var(--color-border);
-  background: var(--color-surface, #ffffff);
+  background: var(--color-panel);
   color: var(--color-body);
+  font-family: inherit;
   font-size: 14px;
   font-weight: 600;
   cursor: pointer;
@@ -509,8 +522,44 @@ onUnmounted(() => {
 }
 
 .prep-lang-btn.is-active {
-  background: var(--color-primary, #2f6f4e);
-  border-color: var(--color-primary, #2f6f4e);
-  color: #ffffff;
+  background: var(--color-primary);
+  border-color: var(--color-primary);
+  color: var(--color-card);
+}
+
+/* ---- 桌面（≥1280，AM8 断点纪律）：衬线大标题、规则卡三列 ---- */
+@media (min-width: 1280px) {
+  .prep-shell {
+    max-width: 680px;
+    padding: 36px 40px 48px;
+  }
+
+  .prep-title {
+    font-family: var(--font-serif);
+    font-size: 34px;
+    font-weight: 700;
+  }
+
+  .prep-sub {
+    font-size: 15px;
+  }
+
+  .prep-rules {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 14px;
+  }
+
+  .rule-card {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 18px;
+  }
+
+  .rule-icon {
+    width: 48px;
+    height: 48px;
+  }
 }
 </style>
