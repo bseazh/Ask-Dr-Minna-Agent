@@ -31,7 +31,8 @@ onBeforeUnmount(() => {
 })
 
 // 沉浸页（满屏舞台 + 底部输入/控制）不挂页脚，避免顶掉输入区。
-const IMMERSIVE = /^\/parent\/(chat|voice|avatar-call\/)/
+// B5：通话流程尾页 call-summary 也不挂（参考稿 d10/m07 无页脚/无站点导航）。
+const IMMERSIVE = /^\/parent\/(chat|voice|avatar-call\/|call-summary)/
 
 const footerVariant = computed<'desktop' | 'mobile' | null>(() => {
   const path = route.path

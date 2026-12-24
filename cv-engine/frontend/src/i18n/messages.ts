@@ -349,6 +349,10 @@ export const baseMessages = {
         declined: '好的，这次不保存。',
         skipSave: '这次不保存',
         viewPlan: '查看「我的方案」',
+        avatarLabel: 'Dr Minna 的 AI 分身',
+        bubbleAsk: '好呀，那明早就跟他玩五分钟猜动物叫声的游戏吧。你想让我把这个计划记下来吗？下次我们可以接着聊，听听你们玩得怎么样。',
+        detailsTitle: '本次通话详情',
+        saveCta: '记下来，下次接着聊',
       },
       plan: {
         title: '我的方案',
@@ -1641,6 +1645,10 @@ export const baseMessages = {
         declined: 'Okay, nothing was saved this time.',
         skipSave: 'Skip saving',
         viewPlan: 'Open My plan',
+        avatarLabel: 'Dr Minnaʼs AI avatar',
+        bubbleAsk: 'Sure — five minutes of animal-sound guessing tomorrow morning, then. Shall I keep this plan for you? Next time we can pick up where you left off and hear how it went.',
+        detailsTitle: 'Call details',
+        saveCta: 'Save it for next time',
       },
       plan: {
         title: 'My plan',
@@ -2929,6 +2937,10 @@ export const baseMessages = {
         declined: '好的，這次不儲存。',
         skipSave: '這次不儲存',
         viewPlan: '查看「我的方案」',
+        avatarLabel: 'Dr Minna 的 AI 分身',
+        bubbleAsk: '好呀，那明早就跟他玩五分鐘猜動物叫聲的遊戲吧。你想讓我把這個計畫記下來嗎？下次我們可以接著聊，聽聽你們玩得怎麼樣。',
+        detailsTitle: '本次通話詳情',
+        saveCta: '記下來，下次接著聊',
       },
       plan: {
         title: '我的方案',

@@ -138,4 +138,24 @@
   --shadow-call-stage-mobile: 0 6px 18px rgba(60, 50, 30, 0.12); /* m06 舞台 */
   --shadow-call-timer: 0 2px 8px rgba(0, 0, 0, 0.08); /* d09 计时胶囊 */
   --shadow-call-mic: 0 4px 12px rgba(60, 80, 60, 0.2); /* d09 麦克风圆钮 */
+
+  /* ---- B5 call-summary（07_WEBSITE d10/m07 逐屏采样；「记下计划」页） ---- */
+  --color-plan-page: #faf7f3; /* d10 页面底 */
+  --color-plan-page-mobile: #fbf6ee; /* m07 页面底 */
+  --color-plan-avatar-card: #f9f7f2; /* d10 人像卡底 */
+  --color-plan-bubble: #e5e8e0; /* d10 对话气泡底（尾巴同色） */
+  --color-plan-bubble-mobile: #e2e3cf; /* m07 对话气泡底（尾巴同色） */
+  --color-plan-bubble-text: #3a5440; /* d10 气泡/计划一句话文字 */
+  --color-plan-text-mobile: #3f4a41; /* m07 计划一句话文字 */
+  --color-plan-card: #ffffff; /* d10 计划卡白 */
+  --color-plan-card-mobile: #fdfaf5; /* m07 计划卡 */
+  --color-plan-save: #5e7a63; /* d10 「记下来」实心钮 */
+  --color-plan-save-mobile: #647b61; /* m07 「记下来」实心钮 */
+  --color-plan-on-save: #ffffff; /* 实心钮上的文字（d10/m07 均纯白） */
+  --color-plan-nosave-border: #4f6b55; /* d10 「这次不保存」描边（m07 同 --color-primary） */
+  --color-plan-nosave-text: #2f4a37; /* d10 「这次不保存」文字（m07 同 --color-primary） */
+  --shadow-plan-avatar: 0 8px 26px rgba(60, 70, 55, 0.12); /* d10 人像卡 */
+  --shadow-plan-bubble: 0 2px 10px rgba(60, 70, 55, 0.05); /* d10 对话气泡 */
+  --shadow-plan-card: 0 8px 28px rgba(60, 70, 55, 0.1); /* d10 计划卡 */
+  --shadow-plan-card-mobile: 0 4px 14px rgba(80, 70, 50, 0.09); /* m07 计划卡 */
 }

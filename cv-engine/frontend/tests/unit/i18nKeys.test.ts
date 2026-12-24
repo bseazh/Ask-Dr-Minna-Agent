@@ -38,9 +38,13 @@ const PINNED_LEAF_COUNTS: Record<(typeof LOCALES)[number], number> = {
   // B4 (2026-12-24): +2 parent.avatarCall.minutesPill/captionIdle（d09/m06
   //   逐字文案「本月面对面聊天还剩 {time}」「我还在听，你可以接着说。」，
   //   三语同步；captionsShow/Hide/OffNote 仅改值不计 key 数）→ 1151 + 2 = 1153.
-  'zh-CN': 1153,
-  'en-US': 1153,
-  'zh-TW': 1153,
+  // B5 (2026-12-24): +4 parent.summary.avatarLabel/bubbleAsk/detailsTitle/
+  //   saveCta（d10/m07 逐字文案「Dr Minna 的 AI 分身」「记下来，下次接着聊」、
+  //   参考气泡问句与「本次通话详情」折叠卡标题，三语同步）
+  //   → 1153 + 4 = 1157.
+  'zh-CN': 1157,
+  'en-US': 1157,
+  'zh-TW': 1157,
 }
 
 /** Dot-joined paths of every leaf (non-object) value, e.g. `chat.task.status.running`. */
