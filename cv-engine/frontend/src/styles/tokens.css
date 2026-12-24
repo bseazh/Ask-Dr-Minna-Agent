@@ -90,4 +90,21 @@
   /* ---- C2 about（d07-about 采样：联系浅灰绿条 + 返回钮） ---- */
   --color-about-strip: #b4bfb0; /* 「联系 Dr Minna」浅灰绿条（d07.contact） */
   --color-about-back: #627361; /* 桌面「返回」按钮灰绿（d07.back） */
+
+  /* ---- B2 login（07_WEBSITE d06/m03 逐屏采样；桌/移成对，B1/C3 同惯例） ---- */
+  --color-login-page: #f2eee8; /* d06 背景径向渐变深端（浅端见 -hero） */
+  --color-login-page-hero: #f7f4ee; /* d06 背景径向渐变浅端 */
+  --color-login-page-mobile: #faf5ec; /* m03 移动端背景 */
+  --color-login-card: #fcfaf8; /* d06/m03 白卡底 */
+  --color-login-title: #2d4a36; /* d06 大标题/字标深绿（≈ wordmark，单独采样） */
+  --color-login-title-mobile: #3f5a45; /* m03 标题/字标/方式B文字绿 */
+  --color-login-lead-mobile: #333b34; /* m03 说明行深灰绿 */
+  --color-login-cap-mobile: #7d8079; /* m03 微信隐私小字灰 */
+  --color-login-a: #637e65; /* d06 方式A实心钮绿 */
+  --color-login-a-mobile: #506b52; /* m03 方式A实心钮绿 */
+  --color-login-line: #5a715f; /* d06 描边（认识pill/方式B边框） */
+  --color-login-b-bg: #faf9f6; /* d06 方式B钮底 */
+  --color-login-b-bg-mobile: #fdfbf8; /* m03 方式B钮底 */
+  --shadow-login-card: 0 10px 40px rgba(60, 70, 55, 0.1), 0 1px 4px rgba(60, 70, 55, 0.06); /* d06 白卡柔阴影 */
+  --shadow-login-card-mobile: 0 4px 16px rgba(80, 70, 50, 0.08); /* m03 白卡柔阴影 */
 }

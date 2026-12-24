@@ -68,7 +68,10 @@ test('register tab signs a brand-new +86 parent up and back in', async ({ page }
   test.skip(!caps.staff, '待 staff bootstrap 联跑：当前 18118 E2E 后端没有运营账号可发邀请码')
 
   await page.goto('/login')
-  await page.getByRole('tab', { name: '手机号注册' }).click()
+  // B2 restyle (ruling D2): the form lives in the collapsible panel under
+  // 方式 A; the register entry below the lead opens it on the register tab.
+  await page.getByTestId('register-link').click()
+  await expect(page.getByRole('tab', { name: '手机号注册' })).toBeVisible()
   await expect(page.getByText('邀请码由学校老师提供；学校从邀请码带出，无需选择。')).toBeVisible()
 
   const digits = randomPhone().replace(/^\+86/, '')
@@ -94,9 +97,11 @@ test('register tab signs a brand-new +86 parent up and back in', async ({ page }
   await page.locator('button', { hasText: '同意并继续' }).click()
   await page.waitForURL(/\/parent$/, { timeout: 20_000 })
 
-  // Sign out, then back in with the bare 11-digit number + password.
+  // Sign out, then back in with the bare 11-digit number + password. The B2
+  // panel starts collapsed: 方式 A expands it (password sub-tab is default).
   await logout(page)
   await page.goto('/login')
+  await page.getByTestId('method-a').click()
   await page.locator('input[autocomplete="username"]').fill(digits)
   await page.locator('input[autocomplete="current-password"]').fill(password)
   await page.locator('form button[type="submit"]').click()
@@ -256,7 +261,11 @@ test('home catalog is rich and every signed link answers 200/206', async ({ page
 
 test('captures the reshaped login/register page', async ({ page }) => {
   // Pure UI capture: works regardless of the backend state (no submit).
+  // B2: the resting page matches the approved reference (方式 A/B buttons,
+  // collapsed panel); the register entry below the lead opens the panel.
   await page.goto('/login')
+  await expect(page.getByTestId('method-b')).toBeVisible()
+  await page.getByTestId('register-link').click()
   await expect(page.getByRole('tab', { name: '手机号注册' })).toBeVisible()
   await page.getByRole('tab', { name: '手机号注册' }).click()
 

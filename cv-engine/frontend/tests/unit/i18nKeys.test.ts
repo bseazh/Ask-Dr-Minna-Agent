@@ -27,9 +27,12 @@ const PINNED_LEAF_COUNTS: Record<(typeof LOCALES)[number], number> = {
   // 题干×4/三选×3/看结果/统计×2/返回首页），三语同步。
   // C2 (2026-12-24): +17 parent.about.* (认识 Dr Minna page, d07/m04).
   //   merge: 1074 + 11 (B1) + 12 (C4) + 22 (C3) + 17 (C2) = 1136.
-  'zh-CN': 1136,
-  'en-US': 1136,
-  'zh-TW': 1136,
+  // B2 (2026-12-24): +6 parent.login.* (methodA/methodB/wechatComing/wechatNote/
+  //   accountLabel/registerAsk, ruling D2) -1 phoneLabel
+  //   （账号 label 改「手机号 / 邮箱」）→ 1136 + 6 - 1 = 1141.
+  'zh-CN': 1141,
+  'en-US': 1141,
+  'zh-TW': 1141,
 }
 
 /** Dot-joined paths of every leaf (non-object) value, e.g. `chat.task.status.running`. */

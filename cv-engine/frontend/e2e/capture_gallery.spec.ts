@@ -53,9 +53,9 @@ test.describe('m1 capture gallery', () => {
     const mobile = await browser.newContext({ viewport: MOBILE, locale: 'zh-CN' })
     const mp = await mobile.newPage()
 
-    // 1. login
+    // 1. login (B2 restyle: the card h1 is the big serif brand title)
     await mp.goto('/login')
-    await expect(mp.getByRole('heading', { name: '家长登录' })).toBeVisible()
+    await expect(mp.getByRole('heading', { name: 'Ask Dr Minna' })).toBeVisible()
     await expectNoHorizontalOverflow(mp)
     await shoot(mp, 'm1_login_mobile')
 

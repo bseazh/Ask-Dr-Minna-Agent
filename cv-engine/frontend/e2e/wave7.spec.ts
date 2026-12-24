@@ -67,7 +67,9 @@ test('signing in lands an existing parent on /parent', async ({ page, request })
   const { phone, password } = await createConsentedParent(request)
 
   await page.goto('/login')
-  await page.getByRole('tab', { name: '密码登录' }).click()
+  // B2 restyle (ruling D2): 方式 A expands the sign-in panel; the password
+  // sub-tab is the default inside it.
+  await page.getByTestId('method-a').click()
   await page.locator('input[autocomplete="username"]').fill(phone)
   await page.locator('input[autocomplete="current-password"]').fill(password)
   await page.locator('form button[type="submit"]').click()
