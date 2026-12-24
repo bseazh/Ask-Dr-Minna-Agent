@@ -35,6 +35,11 @@
 8. 测试命令：单测 `npm test`（vitest）；e2e `npx playwright test`（需 e2e 栈，见 `e2e/README`）；快闸 `bash scripts/ci.sh`（40s）。每任务收尾三项全绿。
 9. 分支：`feat/ui-align-20261224`，每任务一 commit（`feat(ui-align): <task-id> <说明>`），全部完成后快闸+全量 e2e 绿 → 请用户过目截图对 → 合并 main。
 10. Dr Minna 真实照片统一用 `portrait-source.jpg` 的裁剪（资产已按各页框好：d01/m01/m03/m04/m06/m07/m12/m16-portrait 等），**左上角 x<340,y<240 有 WinFlow 水印的原图不得直接上页**。
+11. **前后对照证据（给 Leader 汇报用，硬性要求）**：每个任务收尾时——
+    1. 把本任务涉及页面的「改前」截图从 `evidence/before-baseline/ours_{desktop,mobile}/<page>.png` 拷入 `evidence/task-<ID>/before-*.png`；
+    2. 用 A3 的截图脚本抓本任务页面「改后」图（桌面 1440 + 移动 390 双份）存 `evidence/task-<ID>/after-*.png`（A3 入库前用 `/tmp/minna_ui_audit/capture.mjs` 同参数法）；
+    3. 写 `evidence/task-<ID>/notes.md`：三节——「改前的问题（为什么要改）」逐条列（移动端没适配/按钮样式错/文案不对/颜色偏离…，引用 diff-report 对应小节）、「改了什么」、「对照图文件名清单」。要写业务大白话，Leader 直接能读。
+    审查者核对三样齐全才算过；缺一样按 Important 处理。
 
 ## Review Focus（最常见的五个翻车点）
 
@@ -231,4 +236,5 @@
 2. `node scripts/ui_capture.mjs` 重跑，22 组对比图人工过目（差报告 §二 全表无 🔴）；
 3. A3 溢冒烟 13 路由全绿（无 fixme 剩余）；
 4. 手机（390 实机 or DevTools）人工过一遍：登录→确认书→开始之前→首页→听音频→工具箱→使用说明→通话→小结→我的计划→紧急求助 全链路；
-5. 4 个默认决定（D1–D4）在 PR 描述里列出，请用户与客户确认，任一翻转走对应任务回退分支。
+5. 4 个默认决定（D1–D4）在 PR 描述里列出，请用户与客户确认，任一翻转走对应任务回退分支；
+6. **证据齐全**：`evidence/` 下每个任务都有 before/after 双端图 + notes.md，且已生成 Leader 单文件汇总 `evidence/leader-report.html`（业务语言、图优先、每项含「改前问题→改了什么→改后效果」）。
