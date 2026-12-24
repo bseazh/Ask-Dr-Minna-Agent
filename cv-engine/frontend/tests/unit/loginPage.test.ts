@@ -37,12 +37,37 @@ const ZH_LOGIN_NEW = {
   registerInvite: '联系学校获取邀请码',
 } as const
 
+// B2 fix round 1：说明行补回参考稿显式断行（texts/d06-signin.json d06.lead 逐字，
+// m03-signin.json m03.body 同值）；title 只做 /login 浏览器标签题。
+const ZH_SUBTITLE_VERBATIM =
+  '请先登录。登录后，就可以看视频、听录音、\n用工具，也可以和 Dr Minna 的 AI 分身聊天。'
+
 describe('B2 login 页（d06/m03 逐字文案、token 纪律与 D2 结构）', () => {
   it('zh 文案与参考 approved strings / D2 拍板文案逐字一致', () => {
     const zh = loginBlock('zh-CN')
     for (const [key, value] of Object.entries(ZH_LOGIN_NEW)) {
       expect(zh[key], `parent.login.${key}`).toBe(value)
     }
+  })
+
+  it('B2 fix round 1：说明行= d06.lead 逐字（含显式断行）；繁体同步断行，英文自然换行；title 只做标签题', () => {
+    expect(loginBlock('zh-CN').subtitle).toBe(ZH_SUBTITLE_VERBATIM)
+    expect(loginBlock('zh-TW').subtitle).toContain('聽音檔、\n用工具')
+    expect(loginBlock('en-US').subtitle).not.toContain('\n')
+    expect(loginBlock('zh-CN').title).toBe('登录')
+    expect(loginBlock('en-US').title).toBe('Sign in')
+    expect(loginBlock('zh-TW').title).toBe('登入')
+  })
+
+  it('B2 fix round 1：桌面方式按钮 26px（d06 采样）；.login-lead 保留 pre-line；aria-controls 收起时不悬空', () => {
+    // 桌面按钮字号（d06.btn-a-text/btn-b-text = 26px + letterSpacing 1.5）。
+    const desktopBlock = pageSource.slice(pageSource.indexOf('@media (min-width: 1280px)'))
+    expect(desktopBlock).toMatch(/\.login-method-a,\s*\n\s*\.login-method-b \{[^}]*font-size: 26px/)
+    // 说明行渲染断行（与 wechatNote 同一手法）。
+    const leadBlock = pageSource.match(/\.login-lead \{[^}]*\}/)?.[0] ?? ''
+    expect(leadBlock).toContain('white-space: pre-line')
+    // 面板收起时 aria-controls 指向不存在的 id → 条件挂载。
+    expect(pageSource).toContain(":aria-controls=\"formOpen ? 'login-panel' : undefined\"")
   })
 
   it('新增键三语同构（缺一即白屏/裸 key）', () => {

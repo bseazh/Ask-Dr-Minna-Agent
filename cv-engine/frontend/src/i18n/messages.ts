@@ -93,8 +93,10 @@ export const baseMessages = {
         notFoundBody: '没有找到这份使用说明，请从工具箱重新进入。',
       },
       login: {
-        title: '家长登录',
-        subtitle: '请先登录。登录后，就可以看视频、听录音、用工具，也可以和 Dr Minna 的 AI 分身聊天。',
+        // B2 fix round 1：title 现在只做 /login 浏览器标签题（卡片 h1 已是大衬线
+        // Ask Dr Minna）；subtitle 补回参考稿 d06.lead/m03.body 的显式换行（逐字）。
+        title: '登录',
+        subtitle: '请先登录。登录后，就可以看视频、听录音、\n用工具，也可以和 Dr Minna 的 AI 分身聊天。',
         modeAria: '登录方式',
         tabPassword: '密码登录',
         passwordLabel: '密码',
@@ -1373,7 +1375,10 @@ export const baseMessages = {
         notFoundBody: 'We couldn\u2019t find this guide. Please re-enter it from the toolbox.',
       },
       login: {
-        title: 'Parent sign-in',
+        // B2 fix round 1: title only feeds the /login browser-tab title now.
+        // subtitle keeps flowing wrap (no forced break — the zh approved
+        // strings' mid-sentence break is a CJK typesetting convention).
+        title: 'Sign in',
         subtitle: 'Please sign in first. After signing in you can watch videos, listen to audio, use tools, and chat with Dr Minna\u2019s AI double.',
         modeAria: 'Sign-in method',
         tabPassword: 'Password',
@@ -2647,8 +2652,9 @@ export const baseMessages = {
         notFoundBody: '沒有找到這份使用說明，請從工具箱重新進入。',
       },
       login: {
-        title: '家長登入',
-        subtitle: '請先登入。登入後，就可以看影片、聽音檔、用工具，也可以和 Dr Minna 的 AI 分身聊天。',
+        // B2 fix round 1：繁体转写同步 zh 的显式换行（d06.lead 断行位置一致）。
+        title: '登入',
+        subtitle: '請先登入。登入後，就可以看影片、聽音檔、\n用工具，也可以和 Dr Minna 的 AI 分身聊天。',
         modeAria: '登入方式',
         tabPassword: '密碼登入',
         passwordLabel: '密碼',

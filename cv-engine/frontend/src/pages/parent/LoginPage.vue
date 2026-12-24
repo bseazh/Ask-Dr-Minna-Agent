@@ -284,7 +284,7 @@ function friendlyRegisterError(error: unknown): string {
             class="login-method-a"
             data-testid="method-a"
             :aria-expanded="formOpen"
-            aria-controls="login-panel"
+            :aria-controls="formOpen ? 'login-panel' : undefined"
             @click="toggleForm"
           >
             {{ t('parent.login.methodA') }}
@@ -529,6 +529,8 @@ function friendlyRegisterError(error: unknown): string {
   color: var(--color-login-lead-mobile);
   text-align: left;
   align-self: stretch;
+  /* 参考稿 d06.lead/m03.body 自带「……听录音、\n用工具……」断行，逐字保留 */
+  white-space: pre-line;
 }
 
 .login-regline {
@@ -898,7 +900,8 @@ function friendlyRegisterError(error: unknown): string {
   }
 
   .login-lead {
-    font-size: 26px;
+    /* d06.lead 采样 27px/lh43；显式断行已回字幕串，不再靠字号凑两行 */
+    font-size: 27px;
     line-height: 1.6;
     color: var(--color-heading);
     text-align: center;
@@ -926,8 +929,9 @@ function friendlyRegisterError(error: unknown): string {
 
   .login-method-a,
   .login-method-b {
+    /* d06.btn-a-text/btn-b-text 采样 26px + letterSpacing 1.5 */
     padding: 22px 24px;
-    font-size: 22px;
+    font-size: 26px;
     letter-spacing: 1.5px;
   }
 
@@ -952,6 +956,14 @@ function friendlyRegisterError(error: unknown): string {
   .login-cap {
     font-size: 15px;
     margin-top: 22px;
+  }
+}
+
+/* 笔记本档（1280–1439）：说明行按比例收缩一档（C2 同惯例），保证参考稿的
+   两行断行在此档仍是两行；≥1440 用 d06.lead 采样 27px。 */
+@media (min-width: 1280px) and (max-width: 1439px) {
+  .login-lead {
+    font-size: 24px;
   }
 }
 </style>
