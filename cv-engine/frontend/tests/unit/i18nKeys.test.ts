@@ -62,9 +62,14 @@ const PINNED_LEAF_COUNTS: Record<(typeof LOCALES)[number], number> = {
   //   reconnect（d17 大字等位行「等 {min} 分钟 · 前面还有 {ahead} 位」+ 离线卡
   //   断网文案/重新连接，三语同步）→ (B10) 1163+4=1167
   //   merge(B9+B10 onto B6/B8 mainline): 1170 + 6 (B9) + 4 (B10) = 1180.
-  'zh-CN': 1180,
-  'en-US': 1180,
-  'zh-TW': 1180,
+// B11 (2026-12-24): +4 parent.library.promptGeneric/minutesLeft/backAria/
+  //   nextVideoAria（d11/d12/m08 改版：提示卡通用提示 = texts/d12.prompt 逐字、
+  //   分钟小字 = texts/d12.caption 逐字、返回/下一支无障碍标签，三语同步）
+  //   → 1157 + 4 = 1161.
+  //   merge(B11): 1180 + 4 = 1184.
+  'zh-CN': 1184,
+  'en-US': 1184,
+  'zh-TW': 1184,
 }
 
 /** Dot-joined paths of every leaf (non-object) value, e.g. `chat.task.status.running`. */

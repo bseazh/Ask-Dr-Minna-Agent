@@ -232,6 +232,13 @@ export const baseMessages = {
         summaryPending: '课程要点正在整理中，先看视频一样有收获。',
         askButton: '看完有困惑？立即问 Dr Minna',
         askAboutCourse: '刚看完这节课，有些困惑想请教',
+        // B11 (2026-12-24)：library+video 改版（d11/d12/m08）。提示卡通用提示 =
+        // texts/d12.prompt 逐字；分钟小字 = texts/d12.caption 逐字（数字参数化）；
+        // backAria/nextVideoAria 为无障碍标签。繁/EN 按现有翻译惯例。
+        promptGeneric: '看完这段视频，你有什么想聊的吗？如果你愿意，我们可以聊聊。你也可以再看看这个主题的其他视频。',
+        minutesLeft: '本月面对面聊天还剩 {n} 分钟',
+        backAria: '返回',
+        nextVideoAria: '播放下一支视频',
       },
       audio: {
         title: '给疲惫的你',
@@ -1562,6 +1569,13 @@ export const baseMessages = {
         summaryPending: 'Course notes are being prepared; the video itself is ready to watch.',
         askButton: 'Questions after watching? Ask Dr Minna now',
         askAboutCourse: 'I just finished this lesson and have a question',
+        // B11 (2026-12-24): library+video restyle (d11/d12/m08) — generic prompt
+        // card line (texts/d12.prompt), monthly-minutes caption, a11y labels.
+        promptGeneric:
+          'After watching this video, is there anything you would like to talk about? If you like, we can chat. You can also watch other videos on this topic.',
+        minutesLeft: 'You have {n} minutes of face-to-face chat left this month',
+        backAria: 'Back',
+        nextVideoAria: 'Play the next video',
       },
       audio: {
         title: '给疲惫的你',
@@ -2888,6 +2902,11 @@ export const baseMessages = {
         summaryPending: '課程要點正在整理中，先看視頻一樣有收穫。',
         askButton: '看完有困惑？立即問 Dr Minna',
         askAboutCourse: '剛看完這節課，有些困惑想請教',
+        // B11 (2026-12-24)：library+video 改版（d11/d12/m08），同 zh 注（繁体惯例：影片）。
+        promptGeneric: '看完這段影片，你有什麼想聊的嗎？如果你願意，我們可以聊聊。你也可以再看看這個主題的其他影片。',
+        minutesLeft: '本月面對面聊天還剩 {n} 分鐘',
+        backAria: '返回',
+        nextVideoAria: '播放下一支影片',
       },
       audio: {
         title: '給疲憊的你',
