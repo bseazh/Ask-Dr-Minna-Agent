@@ -118,6 +118,11 @@ async function refreshQueue() {
 async function openPreview(row: KnowledgeVersionRow) {
   actionError.value = ''
   actionMessage.value = ''
+  // C5 fix round 1: switching versions must not carry the previous preview's
+  // state — a checked 「Dr Minna 已看过并确认内容」box (or a draft comment)
+  // from version A must not be submitted for version B.
+  minnaConfirmed.value = false
+  comment.value = ''
   try {
     preview.value = await fetchPreview(row.version_id)
   } catch (error) {
