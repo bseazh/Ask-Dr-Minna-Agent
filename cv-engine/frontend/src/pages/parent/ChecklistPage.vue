@@ -278,7 +278,11 @@ function goToolbox(): void {
   font-family: inherit;
   font-size: 12px;
   line-height: 1.3;
-  white-space: nowrap;
+  /* 移动版式 390 下等分三枚（≈115px）装不下「ADHD（专注力和活动量）」单行
+     （≈140px）——nowrap 会让选中 tab 的奶油字溢出到奶油轨道上（奶油对奶油，
+     边缘字隐形，fix round 1）。允许在胶囊内换行，长标签变两行、全部落在
+     选中绿底上；桌面宽度充足，媒体块内恢复 nowrap 单行。 */
+  white-space: normal;
   cursor: pointer;
 }
 
@@ -439,6 +443,7 @@ function goToolbox(): void {
   .cl-tab {
     padding: 14px 16px;
     font-size: 16px;
+    white-space: nowrap; /* 桌面每枚 ≈420px，长标签单行装得下（参考 d15 单行）。 */
   }
 
   .cl-tab.is-active {
