@@ -50,9 +50,14 @@ const PINNED_LEAF_COUNTS: Record<(typeof LOCALES)[number], number> = {
   //   「上次保存的计划」「修改计划/删除计划」「你开始说话时才计时。……」与
   //   「全部计划与复盘」折叠卡题；plan.title 改「我的计划」只改值不计 key 数，
   //   三语同步）→ 1160 + 7 = 1167.
-  'zh-CN': 1167,
-  'en-US': 1167,
-  'zh-TW': 1167,
+  // B7 (2026-12-24): +3 parent.toolbox.draftBadge/hubHint/hubSection（d21/m15
+  //   工具箱 hub：草稿胶囊/大照片提示行逐字文案 + 页尾「演示视频与打印卡」
+  //   折叠区标题，三语同步；页题复用既有 parent.toolbox.title 不计 key 数）
+  //   → 1157 + 3 = 1160.
+  //   merge: 1157(B6批前基线) — B6 +3 + B8 +7 = 1167; +3 (B7) = 1170.
+  'zh-CN': 1170,
+  'en-US': 1170,
+  'zh-TW': 1170,
 }
 
 /** Dot-joined paths of every leaf (non-object) value, e.g. `chat.task.status.running`. */
