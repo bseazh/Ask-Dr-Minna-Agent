@@ -93,6 +93,10 @@ test.describe('A2 shell · desktop 1440 (d01/d05)', () => {
     // R4: minutes never render in the header anymore.
     await expect(page.getByTestId('ph-minutes')).toHaveCount(0)
 
+    // Fix round 1: the six-item nav must clear the locale pills (the A3
+    // capture caught 我的计划 touching 简/繁/EN at 1440).
+    await expectNavClearOfLangs(page)
+
     // d05: the site footer sits under the page content.
     const footer = page.getByTestId('site-footer')
     await expect(footer).toBeVisible()
@@ -100,3 +104,35 @@ test.describe('A2 shell · desktop 1440 (d01/d05)', () => {
     await expect(footer).toContainText('+852 2563 4800')
   })
 })
+
+test.describe('A2 shell · desktop 1280 (laptop tier)', () => {
+  test.use({ viewport: { width: 1280, height: 800 } })
+
+  test('header still fits: nav clears the locale pills, all R3 elements present', async ({ page, request }) => {
+    const { token } = await createConsentedParent(request)
+    await setParentToken(page, token)
+    await page.goto('/parent')
+    await expect(page.locator('.ph-root')).toBeVisible()
+
+    for (const label of ['首页', '认识 Dr Minna', '育儿视频库', '给疲惫的你', '实用工具箱', '我的计划']) {
+      await expect(page.locator('.ph-nav-link', { hasText: label })).toBeVisible()
+    }
+    await expect(page.getByTestId('ph-signout')).toBeVisible()
+    await expect(page.getByTestId('ph-account')).toBeVisible()
+    await expect(page.locator('.ph-langs')).toBeVisible()
+    await expectNavClearOfLangs(page)
+  })
+})
+
+/** Fix round 1 guard: last nav item's right edge must stay left of the
+ *  简/繁/EN pills with real clearance (≥12px), at the current viewport. */
+async function expectNavClearOfLangs(page: import('@playwright/test').Page): Promise<void> {
+  const clearance = await page.evaluate(() => {
+    const links = document.querySelectorAll<HTMLElement>('.ph-nav-link')
+    const last = links[links.length - 1]?.getBoundingClientRect()
+    const langs = document.querySelector<HTMLElement>('.ph-langs')?.getBoundingClientRect()
+    if (!last || !langs) return Number.NEGATIVE_INFINITY
+    return langs.left - last.right
+  })
+  expect(clearance, `nav↔pills clearance ${clearance}px must be positive`).toBeGreaterThanOrEqual(12)
+}

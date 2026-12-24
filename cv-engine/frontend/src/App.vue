@@ -9,8 +9,9 @@ import SiteFooter from './components/parent/SiteFooter.vue'
 
 const route = useRoute()
 
-// 移动版式阈值与旧底部导航一致（<900px），与 Header 的汉堡断点同源。
-const MOBILE_QUERY = '(max-width: 899px)'
+// 移动版式阈值与 Header 汉堡断点同源（<1280px，fix round 1：桌面六项导航
+// 连同 R3 右侧元素至少需要 ~1250px，窄于 1280 一律走汉堡 + 居中页脚）。
+const MOBILE_QUERY = '(max-width: 1279px)'
 const isMobileViewport = ref(false)
 let mediaQuery: MediaQueryList | null = null
 

@@ -1,12 +1,15 @@
 <script setup lang="ts">
 // Global parent-facing top bar, rewritten for UI 对齐 07_WEBSITE (Task A2).
-// Desktop (d01, ≥900px): 107px cream bar on --color-card, two-line serif
+// Desktop (d01, ≥1280px): 107px cream bar on --color-card, two-line serif
 // wordmark "Ask / Dr Minna" + leaf asset (→ /parent), the six reference nav
 // items (active item carries the d11 sage underline), and on the right the
 // 「退出登录」outline pill PLUS our two intentional deviations per ruling R3:
 // the locale pills (简/繁/EN) and the account capsule (password change,
-// consent withdrawal, account & data, account switch sheets).
-// Mobile (<900px, m01): wordmark + leaf + hamburger ONLY — 100% reference
+// consent withdrawal, account & data, account switch sheets). 1440+ sizes the
+// nav 18px/42px-gap, 1280-1439 16px/24px — with the R3 additions the
+// reference's 20px row cannot fit, and the e2e shell spec pins nav↔pills
+// clearance at both widths (fix round 1).
+// Mobile (<1280px, m01): wordmark + leaf + hamburger ONLY — 100% reference
 // faithful; the account entries and locale pills live in MobileDrawer's
 // bottom section (R3), and per R4 the minutes badge is gone from the bar
 // (minutes render on the home quota card, avatar-call pill and myplan line).
@@ -419,12 +422,15 @@ onUnmounted(() => {
   display: none;
 }
 
-/* 六项导航（参考 d01）：20px 墨绿文字，当前项 sage 下划线（d11 active）。 */
+/* 六项导航（参考 d01）：墨绿文字，当前项 sage 下划线（d11 active）。
+   R3 让桌面右侧多了账号胶囊+语言胶囊（参考稿只有退出登录），六项导航在
+   1440 已放不下 20px 字号 —— 1440+ 用 18px/42px 间距（≈参考比例的九成），
+   1280-1439 再压到 16px/24px，保证末项与语言胶囊之间始终有净空。 */
 .ph-nav {
   display: flex;
   align-items: center;
-  gap: 34px;
-  margin-left: clamp(20px, 6.5vw, 96px);
+  gap: clamp(24px, 2.9vw, 42px);
+  margin-left: clamp(16px, 2.5vw, 44px);
   min-width: 0;
 }
 
@@ -433,9 +439,9 @@ onUnmounted(() => {
   border: none;
   background: transparent;
   font-family: inherit;
-  font-size: 20px;
+  font-size: 18px;
   font-weight: 400;
-  line-height: 30px;
+  line-height: 28px;
   color: var(--color-heading);
   padding: 6px 0;
   cursor: pointer;
@@ -751,9 +757,29 @@ onUnmounted(() => {
   color: var(--color-secondary);
 }
 
-/* 移动端（m01，<900px）：头部只剩 字标（一行）+叶标+汉堡；导航、语言胶囊、
-   账号胶囊与「退出登录」胶囊全部让位（入口在抽屉里，R3）。 */
-@media (max-width: 899px) {
+/* 1280-1439 笔记本档：六项导航压到 16px/24px（R3 右侧元素不动），
+   保证「我的计划」与语言胶囊之间始终有净空（e2e 10-shell 钉死）。 */
+@media (min-width: 1280px) and (max-width: 1439px) {
+  .ph-inner {
+    padding: 0 32px;
+  }
+
+  .ph-nav {
+    gap: 24px;
+    margin-left: 16px;
+  }
+
+  .ph-nav-link {
+    font-size: 16px;
+    line-height: 24px;
+  }
+}
+
+/* 移动端（m01，<1280px）：头部只剩 字标（一行）+叶标+汉堡；导航、语言胶囊、
+   账号胶囊与「退出登录」胶囊全部让位（入口在抽屉里，R3）。桌面六项导航
+   连同 R3 右侧元素至少需要 ~1250px，因此汉堡档从 899px 上移到 1279px，
+   900-1279 的窄窗口不再出现导航挤压。 */
+@media (max-width: 1279px) {
   .ph-inner {
     padding: 0 14px;
     min-height: 48px;
