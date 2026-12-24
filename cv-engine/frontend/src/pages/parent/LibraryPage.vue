@@ -1,12 +1,20 @@
 <script setup lang="ts">
-// Parent video course library (Spec 16 M-C2): a commercial-grade course page —
-// a horizontal pill rail for the eight fixed categories (icon + course count),
-// a large 16:9 theatre player on top (HD cover poster, controls, playsinline),
-// a course-card grid below (3 columns on desktop, 1-2 on mobile, dark duration
-// corner badge, hover play layer, deep-green "now playing" border), and Dr
-// Minna's post-video invitation card. Browsing never touches the face-to-face
-// allowance. cover_url / summary_zh arrive with the backend's rich-media seed;
-// the page renders a graceful cream fallback until they land.
+// Parent video library — UI 对齐 07_WEBSITE 改版（Task B11，d11 / d12 / m08）。
+// 版式（对照 diff-report §8/§9 逐条修）：
+//   d11/m08 页题行：返回 chevron（→ /parent）+ 心形图标 + 分类名大标题；
+//     分类胶囊 rail 是我们的保留件（B1 深链 ?category= 依赖），放在页题行下。
+//   d11 目录大卡：封面照片（有 cover_url 用真封面；无封面本地拿不到首帧，
+//     按 id 稳定轮换 photo-video-tantrum/sofa/reading.jpg 兜底，映射表见
+//     evidence/task-B11/notes.md）+ 照片内右下时长 badge（参考几何在右下，
+//     任务文中「right-top」按参考稿 d11.badge-* 校正）+ 卡题。
+//   d12/m08 播放态（同页展开，点击卡片即播）：页题（桌面在播放器上方居中 /
+//     移动在播放器下方）+ 16:9 真播放器（真实 <video controls>，不裁内容）+
+//     「提示卡」（配套提示=课程 summary，缺省用 texts/d12 的通用提示逐字）+
+//     主按钮「和 Dr Minna 聊聊」→ /parent/call-prep（0 分钟回退 /parent/voice，
+//     与 HomePage 同规）+「下一支视频」描边钮（d12）+ m08 行卡（移动端）+
+//     分钟小字（d12/m08 caption，{n}=真实 remaining_seconds）。
+//   播放结束的 Dr Minna 邀请卡（guide-card，wave7 逐字钉死）保留原位。
+//   WP3b 文章条保留（token 换色）。断点与 A2 壳同源：≥1280 桌面版式。
 import { computed, nextTick, onMounted, ref } from 'vue'
 import ParentHeader from '../../components/parent/ParentHeader.vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -16,11 +24,20 @@ import {
   fetchParentArticles,
   fetchPlayUrl,
   formatDuration,
+  remainingMinutes,
   toMediaUrl,
   type CatalogItem,
   type HomeCatalog,
   type ParentArticle,
 } from '../../services/catalog'
+// 参考资产（A1 拷入 src/assets/ref，保留参考原名）：d11 页题心形、
+// d12/m08 提示卡人像裁剪、无封面条目的三张兜底照片。
+import iconHeartUrl from '../../assets/ref/icon-heart.png'
+import portraitDesktopUrl from '../../assets/ref/d12-portrait.jpg'
+import portraitMobileUrl from '../../assets/ref/m08-portrait-card.jpg'
+import photoTantrumUrl from '../../assets/ref/photo-video-tantrum.jpg'
+import photoSofaUrl from '../../assets/ref/photo-video-sofa.jpg'
+import photoReadingUrl from '../../assets/ref/photo-video-reading.jpg'
 
 type LoadState = 'loading' | 'ready' | 'error'
 
@@ -92,6 +109,25 @@ const selected = computed<CatalogItem | null>(() =>
   currentItems.value.find(item => item.id === selectedId.value) ?? currentItems.value[0] ?? null,
 )
 
+// d11 页题=当前分类名（参考 heading 即分类名，非「视频库」页名）。
+const activeHeading = computed(() =>
+  categories.value.find(category => category.code === activeCategory.value)?.label ?? '',
+)
+
+// d12/m08 分钟小字（本月面对面聊天还剩 {n} 分钟）取真实 remaining_seconds。
+const remaining = computed(() => remainingMinutes(catalog.value?.remaining_seconds ?? 0))
+
+// 「下一支视频」= 当前分类里 selected 的下一条（末尾回绕到第一条）。
+const nextItem = computed<CatalogItem | null>(() => {
+  if (currentItems.value.length < 2) return null
+  const index = currentItems.value.findIndex(item => item.id === selected.value?.id)
+  return currentItems.value[(index + 1) % currentItems.value.length] ?? null
+})
+
+// 提示卡内容：优先该视频配套提示（现有 summary 数据），缺省用 texts/d12
+// 的通用提示逐字（d12.prompt，与播放结束邀请卡同源文案）。
+const promptText = computed(() => itemSummary(selected.value) || t('parent.library.promptGeneric'))
+
 function itemTitle(item: CatalogItem | null): string {
   if (!item) return ''
   return zh.value ? item.title_zh || item.title_en : item.title_en || item.title_zh
@@ -103,10 +139,20 @@ function itemSummary(item: CatalogItem | null): string {
   return summary || ''
 }
 
-// Covers arrive as root-relative media paths; toMediaUrl adds the
-// /business-api proxy prefix so the poster never 404s on the public site.
-function itemCover(item: CatalogItem | null): string {
-  return toMediaUrl(item?.cover_url ?? null)
+// 封面映射（约定，不自造逻辑）：cover_url 在 → 真封面（toMediaUrl 前缀代理）；
+// 不在 → 本地拿不到首帧，按 id 字符码和稳定轮换三张参考照片兜底
+// （tantrum / sofa / reading），映射表记录在 evidence/task-B11/notes.md。
+const FALLBACK_COVERS = [photoTantrumUrl, photoSofaUrl, photoReadingUrl]
+
+function fallbackCover(id: string): string {
+  let sum = 0
+  for (let index = 0; index < id.length; index += 1) sum += id.charCodeAt(index)
+  return FALLBACK_COVERS[sum % FALLBACK_COVERS.length]
+}
+
+function coverFor(item: CatalogItem | null): string {
+  if (!item) return FALLBACK_COVERS[0]
+  return toMediaUrl(item.cover_url ?? null) || fallbackCover(item.id)
 }
 
 // WP3b: approved articles surface as a side entry below the course grid; the
@@ -177,6 +223,8 @@ async function play(item: CatalogItem): Promise<void> {
     } else {
       await nextTick()
       const video = document.querySelector<HTMLVideoElement>('video.theater-player')
+      // 卡片在播放器下方：开播后把播放态带回视口（同页展开的 d11→d12 过渡）。
+      video?.scrollIntoView({ block: 'center', behavior: 'smooth' })
       await video?.play().catch(() => {})
     }
   } catch {
@@ -197,8 +245,10 @@ function guideStay(): void {
   stopPlayback()
 }
 
-function guideTalk(): void {
-  void router.push('/parent/voice')
+// 主聊天入口 → /parent/call-prep（参考 d12/m08 主按钮）；0 分钟时 call-prep
+// 进不去，按 HomePage 同一规约回退免费 /parent/voice（约束 7：不砍功能）。
+function openTalk(): void {
+  void router.push(remaining.value > 0 ? '/parent/call-prep' : '/parent/voice')
 }
 
 function guideHome(): void {
@@ -225,10 +275,15 @@ onMounted(() => {
   <div class="library-shell">
     <ParentHeader />
     <main class="parent-page">
-      <header class="page-head">
-        <p class="page-mark">Ask Dr Minna</p>
-        <h1 class="page-title">{{ t('parent.library.title') }}</h1>
-        <p class="page-sub">{{ t('parent.library.pageSub') }}</p>
+      <!-- d11/m08 页题行：返回 + 心形 + 分类名（参考稿无独立「视频库」页名）。 -->
+      <header v-if="state === 'ready'" class="cat-head">
+        <button type="button" class="cat-back" :aria-label="t('parent.library.backAria')" @click="guideHome">
+          <svg viewBox="6 3.5 11 17" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="m15 5-7 7 7 7" />
+          </svg>
+        </button>
+        <img class="cat-heart" :src="iconHeartUrl" alt="" aria-hidden="true">
+        <h1 class="cat-heading">{{ activeHeading }}</h1>
       </header>
 
       <div v-if="state === 'loading'" class="state-block" aria-busy="true">
@@ -243,7 +298,7 @@ onMounted(() => {
       </div>
 
       <template v-else-if="catalog">
-        <!-- Spec 16 M-C2: horizontal category pill rail with icon + count. -->
+        <!-- 分类胶囊 rail（保留件：B1 深链 ?category= 依赖，页首换类）。 -->
         <nav class="cat-rail" :aria-label="t('parent.library.catAria')">
           <button
             v-for="category in categories"
@@ -266,25 +321,25 @@ onMounted(() => {
         </p>
 
         <template v-else>
-          <!-- Theatre player: 16:9 rounded card with HD cover poster. -->
+          <!-- 播放态（d12/m08，同页展开）：真播放器 + 提示卡 + 聊聊 + 下一支。 -->
           <section class="theater" data-testid="library-theater">
+            <!-- 页题：桌面在播放器上方居中（d12.title）；移动在播放器下方（m08.title）。 -->
+            <h2 class="theater-title">{{ itemTitle(selected) }}</h2>
+
             <div class="theater-screen">
               <img
-                v-if="itemCover(selected) && playingId !== selected?.id"
+                v-if="playingId !== selected?.id"
                 class="theater-poster"
-                :src="itemCover(selected)"
+                :src="coverFor(selected)"
                 alt=""
                 aria-hidden="true"
               >
-              <div v-if="!playingId && !playerLoading && !itemCover(selected)" class="theater-cover-fallback" aria-hidden="true">
-                <span class="theater-cover-title">{{ itemTitle(selected) }}</span>
-              </div>
               <video
                 v-if="playingId === selected?.id && playerUrl"
                 :key="playerUrl"
                 class="theater-player"
                 :src="playerUrl"
-                :poster="itemCover(selected) || undefined"
+                :poster="coverFor(selected) || undefined"
                 controls
                 autoplay
                 playsinline
@@ -311,46 +366,67 @@ onMounted(() => {
               </p>
             </div>
 
+            <!-- 提示卡：桌面=整卡 d12（头像+提示+双钮+小字同卡）；
+                 移动=m08 卡只含头像+提示，双钮/小字落在卡外全宽。 -->
             <div class="theater-meta">
-              <div class="theater-meta-head">
-                <h2 class="theater-title">{{ itemTitle(selected) }}</h2>
-                <span class="theater-duration">{{ formatDuration(selected?.duration_sec ?? 0) }}</span>
+              <div class="meta-card">
+                <img class="meta-avatar is-desktop" :src="portraitDesktopUrl" alt="" aria-hidden="true">
+                <img class="meta-avatar is-mobile" :src="portraitMobileUrl" alt="" aria-hidden="true">
+                <div class="meta-copy">
+                  <p class="meta-prompt">{{ promptText }}</p>
+                  <button type="button" class="ask-button" @click="askAboutCourse">
+                    {{ t('parent.library.askButton') }}
+                  </button>
+                </div>
               </div>
-              <span v-if="selected" class="theater-tag">{{ selected.category_label_zh }}</span>
-              <p v-if="itemSummary(selected)" class="theater-summary">{{ itemSummary(selected) }}</p>
-              <p v-else class="theater-summary theater-summary--empty">{{ t('parent.library.summaryPending') }}</p>
-              <button type="button" class="ask-button" @click="askAboutCourse">
-                {{ t('parent.library.askButton') }}
-              </button>
-            </div>
-          </section>
-
-          <!-- Course card grid: 3 columns on desktop, 1-2 on mobile. -->
-          <ul class="card-grid" data-testid="library-grid">
-            <li v-for="item in currentItems" :key="item.id">
-              <button
-                type="button"
-                class="course-card"
-                :class="{ 'course-card--playing': playingId === item.id }"
-                @click="play(item)"
-              >
-                <span class="course-cover" :style="itemCover(item) ? undefined : { background: 'linear-gradient(135deg, #dde9d5, #f0e9d8)' }">
-                  <img v-if="itemCover(item)" class="course-cover-img" :src="itemCover(item)" alt="" loading="lazy">
-                  <span v-else class="course-cover-fallback">{{ itemTitle(item) }}</span>
-                  <span class="course-duration">{{ formatDuration(item.duration_sec) }}</span>
-                  <span class="course-hover" aria-hidden="true">
-                    <svg viewBox="0 0 24 24" fill="currentColor">
-                      <path d="M8.5 5.5 18 12l-9.5 6.5Z" />
+              <div class="meta-actions">
+                <div class="meta-buttons">
+                  <button type="button" class="talk-button" @click="openTalk">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M20 11.5a7.5 7.5 0 0 1-11 6.6L4.5 19.5l1.4-4A7.5 7.5 0 1 1 20 11.5z" />
                     </svg>
-                  </span>
+                    <span>{{ t('parent.library.guideTalk') }}</span>
+                  </button>
+                  <button
+                    v-if="nextItem"
+                    type="button"
+                    class="next-button"
+                    :aria-label="t('parent.library.nextVideoAria')"
+                    @click="play(nextItem)"
+                  >
+                    {{ itemTitle(nextItem) }}
+                  </button>
+                </div>
+                <p class="meta-caption">{{ t('parent.library.minutesLeft', { n: remaining }) }}</p>
+              </div>
+            </div>
+
+            <!-- m08「下一支视频」行卡（移动端；桌面 d12 只有描边钮）。 -->
+            <button
+              v-if="nextItem"
+              type="button"
+              class="next-row"
+              :aria-label="t('parent.library.nextVideoAria')"
+              @click="play(nextItem)"
+            >
+              <span class="next-thumb">
+                <img :src="coverFor(nextItem)" alt="" loading="lazy">
+                <span class="next-thumb-play" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <circle cx="12" cy="12" r="11" fill="var(--color-call-on-green)" />
+                    <path d="M9.5 7v10l8-5z" fill="var(--color-heading)" />
+                  </svg>
                 </span>
-                <span class="course-body">
-                  <span class="course-title">{{ itemTitle(item) }}</span>
-                  <span v-if="itemSummary(item)" class="course-summary">{{ itemSummary(item) }}</span>
-                </span>
-              </button>
-            </li>
-          </ul>
+              </span>
+              <span class="next-copy">
+                <span class="next-title">{{ itemTitle(nextItem) }}</span>
+                <span class="next-dur">{{ formatDuration(nextItem.duration_sec) }}</span>
+              </span>
+              <svg class="next-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="m8 4 8 8-8 8" />
+              </svg>
+            </button>
+          </section>
         </template>
 
         <!-- Dr Minna's post-video invitation (prototype P1, verbatim copy). -->
@@ -360,7 +436,7 @@ onMounted(() => {
             <button type="button" class="guide-button guide-button--primary" @click="guideStay">
               {{ t('parent.library.guideSameCategory') }}
             </button>
-            <button type="button" class="guide-button" @click="guideTalk">
+            <button type="button" class="guide-button" @click="openTalk">
               {{ t('parent.library.guideTalk') }}
             </button>
             <button type="button" class="guide-button guide-button--ghost" @click="guideHome">
@@ -369,13 +445,31 @@ onMounted(() => {
           </div>
         </div>
 
+        <!-- 参考大卡目录（d11）：封面照片 + 时长 badge + 卡题。 -->
+        <ul v-if="currentItems.length" class="card-grid" data-testid="library-grid">
+          <li v-for="item in currentItems" :key="item.id">
+            <button
+              type="button"
+              class="course-card"
+              :class="{ 'course-card--playing': playingId === item.id }"
+              @click="play(item)"
+            >
+              <span class="course-cover">
+                <img class="course-cover-img" :src="coverFor(item)" alt="" loading="lazy">
+                <span class="course-duration">{{ formatDuration(item.duration_sec) }}</span>
+              </span>
+              <span class="course-title">{{ itemTitle(item) }}</span>
+            </button>
+          </li>
+        </ul>
+
         <!-- WP3b: approved article cards, below the course grid. -->
         <section v-if="articles.length" class="article-section" data-testid="library-articles" :aria-label="t('parent.articles.sectionAria')">
           <h2 class="article-section-title">{{ t('parent.articles.title') }}</h2>
           <ul class="article-strip">
             <li v-for="item in articles.slice(0, 6)" :key="item.id">
               <button type="button" class="article-card" @click="openArticle(item)">
-                <span class="article-thumb" :style="articleCover(item) ? undefined : { background: 'linear-gradient(135deg, #dde9d5, #f0e9d8)' }">
+                <span class="article-thumb">
                   <img v-if="articleCover(item)" :src="articleCover(item)" alt="" loading="lazy">
                   <span v-else class="article-thumb-fallback">{{ articleTitle(item) }}</span>
                 </span>
@@ -394,53 +488,72 @@ onMounted(() => {
 </template>
 
 <style scoped>
+/* 手机版式（m08，780×1560@2x 逐层几何 ÷2）在前；≥1280 切 d11/d12 桌面版式
+   （1440×810，d11 目录 / d12 播放态）。 */
 .library-shell {
   min-height: 100dvh;
-  background: #f6f4ec;
+  background: var(--color-cat-page-mobile);
 }
 
 .parent-page {
-  max-width: 760px;
+  max-width: 414px;
   margin: 0 auto;
-  padding: 24px 18px 48px;
-  color: #294d39;
-  font-family: 'Noto Serif SC', 'Songti SC', serif;
+  padding: 10px 12px 40px;
+  color: var(--color-heading);
+  font-family: var(--font-sans);
   box-sizing: border-box;
 }
 
-.page-head {
-  margin-bottom: 18px;
+/* ---- 页题行（d11 / m08：返回 + 心形 + 分类名） ---- */
+.cat-head {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 6px 0 2px;
 }
 
-.page-mark {
+.cat-back {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--color-cat-back);
+  cursor: pointer;
+}
+
+.cat-back svg {
+  width: 12px;
+  height: 18px;
+}
+
+.cat-heart {
+  flex: none;
+  width: 23px;
+  height: auto;
+}
+
+.cat-heading {
   margin: 0;
-  font-family: 'Azeret Mono', ui-monospace, monospace;
-  font-size: 11px;
-  letter-spacing: 0.18em;
-  text-transform: uppercase;
-  color: #7d8b80;
+  min-width: 0;
+  font-size: 18px;
+  line-height: 1.35;
+  font-weight: 600;
+  color: var(--color-cat-heading);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.page-title {
-  margin: 6px 0 0;
-  font-size: 24px;
-  color: #1b4332;
-  font-weight: 700;
-}
-
-.page-sub {
-  margin: 6px 0 0;
-  font-size: 13px;
-  line-height: 1.6;
-  color: #6b7a6f;
-}
-
-/* Category rail: pills on one row, scrollable when narrow. */
+/* ---- 分类胶囊 rail（保留件，token 换色） ---- */
 .cat-rail {
   display: flex;
   gap: 8px;
   overflow-x: auto;
-  padding: 2px 2px 10px;
+  padding: 8px 2px 10px;
   scrollbar-width: thin;
 }
 
@@ -449,10 +562,10 @@ onMounted(() => {
   align-items: center;
   gap: 7px;
   flex: none;
-  border: 1px solid #dfe5d9;
-  border-radius: 999px;
-  background: #fffdf7;
-  color: #445c4e;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-pill);
+  background: var(--color-panel);
+  color: var(--color-primary);
   font-family: inherit;
   font-size: 13px;
   padding: 8px 14px;
@@ -461,49 +574,59 @@ onMounted(() => {
 }
 
 .cat-pill.active {
-  background: #1b4332;
-  border-color: #1b4332;
-  color: #f6f4ec;
+  background: var(--color-primary);
+  border-color: var(--color-primary);
+  color: var(--color-call-on-green);
 }
 
 .cat-icon {
   width: 16px;
   height: 16px;
-  color: #3f7a5e;
+  color: var(--color-sage-soft);
   flex: none;
 }
 
 .cat-pill.active .cat-icon {
-  color: #dcebdd;
+  color: var(--color-call-on-green);
 }
 
 .cat-count {
-  font-family: 'Azeret Mono', ui-monospace, monospace;
   font-size: 11px;
-  color: #7d8b80;
-  background: #f1efe3;
-  border-radius: 999px;
+  color: var(--color-muted-soft);
+  background: var(--color-note-bg);
+  border-radius: var(--radius-pill);
   padding: 1px 7px;
 }
 
 .cat-pill.active .cat-count {
-  background: rgba(246, 244, 236, 0.2);
-  color: #dcebdd;
+  background: rgba(255, 255, 255, 0.2);
+  color: var(--color-call-on-green);
 }
 
-/* Theatre player card. */
+/* ---- 播放态（d12/m08） ---- */
+/* flex 列 + order 实现 m08 的「播放器 → 页题 → 提示卡」序（桌面在媒体查询里
+   把页题 order 归 0，回到 d12 的「页题 → 播放器 → 提示卡」）。 */
 .theater {
-  border: 1px solid #e3ddc9;
-  border-radius: 22px;
-  background: #fffdf7;
-  overflow: hidden;
-  box-shadow: 0 14px 34px rgba(27, 67, 50, 0.1);
+  display: flex;
+  flex-direction: column;
+}
+
+.theater-title {
+  order: 1;
+  margin: 14px 2px 0;
+  font-size: 22px;
+  line-height: 1.4;
+  font-weight: 600;
+  color: var(--color-cat-heading);
 }
 
 .theater-screen {
+  order: 0;
   position: relative;
   aspect-ratio: 16 / 9;
-  background: #1f2d24;
+  border-radius: 16px;
+  overflow: hidden;
+  background: var(--color-stage);
 }
 
 .theater-poster,
@@ -516,48 +639,31 @@ onMounted(() => {
   display: block;
 }
 
-.theater-cover-fallback {
-  position: absolute;
-  inset: 0;
-  display: grid;
-  place-items: center;
-  background: linear-gradient(135deg, #294d39, #3f7a5e);
-  padding: 24px;
-  text-align: center;
-}
-
-.theater-cover-title {
-  color: #f6f4ec;
-  font-size: 18px;
-  line-height: 1.5;
-  font-weight: 600;
-}
-
 .theater-play {
   position: absolute;
   left: 50%;
   top: 50%;
   transform: translate(-50%, -50%);
-  width: 64px;
-  height: 64px;
+  width: 58px;
+  height: 58px;
   border: none;
   border-radius: 50%;
-  background: rgba(255, 253, 247, 0.92);
-  color: #1b4332;
+  background: rgba(253, 250, 244, 0.92);
+  color: var(--color-heading);
   display: grid;
   place-items: center;
   cursor: pointer;
-  box-shadow: 0 10px 26px rgba(27, 67, 50, 0.35);
+  box-shadow: var(--shadow-cat-card-mobile);
 }
 
 .theater-play svg {
-  width: 28px;
-  height: 28px;
+  width: 26px;
+  height: 26px;
   margin-left: 3px;
 }
 
 .theater-play:active {
-  background: #dcebdd;
+  background: var(--color-call-chip);
 }
 
 .theater-note {
@@ -567,13 +673,13 @@ onMounted(() => {
   bottom: 0;
   margin: 0;
   padding: 10px 14px;
-  background: rgba(31, 45, 36, 0.72);
-  color: #f6f4ec;
+  background: rgba(20, 36, 27, 0.72);
+  color: var(--color-call-on-green);
   font-size: 12.5px;
 }
 
 .theater-note.error {
-  background: rgba(96, 44, 24, 0.78);
+  background: rgba(90, 44, 24, 0.78);
 }
 
 .inline-retry {
@@ -581,116 +687,250 @@ onMounted(() => {
   background: transparent;
   font-family: inherit;
   font-size: 12px;
-  color: #f2dcae;
+  color: var(--color-call-on-green);
   text-decoration: underline;
   text-underline-offset: 3px;
   cursor: pointer;
 }
 
+/* 提示卡（移动 m08：卡只含头像+提示；按钮/小字在卡外全宽）。 */
 .theater-meta {
-  padding: 16px 18px 18px;
+  order: 2;
+  margin-top: 14px;
 }
 
-.theater-meta-head {
+.meta-card {
   display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 12px;
+  align-items: center;
+  gap: 16px;
+  background: var(--color-card);
+  border-radius: 16px;
+  padding: 12px;
+  box-shadow: var(--shadow-cat-card-mobile);
 }
 
-.theater-title {
-  margin: 0;
-  font-size: 19px;
-  line-height: 1.45;
-  color: #1b4332;
-  font-weight: 700;
-}
-
-.theater-duration {
+.meta-avatar {
   flex: none;
-  font-family: 'Azeret Mono', ui-monospace, monospace;
-  font-size: 12.5px;
-  color: #6b7a6f;
+  width: 88px;
+  height: 88px;
+  border-radius: 50%;
+  overflow: hidden;
+  object-fit: cover;
+  display: block;
 }
 
-.theater-tag {
-  display: inline-block;
-  margin-top: 8px;
-  border: 1px solid #cfe0cf;
-  border-radius: 999px;
-  background: #e7f2e4;
-  color: #2f6b4c;
-  font-size: 11.5px;
-  padding: 3px 11px;
+.meta-avatar.is-desktop {
+  display: none;
 }
 
-.theater-summary {
-  margin: 10px 0 0;
-  font-size: 13.5px;
-  line-height: 1.75;
-  color: #445c4e;
+.meta-copy {
+  min-width: 0;
 }
 
-.theater-summary--empty {
-  color: #93a096;
+.meta-prompt {
+  margin: 0;
+  font-size: 14.5px;
+  line-height: 1.55;
+  color: var(--color-heading);
 }
 
 .ask-button {
-  margin-top: 14px;
-  width: 100%;
+  margin-top: 8px;
   border: none;
-  border-radius: 999px;
-  background: #294d39;
-  color: #f6f4ec;
+  background: transparent;
+  padding: 0;
   font-family: inherit;
-  font-size: 13.5px;
-  font-weight: 600;
-  padding: 12px 16px;
+  font-size: 12.5px;
+  color: var(--color-primary);
+  text-decoration: underline;
+  text-underline-offset: 3px;
   cursor: pointer;
 }
 
-.ask-button:active {
-  background: #1b4332;
+/* 聊聊主钮 / 下一支描边钮 / 分钟小字（m08 全宽列；meta-buttons 摊平进网格）。 */
+.meta-actions {
+  display: grid;
+  gap: 10px;
+  margin-top: 14px;
 }
 
-/* Course card grid. */
+.meta-buttons {
+  display: contents;
+}
+
+.talk-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  width: 100%;
+  min-height: 45px;
+  border: none;
+  border-radius: 22px;
+  background: var(--color-video-chat-mobile);
+  color: var(--color-call-on-green);
+  font-family: inherit;
+  font-size: 18px;
+  font-weight: 500;
+  cursor: pointer;
+  box-shadow: 0 3px 8px rgba(70, 90, 60, 0.18);
+}
+
+.talk-button svg {
+  width: 19px;
+  height: 19px;
+  flex: none;
+}
+
+.talk-button:active {
+  background: var(--color-primary-active);
+}
+
+.next-button {
+  width: 100%;
+  min-height: 43px;
+  border: 1.5px solid var(--color-video-next-border-mobile);
+  border-radius: 21px;
+  background: transparent;
+  color: var(--color-primary);
+  font-family: inherit;
+  font-size: 18px;
+  font-weight: 600;
+  padding: 0 16px;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.meta-caption {
+  margin: 2px 0 0;
+  text-align: center;
+  font-size: 14px;
+  color: var(--color-video-caption-mobile);
+}
+
+/* m08「下一支视频」行卡（移动端）。 */
+.next-row {
+  order: 3;
+  display: flex;
+  align-items: center;
+  gap: 15px;
+  width: 100%;
+  margin-top: 14px;
+  border: none;
+  border-radius: 14px;
+  background: var(--color-card);
+  padding: 7px;
+  box-shadow: var(--shadow-cat-card-mobile);
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.next-thumb {
+  position: relative;
+  flex: none;
+  width: 128px;
+  aspect-ratio: 256 / 157;
+  border-radius: 11px;
+  overflow: hidden;
+}
+
+.next-thumb img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.next-thumb-play {
+  position: absolute;
+  left: 6px;
+  bottom: 6px;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: rgba(35, 30, 25, 0.72);
+  display: grid;
+  place-items: center;
+}
+
+.next-thumb-play svg {
+  width: 13px;
+  height: 13px;
+}
+
+.next-copy {
+  min-width: 0;
+  flex: 1;
+  display: grid;
+  gap: 4px;
+}
+
+.next-title {
+  font-size: 17px;
+  line-height: 1.35;
+  font-weight: 600;
+  color: var(--color-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.next-dur {
+  font-size: 14px;
+  color: var(--color-video-dur);
+}
+
+.next-chevron {
+  flex: none;
+  width: 12px;
+  height: 16px;
+  color: var(--color-video-dur);
+}
+
+/* ---- 目录大卡（d11） ---- */
 .card-grid {
   list-style: none;
-  margin: 18px 0 0;
+  margin: 20px 0 0;
   padding: 0;
   display: grid;
-  grid-template-columns: 1fr;
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
 }
 
 .course-card {
   width: 100%;
-  border: 1px solid #e3ddc9;
+  border: none;
   border-radius: 18px;
-  background: #fffdf7;
-  padding: 0;
+  background: var(--color-cat-card);
+  padding: 7px 7px 0;
   overflow: hidden;
   font-family: inherit;
   text-align: left;
   cursor: pointer;
+  box-shadow: var(--shadow-cat-card-mobile);
   transition: transform 120ms ease, box-shadow 120ms ease;
 }
 
 .course-card:hover {
   transform: translateY(-2px);
-  box-shadow: 0 12px 26px rgba(27, 67, 50, 0.12);
 }
 
 .course-card--playing {
-  border: 2px solid #294d39;
-  box-shadow: 0 12px 26px rgba(27, 67, 50, 0.16);
+  box-shadow: var(--shadow-cat-card-mobile), 0 0 0 2px var(--color-primary);
 }
 
 .course-cover {
   position: relative;
   display: block;
-  aspect-ratio: 16 / 9;
+  aspect-ratio: 637 / 335;
+  border-radius: 12px;
   overflow: hidden;
+  background: var(--color-blob);
 }
 
 .course-cover-img {
@@ -702,88 +942,80 @@ onMounted(() => {
   display: block;
 }
 
-.course-cover-fallback {
-  position: absolute;
-  inset: 0;
-  display: grid;
-  place-items: center;
-  padding: 12px;
-  text-align: center;
-  color: #294d39;
-  font-size: 12.5px;
-  line-height: 1.5;
-  font-weight: 600;
-}
-
 .course-duration {
   position: absolute;
   right: 8px;
   bottom: 8px;
+  display: inline-flex;
+  align-items: center;
   border-radius: 8px;
-  background: rgba(15, 26, 20, 0.66);
-  color: #f6f4ec;
-  font-family: 'Azeret Mono', ui-monospace, monospace;
-  font-size: 10.5px;
-  padding: 3px 7px;
-}
-
-.course-hover {
-  position: absolute;
-  inset: 0;
-  display: grid;
-  place-items: center;
-  background: rgba(27, 43, 34, 0.28);
-  color: #fffdf7;
-  opacity: 0;
-  transition: opacity 120ms ease;
-}
-
-.course-hover svg {
-  width: 34px;
-  height: 34px;
-  background: rgba(255, 253, 247, 0.9);
-  color: #1b4332;
-  border-radius: 50%;
-  padding: 8px;
-  box-sizing: content-box;
-}
-
-.course-card:hover .course-hover {
-  opacity: 1;
-}
-
-.course-body {
-  display: block;
-  padding: 12px 14px 14px;
+  background: var(--color-cat-badge);
+  color: var(--color-call-on-green);
+  font-size: 14px;
+  padding: 3px 10px;
 }
 
 .course-title {
   display: block;
-  font-size: 14.5px;
-  line-height: 1.5;
-  color: #1b4332;
-  font-weight: 600;
+  padding: 13px 8px 15px;
+  font-size: 17px;
+  line-height: 1.4;
+  color: var(--color-cat-title);
+  font-weight: 500;
 }
 
-.course-summary {
-  display: block;
-  margin-top: 5px;
-  font-size: 12px;
-  line-height: 1.6;
-  color: #6b7a6f;
-}
-
-/* Dr Minna's post-video invitation card. */
+/* ---- 播放结束邀请卡（逐字文案钉死，token 换色） ---- */
 .guide-card {
   margin-top: 18px;
-  border: 1px solid #dfe5d9;
+  border: 1px solid var(--color-border);
   border-radius: 18px;
-  background: #fffdf7;
+  background: var(--color-card);
   padding: 16px 14px;
-  box-shadow: 0 10px 24px rgba(43, 75, 58, 0.12);
+  box-shadow: var(--shadow-cat-card-mobile);
 }
 
-/* WP3b article strip. */
+.guide-copy {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.7;
+  color: var(--color-heading);
+}
+
+.guide-actions {
+  display: grid;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.guide-button {
+  width: 100%;
+  border: 1px solid var(--color-primary);
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--color-primary);
+  font-family: inherit;
+  font-size: 13.5px;
+  padding: 10px 14px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.guide-button--primary {
+  background: var(--color-primary);
+  border-color: var(--color-primary);
+  color: var(--color-call-on-green);
+}
+
+.guide-button--primary:active {
+  background: var(--color-primary-active);
+}
+
+.guide-button--ghost {
+  border-color: var(--color-border);
+  color: var(--color-secondary);
+}
+
+/* ---- WP3b 文章条（保留，token 换色） ---- */
 .article-section {
   margin-top: 22px;
 }
@@ -791,7 +1023,7 @@ onMounted(() => {
 .article-section-title {
   margin: 0 0 10px;
   font-size: 16px;
-  color: #1b4332;
+  color: var(--color-heading);
   font-weight: 700;
 }
 
@@ -800,7 +1032,7 @@ onMounted(() => {
   margin: 0;
   padding: 0;
   display: grid;
-  grid-template-columns: 1fr;
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
 }
 
@@ -808,9 +1040,9 @@ onMounted(() => {
   width: 100%;
   display: flex;
   gap: 12px;
-  border: 1px solid #e3ddc9;
+  border: 1px solid var(--color-border);
   border-radius: 16px;
-  background: #fffdf7;
+  background: var(--color-card);
   padding: 10px;
   font-family: inherit;
   text-align: left;
@@ -820,7 +1052,7 @@ onMounted(() => {
 
 .article-card:hover {
   transform: translateY(-2px);
-  box-shadow: 0 10px 22px rgba(27, 67, 50, 0.12);
+  box-shadow: var(--shadow-cat-card-mobile);
 }
 
 .article-thumb {
@@ -830,6 +1062,7 @@ onMounted(() => {
   aspect-ratio: 16 / 9;
   border-radius: 10px;
   overflow: hidden;
+  background: var(--color-blob);
 }
 
 .article-thumb img {
@@ -848,7 +1081,7 @@ onMounted(() => {
   place-items: center;
   padding: 8px;
   text-align: center;
-  color: #294d39;
+  color: var(--color-primary);
   font-size: 10.5px;
   line-height: 1.4;
   font-weight: 600;
@@ -864,14 +1097,14 @@ onMounted(() => {
 .article-card-title {
   font-size: 13.5px;
   line-height: 1.5;
-  color: #1b4332;
+  color: var(--color-heading);
   font-weight: 600;
 }
 
 .article-card-summary {
   font-size: 11.5px;
   line-height: 1.55;
-  color: #6b7a6f;
+  color: var(--color-secondary);
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
@@ -880,66 +1113,15 @@ onMounted(() => {
 
 .article-read {
   justify-self: start;
-  border: 1px solid #cfe0cf;
-  border-radius: 999px;
-  background: #e7f2e4;
-  color: #2f6b4c;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-pill);
+  background: var(--color-mint-panel);
+  color: var(--color-primary);
   font-size: 11px;
   padding: 2px 10px;
 }
 
-.guide-copy {
-  margin: 0;
-  font-size: 14px;
-  line-height: 1.7;
-  color: #294d39;
-}
-
-.guide-actions {
-  display: grid;
-  gap: 8px;
-  margin-top: 12px;
-}
-
-.guide-button {
-  width: 100%;
-  border: 1px solid #3f7a5e;
-  border-radius: 999px;
-  background: transparent;
-  color: #3f7a5e;
-  font-family: inherit;
-  font-size: 13.5px;
-  padding: 10px 14px;
-  cursor: pointer;
-  white-space: nowrap;
-}
-
-.guide-button--primary {
-  background: #294d39;
-  border-color: #294d39;
-  color: #f6f4ec;
-}
-
-.guide-button--primary:active {
-  background: #1b4332;
-}
-
-.guide-button--ghost {
-  border-color: #dfe5d9;
-  color: #445c4e;
-}
-
-.ghost-button {
-  border: 1px solid #3f7a5e;
-  border-radius: 999px;
-  background: transparent;
-  color: #3f7a5e;
-  font-family: inherit;
-  font-size: 13px;
-  padding: 7px 16px;
-  cursor: pointer;
-}
-
+/* ---- 加载 / 错误态 ---- */
 .state-block {
   padding: 24px 0;
   text-align: center;
@@ -947,7 +1129,7 @@ onMounted(() => {
 
 .skeleton {
   border-radius: 12px;
-  background: #e4e9dd;
+  background: var(--color-border);
   animation: pulse 1.4s ease-in-out infinite;
 }
 
@@ -965,21 +1147,263 @@ onMounted(() => {
   margin: 14px 0;
   font-size: 13px;
   line-height: 1.6;
-  color: #6b7a6f;
+  color: var(--color-secondary);
 }
 
 .empty-text {
-  margin: 0;
+  margin: 8px 2px;
   font-size: 13px;
-  color: #6b7a6f;
+  color: var(--color-secondary);
 }
 
-/* WP4 (customer mockups are phone-first): the course cards stay in a single
-   column at every width — no tablet/desktop multi-column grids. */
-@media (min-width: 900px) {
+.ghost-button {
+  border: 1px solid var(--color-primary);
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--color-primary);
+  font-family: inherit;
+  font-size: 13px;
+  padding: 7px 16px;
+  cursor: pointer;
+}
+
+/* ---- 桌面（≥1280，d11 / d12 几何） ---- */
+@media (min-width: 1280px) {
+  .library-shell {
+    background: linear-gradient(180deg, var(--color-cat-page) 0%, var(--color-cat-page-alt) 100%);
+  }
+
+  /* 桌面容器对齐 d11/d12 画布：max-width 1440 + border-box 48px 内边距 →
+     内容 1344（卡片 (1344-35)/2 = 654.5 ≈ d11 的 654；播放器 1244 居中 x=98）。 */
   .parent-page {
-    max-width: 1080px;
-    padding: 30px 32px 56px;
+    max-width: 1440px;
+    padding: 0 48px 56px;
+  }
+
+  /* 页题行：d11 back[52,168] heart[136,146,110,98] heading[280,158,59px]。 */
+  .cat-head {
+    gap: 32px;
+    padding: 30px 0 0 2px;
+  }
+
+  .cat-back {
+    width: 50px;
+    height: 50px;
+    /* d11 的 chevron 描边为深鼠尾草绿（= tokens.css 的 --color-primary；
+       m08 是更浅的灰绿，移动端保留深色）。 */
+    color: var(--color-primary);
+  }
+
+  .cat-back svg {
+    width: 22px;
+    height: 34px;
+  }
+
+  .cat-heart {
+    width: 110px;
+  }
+
+  .cat-heading {
+    font-size: 59px;
+    line-height: 70px;
+    white-space: normal;
+  }
+
+  /* 我们的保留件（参考 d11 无 rail）：分类胶囊 rail 在页题行下。 */
+  .cat-rail {
+    margin-top: 18px;
+    padding: 0 2px 6px;
+  }
+
+  .cat-pill {
+    font-size: 15px;
+    padding: 10px 18px;
+  }
+
+  /* d12：页题在播放器上方居中（order 归 0，回到 DOM 序：题 → 播放器 → 卡）。 */
+  .theater {
+    margin-top: 22px;
+  }
+
+  .theater-title,
+  .theater-meta {
+    order: 0;
+  }
+
+  .theater-title {
+    align-self: center;
+    max-width: 1000px;
+    margin: 0 0 26px;
+    font-size: 50px;
+    line-height: 60px;
+    font-weight: 600;
+    color: var(--color-video-title);
+    text-align: center;
+    /* 单行省略（-webkit-line-clamp 截断无省略号提示）。 */
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .theater-screen {
+    max-width: 1244px;
+    width: 100%;
+    margin: 0 auto;
+    border-radius: 28px;
+    box-shadow: var(--shadow-video-player);
+    /* 真视频不裁内容：参考 d12 画布是 1244×440 的 2.83:1 海报裁切，
+       真播放器按内容保 16:9（偏差记录在 notes.md）。 */
+  }
+
+  .theater-play {
+    width: 72px;
+    height: 72px;
+  }
+
+  .theater-play svg {
+    width: 32px;
+    height: 32px;
+  }
+
+  /* 提示卡=整卡（d12.card [100,572,1242,212] r30）。 */
+  .theater-meta {
+    max-width: 1242px;
+    width: 100%;
+    margin: 26px auto 0;
+    background: var(--color-video-prompt-card);
+    border-radius: 30px;
+    padding: 18px 28px 18px 33px;
+    box-shadow: var(--shadow-video-prompt);
+    display: flex;
+    align-items: center;
+    gap: 33px;
+    box-sizing: border-box;
+  }
+
+  /* 移动端的子卡壳在桌面上摊平进整卡。 */
+  .meta-card {
+    display: contents;
+  }
+
+  .meta-avatar {
+    width: 175px;
+    height: 175px;
+  }
+
+  .meta-avatar.is-desktop {
+    display: block;
+  }
+
+  .meta-avatar.is-mobile {
+    display: none;
+  }
+
+  .meta-copy {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .meta-prompt {
+    font-size: 25px;
+    line-height: 1.6;
+    color: var(--color-cat-title);
+  }
+
+  .ask-button {
+    margin-top: 10px;
+    font-size: 16px;
+  }
+
+  .meta-actions {
+    flex: none;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0;
+    margin-top: 0;
+  }
+
+  /* d12：分钟小字居中在按钮组正下方（caption 盒 320 宽，中心对齐按钮组）。 */
+  .meta-buttons {
+    display: flex;
+    align-items: flex-start;
+    gap: 23px;
+  }
+
+  .talk-button {
+    width: auto;
+    min-height: 74px;
+    padding: 0 34px;
+    border-radius: 37px;
+    background: var(--color-video-chat);
+    font-size: 22px;
+    box-shadow: 0 4px 10px rgba(70, 100, 75, 0.25);
+  }
+
+  .talk-button svg {
+    width: 24px;
+    height: 24px;
+  }
+
+  .next-button {
+    width: auto;
+    min-height: 74px;
+    max-width: 320px;
+    padding: 0 40px;
+    border: 2px solid var(--color-video-next-border);
+    border-radius: 37px;
+    font-size: 23px;
+    font-weight: 400;
+  }
+
+  .meta-caption {
+    margin-top: 8px;
+    font-size: 20px;
+    color: var(--color-video-caption);
+  }
+
+  /* m08 行卡只在移动端（d12 无此件）。 */
+  .next-row {
+    display: none;
+  }
+
+  /* d11 目录大卡：两列 654px，照片内右下 78×42 badge。 */
+  .card-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 35px;
+    margin-top: 34px;
+  }
+
+  .course-card {
+    border-radius: 24px;
+    padding: 9px 9px 0;
+    box-shadow: var(--shadow-cat-card);
+  }
+
+  .course-cover {
+    border-radius: 18px;
+  }
+
+  .course-duration {
+    right: 14px;
+    bottom: 15px;
+    min-width: 78px;
+    height: 42px;
+    border-radius: 10px;
+    font-size: 26px;
+    padding: 0 14px;
+    box-sizing: border-box;
+  }
+
+  .course-title {
+    padding: 23px 14px 24px;
+    font-size: 33px;
+    line-height: 40px;
+    font-weight: 400;
+  }
+
+  .article-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 

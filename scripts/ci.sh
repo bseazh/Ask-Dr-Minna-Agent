@@ -7,6 +7,10 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 FULL=0
 [[ "${1:-}" == "--full" ]] && FULL=1
 
+# UI 对齐约束 2 的 hex 基线（只减不增；改版页面随改随降基线，见下方 ratchet 步骤）。
+# deferred pool（2026-12-24）：VoiceSessionPage 151 行 hex 全量归 token，825 → 673。
+HEX_BASELINE=673
+
 step() { echo "=== $1 ==="; shift; "$@"; }
 
 # 0. 前置：lockfile 必须被跟踪（npm ci 才可复现；2026-12 清理曾误删）
@@ -20,6 +24,11 @@ else
   echo "=== Voice-agent tests: SKIP (no .venv; CI 有独立 job；本地先按该目录 README 建 venv) ==="
 fi
 step "Frontend type-check + unit + build" bash -c "cd '$ROOT/cv-engine/frontend' && npm run type-check && npx vitest run && npm run build"
+# UI 对齐约束 2 反回潮闸：src/pages src/components 禁止新增十六进制色字面量，
+# 色值一律写进 src/styles/tokens.css（白名单=token 文件与 scripts/，均不在扫描路径内）。
+# 存量按基线放行，只许减不许增（A1 时点 1205 起，逐波下降；最终修复波 2026-12-24 钉 825，
+# 同日 deferred pool 将 VoiceSessionPage 全量归 token 后降至 673）。
+step "Frontend hex-literal ratchet" bash -c "cd '$ROOT/cv-engine/frontend' && n=\$(grep -rEn '#[0-9a-fA-F]{6}' src/pages src/components --include='*.vue' --include='*.ts' --include='*.css' --include='*.json' | wc -l | tr -d ' ') && echo \"hex literals in src/pages+src/components (vue/ts/css/json): \$n (baseline ${HEX_BASELINE}, 只减不增)\" && [ \"\$n\" -le ${HEX_BASELINE} ]"
 step "Cross-service contracts" bash -c "cd '$ROOT' && cv-engine/.venv/bin/python -m pytest tests/contract -q -p no:cacheprovider"
 step "Docs index" bash -c "cd '$ROOT' && python3 -I scripts/check_docs_index.py"
 step "Spec matrix" bash -c "cd '$ROOT' && python3 -I scripts/check_spec_matrix.py"

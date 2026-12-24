@@ -202,13 +202,21 @@ onMounted(() => {
 </script>
 
 <template>
-  <!-- WP4: immersive page — the bottom tab bar would cover the own controls. -->
-  <ParentHeader immersive />
+  <!-- 满屏舞台页：无底部导航可让位（A2 删除），头部仍发布 --parent-header-h。 -->
+  <ParentHeader />
   <main class="chat-page">
     <div class="chat-shell mx-auto flex h-full w-full max-w-3xl flex-col px-4 py-6">
     <header class="chat-header">
+      <!-- B12 modern 对齐：参考语言的返回 + 短标题「文字」（plan B12；无参考稿页）。 -->
       <div class="chat-title-row">
-        <h1 class="chat-title">{{ t('parent.textChat.title') }}</h1>
+        <div class="chat-title-group">
+          <button type="button" class="chat-back" :aria-label="t('u.back')" @click="router.push('/parent')">
+            <svg viewBox="0 0 12 20" aria-hidden="true" class="chat-back-icon">
+              <path d="M10 2 2 10l8 8" />
+            </svg>
+          </button>
+          <h1 class="chat-title">{{ t('parent.textChat.titleShort') }}</h1>
+        </div>
         <!-- FR-RT-08 (F22): persistent AI identity badge on the session page. -->
         <AiIdentityBadge />
       </div>
@@ -351,9 +359,10 @@ onMounted(() => {
 </template>
 
 <style scoped>
-/* Wave 9 visual close-out (Spec 15 T2.3): the CyberVerse dark grid skin is
-   gone — this page now shares the exact cream + deep-green palette of the
-   home / login / voice pages (#f6f4ec base, #fffdf7 cards, #294d39 green). */
+/* B12 modern 对齐（UI 对齐 07_WEBSITE）：无参考稿页按参考组件语言换肤 ——
+   颜色全部引用 src/styles/tokens.css（hex 闸：本页 49 → 0），标题桌面衬线
+   （d13/d15 处理惯例：移动 sans 24px，≥1280 宋体衬线），卡片 --radius-card
+   /--shadow-card，按钮胶囊主绿。功能不动：SSE 流式、引用胶囊、语言选择。 */
 .chat-page {
   /* Wave 15 (Spec 19): fixed-viewport page — the shell must fit the space
      BESIDE the sticky header exactly, so the input row stays on screen
@@ -362,9 +371,9 @@ onMounted(() => {
      layout around; the header height rides --parent-header-h. */
   min-height: calc(100vh - var(--parent-header-h, 58px));
   height: calc(100dvh - var(--parent-header-h, 58px));
-  background: #f6f4ec;
-  color: #33413a;
-  font-family: 'Inter', system-ui, -apple-system, sans-serif;
+  background: var(--color-page);
+  color: var(--color-heading);
+  font-family: var(--font-sans);
 }
 
 /* Wave 15: clear the iOS home indicator on notched phones. */
@@ -373,7 +382,7 @@ onMounted(() => {
 }
 
 .chat-header {
-  border-bottom: 1px solid #e2dbc9;
+  border-bottom: 1px solid var(--color-border);
   padding-bottom: 12px;
 }
 
@@ -384,18 +393,50 @@ onMounted(() => {
   gap: 10px;
 }
 
+.chat-title-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+/* 参考语言的返回钮（同 C3 cl-back 几何：44px 命中区 + 细描边箭头）。 */
+.chat-back {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  margin-left: -8px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--color-primary);
+  cursor: pointer;
+}
+
+.chat-back-icon {
+  width: 12px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
 .chat-title {
   margin: 0;
-  font-size: 20px;
-  font-weight: 700;
-  color: #294d39;
+  font-size: var(--text-title);
+  font-weight: 600;
+  color: var(--color-heading);
 }
 
 .chat-sub {
   margin: 4px 0 0;
-  font-size: 12px;
+  font-size: var(--text-note);
   line-height: 1.5;
-  color: #6b7a70;
+  color: var(--color-body);
 }
 
 /* Wave 12 FE-2: compact three-language pill row. */
@@ -409,7 +450,7 @@ onMounted(() => {
 
 .chat-lang-label {
   font-size: 11.5px;
-  color: #6b7a70;
+  color: var(--color-body);
 }
 
 .chat-lang-pills {
@@ -418,10 +459,10 @@ onMounted(() => {
 }
 
 .chat-lang-pill {
-  border: 1px solid #d6ddcd;
-  border-radius: 999px;
-  background: #fffdf7;
-  color: #4d5b52;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-pill);
+  background: var(--color-card);
+  color: var(--color-body);
   font-family: inherit;
   font-size: 12px;
   font-weight: 600;
@@ -431,19 +472,21 @@ onMounted(() => {
 }
 
 .chat-lang-pill:hover {
-  border-color: #3f7a5e;
-  background: #eef4e6;
+  border-color: var(--color-primary);
+  background: var(--color-mint-panel);
 }
 
 .chat-lang-pill--active {
-  border-color: #3f7a5e;
-  background: #e7f2e4;
-  color: #2f5243;
+  border-color: var(--color-primary);
+  background: var(--color-mint-panel);
+  /* B12M1 (deferred pool): static (non-pressed) text rides --color-primary;
+     -active is the press-state token, not a resting text colour. */
+  color: var(--color-primary);
 }
 
 .chat-empty-hint {
   margin: 0;
-  color: #93a096;
+  color: var(--color-muted-soft);
 }
 
 .chat-bubble {
@@ -467,46 +510,46 @@ onMounted(() => {
 }
 
 .chat-bubble--parent {
-  background: #dcebdd;
-  color: #294d39;
+  background: var(--color-chip-bg);
+  color: var(--color-heading);
 }
 
 .chat-bubble--doctor {
-  background: #fffdf7;
-  border: 1px solid #e2dbc9;
-  color: #33413a;
+  background: var(--color-card);
+  border: 1px solid var(--color-border);
+  color: var(--color-heading);
 }
 
 .chat-error {
-  color: #a4543f;
+  color: var(--color-urgent);
 }
 
 .chat-note {
-  color: #8a6d3b;
+  color: var(--color-warn);
 }
 
 .chat-count {
-  color: #93a096;
+  color: var(--color-muted-soft);
 }
 
 .chat-count--over {
-  color: #a4543f;
+  color: var(--color-urgent);
 }
 
 .chat-form {
-  border-top: 1px solid #e2dbc9;
+  border-top: 1px solid var(--color-border);
 }
 
 .chat-input {
-  border: 1px solid #e2dbc9;
+  border: 1px solid var(--color-border);
   border-radius: 12px;
-  background: #fffdf7;
-  color: #33413a;
+  background: var(--color-card);
+  color: var(--color-heading);
   outline: none;
 }
 
 .chat-input:focus {
-  border-color: #4d8168;
+  border-color: var(--color-primary);
 }
 
 /* Wave 11: a fixed compact pill — no stretching, no wrapped label, so the
@@ -515,9 +558,9 @@ onMounted(() => {
   flex: none;
   align-self: flex-end;
   border: none;
-  border-radius: 999px;
-  background: #3f7a5e;
-  color: #fffdf7;
+  border-radius: var(--radius-pill);
+  background: var(--color-primary);
+  color: var(--color-card);
   font-size: 13px;
   font-weight: 600;
   font-family: inherit;
@@ -529,8 +572,12 @@ onMounted(() => {
   text-overflow: ellipsis;
 }
 
+.chat-send:active {
+  background: var(--color-primary-active);
+}
+
 .chat-send:disabled {
-  background: #c3cdc5;
+  background: var(--color-disabled);
   cursor: not-allowed;
 }
 
@@ -545,23 +592,32 @@ onMounted(() => {
   gap: 8px;
 }
 
-@media (min-width: 640px) {
+/* AM8 sweep：页内断点并入壳的 1280/1279 —— 900–1279（汉堡头窗口）不再
+   出现桌面密度，与手机版式保持一致（卡栅密度不是版式切换，此处一并归一）。 */
+@media (min-width: 1280px) {
   .preset-grid {
     grid-template-columns: 1fr 1fr 1fr 1fr;
+  }
+
+  .chat-title {
+    font-family: var(--font-serif);
+    font-size: 30px;
+    font-weight: 700;
   }
 }
 
 .preset-card {
   position: relative;
   min-height: 56px;
-  border: 1px solid #e2dbc9;
-  border-radius: 14px;
-  background: #fffdf7;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-card);
+  background: var(--color-card);
+  box-shadow: var(--shadow-card);
   transition: border-color 0.15s ease;
 }
 
 .preset-card:hover {
-  border-color: #3f7a5e;
+  border-color: var(--color-primary);
 }
 
 /* The fill button owns the whole card surface (no nested interactive roles). */
@@ -572,7 +628,7 @@ onMounted(() => {
   border: none;
   background: transparent;
   padding: 8px 26px 8px 10px;
-  border-radius: 14px;
+  border-radius: var(--radius-card);
   text-align: left;
   font-family: inherit;
   cursor: pointer;
@@ -581,7 +637,7 @@ onMounted(() => {
 .preset-title {
   font-size: 12.5px;
   line-height: 1.5;
-  color: #33413a;
+  color: var(--color-heading);
 }
 
 .preset-send {
@@ -593,10 +649,10 @@ onMounted(() => {
   justify-content: center;
   width: 20px;
   height: 20px;
-  border-radius: 999px;
-  border: 1px solid #d6ddcd;
-  background: #eef4e6;
-  color: #3f7a5e;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--color-border);
+  background: var(--color-mint-panel);
+  color: var(--color-primary);
   cursor: pointer;
 }
 
@@ -607,7 +663,7 @@ onMounted(() => {
 }
 
 .preset-send:hover {
-  border-color: #3f7a5e;
+  border-color: var(--color-primary);
 }
 
 .preset-rail {
@@ -619,7 +675,7 @@ onMounted(() => {
 .rail-mark {
   flex: none;
   font-size: 11px;
-  color: #93a096;
+  color: var(--color-muted-soft);
   white-space: nowrap;
 }
 
@@ -633,10 +689,10 @@ onMounted(() => {
 
 .rail-chip {
   flex: none;
-  border: 1px solid #d6ddcd;
-  border-radius: 999px;
-  background: #fffdf7;
-  color: #3f7a5e;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-pill);
+  background: var(--color-card);
+  color: var(--color-primary);
   font-size: 12px;
   padding: 5px 12px;
   cursor: pointer;
@@ -644,13 +700,13 @@ onMounted(() => {
 }
 
 .rail-chip:hover {
-  border-color: #3f7a5e;
+  border-color: var(--color-primary);
 }
 
 .breathing-line {
   display: inline-block;
   animation: breathing 1.8s ease-in-out infinite;
-  color: #7d8a80;
+  color: var(--color-muted-soft);
   font-size: 13px;
 }
 

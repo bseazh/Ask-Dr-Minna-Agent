@@ -75,9 +75,28 @@ export const baseMessages = {
       titleLabel: '标题',
     },
     parent: {
+      // C4 manuals: 使用说明页（参考 07_WEBSITE d22–d26 / m16–m20）的界面文案。
+      // 正文逐字内容在 src/constants/manuals.ts（参考稿自标注「草稿 · 待
+      // Dr Minna 审核」，暂只下发中文原稿，不另造繁/EN 译文）。
+      manuals: {
+        docTitle: '使用说明',
+        badge: '草稿 · 待 Dr Minna 审核',
+        what: '是什么',
+        when: '什么时候用',
+        how: '怎么做',
+        say: '可以这样说',
+        care: '要留意',
+        source: '出处',
+        print: '下载打印 · PDF',
+        chat: '回去和 Dr Minna 接着聊',
+        notFoundTitle: '这一页还在准备中',
+        notFoundBody: '没有找到这份使用说明，请从工具箱重新进入。',
+      },
       login: {
-        title: '家长登录',
-        subtitle: '请先登录。登录后，就可以看视频、听录音、用工具，也可以和 Dr Minna 的 AI 分身聊天。',
+        // B2 fix round 1：title 现在只做 /login 浏览器标签题（卡片 h1 已是大衬线
+        // Ask Dr Minna）；subtitle 补回参考稿 d06.lead/m03.body 的显式换行（逐字）。
+        title: '登录',
+        subtitle: '请先登录。登录后，就可以看视频、听录音、\n用工具，也可以和 Dr Minna 的 AI 分身聊天。',
         modeAria: '登录方式',
         tabPassword: '密码登录',
         passwordLabel: '密码',
@@ -89,7 +108,7 @@ export const baseMessages = {
         errSuspended: '该账号已停用，请联系客服。',
         errDeleting: '删除申请已受理，账号停用中，如有疑问请联系学校。',
         errDeleted: '此账号已删除，无法登录。',
-        phoneLabel: '手机号',
+        accountLabel: '手机号 / 邮箱',
         phoneInvalid: '请输入正确的手机号。',
         errDefault: '登录失败，请稍后再试。',
         signIn: '登录',
@@ -100,7 +119,15 @@ export const baseMessages = {
         accountPlaceholderPlain: '手机号',
         accountHintPlain: '支持 11 位内地手机号或 8 位港澳手机号。',
         tabRegister: '手机号注册',
-        registerInvite: '还没有账号？点此用手机号 10 秒注册',
+        registerAsk: '没有账号？',
+        registerInvite: '联系学校获取邀请码',
+        // B2（ruling D2）：方式 A/B 按钮文案逐字取 texts/d06-signin.json（m03 同值）；
+        // 微信按钮是占位，点击只出「即将上线」提示；注册入口在说明行下方。
+        methodA: '方式 A · 用邮箱登录',
+        methodB: '方式 B · 用微信登录',
+        wechatComing: '微信登录即将上线',
+        wechatNote:
+          '用微信登录，只是让微信帮你确认是你本人。\n你和 Dr Minna 的 AI 分身聊的内容不会经过微信，学校也看不到。',
         ccLabel: '区号',
         ccMainland: '+86 中国内地',
         ccHongKong: '+852 中国香港',
@@ -132,24 +159,38 @@ export const baseMessages = {
         forgotHint: '忘记密码？联系学校老师或运营客服重置。',
       },
       consent: {
-        versionLabel: '免责声明版本',
-        title: '使用前请阅读',
+        title: '开始之前，请先读一读',
         loadFailed: '免责声明加载失败。',
-        agreeCheckbox: '我已阅读并同意这份免责声明。',
+        // B3（2026-12-24）：文案对齐客户参考稿 d08/m05（逐字）。
+        agreeCheckbox: '我已阅读并同意以上关于 AI 使用和隐私的说明。',
         submit: '同意并继续',
         submitting: '提交中…',
-        withdrawNote: '你可以随时撤回同意；撤回后所有服务立即停止，数据会按约定删除。',
         errStale: '免责声明已更新，请重新阅读并同意。',
         errSubmit: '提交失败，请稍后再试。',
+        // B3（2026-12-24）：三张参考卡（texts/d08 逐字）+ 称呼输入 + 已同意兜底卡。
+        cardAiTitle: '关于 AI 分身',
+        cardAiBody: '和你聊天的是 Dr Minna 的 AI 分身，不是 Dr Minna 本人。它的回答由人工智能生成。Dr Minna 会不时查看聊天记录。',
+        cardDataTitle: '关于你的资料',
+        cardDataBody: '你的资料会加密保存，只有获得授权的工作人员才能查看。',
+        cardNamesTitle: '关于称呼',
+        cardNamesBody: '请不要说出孩子的真实姓名。聊到孩子时，只需要说孩子的年龄和小名。',
+        nicknameLabel: '你希望 AI 分身怎么称呼你？',
+        acceptedTitle: '你已同意，可以开始使用',
+        acceptedCta: '开始使用',
+      },
+      // C1（2026-12-24）：家长知情与确认书页外壳（/disclaimer，参考 d20/m14）。
+      // 确认书正文逐字在 constants/disclaimerSections.ts（客户校对稿只下发
+      // 中文原稿，同 C4 手册惯例）；此处只有页面外壳，三语齐全。
+      disclaimer: {
+        docTitle: '家长知情与确认书',
+        print: '下载打印 · PDF',
+        acceptedNotice: '您已完成本确认书的确认。以下内容为只读存档，勾选框不可再更改。',
       },
       home: {
         preparing: '正在准备首页…',
         avatarAlt: 'Dr Minna 数字人头像',
         minuteRule:
           '每月有 20 分钟可以和 Dr Minna 的 AI 分身面对面聊。你开始说话时才计时。用完后，还可以和 AI 分身接着用语音聊。',
-        quickAskPlaceholder: '快速问问 Dr Minna，比如：孩子写作业总是拖拉怎么办？',
-        quickAskButton: '问问',
-        quickAskHint: '输入问题按回车，马上得到 Dr Minna 的回答。',
         minutesHeading: '本月面对面聊天还剩',
         minutesUnit: '分钟',
         footerEmergency: '遇到紧急情况，请马上拨打 999（香港、澳门），或 110、120（内地）。',
@@ -160,9 +201,21 @@ export const baseMessages = {
         myPlan: '我的计划',
         navAudio: '去听音频',
         navToolbox: '打开工具箱',
-        navAllVideos: '全部视频',
         navBilling: '分钟账单',
         navEmergency: '紧急求助',
+        // B1：育儿视频库八格 + 实用工具箱三卡的参考逐字文案（d02/m01、d04/m02）。
+        // 换行位与参考稿一致（\n 处即瓦片上的折行位），繁/EN 按现有翻译惯例。
+        catEmotion: '情绪与行为',
+        catAdhd: 'ADHD 注意力问题',
+        catAutism: '自闭谱系',
+        catLearning: '学习困难',
+        catScreens: '电子产品与\n游戏',
+        catFamily: '亲子关系',
+        catSchool: '学校问题',
+        catAdolescence: '青春期',
+        toolSchedule: '视觉时间表',
+        toolBehaviour: '行为记录表',
+        toolChecklist: '孩子发展检查清单',
       },
       library: {
         title: '视频库',
@@ -181,6 +234,13 @@ export const baseMessages = {
         summaryPending: '课程要点正在整理中，先看视频一样有收获。',
         askButton: '看完有困惑？立即问 Dr Minna',
         askAboutCourse: '刚看完这节课，有些困惑想请教',
+        // B11 (2026-12-24)：library+video 改版（d11/d12/m08）。提示卡通用提示 =
+        // texts/d12.prompt 逐字；分钟小字 = texts/d12.caption 逐字（数字参数化）；
+        // backAria/nextVideoAria 为无障碍标签。繁/EN 按现有翻译惯例。
+        promptGeneric: '看完这段视频，你有什么想聊的吗？如果你愿意，我们可以聊聊。你也可以再看看这个主题的其他视频。',
+        minutesLeft: '本月面对面聊天还剩 {n} 分钟',
+        backAria: '返回',
+        nextVideoAria: '播放下一支视频',
       },
       audio: {
         title: '给疲惫的你',
@@ -208,10 +268,41 @@ export const baseMessages = {
         noPrintable: '这件工具暂无练习卡。',
         downloadPdf: '下载练习卡（PDF）',
         backToChat: '返回继续聊天',
+        // B7（2026-12-24）：参考稿 d21/m15 工具箱 hub 逐字文案（草稿胶囊 = d21.badge、
+        // 大照片提示行 = d21.hint）；页尾折叠区标题为 brief 指定的融合元素文案
+        // （参考稿无此节，沿用现有 zh 文案惯例）。
+        draftBadge: '草稿 · 待 Dr Minna 审核',
+        hubHint: '点一点工具箱里的工具，打开使用说明。',
+        hubSection: '演示视频与打印卡',
+      },
+      // C3 checklist：孩子发展检查清单（参考 d15/m11）。tab/题干/分类/三选为
+      // 参考稿逐字（texts/d15-checklist.json，zh-CN 与题库常量逐字对齐，测试钉死）；
+      // 统计卡（会了 N / 待关注 M）来自任务接口定义；繁/EN 按现有翻译惯例。
+      checklist: {
+        title: '孩子发展检查清单',
+        note: '这份清单只用于教育和保护孩子，帮你判断要不要找专业人士。它不能做诊断。你的回答不会保存，只供你自己参考。',
+        ageLabel: '孩子的年龄',
+        ageValue: '2 至 3 岁',
+        tabDevelopment: '发展里程碑',
+        tabAdhd: 'ADHD（专注力和活动量）',
+        tabAsd: 'ASD（社交和沟通）',
+        catMotor: '动作',
+        catLanguage: '语言',
+        catPreschool: '学前能力',
+        catSocial: '社交',
+        q1: '孩子会把大珠子串起来',
+        q2: '孩子和您交谈时至少来回两次',
+        q3: '您教过后，孩子会画圆圈',
+        q4: '孩子会注意其他孩子并一起玩',
+        optYes: '会了',
+        optNo: '还没有',
+        optUnsure: '不确定',
+        seeResults: '看结果',
+        statDone: '会了 {n}',
+        statWatch: '待关注 {n}',
+        backHome: '返回首页',
       },
       emergency: {
-        kicker: '紧急求助',
-        title: '紧急求助',
         resLoadFailed: '求助信息加载失败。',
         callNow: '如有即时危险，请马上拨打',
         supportTitle: '情绪支援热线',
@@ -219,7 +310,6 @@ export const baseMessages = {
           '在哪里就拨哪里的紧急号码，不用加区号。在内地拨香港或澳门热线，号码前要加 +852 或 +853，点按上面的号码会自动加上。12356 只能在内地拨打。',
         timerPaused: '面对面聊天计时已暂停。',
         hotlineNote: '热线由专业机构值守，比应用内求助更快。',
-        reportTitle: '在应用里上报值班台',
         reportCopy: '上报后进入值班队列，由值守人员查看。不适合需要立即救助的情况。',
         reportBtn: '上报给值班台',
         reportConfirm: '再按一次，确认上报',
@@ -231,6 +321,13 @@ export const baseMessages = {
         reportAgain: '再次上报',
         errConsent: '请先同意最新免责声明，再使用求助上报。',
         errReport: '上报失败，请立即拨打热线。',
+        // B9（2026-12-24）：紧急求助页对齐参考稿 d18/m13 新增文案（texts/m13+d18 逐字）。
+        contactTitle: '可以联系',
+        referralHk: '香港 · 卫生署儿童体能智力测验服务',
+        referralMo: '澳门 · 儿童综合评估中心',
+        referralCn: '内地 · 当地的公立医院',
+        markedLine: '这段对话已经标记，Dr Minna 或当值的工作人员会马上收到通知。',
+        continueChat: '继续聊',
       },
       billing: {
         kicker: '分钟与付费',
@@ -271,9 +368,14 @@ export const baseMessages = {
         declined: '好的，这次不保存。',
         skipSave: '这次不保存',
         viewPlan: '查看「我的方案」',
+        avatarLabel: 'Dr Minna 的 AI 分身',
+        bubbleAsk: '你想让我把这个计划记下来吗？下次我们可以接着聊，听听你们玩得怎么样。',
+        detailsTitle: '本次通话详情',
+        saveCta: '记下来，下次接着聊',
       },
       plan: {
-        title: '我的方案',
+        // B8：与导航一致改「我的计划」（原「我的方案」不计 key 数）。
+        title: '我的计划',
         copy: '你保存过的行动方案，和每次通话后的复盘笔记。',
         plansTitle: '行动方案',
         plansEmpty: '还没有保存过方案。',
@@ -304,6 +406,19 @@ export const baseMessages = {
         pendingLine: '正在整理这次通话的笔记，几分钟后再来看。',
         failedLine: '这次笔记没有生成成功。',
         balanceAbout: '本月剩余约 {n} 分钟。',
+        // B6（UI 对齐 d13/m09）：分钟 quota 行逐字文案（audio 页底部 quota 条
+        // 与 myplan 问候行共用；d13 桌面拆 前/数字/后 三段，手机稿整行）。
+        minutesLeft: '本月面对面聊天还剩 {n} 分钟',
+        quotaPre: '本月面对面聊天还剩',
+        quotaPost: '分钟',
+        // B8（UI 对齐 d16/m12）：称呼问候 + 上次计划卡 + 人像卡逐字文案。
+        greetNickname: '你好，{nickname}。',
+        greetPlain: '你好。',
+        lastSaved: '上次保存的计划',
+        editPill: '修改计划',
+        deletePill: '删除计划',
+        caption: '你开始说话时才计时。\n面对面时间用完后，还可以用语音聊。',
+        allArchive: '全部计划与复盘',
       },
       aiBadge: {
         label: 'AI 数字人',
@@ -312,6 +427,8 @@ export const baseMessages = {
       },
       textChat: {
         title: '文字问答',
+        // B12 (2026-12-24): 页顶返回 + 短标题「文字」（plan B12 modern 对齐）。
+        titleShort: '文字',
         freeNote: '文字问答免费，不扣减面对面分钟。',
         emptyHint: '想到什么就问，比如：孩子不肯写作业怎么办？',
         placeholder: '输入你的问题…',
@@ -436,10 +553,11 @@ export const baseMessages = {
         statusReplying: 'Dr Minna 正在回复',
         statusToolbox: '工具箱使用中 · 已暂停计时',
         statusError: '数字人画面暂时不可用',
-        captionsShow: '打开字幕',
-        captionsHide: '关闭字幕',
-        captionsOffNote: '字幕已关闭。点顶栏「打开字幕」可以看到对话文字。',
-        minutesLeft: '本月面对面剩余',
+        captionsShow: '显示字幕',
+        captionsHide: '隐藏字幕',
+        captionsOffNote: '字幕已关闭。点「显示字幕」可以看到对话文字。',
+        minutesPill: '本月面对面聊天还剩 {time}',
+        captionIdle: '我还在听，你可以接着说。',
         avatarError: '数字人画面暂时没连上，可以先继续语音或文字交流。',
         degradeVoice: '转免费语音通话',
         micOn: '麦克风已开',
@@ -478,6 +596,11 @@ export const baseMessages = {
         hint: '排到你的位置时，会自动进入通话，不需要一直盯着屏幕。',
         browseVideos: '先看看育儿视频',
         footnote: '排队不扣时间，计时从你开口说话开始。',
+        // B10（2026-12-24）：排队页对齐参考稿 d17 + 新增离线态（texts/d17 逐字）。
+        waitLine: '等 {min} 分钟 · 前面还有 {ahead} 位',
+        offlineMsg: '不好意思，网络断了一下。刚才聊的我都记着，计时也停了。',
+        reconnecting: '正在重新连接…',
+        reconnect: '重新连接',
       },
       prompts: {
         chatBarTitle: '换个话题试试',
@@ -488,20 +611,14 @@ export const baseMessages = {
         empty: '先写一句话再发送吧。',
         tooLong: '已经超过 500 字啦，可以拆成两条慢慢说。',
       },
-      bottomNav: {
-        ariaLabel: '底部导航',
-        home: '首页',
-        voice: '语音',
-        chat: '文字',
-        plan: '我的计划',
-      },
       header: {
         navAria: '快捷导航',
         navHome: '首页',
-        navLibrary: '视频库',
-        navToolbox: '工具箱',
+        navAbout: '认识 Dr Minna',
+        navLibrary: '育儿视频库',
+        navTired: '给疲惫的你',
+        navToolbox: '实用工具箱',
         navPlan: '我的计划',
-        minutesLeft: '本月面对面剩余',
         accountFallback: '家长账号',
         schoolLabel: '校区：',
         changePassword: '修改密码',
@@ -517,7 +634,46 @@ export const baseMessages = {
         withdrawCopy: '撤回知情同意后，你的账号将停止服务，我们也会按约定删除你的个人信息。确定要继续吗？',
         withdrawConfirm: '确认撤回',
         signOut: '切换账号 / 退出登录',
+        signOutAction: '退出登录',
         accountData: '账号与数据',
+      },
+      drawer: {
+        open: '打开菜单',
+        close: '关闭菜单',
+      },
+      footer: {
+        contactTitle: '联系 Dr Minna',
+        phone: '电话 +852 2563 4800\nWhatsApp +852 6022 9088',
+        aboutLink: '认识 Dr Minna',
+        signOutLink: '退出登录',
+      },
+      // ---- B13 (2026-12-24)：404 兜底页（/:pathMatch catch-all → NotFoundPage）。
+      // 参考站无 404 屏，zh 文案按现有惯例自拟，繁/EN 同步转写。 ----
+      notFound: {
+        title: '这一页不存在',
+        copy: '你访问的链接可能已过期，回到首页继续吧。',
+        backHome: '返回首页',
+      },
+      // ---- C2 about（认识 Dr Minna，d07/m04；文案逐字取 texts/d07-about.json、
+      // m04-about.json，两稿 zh 值一致；繁/EN 按现有翻译惯例） ----
+      about: {
+        title: '认识 Dr Minna',
+        name: 'Dr Minna Chau',
+        sub: '临床儿童心理学家 · Sprout in Motion 创办人',
+        para: 'Dr Minna 和孩子、青少年及家庭一起工作超过 20 年，服务过香港、澳门、内地和美国的家庭，也为大湾区超过 100 所国际学校的家长和老师办过讲座。',
+        specialtyTitle: '专长',
+        specialty1: 'ADHD、自闭症谱系（ASD）、特殊学习困难',
+        specialty2: '儿童和青少年的焦虑、情绪和行为问题',
+        specialty3: '亲子互动、家长辅导',
+        credentialTitle: '资历',
+        credential1: '美国俄亥俄大学临床心理学博士',
+        credential2: '香港临床心理学家协会认可名册注册临床心理学家',
+        credential3: '香港心理学会临床心理学部正式会员',
+        credential4: '澳门注册心理治疗师',
+        contactTitle: '联系 Dr Minna',
+        contactPhone: '电话 +852 2563 4800',
+        contactWhatsapp: 'WhatsApp +852 6022 9088',
+        back: '返回',
       },
       accountData: {
         kicker: '家长设置 · 账号与数据',
@@ -576,7 +732,6 @@ export const baseMessages = {
         empty: '内容队列为空。新上传与文章都会先进这里。',
         errQueue: '内容队列加载失败：{msg}',
         pendingKpi: '待审内容',
-        selfReviewKpi: '队列里我的上传',
         uploaderLabel: '上传人',
         articleBodyTitle: '文章正文',
         decideApproved: '通过并发布',
@@ -587,7 +742,6 @@ export const baseMessages = {
         errDecide: '操作失败：{msg}',
         errSelfApproval: '上传人不能审核自己的内容，请让其他审核员处理。',
         pickHint: '从左侧队列选择一条内容开始审核。',
-        colPending: '待审',
         linkFailed: '预览链接暂时取不到，可稍后重试。',
       },
       articles: {
@@ -1091,8 +1245,6 @@ export const baseMessages = {
       review: {
         kicker: '知识库 · 审核发布',
         title: '知识审核台',
-        signInTitle: '审核员登录',
-        enterDesk: '进入审核台',
         queueTitle: '待审核队列',
         queueEmpty: '队列为空。',
         errQueue: '队列加载失败：{msg}',
@@ -1120,6 +1272,7 @@ export const baseMessages = {
         kpiPending: '待审核版本',
         kpiParsed: '解析就绪',
         kpiWhitelist: '白名单资源',
+        minnaConfirmed: 'Dr Minna 已看过并确认内容',
       },
       upload: {
         kicker: '知识库 · 上传与解析',
@@ -1260,8 +1413,29 @@ export const baseMessages = {
       titleLabel: 'Title',
     },
     parent: {
+      // C4 manuals: how-to page chrome (07_WEBSITE d22–d26 / m16–m20). The
+      // manual body copy lives verbatim in src/constants/manuals.ts — the
+      // reference marks it "draft, pending Dr Minna's review", so zh-only for
+      // now instead of inventing translations.
+      manuals: {
+        docTitle: 'How-to guides',
+        badge: 'Draft · pending Dr Minna\u2019s review',
+        what: 'What it is',
+        when: 'When to use it',
+        how: 'How to do it',
+        say: 'You can say it like this',
+        care: 'Things to keep in mind',
+        source: 'Source',
+        print: 'Download & print · PDF',
+        chat: 'Back to chat with Dr Minna',
+        notFoundTitle: 'This page is still in preparation',
+        notFoundBody: 'We couldn\u2019t find this guide. Please re-enter it from the toolbox.',
+      },
       login: {
-        title: 'Parent sign-in',
+        // B2 fix round 1: title only feeds the /login browser-tab title now.
+        // subtitle keeps flowing wrap (no forced break — the zh approved
+        // strings' mid-sentence break is a CJK typesetting convention).
+        title: 'Sign in',
         subtitle: 'Please sign in first. After signing in you can watch videos, listen to audio, use tools, and chat with Dr Minna\u2019s AI double.',
         modeAria: 'Sign-in method',
         tabPassword: 'Password',
@@ -1274,7 +1448,7 @@ export const baseMessages = {
         errSuspended: 'This account is suspended. Please contact support.',
         errDeleting: 'Your deletion request has been accepted and the account is on hold. Contact your school if you have questions.',
         errDeleted: 'This account has been deleted and can no longer sign in.',
-        phoneLabel: 'Phone number',
+        accountLabel: 'Phone / email',
         phoneInvalid: 'Enter a valid phone number.',
         errDefault: 'Sign-in failed. Please try again later.',
         signIn: 'Sign in',
@@ -1285,7 +1459,13 @@ export const baseMessages = {
         accountPlaceholderPlain: 'Phone number',
         accountHintPlain: 'Mainland 11-digit or Hong Kong / Macau 8-digit numbers are supported.',
         tabRegister: 'Sign up',
-        registerInvite: 'No account yet? Sign up with your phone in 10 seconds',
+        registerAsk: 'No account yet?',
+        registerInvite: 'Ask your school for an invite code',
+        methodA: 'Option A · Sign in with email',
+        methodB: 'Option B · Sign in with WeChat',
+        wechatComing: 'WeChat sign-in is coming soon',
+        wechatNote:
+          'Signing in with WeChat only lets WeChat confirm it is really you.\nChats with Dr Minna\u2019s AI double never pass through WeChat, and your school cannot see them.',
         ccLabel: 'Country code',
         ccMainland: '+86 Mainland China',
         ccHongKong: '+852 Hong Kong',
@@ -1317,24 +1497,39 @@ export const baseMessages = {
         forgotHint: 'Forgot your password? Ask your school contact or the ops desk to reset it.',
       },
       consent: {
-        versionLabel: 'Disclaimer version',
-        title: 'Please read before you start',
+        title: 'Before we start, please read this',
         loadFailed: 'Failed to load the disclaimer.',
-        agreeCheckbox: 'I have read and accept this disclaimer.',
+        // B3 (2026-12-24): copy aligned to the approved reference d08/m05.
+        agreeCheckbox: 'I have read and accept the notes above about AI use and privacy.',
         submit: 'Agree and continue',
         submitting: 'Submitting…',
-        withdrawNote: 'You can withdraw consent anytime; services stop immediately and data is deleted as agreed.',
         errStale: 'The disclaimer was updated. Please read and accept the new version.',
         errSubmit: 'Submitting failed. Please try again later.',
+        // B3 (2026-12-24): three reference cards + nickname input + accepted card.
+        cardAiTitle: 'About the AI avatar',
+        cardAiBody: 'You are chatting with Dr Minnaʼs AI avatar, not Dr Minna herself. Its replies are generated by AI, and Dr Minna reviews chats from time to time.',
+        cardDataTitle: 'About your data',
+        cardDataBody: 'Your data is stored encrypted; only authorised staff can view it.',
+        cardNamesTitle: 'About names',
+        cardNamesBody: 'Never share your childʼs real name — the childʼs age and a pet name are enough.',
+        nicknameLabel: 'What should the AI avatar call you?',
+        acceptedTitle: 'You have accepted — you are ready to start',
+        acceptedCta: 'Start',
+      },
+      // C1 (2026-12-24): disclaimer page chrome (/disclaimer, ref d20/m14).
+      // The document body itself is the customer-approved zh copy in
+      // constants/disclaimerSections.ts (C4-manual convention); chrome only.
+      disclaimer: {
+        docTitle: 'Parent Notice & Confirmation',
+        print: 'Download & print · PDF',
+        acceptedNotice:
+          'You have already confirmed this notice. It is shown read-only below, and the boxes can no longer be changed.',
       },
       home: {
         preparing: 'Preparing your home…',
         avatarAlt: 'Dr Minna avatar',
         minuteRule:
           'Each month you have 20 minutes of face-to-face time with the Dr Minna avatar. The timer starts when you begin to speak. Afterwards you can continue by voice chat.',
-        quickAskPlaceholder: 'Ask Dr Minna right away, e.g. my child keeps procrastinating on homework',
-        quickAskButton: 'Ask',
-        quickAskHint: 'Type a question and press Enter to get Dr Minnaʼs answer right away.',
         minutesHeading: 'Face-to-face chat minutes left this month',
         minutesUnit: 'min',
         footerEmergency: 'In an emergency, call 999 (Hong Kong / Macau) or 110 / 120 (mainland China) right away.',
@@ -1345,9 +1540,19 @@ export const baseMessages = {
         myPlan: 'My plan',
         navAudio: 'Listen to audio',
         navToolbox: 'Open toolbox',
-        navAllVideos: 'All videos',
         navBilling: 'Minutes & billing',
         navEmergency: 'Emergency help',
+        catEmotion: 'Emotions & behaviour',
+        catAdhd: 'ADHD & attention',
+        catAutism: 'Autism spectrum',
+        catLearning: 'Learning difficulties',
+        catScreens: 'Screens & gaming',
+        catFamily: 'Parent-child relationship',
+        catSchool: 'School issues',
+        catAdolescence: 'Adolescence',
+        toolSchedule: 'Visual schedule',
+        toolBehaviour: 'Behaviour record sheet',
+        toolChecklist: 'Child development checklist',
       },
       library: {
         title: 'Video library',
@@ -1367,6 +1572,13 @@ export const baseMessages = {
         summaryPending: 'Course notes are being prepared; the video itself is ready to watch.',
         askButton: 'Questions after watching? Ask Dr Minna now',
         askAboutCourse: 'I just finished this lesson and have a question',
+        // B11 (2026-12-24): library+video restyle (d11/d12/m08) — generic prompt
+        // card line (texts/d12.prompt), monthly-minutes caption, a11y labels.
+        promptGeneric:
+          'After watching this video, is there anything you would like to talk about? If you like, we can chat. You can also watch other videos on this topic.',
+        minutesLeft: 'You have {n} minutes of face-to-face chat left this month',
+        backAria: 'Back',
+        nextVideoAria: 'Play the next video',
       },
       audio: {
         title: '给疲惫的你',
@@ -1394,10 +1606,39 @@ export const baseMessages = {
         noPrintable: 'No practice card for this tool.',
         downloadPdf: 'Download the practice card (PDF)',
         backToChat: 'Back to the chat',
+        // B7 (2026-12-24): d21/m15 toolbox hub strings (draft badge = d21.badge,
+        // photo hint = d21.hint); the bottom section title is the brief-specified
+        // collapsible (not in the reference screens, so a plain translation).
+        draftBadge: 'Draft · pending Dr Minna\u2019s review',
+        hubHint: 'Tap a tool in the photo to open its how-to.',
+        hubSection: 'Demo videos & printable cards',
+      },
+      // C3 checklist：见 zh-CN 块同名注释（参考稿逐字 + 任务接口的统计卡文案）。
+      checklist: {
+        title: 'Child development checklist',
+        note: 'This checklist is for education and protecting your child — it helps you decide whether to see a professional. It is not a diagnosis. Your answers are not saved and are for your reference only.',
+        ageLabel: "Child's age",
+        ageValue: 'Ages 2 to 3',
+        tabDevelopment: 'Developmental milestones',
+        tabAdhd: 'ADHD (attention and activity level)',
+        tabAsd: 'ASD (social and communication)',
+        catMotor: 'Motor',
+        catLanguage: 'Language',
+        catPreschool: 'Preschool skills',
+        catSocial: 'Social',
+        q1: 'Your child can thread large beads',
+        q2: 'Your child has at least two back-and-forth exchanges in a conversation with you',
+        q3: 'After you show them how, your child can draw a circle',
+        q4: 'Your child notices other children and joins in play',
+        optYes: 'Can do it',
+        optNo: 'Not yet',
+        optUnsure: 'Not sure',
+        seeResults: 'See results',
+        statDone: 'Can do it: {n}',
+        statWatch: 'To watch: {n}',
+        backHome: 'Back to home',
       },
       emergency: {
-        kicker: 'Emergency help',
-        title: 'Emergency help',
         resLoadFailed: 'Failed to load the emergency info.',
         callNow: '如有即时危险，请马上拨打',
         supportTitle: '情绪支援热线',
@@ -1405,7 +1646,6 @@ export const baseMessages = {
           '在哪里就拨哪里的紧急号码，不用加区号。在内地拨香港或澳门热线，号码前要加 +852 或 +853，点按上面的号码会自动加上。12356 只能在内地拨打。',
         timerPaused: '面对面聊天计时已暂停。',
         hotlineNote: '热线由专业机构值守，比应用内求助更快。',
-        reportTitle: 'Report to the on-call desk',
         reportCopy: 'Your report joins the on-call queue for staff to review. Not for situations that need immediate help.',
         reportBtn: 'Report to the on-call desk',
         reportConfirm: 'Press again to confirm',
@@ -1417,6 +1657,15 @@ export const baseMessages = {
         reportAgain: 'Report again',
         errConsent: 'Please accept the latest disclaimer before reporting.',
         errReport: 'The report failed. Please call a hotline now.',
+        // B9 (2026-12-24): emergency page realigned to the approved reference
+        // d18/m13 (verbatim copy from texts/m13 + texts/d18).
+        contactTitle: 'You can also reach out to',
+        referralHk: 'Hong Kong · Child Assessment Service (Department of Health)',
+        referralMo: 'Macau · Child Comprehensive Assessment Centre',
+        referralCn: 'Mainland · Your local public hospital',
+        markedLine:
+          'This conversation has been flagged; Dr Minna or the on-call staff will receive the alert right away.',
+        continueChat: 'Keep chatting',
       },
       billing: {
         kicker: 'Minutes & billing',
@@ -1457,6 +1706,10 @@ export const baseMessages = {
         declined: 'Okay, nothing was saved this time.',
         skipSave: 'Skip saving',
         viewPlan: 'Open My plan',
+        avatarLabel: 'Dr Minnaʼs AI avatar',
+        bubbleAsk: 'Shall I keep this plan for you? Next time we can pick up where you left off and hear how it went.',
+        detailsTitle: 'Call details',
+        saveCta: 'Save it for next time',
       },
       plan: {
         title: 'My plan',
@@ -1490,6 +1743,19 @@ export const baseMessages = {
         pendingLine: 'We are still writing this recap; check back in a few minutes.',
         failedLine: 'This recap could not be generated.',
         balanceAbout: 'About {n} minutes left this month.',
+        // B6 (d13/m09): the minutes-quota line, verbatim from the reference
+        // (shared by the audio page quota bar and the myplan greeting row).
+        minutesLeft: '{n} min of face-to-face chat left this month',
+        quotaPre: 'Face-to-face chat left this month:',
+        quotaPost: 'min',
+        // B8 (d16/m12): nickname greeting + last-saved plan card + portrait card.
+        greetNickname: 'Hello, {nickname}.',
+        greetPlain: 'Hello.',
+        lastSaved: 'Last saved plan',
+        editPill: 'Edit plan',
+        deletePill: 'Delete plan',
+        caption: 'The clock starts when you start talking.\nAfter the face-to-face time is used up, you can keep chatting by voice.',
+        allArchive: 'All plans & recap notes',
       },
       aiBadge: {
         label: 'AI digital human',
@@ -1498,6 +1764,8 @@ export const baseMessages = {
       },
       textChat: {
         title: 'Text Q&A',
+        // B12 (2026-12-24): back button + short page title (plan B12).
+        titleShort: 'Text',
         freeNote: 'Text Q&A is free; it never uses face-to-face minutes.',
         emptyHint: 'Ask anything, e.g. what if my child refuses to do homework?',
         placeholder: 'Type your question…',
@@ -1624,8 +1892,9 @@ export const baseMessages = {
         statusError: 'Avatar video is unavailable right now',
         captionsShow: 'Show captions',
         captionsHide: 'Hide captions',
-        captionsOffNote: 'Captions are off. Tap "Show captions" in the top bar to read the conversation.',
-        minutesLeft: 'Face-to-face left this month',
+        captionsOffNote: 'Captions are off. Tap "Show captions" to read the conversation.',
+        minutesPill: 'Face-to-face left this month: {time}',
+        captionIdle: 'I\'m still listening — go on.',
         avatarError: 'The avatar video did not connect. You can keep going with voice or text.',
         degradeVoice: 'Switch to free voice call',
         micOn: 'Mic on',
@@ -1664,6 +1933,12 @@ export const baseMessages = {
         hint: 'When your turn comes the call starts by itself; you do not have to watch the screen.',
         browseVideos: '先看看育儿视频',
         footnote: 'Waiting costs nothing; the clock starts when you speak.',
+        // B10 (2026-12-24): queue page realigned to the approved reference d17
+        // plus the new offline state (verbatim copy from texts/d17).
+        waitLine: 'About {min} min to wait · {ahead} ahead of you',
+        offlineMsg: 'Sorry, the network dropped for a moment. I still remember everything we talked about, and the clock is paused.',
+        reconnecting: 'Reconnecting…',
+        reconnect: 'Reconnect',
       },
       prompts: {
         chatBarTitle: 'Try another topic',
@@ -1674,20 +1949,14 @@ export const baseMessages = {
         empty: 'Write a sentence first, then send.',
         tooLong: 'That is over 500 characters; try splitting it into two messages.',
       },
-      bottomNav: {
-        ariaLabel: 'Bottom navigation',
-        home: 'Home',
-        voice: 'Voice',
-        chat: 'Chat',
-        plan: 'My plan',
-      },
       header: {
         navAria: 'Quick navigation',
         navHome: 'Home',
-        navLibrary: 'Videos',
+        navAbout: 'About Dr Minna',
+        navLibrary: 'Video library',
+        navTired: 'For the tired you',
         navToolbox: 'Toolbox',
         navPlan: 'My plan',
-        minutesLeft: 'Face-to-face left',
         accountFallback: 'Parent account',
         schoolLabel: 'School: ',
         changePassword: 'Change password',
@@ -1703,7 +1972,45 @@ export const baseMessages = {
         withdrawCopy: 'Withdrawing consent stops the service and deletes your personal data as promised. Continue?',
         withdrawConfirm: 'Withdraw',
         signOut: 'Switch account / Sign out',
+        signOutAction: 'Sign out',
         accountData: 'Account & data',
+      },
+      drawer: {
+        open: 'Open menu',
+        close: 'Close menu',
+      },
+      footer: {
+        contactTitle: 'Contact Dr Minna',
+        phone: 'Phone +852 2563 4800\nWhatsApp +852 6022 9088',
+        aboutLink: 'About Dr Minna',
+        signOutLink: 'Sign out',
+      },
+      // ---- B13 (2026-12-24)：404 兜底页（同 zh，按现有翻译惯例转写）。 ----
+      notFound: {
+        title: 'Page not found',
+        copy: 'This link may be out of date — head back to the home page to continue.',
+        backHome: 'Back to home',
+      },
+      // ---- C2 about（About Dr Minna，d07/m04；zh approved strings translated
+      // per existing conventions; phone/WhatsApp lines mirror parent.footer） ----
+      about: {
+        title: 'About Dr Minna',
+        name: 'Dr Minna Chau',
+        sub: 'Clinical Child Psychologist · Founder of Sprout in Motion',
+        para: 'Dr Minna has worked with children, adolescents and families for more than 20 years — with families in Hong Kong, Macau, mainland China and the US — and has given talks to parents and teachers at over 100 international schools across the Greater Bay Area.',
+        specialtyTitle: 'Specialties',
+        specialty1: 'ADHD, autism spectrum (ASD) and specific learning difficulties',
+        specialty2: 'Anxiety, emotional and behavioural difficulties in children and adolescents',
+        specialty3: 'Parent-child interaction and parent counselling',
+        credentialTitle: 'Credentials',
+        credential1: 'Doctorate in Clinical Psychology, Ohio University (USA)',
+        credential2: 'Registered Clinical Psychologist on the recognised register of the Hong Kong Association of Clinical Psychologists',
+        credential3: 'Full Member of the Clinical Psychology Division, Hong Kong Psychological Society',
+        credential4: 'Registered Psychotherapist (Macau)',
+        contactTitle: 'Contact Dr Minna',
+        contactPhone: 'Phone +852 2563 4800',
+        contactWhatsapp: 'WhatsApp +852 6022 9088',
+        back: 'Back',
       },
       accountData: {
         kicker: 'Parent settings · Account & data',
@@ -1762,7 +2069,6 @@ export const baseMessages = {
         empty: 'The content queue is empty. New uploads and articles arrive here first.',
         errQueue: 'Failed to load the content queue: {msg}',
         pendingKpi: 'Pending content',
-        selfReviewKpi: 'My uploads in queue',
         uploaderLabel: 'Uploader',
         articleBodyTitle: 'Article body',
         decideApproved: 'Approve & publish',
@@ -1773,7 +2079,6 @@ export const baseMessages = {
         errDecide: 'Action failed: {msg}',
         errSelfApproval: 'Uploaders cannot review their own content; ask another reviewer.',
         pickHint: 'Pick an item from the queue to start the review.',
-        colPending: 'Pending',
         linkFailed: 'The preview link is not ready yet; try again later.',
       },
       articles: {
@@ -2277,8 +2582,6 @@ export const baseMessages = {
       review: {
         kicker: 'Knowledge base · Review & publish',
         title: 'Knowledge Review Desk',
-        signInTitle: 'Reviewer sign-in',
-        enterDesk: 'Enter review desk',
         queueTitle: 'Pending review',
         queueEmpty: 'Queue is empty.',
         errQueue: 'Failed to load the queue: {msg}',
@@ -2306,6 +2609,7 @@ export const baseMessages = {
         kpiPending: 'Pending review',
         kpiParsed: 'Parse ready',
         kpiWhitelist: 'Whitelist resources',
+        minnaConfirmed: 'Dr Minna has reviewed and confirmed this content',
       },
       upload: {
         kicker: 'Knowledge base · Upload & parse',
@@ -2446,9 +2750,27 @@ export const baseMessages = {
       titleLabel: '標題',
     },
     parent: {
+      // C4 manuals: 使用說明頁（參考 07_WEBSITE d22–d26 / m16–m20）的介面文案。
+      // 正文逐字內容在 src/constants/manuals.ts（參考稿自標註「草稿 · 待
+      // Dr Minna 審核」，暫只下發中文原稿，不另造繁/EN 譯文）。
+      manuals: {
+        docTitle: '使用說明',
+        badge: '草稿 · 待 Dr Minna 審核',
+        what: '是什麼',
+        when: '什麼時候用',
+        how: '怎麼做',
+        say: '可以這樣說',
+        care: '要留意',
+        source: '出處',
+        print: '下載列印 · PDF',
+        chat: '回去和 Dr Minna 接著聊',
+        notFoundTitle: '這一頁還在準備中',
+        notFoundBody: '沒有找到這份使用說明，請從工具箱重新進入。',
+      },
       login: {
-        title: '家長登入',
-        subtitle: '請先登入。登入後，就可以看影片、聽音檔、用工具，也可以和 Dr Minna 的 AI 分身聊天。',
+        // B2 fix round 1：繁体转写同步 zh 的显式换行（d06.lead 断行位置一致）。
+        title: '登入',
+        subtitle: '請先登入。登入後，就可以看影片、聽音檔、\n用工具，也可以和 Dr Minna 的 AI 分身聊天。',
         modeAria: '登入方式',
         tabPassword: '密碼登入',
         passwordLabel: '密碼',
@@ -2460,7 +2782,7 @@ export const baseMessages = {
         errSuspended: '該帳號已停用，請聯絡客服。',
         errDeleting: '刪除申請已受理，帳號停用中，如有疑問請聯絡學校。',
         errDeleted: '此帳號已刪除，無法登入。',
-        phoneLabel: '手機號碼',
+        accountLabel: '手機號碼 / 電郵',
         phoneInvalid: '請輸入正確的手機號碼。',
         errDefault: '登入失敗，請稍後再試。',
         signIn: '登入',
@@ -2471,7 +2793,13 @@ export const baseMessages = {
         accountPlaceholderPlain: '手機號',
         accountHintPlain: '支援 11 位內地手機號或 8 位港澳手機號。',
         tabRegister: '手機號註冊',
-        registerInvite: '還沒有帳號？點此用手機號 10 秒註冊',
+        registerAsk: '還沒有帳號？',
+        registerInvite: '聯絡學校獲取邀請碼',
+        methodA: '方式 A · 用電郵登入',
+        methodB: '方式 B · 用微信登入',
+        wechatComing: '微信登入即將上線',
+        wechatNote:
+          '用微信登入，只是讓微信幫你確認是你本人。\n你和 Dr Minna 的 AI 分身聊的內容不會經過微信，學校也看不到。',
         ccLabel: '區號',
         ccMainland: '+86 中國內地',
         ccHongKong: '+852 中國香港',
@@ -2503,24 +2831,38 @@ export const baseMessages = {
         forgotHint: '忘記密碼？聯絡學校老師或營運客服重置。',
       },
       consent: {
-        versionLabel: '免責聲明版本',
-        title: '使用前請閱讀',
+        title: '開始之前，請先讀一讀',
         loadFailed: '免責聲明載入失敗。',
-        agreeCheckbox: '我已閱讀並同意這份免責聲明。',
+        // B3（2026-12-24）：文案對齊客戶參考稿 d08/m05（逐字）。
+        agreeCheckbox: '我已閱讀並同意以上關於 AI 使用和隱私的說明。',
         submit: '同意並繼續',
         submitting: '提交中…',
-        withdrawNote: '你可以隨時撤回同意；撤回後所有服務立即停止，資料會按約定刪除。',
         errStale: '免責聲明已更新，請重新閱讀並同意。',
         errSubmit: '提交失敗，請稍後再試。',
+        // B3（2026-12-24）：三張參考卡（texts/d08 逐字）+ 稱呼輸入 + 已同意兜底卡。
+        cardAiTitle: '關於 AI 分身',
+        cardAiBody: '和你聊天的是 Dr Minna 的 AI 分身，不是 Dr Minna 本人。它的回答由人工智能生成。Dr Minna 會不時查看聊天記錄。',
+        cardDataTitle: '關於你的資料',
+        cardDataBody: '你的資料會加密保存，只有獲得授權的工作人員才能查看。',
+        cardNamesTitle: '關於稱呼',
+        cardNamesBody: '請不要說出孩子的真實姓名。聊到孩子時，只需要說孩子的年齡和小名。',
+        nicknameLabel: '你希望 AI 分身怎麼稱呼你？',
+        acceptedTitle: '你已同意，可以開始使用',
+        acceptedCta: '開始使用',
+      },
+      // C1（2026-12-24）：家長知情與確認書頁外殼（/disclaimer，參考 d20/m14）。
+      // 確認書正文逐字在 constants/disclaimerSections.ts（客戶校對稿只下發
+      // 中文原稿，同 C4 手冊慣例）；此處只有頁面外殼，三語齊全。
+      disclaimer: {
+        docTitle: '家長知情與確認書',
+        print: '下載列印 · PDF',
+        acceptedNotice: '您已完成本確認書的確認。以下內容為唯讀存檔，勾選框不可再更改。',
       },
       home: {
         preparing: '正在準備首頁…',
         avatarAlt: 'Dr Minna 數位人頭像',
         minuteRule:
           '每月有 20 分鐘可以和 Dr Minna 的 AI 分身面對面聊。你開始說話時才計時。用完後，還可以和 AI 分身接著用語音聊。',
-        quickAskPlaceholder: '快速問問 Dr Minna，比如：孩子寫作業總是拖拉怎麼辦？',
-        quickAskButton: '問問',
-        quickAskHint: '輸入問題按 Enter，馬上得到 Dr Minna 的回答。',
         minutesHeading: '本月面對面聊天還剩',
         minutesUnit: '分鐘',
         footerEmergency: '遇到緊急情況，請馬上撥打 999（香港、澳門），或 110、120（內地）。',
@@ -2531,9 +2873,19 @@ export const baseMessages = {
         myPlan: '我的計劃',
         navAudio: '去聽音訊',
         navToolbox: '開啟工具箱',
-        navAllVideos: '全部影片',
         navBilling: '分鐘帳單',
         navEmergency: '緊急求助',
+        catEmotion: '情緒與行為',
+        catAdhd: 'ADHD 注意力問題',
+        catAutism: '自閉譜系',
+        catLearning: '學習困難',
+        catScreens: '電子產品與\n遊戲',
+        catFamily: '親子關係',
+        catSchool: '學校問題',
+        catAdolescence: '青春期',
+        toolSchedule: '視覺時間表',
+        toolBehaviour: '行為記錄表',
+        toolChecklist: '孩子發展檢查清單',
       },
       library: {
         title: '影片庫',
@@ -2552,6 +2904,11 @@ export const baseMessages = {
         summaryPending: '課程要點正在整理中，先看視頻一樣有收穫。',
         askButton: '看完有困惑？立即問 Dr Minna',
         askAboutCourse: '剛看完這節課，有些困惑想請教',
+        // B11 (2026-12-24)：library+video 改版（d11/d12/m08），同 zh 注（繁体惯例：影片）。
+        promptGeneric: '看完這段影片，你有什麼想聊的嗎？如果你願意，我們可以聊聊。你也可以再看看這個主題的其他影片。',
+        minutesLeft: '本月面對面聊天還剩 {n} 分鐘',
+        backAria: '返回',
+        nextVideoAria: '播放下一支影片',
       },
       audio: {
         title: '給疲憊的你',
@@ -2579,10 +2936,38 @@ export const baseMessages = {
         noPrintable: '這件工具暫無練習卡。',
         downloadPdf: '下載練習卡（PDF）',
         backToChat: '返回繼續聊天',
+        // B7（2026-12-24）：參考稿 d21/m15 工具箱 hub 逐字文案（繁體按既有翻譯慣例，
+        // 示範影片/列印 同 admin 與 toolbox 舊譯）；摺疊區標題為 brief 指定的融合元素。
+        draftBadge: '草稿 · 待 Dr Minna 審核',
+        hubHint: '點一點工具箱裡的工具，打開使用說明。',
+        hubSection: '示範影片與列印卡',
+      },
+      // C3 checklist：見 zh-CN 塊同名註釋（參考稿逐字 + 任務接口的統計卡文案）。
+      checklist: {
+        title: '孩子發展檢查清單',
+        note: '這份清單只用於教育和保護孩子，幫你判斷要不要找專業人士。它不能做診斷。你的回答不會保存，只供你自己參考。',
+        ageLabel: '孩子的年齡',
+        ageValue: '2 至 3 歲',
+        tabDevelopment: '發展里程碑',
+        tabAdhd: 'ADHD（專注力和活動量）',
+        tabAsd: 'ASD（社交和溝通）',
+        catMotor: '動作',
+        catLanguage: '語言',
+        catPreschool: '學前能力',
+        catSocial: '社交',
+        q1: '孩子會把大珠子串起來',
+        q2: '孩子和您交談時至少來回兩次',
+        q3: '您教過後，孩子會畫圓圈',
+        q4: '孩子會注意其他孩子並一起玩',
+        optYes: '會了',
+        optNo: '還沒有',
+        optUnsure: '不確定',
+        seeResults: '看結果',
+        statDone: '會了 {n}',
+        statWatch: '待關注 {n}',
+        backHome: '返回首頁',
       },
       emergency: {
-        kicker: '緊急求助',
-        title: '緊急求助',
         resLoadFailed: '求助資訊載入失敗。',
         callNow: '如有即時危險，請馬上撥打',
         supportTitle: '情緒支援熱線',
@@ -2590,7 +2975,6 @@ export const baseMessages = {
           '在哪裡就撥哪裡的緊急號碼，不用加區號。在內地撥香港或澳門熱線，號碼前要加 +852 或 +853，點按上面的號碼會自動加上。12356 只能在內地撥打。',
         timerPaused: '面對面聊天計時已暫停。',
         hotlineNote: '熱線由專業機構值守，比應用內求助更快。',
-        reportTitle: '在應用裡上報值班台',
         reportCopy: '上報後進入值班佇列，由值守人員查看。不適合需要立即救助的情況。',
         reportBtn: '上報給值班台',
         reportConfirm: '再按一次，確認上報',
@@ -2602,6 +2986,13 @@ export const baseMessages = {
         reportAgain: '再次上報',
         errConsent: '請先同意最新免責聲明，再使用求助上報。',
         errReport: '上報失敗，請立即撥打熱線。',
+        // B9（2026-12-24）：緊急求助頁對齊參考稿 d18/m13 新增文案（texts/m13+d18 逐字）。
+        contactTitle: '可以聯繫',
+        referralHk: '香港 · 衛生署兒童體能智力測驗服務',
+        referralMo: '澳門 · 兒童綜合評估中心',
+        referralCn: '內地 · 當地的公立醫院',
+        markedLine: '這段對話已經標記，Dr Minna 或當值的工作人員會馬上收到通知。',
+        continueChat: '繼續聊',
       },
       billing: {
         kicker: '分鐘與付費',
@@ -2642,9 +3033,14 @@ export const baseMessages = {
         declined: '好的，這次不儲存。',
         skipSave: '這次不儲存',
         viewPlan: '查看「我的方案」',
+        avatarLabel: 'Dr Minna 的 AI 分身',
+        bubbleAsk: '你想讓我把這個計畫記下來嗎？下次我們可以接著聊，聽聽你們玩得怎麼樣。',
+        detailsTitle: '本次通話詳情',
+        saveCta: '記下來，下次接著聊',
       },
       plan: {
-        title: '我的方案',
+        // B8：與導航一致改「我的計畫」。
+        title: '我的計畫',
         copy: '你儲存過的行動方案，和每次通話後的複盤筆記。',
         plansTitle: '行動方案',
         plansEmpty: '還沒有儲存過方案。',
@@ -2675,6 +3071,19 @@ export const baseMessages = {
         pendingLine: '正在整理這次通話的筆記，幾分鐘後再來看。',
         failedLine: '這次筆記沒有產生成功。',
         balanceAbout: '本月剩餘約 {n} 分鐘。',
+        // B6（UI 對齊 d13/m09）：分鐘 quota 行逐字文案（audio 頁底部 quota 條
+        // 與 myplan 问候行共用）。
+        minutesLeft: '本月面對面聊天還剩 {n} 分鐘',
+        quotaPre: '本月面對面聊天還剩',
+        quotaPost: '分鐘',
+        // B8（UI 對齊 d16/m12）：稱呼问候 + 上次計畫卡 + 人像卡逐字文案。
+        greetNickname: '你好，{nickname}。',
+        greetPlain: '你好。',
+        lastSaved: '上次儲存的計畫',
+        editPill: '修改計畫',
+        deletePill: '刪除計畫',
+        caption: '你開始說話時才計時。\n面對面時間用完後，還可以用語音聊。',
+        allArchive: '全部計畫與複盤',
       },
       aiBadge: {
         label: 'AI 數位人',
@@ -2683,6 +3092,8 @@ export const baseMessages = {
       },
       textChat: {
         title: '文字問答',
+        // B12 (2026-12-24): 頁頂返回 + 短標題「文字」（plan B12 modern 對齊）。
+        titleShort: '文字',
         freeNote: '文字問答免費，不扣減面對面分鐘。',
         emptyHint: '想到什麼就問，比如：孩子不肯寫作業怎麼辦？',
         placeholder: '輸入你的問題…',
@@ -2807,10 +3218,11 @@ export const baseMessages = {
         statusReplying: 'Dr Minna 正在回覆',
         statusToolbox: '工具箱使用中 · 已暫停計時',
         statusError: '數字人畫面暫時無法使用',
-        captionsShow: '開啟字幕',
-        captionsHide: '關閉字幕',
-        captionsOffNote: '字幕已關閉。點頂欄「開啟字幕」可以看到對話文字。',
-        minutesLeft: '本月面對面剩餘',
+        captionsShow: '顯示字幕',
+        captionsHide: '隱藏字幕',
+        captionsOffNote: '字幕已關閉。點「顯示字幕」可以看到對話文字。',
+        minutesPill: '本月面對面聊天還剩 {time}',
+        captionIdle: '我還在聽，你可以接著說。',
         avatarError: '數字人畫面暫時沒連上，可以先繼續語音或文字交流。',
         degradeVoice: '轉免費語音通話',
         micOn: '麥克風已開',
@@ -2849,6 +3261,11 @@ export const baseMessages = {
         hint: '排到你的位置時，會自動進入通話，不需要一直盯著螢幕。',
         browseVideos: '先看看育兒影片',
         footnote: '排隊不扣時間，計時從你開口說話開始。',
+        // B10（2026-12-24）：排隊頁對齊參考稿 d17 + 新增離線態（texts/d17 逐字）。
+        waitLine: '等 {min} 分鐘 · 前面還有 {ahead} 位',
+        offlineMsg: '不好意思，網路斷了一下。剛才聊的我都記著，計時也停了。',
+        reconnecting: '正在重新連接…',
+        reconnect: '重新連接',
       },
       prompts: {
         chatBarTitle: '換個話題試試',
@@ -2859,20 +3276,14 @@ export const baseMessages = {
         empty: '先寫一句話再傳送吧。',
         tooLong: '已經超過 500 字啦，可以拆成兩條慢慢說。',
       },
-      bottomNav: {
-        ariaLabel: '底部導航',
-        home: '首頁',
-        voice: '語音',
-        chat: '文字',
-        plan: '我的計劃',
-      },
       header: {
         navAria: '快速導覽',
         navHome: '首頁',
-        navLibrary: '影片庫',
-        navToolbox: '工具箱',
+        navAbout: '認識 Dr Minna',
+        navLibrary: '育兒影片庫',
+        navTired: '給疲憊的你',
+        navToolbox: '實用工具箱',
         navPlan: '我的計畫',
-        minutesLeft: '本月面對面剩餘',
         accountFallback: '家長帳號',
         schoolLabel: '校區：',
         changePassword: '修改密碼',
@@ -2888,7 +3299,44 @@ export const baseMessages = {
         withdrawCopy: '撤回知情同意後，你的帳號將停止服務，我們也會按約定刪除你的個人資訊。確定要繼續嗎？',
         withdrawConfirm: '確認撤回',
         signOut: '切換帳號 / 登出',
+        signOutAction: '登出',
         accountData: '帳號與資料',
+      },
+      drawer: {
+        open: '打開選單',
+        close: '關閉選單',
+      },
+      footer: {
+        contactTitle: '聯絡 Dr Minna',
+        phone: '電話 +852 2563 4800\nWhatsApp +852 6022 9088',
+        aboutLink: '認識 Dr Minna',
+        signOutLink: '登出',
+      },
+      // ---- B13 (2026-12-24)：404 兜底页（同 zh，繁体按现有惯例转写）。 ----
+      notFound: {
+        title: '這一頁不存在',
+        copy: '你造訪的連結可能已過期，回首頁繼續吧。',
+        backHome: '返回首頁',
+      },
+      // ---- C2 about（認識 Dr Minna，d07/m04；繁体按 zh approved strings 转写） ----
+      about: {
+        title: '認識 Dr Minna',
+        name: 'Dr Minna Chau',
+        sub: '臨床兒童心理學家 · Sprout in Motion 創辦人',
+        para: 'Dr Minna 和孩子、青少年及家庭一起工作超過 20 年，服務過香港、澳門、內地和美國的家庭，也為大灣區超過 100 所國際學校的家長和老師辦過講座。',
+        specialtyTitle: '專長',
+        specialty1: 'ADHD、自閉症譜系（ASD）、特殊學習困難',
+        specialty2: '兒童和青少年的焦慮、情緒和行為問題',
+        specialty3: '親子互動、家長輔導',
+        credentialTitle: '資歷',
+        credential1: '美國俄亥俄大學臨床心理學博士',
+        credential2: '香港臨床心理學家協會認可名冊註冊臨床心理學家',
+        credential3: '香港心理學會臨床心理學部正式會員',
+        credential4: '澳門註冊心理治療師',
+        contactTitle: '聯絡 Dr Minna',
+        contactPhone: '電話 +852 2563 4800',
+        contactWhatsapp: 'WhatsApp +852 6022 9088',
+        back: '返回',
       },
       accountData: {
         kicker: '家長設定 · 帳號與資料',
@@ -2947,7 +3395,6 @@ export const baseMessages = {
         empty: '內容隊列為空。新上傳與文章都會先進這裡。',
         errQueue: '內容隊列載入失敗：{msg}',
         pendingKpi: '待審內容',
-        selfReviewKpi: '隊列裡我的上傳',
         uploaderLabel: '上傳人',
         articleBodyTitle: '文章正文',
         decideApproved: '通過並發布',
@@ -2958,7 +3405,6 @@ export const baseMessages = {
         errDecide: '操作失敗：{msg}',
         errSelfApproval: '上傳人不能審核自己的內容，請讓其他審核員處理。',
         pickHint: '從左側隊列選擇一條內容開始審核。',
-        colPending: '待審',
         linkFailed: '預覽連結暫時取不到，可稍後重試。',
       },
       articles: {
@@ -3462,8 +3908,6 @@ export const baseMessages = {
       review: {
         kicker: '知識庫 · 審核發布',
         title: '知識審核台',
-        signInTitle: '審核員登入',
-        enterDesk: '進入審核台',
         queueTitle: '待審核佇列',
         queueEmpty: '佇列為空。',
         errQueue: '佇列載入失敗：{msg}',
@@ -3491,6 +3935,7 @@ export const baseMessages = {
         kpiPending: '待審核版本',
         kpiParsed: '解析就緒',
         kpiWhitelist: '白名單資源',
+        minnaConfirmed: 'Dr Minna 已看過並確認內容',
       },
       upload: {
         kicker: '知識庫 · 上傳與解析',

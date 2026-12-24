@@ -55,6 +55,8 @@ class ActorContext(BaseModel):
     role: UserRole = UserRole.PARENT
     phone_e164: Optional[str] = None
     consent_version: Optional[str] = None
+    # B3 (UI 对齐 2026-12-24): 「你希望 AI 分身怎么称呼你？」 — optional, ≤12 chars.
+    nickname: Optional[str] = None
 
 
 def hash_text(value: str) -> str:

@@ -32,6 +32,7 @@ def lookup_user(user_id: str) -> dict[str, Any] | None:
             "phone_e164": row.phone_e164,
             "role": row.role,
             "consent_version": row.consent_version,
+            "nickname": row.nickname,
             "status": row.status,
             "token_invalid_before": row.token_invalid_before,
         }

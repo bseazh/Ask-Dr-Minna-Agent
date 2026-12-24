@@ -10,9 +10,10 @@ import { createConsentedParent, setAdminToken, setParentToken, staffLogin } from
 //     16:9 theater player, course card grid)
 //  3. /parent/voice renders the polished realtime stage (centered avatar
 //     halo, free-realtime badge, two-state transcript pill, wrapped presets)
-//  4. /parent/avatar-call/:id renders the cream face-to-face call stage with
-//     a synthesized launch state (layout proof: status pill, minutes badge,
-//     master controls, conversation card — the Baidu H5 iframe stays on its
+//  4. /parent/avatar-call/:id renders the immersive face-to-face call stage
+//     (B4, d09/m06) with a synthesized launch state (layout proof: status
+//     pill, minutes pill, three reference controls, caption bubble,
+//     conversation overlay — the Baidu H5 iframe stays on its
 //     connecting veil, exactly like a real cold start)
 //  5. /admin/upload drives the real 4-stage pipeline on a tiny AV fixture and
 //     screenshots the true transcript chars + reader + inline replay
@@ -23,30 +24,31 @@ const FIXTURE_DIR = path.resolve(new URL('.', import.meta.url).pathname, 'fixtur
 
 test.use({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 })
 
-test('parent home: cream header with minutes badge, nav and quick ask', async ({ page }) => {
+test('parent home: cream header with reference nav, minutes hero and sign-out pill', async ({
+  page,
+}) => {
   const { token } = await createConsentedParent(page.request)
   await setParentToken(page, token)
   await page.goto('/parent')
 
-  // Header: brand returns home, nav covers the four parent destinations, the
-  // minutes badge resolves from /auth/me, the account capsule shows a name.
+  // Header (A2): brand returns home, nav covers the six reference destinations,
+  // the 退出登录 outline pill + account capsule are visible (R3), and the
+  // minutes badge is gone from the bar (R4).
   await expect(page.locator('.ph-root')).toBeVisible()
-  await expect(page.getByTestId('ph-minutes')).toContainText(/\d{1,2}:\d{2}/)
+  await expect(page.getByTestId('ph-minutes')).toHaveCount(0)
+  await expect(page.getByTestId('ph-signout')).toBeVisible()
   await expect(page.getByTestId('ph-account')).toBeVisible()
   const navLinks = page.locator('.ph-nav-link')
-  await expect(navLinks).toHaveCount(4)
+  await expect(navLinks).toHaveCount(6)
 
-  // Quick ask Dr Minna: typing and pressing Enter routes to /parent/chat?q=.
-  const quickInput = page.getByTestId('quick-ask-input')
-  await expect(quickInput).toBeVisible()
-  await quickInput.fill('孩子不愿意分享怎么办')
-  await quickInput.press('Enter')
-  // TextChatPage seeds the question from ?q= then strips it from the URL,
-  // so only the landing path is asserted here.
-  await expect(page).toHaveURL(/\/parent\/chat/)
+  // B1 (D3): the quick-ask bar is gone — the eight fixed reference tiles and
+  // the minutes hero remain the home's interactive surface.
+  await expect(page.getByTestId('quick-ask-input')).toHaveCount(0)
+  await expect(page.getByTestId('home-category-card').first()).toBeVisible({ timeout: 15_000 })
+  await expect(page.getByTestId('home-category-card')).toHaveCount(8)
+  await expect(page.locator('.home-hero .talk-button')).toBeVisible()
 
-  await page.goto('/parent')
-  await expect(page.getByTestId('ph-minutes')).toBeVisible()
+  await expect(page.getByTestId('site-footer')).toBeVisible()
   fs.mkdirSync(OUT_DIR, { recursive: true })
   await page.screenshot({ path: `${OUT_DIR}/w10_home_and_header.png` })
 })
@@ -118,12 +120,21 @@ test('avatar call: cream stage with status pill, controls and conversation card'
   await expect(page.getByTestId('avatar-call-page')).toBeVisible()
   await expect(page.getByTestId('avatar-call-status')).toContainText(/正在连接|欢迎词/)
   await expect(page.getByTestId('avatar-call-minutes')).toContainText(/\d{1,2}:\d{2}/)
-  await expect(page.getByTestId('avatar-call-controls').locator('.ctl')).toHaveCount(5)
-  await expect(page.getByTestId('avatar-call-chat-toggle')).toBeVisible()
-  await expect(page.getByTestId('avatar-call-chat-toggle')).toContainText('展开对话记录')
 
-  // Desktop keeps the conversation panel permanently open (the toggle is
-  // pointer-inert there), so the log and composer are asserted directly.
+  // B4 immersive chrome: no site header; the reference control row is exactly
+  // 显示字幕 pill | big mic | 返回首页 pill (the pill keeps the hangup→小结
+  // flow), and the caption bubble shows the approved idle copy.
+  await expect(page.locator('header.ph-root')).toHaveCount(0)
+  await expect(page.getByTestId('avatar-call-controls').locator('.ctl')).toHaveCount(3)
+  await expect(page.getByTestId('avatar-call-captions')).toContainText('隐藏字幕')
+  await expect(page.getByTestId('avatar-call-mic')).toBeVisible()
+  await expect(page.getByTestId('avatar-call-end')).toContainText('返回首页')
+  await expect(page.getByTestId('avatar-call-caption')).toContainText('我还在听，你可以接着说。')
+
+  // The conversation overlay opens from the 对话记录 chip (log + composer).
+  const chatToggle = page.getByTestId('avatar-call-chat-toggle')
+  await expect(chatToggle).toContainText('展开对话记录')
+  await chatToggle.click()
   await expect(page.getByTestId('avatar-call-chat')).toBeVisible()
   await expect(page.locator('.chat-form .chat-input')).toBeVisible()
 
@@ -169,15 +180,25 @@ test.describe('mobile 375', () => {
     await setParentToken(page, token)
     await page.goto('/parent')
 
-    await expect(page.getByTestId('ph-minutes')).toBeVisible()
-    await expect(page.getByTestId('quick-ask-input')).toBeVisible()
-    // Under 860px the mid nav collapses; WP4 moves phone navigation to the
-    // fixed bottom tab bar (home / voice / chat / plan).
+    // R4 (A2): the minutes chip left the header — minutes live on the home
+    // quota card / avatar-call pill / myplan line only.
+    await expect(page.getByTestId('ph-minutes')).toHaveCount(0)
+    // B1 (D3): no quick-ask bar on mobile either; the stacked reference flow
+    // (photo card + minutes card + eight tiles) fills the page instead.
+    await expect(page.getByTestId('quick-ask-input')).toHaveCount(0)
+    await expect(page.getByTestId('home-category-card').first()).toBeVisible({ timeout: 15_000 })
+    // D1 (A2): phone navigation is the hamburger drawer — the WP4 bottom tab
+    // bar is gone, and the header shows wordmark + hamburger only (m01).
     await expect(page.locator('.ph-nav')).toBeHidden()
-    const bottomNav = page.getByTestId('parent-bottom-nav')
-    await expect(bottomNav).toBeVisible()
-    await expect(bottomNav.locator('.pbn-tab')).toHaveCount(4)
-    await expect(bottomNav.locator('.pbn-tab--active')).toHaveText(/首页/)
+    await expect(page.getByTestId('parent-bottom-nav')).toHaveCount(0)
+    const toggle = page.getByTestId('ph-drawer-toggle')
+    await expect(toggle).toBeVisible()
+    await toggle.click()
+    const drawer = page.getByTestId('ph-drawer')
+    await expect(drawer).toBeVisible()
+    await expect(drawer).toContainText('认识 Dr Minna')
+    // Opening the drawer locks body scroll (Review Focus 2).
+    expect(await page.evaluate(() => getComputedStyle(document.body).overflow)).toBe('hidden')
 
     fs.mkdirSync(OUT_DIR, { recursive: true })
     await page.screenshot({ path: `${OUT_DIR}/w10_mobile_375_full.png`, fullPage: true })

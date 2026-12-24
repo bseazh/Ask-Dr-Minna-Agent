@@ -122,6 +122,58 @@ def test_consent_latest_groups_into_three_cards(client):
     assert rebuilt == payload["body_zh"]
 
 
+def test_consent_accept_nickname_roundtrip(client):
+    """B3 (UI 对齐 2026-12-24): the optional 「你希望 AI 分身怎么称呼你？」answer
+    rides /consent/accept, is trimmed, persists on the users row, and comes
+    back from /consent/latest together with the already-accepted flag — while
+    anonymous callers keep getting the plain public copy."""
+    uid, headers = login_and_consent(client, phone="+8617700111222", accept_consent=False)
+
+    anon = client.get("/api/v1/consent/latest").json()
+    assert anon["accepted"] is False
+    assert anon["nickname"] is None
+
+    before = client.get("/api/v1/consent/latest", headers=headers).json()
+    assert before["accepted"] is False
+
+    res = client.post(
+        "/api/v1/consent/accept", json={"nickname": "  小豆丁  "}, headers=headers
+    )
+    assert res.status_code == 200
+
+    after = client.get("/api/v1/consent/latest", headers=headers).json()
+    assert after["accepted"] is True
+    assert after["nickname"] == "小豆丁"
+    assert lookup_user(uid)["nickname"] == "小豆丁"
+
+    # Withdraw deletes everything — the nickname is personal data and goes too.
+    assert client.post("/api/v1/consent/withdraw", json={}, headers=headers).status_code == 200
+    assert lookup_user(uid)["nickname"] is None
+
+
+def test_consent_accept_nickname_optional_and_limit(client):
+    """B3: absent / blank nickname stores NULL; >12 chars is a clean 400
+    NICKNAME_TOO_LONG that half-writes nothing, and a legal retry succeeds."""
+    uid, headers = login_and_consent(client, phone="+8617700111333", accept_consent=False)
+    assert client.post("/api/v1/consent/accept", json={}, headers=headers).status_code == 200
+    assert lookup_user(uid)["nickname"] is None
+    assert client.get("/api/v1/consent/latest", headers=headers).json()["accepted"] is True
+
+    uid2, headers2 = login_and_consent(client, phone="+8617700111444", accept_consent=False)
+    bad = client.post(
+        "/api/v1/consent/accept", json={"nickname": "一" * 13}, headers=headers2
+    )
+    assert bad.status_code == 400
+    assert bad.json()["detail"]["code"] == "NICKNAME_TOO_LONG"
+    # Blank-after-trim behaves like "not given" (stored NULL), never "".
+    blank = client.post("/api/v1/consent/accept", json={"nickname": "   "}, headers=headers2)
+    assert blank.status_code == 200
+    assert lookup_user(uid2)["nickname"] is None
+    ok = client.post("/api/v1/consent/accept", json={"nickname": "豆豆"}, headers=headers2)
+    assert ok.status_code == 200
+    assert lookup_user(uid2)["nickname"] == "豆豆"
+
+
 def test_consent_latest_falls_back_when_openers_break(client, monkeypatch):
     """If a rewording drops the group opener prefix, groups come back empty
     (frontend falls back to the flat list) instead of misplacing lines."""

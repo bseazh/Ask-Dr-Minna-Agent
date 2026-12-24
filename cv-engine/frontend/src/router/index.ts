@@ -42,6 +42,24 @@ const router = createRouter({
       name: 'parent-home',
       component: () => import('../pages/parent/HomePage.vue'),
     },
+    // ---- UI 对齐 A2/C2：导航新目的地「认识 Dr Minna」真页（参考 d07/m04），
+    // 保证 Header/Footer/抽屉的链接不 404。 ----
+    {
+      path: '/parent/about',
+      name: 'parent-about',
+      component: () => import('../pages/parent/AboutPage.vue'),
+    },
+    // ---- UI 对齐 C1：家长知情与确认书真页（参考 d20/m14），取代 A2 占位卡。
+    // 登录 → 本页逐条知情 → /consent → 首页（D4 拍板）；受保护路由（见
+    // guards.ts 的 PARENT_PROTECTED_ROUTES），未登录直访被送去
+    // /login?redirect=/disclaimer。 ----
+    {
+      path: '/disclaimer',
+      name: 'parent-disclaimer',
+      component: () => import('../pages/parent/DisclaimerPage.vue'),
+    },
+    // ---- UI 对齐 B1：home 实用工具箱两张 teaser 卡的目的地（B11 建成真页，
+    // 此前的「建设中」占位注册随 ComingSoonPage 下线一并移除）。 ----
     {
       path: '/parent/library',
       name: 'parent-library',
@@ -67,6 +85,22 @@ const router = createRouter({
       path: '/parent/toolbox',
       name: 'parent-toolbox',
       component: () => import('../pages/parent/ToolboxPage.vue'),
+    },
+    // ---- C4 manuals: 五份工具使用说明（参考 07_WEBSITE d22–d26 / m16–m20），
+    // 共用 ManualPage 模板，按 id 渲染（src/constants/manuals.ts）。工具箱 hub
+    // （Task B7）链接的是具体路径 /parent/manual-zones 等 5 个，与守卫表、
+    // ROUTE_TITLES 的条目一一对应；未知 id 由页面兜底卡处理。 ----
+    {
+      path: '/parent/manual-:id',
+      name: 'parent-manual',
+      component: () => import('../pages/parent/ManualPage.vue'),
+    },
+    // ---- C3 checklist：孩子发展检查清单真页（参考 d15/m11）。B1 曾用
+    // ComingSoonPage 占位注册同一路径，合并时已删除占位块，仅保留真页。 ----
+    {
+      path: '/parent/checklist',
+      name: 'parent-checklist',
+      component: () => import('../pages/parent/ChecklistPage.vue'),
     },
     // ---- Wave 2: L2 web voice session (owned by sessions_ledger domain) ----
     {
@@ -216,6 +250,15 @@ const router = createRouter({
         },
       ],
     },
+    // ---- B13 (2026-12-24): 未知路径兜底。参考语言的居中小卡 + 「返回首页」，
+    // 让拼错的链接不再是白屏/控制台报错。404 页本身不进守卫表（不需要登录）。
+    // 放在路由表最末（fix round 1）：vue-router 按分数匹配、位置不影响结果，
+    // 但 catch-all 垫底是惯例，读表人不会误以为它会截胡上面的路由。 ----
+    {
+      path: '/:pathMatch(.*)*',
+      name: 'not-found',
+      component: () => import('../pages/parent/NotFoundPage.vue'),
+    },
   ],
 })
 
@@ -229,10 +272,15 @@ installWave1Guards(router)
  */
 const PARENT_CATALOG_ROUTES = new Set([
   '/parent',
+  '/parent/about',
+  // C1：确认书真页也走同一条「无 token → /login 带 redirect」规则。
+  '/disclaimer',
   '/parent/library',
   '/parent/articles',
   '/parent/audio',
   '/parent/toolbox',
+  // C3 checklist：与 B1 的同名行重复时只留一条（见上方路由块的合并提示）。
+  '/parent/checklist',
   '/parent/voice',
   '/parent/call-prep',
   '/parent/queue',
@@ -241,6 +289,15 @@ const PARENT_CATALOG_ROUTES = new Set([
   '/parent/emergency',
   '/parent/billing',
   '/parent/account-data',
+  // C4 manuals: 五份使用说明的具体路径（路由为 /parent/manual-:id 参数形式）。
+  '/parent/manual-zones',
+  '/parent/manual-pride',
+  '/parent/manual-planb',
+  '/parent/manual-thermometer',
+  // B13 (2026-12-24)：补回合并时掉行的第五份手册（视觉时间表）。它是 home
+  // d04 teaser 的目的地（ROUTE_TITLES 早已有标题行），缺这行会让未登录直访
+  // 直接渲染页面而不是去 /login——e2e/16-manual 已钉死这条守卫行为。
+  '/parent/manual-schedule',
 ])
 
 // Wave 11: the browser tab follows the route — the bare "frontend" build
@@ -251,14 +308,27 @@ const DEFAULT_TITLE = 'Ask Dr Minna · 育儿支持'
 const ROUTE_TITLES: Record<string, string> = {
   '/login': 'parent.login.title',
   '/parent': 'parent.header.navHome',
+  '/parent/about': 'parent.header.navAbout',
+  // C1：占位期借用 parent.login.disclaimerTitle；真页有自己的段（同值语义，
+  // 但标签题按文档名走 parent.disclaimer.docTitle）。
+  '/disclaimer': 'parent.disclaimer.docTitle',
   '/parent/chat': 'parent.textChat.title',
   '/parent/library': 'parent.library.title',
   '/parent/articles': 'parent.articles.title',
   '/parent/audio': 'parent.audio.title',
   '/parent/toolbox': 'parent.toolbox.title',
+  // C3 checklist：标题用本页自己的 i18n 段（B1 占位版用的是 parent.home.toolChecklist
+  // —— 合并时两条 '/parent/checklist' 键只留一条，两把 key 都存在，取哪条都能出标题）。
+  '/parent/checklist': 'parent.checklist.title',
   '/parent/voice': 'parent.voice.title',
   '/parent/call-prep': 'parent.prep.title',
   '/parent/account-data': 'parent.accountData.title',
+  // C4 manuals: 五份使用说明共用一个文档标题（手册名在正文 h1 里）。
+  '/parent/manual-zones': 'parent.manuals.docTitle',
+  '/parent/manual-pride': 'parent.manuals.docTitle',
+  '/parent/manual-planb': 'parent.manuals.docTitle',
+  '/parent/manual-thermometer': 'parent.manuals.docTitle',
+  '/parent/manual-schedule': 'parent.manuals.docTitle',
 }
 
 router.afterEach(to => {

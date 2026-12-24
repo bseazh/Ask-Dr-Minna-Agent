@@ -3,7 +3,8 @@
  *
  * Keeps the minna-core JWT in localStorage under `minna_parent_token` and maps
  * backend failures onto the auth funnel: 401 -> /login, 403 CONSENT_REQUIRED ->
- * /consent. `installWave1Guards` registers the router push through
+ * /consent (with ?redirect=<current parent page> so a deep-link bounce survives
+ * acceptance). `installWave1Guards` registers the router push through
  * `registerParentRedirect`, so this module stays router-free.
  *
  * All endpoints live on the minna-core business API, proxied by Vite through
@@ -52,6 +53,14 @@ export interface ConsentLatest {
   body_en?: string[]
   /** Grouped explainer cards; empty when the backend could not group safely. */
   groups?: ConsentGroup[]
+  /**
+   * B3 (UI 对齐 2026-12-24): filled only when the caller carries a bearer —
+   * `accepted` says the current version is already signed (the consent page
+   * must then render the 「你已同意」 card, never the form again), and
+   * `nickname` hands back 「你希望 AI 分身怎么称呼你？」.
+   */
+  accepted?: boolean
+  nickname?: string | null
 }
 
 export interface ConsentAcceptResponse {
@@ -79,6 +88,22 @@ function navigate(path: string): void {
   else if (typeof window !== 'undefined') window.location.assign(path)
 }
 
+/**
+ * Deferred pool (C1 residual, 2026-12-24): a logged-in un-consented parent who
+ * deep-links a protected page (e.g. /parent/plan) hits the 403 CONSENT_REQUIRED
+ * funnel FROM that page — the gate must carry it as ?redirect so acceptance
+ * returns them to the page they aimed at instead of dropping them on /parent.
+ * Only /parent routes carry a restorable target; everywhere else (including
+ * the happy-dom unit-test environment and the gate itself) keeps the bare
+ * /consent of the historical behaviour. Stays router-free via window.location,
+ * which mirrors the vue-router history-mode URL.
+ */
+function currentParentPath(): string {
+  if (typeof window === 'undefined') return ''
+  const current = `${window.location.pathname}${window.location.search}`
+  return current.startsWith('/parent') ? current : ''
+}
+
 /** Map an API failure onto the auth funnel. Returns true when it was handled. */
 export function handleParentApiFailure(status: number, code = ''): boolean {
   if (status === 401) {
@@ -87,7 +112,12 @@ export function handleParentApiFailure(status: number, code = ''): boolean {
     return true
   }
   if (status === 403 && code === 'CONSENT_REQUIRED') {
-    navigate('/consent')
+    // Page mounts fire several business calls in parallel; once the first 403
+    // has landed us on /consent, a sibling 403 must NOT re-navigate with a
+    // bare path (that would strip the ?redirect the first failure attached).
+    if (typeof window !== 'undefined' && window.location.pathname === '/consent') return true
+    const from = currentParentPath()
+    navigate(from ? `/consent?redirect=${encodeURIComponent(from)}` : '/consent')
     return true
   }
   return false
@@ -186,8 +216,25 @@ export async function getLatestConsent(): Promise<ConsentLatest> {
   return request('/consent/latest')
 }
 
-export async function acceptConsent(): Promise<ConsentAcceptResponse> {
-  return request('/consent/accept', { method: 'POST', body: JSON.stringify({}) })
+/**
+ * B3 (ruling R8): the consent page's optional 「你希望 AI 分身怎么称呼你？」
+ * answer (trimmed here, ≤12 chars enforced by the input + backend) rides the
+ * accept body. A stricter/older backend that refuses the unknown field with
+ * 422 falls back to the legacy `{}` body, so acceptance itself never blocks
+ * (today's backend ignores unknown fields — this retry is a pure safety net).
+ */
+export async function acceptConsent(nickname?: string): Promise<ConsentAcceptResponse> {
+  const clean = (nickname ?? '').trim()
+  const body: Record<string, unknown> = clean ? { nickname: clean } : {}
+  try {
+    return await request('/consent/accept', { method: 'POST', body: JSON.stringify(body) })
+  } catch (error) {
+    const apiError = error as ParentApiError
+    if (apiError?.status === 422 && clean) {
+      return request('/consent/accept', { method: 'POST', body: JSON.stringify({}) })
+    }
+    throw error
+  }
 }
 
 export async function withdrawConsent(): Promise<ConsentWithdrawResponse> {

@@ -65,6 +65,9 @@ class User(Base):
     phone_e164: Mapped[str | None] = mapped_column(String(20), unique=True)
     role: Mapped[str] = mapped_column(String(20), default="parent")
     consent_version: Mapped[str | None] = mapped_column(String(40))
+    # B3 (UI 对齐 2026-12-24): 「你希望 AI 分身怎么称呼你？」 — optional ≤12-char
+    # answer captured at the consent gate (migration 0015). NULL = never set.
+    nickname: Mapped[str | None] = mapped_column(String(40))
     status: Mapped[str] = mapped_column(String(20), default="active")
     # WP2 step 6: the invite that admitted this account (NULL for accounts
     # created before invite-code registration existed).

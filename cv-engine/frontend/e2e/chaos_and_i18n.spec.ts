@@ -40,8 +40,9 @@ test('chaos A: offline degrades to the error state, reconnect recovers', async (
 
   // Warm the lazy-loaded toolbox chunk first: an offline SPA navigation must
   // not be blocked by a dev-server module fetch, so the assertion stays on the
-  // API-degradation behaviour we actually want to cover.
-  await page.locator('button', { hasText: '打开工具箱' }).click()
+  // API-degradation behaviour we actually want to cover. (A2: the entry is the
+  // header nav 实用工具箱 — the old page footer button is gone.)
+  await page.locator('.ph-nav-link', { hasText: '实用工具箱' }).click()
   await page.waitForURL('**/parent/toolbox')
   await expect(page.locator('.state-block')).toHaveCount(0, { timeout: 20_000 })
   // Go back through SPA history so the loaded module graph survives.
@@ -53,7 +54,7 @@ test('chaos A: offline degrades to the error state, reconnect recovers', async (
 
   // Offline client-side navigation still renders; the toolbox call fails into
   // the shared load-failed + retry state instead of a white screen.
-  await page.locator('button', { hasText: '打开工具箱' }).click()
+  await page.locator('.ph-nav-link', { hasText: '实用工具箱' }).click()
   await page.waitForURL('**/parent/toolbox')
   await expect(page.getByText('加载失败，请稍后再试。')).toBeVisible({ timeout: 15_000 })
   await expect(page.locator('button', { hasText: '重试' }).first()).toBeVisible()
@@ -110,7 +111,10 @@ test('chaos C: empty plan and report states show the four-state copy', async ({ 
   await setParentToken(page, token)
 
   await page.goto('/parent/plan')
-  await expect(page.getByText('还没有保存过方案。')).toBeVisible({ timeout: 20_000 })
+  // B8 改版后：空方案文案在「上次保存的计划」卡内（默认可见，折叠区里还有一份）；
+  // 复盘笔记空文案在折叠的「全部计划与复盘」里，展开后可见。
+  await expect(page.getByTestId('last-plan-card').getByText('还没有保存过方案。')).toBeVisible({ timeout: 20_000 })
+  await page.getByText('全部计划与复盘').click()
   await expect(page.getByText('通话结束后，笔记会出现在这里。')).toBeVisible()
 
   // Loading skeleton resolved into the empty state, not stuck.

@@ -1,37 +1,78 @@
 /*
- * 全站设计变量（Intent 附录 C：界面设计准则）。
- * 九色取客户原型主题 B（暖绿）；换任何颜色只改这里，不要在页面里写十六进制字面量。
+ * 全站设计变量（UI 对齐 07_WEBSITE：值取客户参考站采样，kit.tsx COLORS + replica screens）。
+ * 换任何颜色只改这里，不要在页面里写十六进制字面量 ——
+ * scripts/ci.sh 的 hex-literal ratchet 闸强制执行（存量放行，只减不增）。
  */
 
 :root {
-  /* ---- 色板 ---- */
-  --color-primary: #2b5c2e; /* 主按钮 */
-  --color-primary-active: #1b4332; /* 主按钮按压态 / 深绿面板（后台侧栏） */
-  --color-heading: #2c5026; /* 标题 */
-  --color-body: #213f22; /* 正文 */
-  --color-secondary: #556b50; /* 次要文字 */
-  --color-page: #f5ede0; /* 页面底色 */
-  --color-card: #fffcf8; /* 卡片 */
-  --color-panel: #f9eede; /* 浅底面板 */
-  --color-border: #c8ceba; /* 边框 */
+  /* ---- 色板（07_WEBSITE src/kit.tsx 采样） ---- */
+  --color-primary: #4a6650; /* 主按钮（sage）；参考站「描边」同色 */
+  --color-primary-active: #3f5a45; /* 主按钮按压态 / 深绿面板（后台侧栏） */
+  --color-heading: #2f3b31; /* 标题（ink） */
+  --color-body: #6b6f68; /* 正文（grey） */
+  --color-secondary: #6b6f68; /* 次要文字（参考站正文同为 grey） */
+  --color-page: #f7f3ec; /* 页面底色（cream） */
+  --color-card: #fdfaf4; /* 卡片 */
+  --color-panel: #fefdfb; /* 浅底面板（卡片面更亮一档） */
+  --color-border: #e4ddd1; /* 边框/细线（line） */
+  --color-footer: #4b654f; /* 页脚深绿（桌面 d05） */
+  --color-footer-mobile: #586c57; /* 页脚深绿（移动 m02） */
+  --color-footer-text: #f1ebdf; /* 页脚浅字（d05/m02 深绿底上的米白） */
+  --color-wordmark: #2d4a35; /* 衬线字标/大标题深绿（d01 wm、title 采样） */
+  --color-wordmark-mobile: #364c40; /* 移动端字标绿（m01.wm 采样） */
+  --color-logout: #36543b; /* 「退出登录」描边胶囊（d01 GREEN 采样） */
   --color-urgent: #9b4a3c; /* 紧急（砖红） */
   --color-urgent-active: #8a4030; /* 紧急按钮按压态 */
   --color-urgent-bg: #f7e8de; /* 紧急提示底 */
   --color-urgent-border: #e0c5ac; /* 紧急提示边框 */
+  --color-brick: #9b4a3c; /* 砖红强调（brick，与紧急同值：参考站命名） */
+  --color-mint-panel: #eef2ea; /* 薄荷底对话块（C4 使用说明「可以这样说」，toolbox.tsx Manual 采样） */
 
-  /* ---- 功能色（九色覆盖不到的语义） ---- */
+  /* ---- B1 home 分区底色（07_WEBSITE d01–d04 / m01–m02 逐屏采样） ---- */
+  --color-page-hero: #fcf9f4; /* d01 hero 渐变浅端（深端 #fcf9f0 与之仅差一档，取同值） */
+  --color-page-library: #f8f6ee; /* d02 育儿视频库分区底 */
+  --color-page-alt: #faf8f4; /* d03/d04 分区底（同 m02 行卡底） */
+  --color-band: #f4efe9; /* d03 给疲惫的你宽带底 */
+  --color-band-mobile: #f0ebe3; /* m02 给疲惫的你宽带底 */
+  --color-page-mobile: #f4f0e9; /* m02 下半页底 */
+  --color-blob: #ecebdd; /* d02 装饰圆斑 */
+  --color-tile-label: #4e4d45; /* d02 分类瓦片标题 */
+  --color-leaf-deep: #25472f; /* d03 标题深叶绿 */
+  --color-forest-deep: #1f4630; /* d04 标题/工具名深林绿 */
+  --color-sage-soft: #6a7f66; /* d03 播放圆钮/听一听（浅一档鼠尾草） */
+  --color-sage-deep: #596c58; /* m02 播放圆钮/胶囊 */
+  --color-sage-mobile: #546e57; /* m01 主按钮绿（移动端浅一档） */
+  --color-muted-soft: #8a8c86; /* m01 说明灰 / 时长灰（d03 #8d8d8a 近似取同值） */
+
+  /* ---- 功能色（参考站未采样处沿用旧值；警示底取 d14 banner 采样） ---- */
   --color-warn: #8a6d3b; /* 提醒文字（黄褐） */
-  --color-warn-bg: #f9f1dd; /* 提醒底 */
+  --color-warn-bg: #faecd6; /* 警示底 */
   --color-warn-border: #e6cf9d; /* 提醒边框 */
   --color-success: #2d6a4f; /* 成功 / 在线状态点 */
   --color-success-on-dark: #74c69d; /* 深底上的成功点 */
   --color-disabled: #9db8a6; /* 禁用按钮底 */
   --color-stage: #14241b; /* 视频舞台深底 */
 
-  /* ---- 字体 ---- */
-  --font-serif: 'Noto Serif SC', 'Songti SC', Georgia, serif; /* 标题衬线 */
-  --font-sans: 'Inter', 'PingFang SC', system-ui, -apple-system, sans-serif; /* 正文无衬线 */
-  --font-mono: 'Azeret Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; /* 只给计时数字 */
+  /* ---- C3 checklist（07_WEBSITE d15/m11 逐屏采样；桌/移成对，B1 同惯例） ---- */
+  --color-checklist-title: #2f5238; /* d15 页题深绿 */
+  --color-checklist-title-mobile: #3f5a45; /* m11 页题绿 */
+  --color-note-bg: #f3ebdf; /* d15 顶部说明条底 */
+  --color-note-bg-mobile: #f6eee3; /* m11 说明条底 */
+  --color-tabtrack: #f7f1e8; /* d15 tab 轨道底 */
+  --color-tabtrack-mobile: #f1efe9; /* m11 tab 轨道底 */
+  --color-chip-bg: #cfdacb; /* d15 分类胶囊底 */
+  --color-chip-bg-mobile: #dde3dc; /* m11 分类胶囊底 */
+  --color-pill-bg: #faf7f1; /* d15 未选选项底 */
+  --color-card-mobile: #fdfcf9; /* m11 卡片/未选选项底（比桌面卡亮半档） */
+  --color-sage-tab: #5f7d65; /* d15 选中 tab/选项绿 */
+  --color-sage-tab-mobile: #59735d; /* m11 选中 tab/选项绿 */
+  --color-sage-cta: #628065; /* d15 「看结果」按钮绿 */
+  --color-sage-cta-mobile: #5f7a62; /* m11 「看结果」按钮绿 */
+
+  /* ---- 字体（系统栈，2026-12 起去掉 Google Fonts CDN） ---- */
+  --font-serif: 'Iowan Old Style', Georgia, 'Songti SC', serif; /* 标题衬线 */
+  --font-sans: 'PingFang SC', system-ui, sans-serif; /* 正文无衬线 */
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; /* 只给计时数字 */
 
   /* ---- 字号 ---- */
   --text-display: 32px; /* 大标题 */
@@ -44,5 +85,198 @@
   --radius-pill: 999px; /* 胶囊按钮 */
 
   /* ---- 阴影 ---- */
-  --shadow-card: 0 8px 24px rgba(43, 92, 46, 0.08); /* 卡片柔阴影 */
+  --shadow-card: 0 8px 24px rgba(120, 100, 70, 0.1); /* 卡片柔阴影（暖褐，m08 卡片采样） */
+
+  /* ---- C2 about（d07-about 采样：联系浅灰绿条 + 返回钮） ---- */
+  --color-about-strip: #b4bfb0; /* 「联系 Dr Minna」浅灰绿条（d07.contact） */
+  --color-about-back: #627361; /* 桌面「返回」按钮灰绿（d07.back） */
+
+  /* ---- B2 login（07_WEBSITE d06/m03 逐屏采样；桌/移成对，B1/C3 同惯例） ---- */
+  --color-login-page: #f2eee8; /* d06 背景径向渐变深端（浅端见 -hero） */
+  --color-login-page-hero: #f7f4ee; /* d06 背景径向渐变浅端 */
+  --color-login-page-mobile: #faf5ec; /* m03 移动端背景 */
+  --color-login-card: #fcfaf8; /* d06/m03 白卡底 */
+  --color-login-title: #2d4a36; /* d06 大标题/字标深绿（≈ wordmark，单独采样） */
+  --color-login-title-mobile: #3f5a45; /* m03 标题/字标/方式B文字绿 */
+  --color-login-lead-mobile: #333b34; /* m03 说明行深灰绿 */
+  --color-login-cap-mobile: #7d8079; /* m03 微信隐私小字灰 */
+  --color-login-a: #637e65; /* d06 方式A实心钮绿 */
+  --color-login-a-mobile: #506b52; /* m03 方式A实心钮绿 */
+  --color-login-line: #5a715f; /* d06 描边（认识pill/方式B边框） */
+  --color-login-b-bg: #faf9f6; /* d06 方式B钮底 */
+  --color-login-b-bg-mobile: #fdfbf8; /* m03 方式B钮底 */
+  --shadow-login-card: 0 10px 40px rgba(60, 70, 55, 0.1), 0 1px 4px rgba(60, 70, 55, 0.06); /* d06 白卡柔阴影 */
+  --shadow-login-card-mobile: 0 4px 16px rgba(80, 70, 50, 0.08); /* m03 白卡柔阴影 */
+
+  /* ---- C5 admin（07_WEBSITE d19-admin 逐屏采样；草稿徽章取 toolbox.tsx badge） ---- */
+  --color-admin-sidebar-top: #4d6952; /* d19.sidebar 侧栏渐变深端（180deg 顶端） */
+  --color-admin-sidebar-bottom: #4e6a53; /* d19.sidebar 侧栏渐变浅端（底端） */
+  --color-admin-nav-text: #f1ebdf; /* d19 侧栏非选中项/字标米白（wm/nav2-4 同值） */
+  --color-admin-nav-active: #cbcbb9; /* d19.nav-active 选中项胶囊底 */
+  --color-admin-nav-active-text: #3a4a3d; /* d19.nav1 选中项深绿文字 */
+  --color-admin-sage: #4f6b54; /* d19 SAGE：确认勾选/发布类钮 */
+  --color-admin-check-border: #c9c9c4; /* d19.checkbox 未勾选描边 */
+  --color-admin-badge-pending: #fae7c0; /* d19.r1-pill 待审核徽章底 */
+  --color-admin-badge-pending-text: #7a4200; /* d19.r1-pill-t 待审核文字 */
+  --color-admin-badge-published: #e4ecdd; /* d19.r2-pill 已发布徽章底 */
+  --color-admin-badge-published-text: #335a3d; /* d19.r2-pill-t 已发布文字 */
+  --color-admin-badge-draft: #f6ead8; /* toolbox.tsx badge 草稿徽章底 */
+  --color-admin-badge-draft-text: #8a5a2b; /* d21-toolbox badge 草稿文字 */
+  --color-admin-badge-draft-border: #ead6b8; /* toolbox.tsx badge 草稿描边 */
+
+  /* ---- B4 avatar-call（07_WEBSITE d09/m06 逐屏采样；沉浸式通话页） ---- */
+  --color-call-page: #faf6ed; /* d09 通话页底 */
+  --color-call-page-mobile: #f4f0e8; /* m06 通话页底 */
+  --color-call-chip: #e7e6dc; /* m06 顶部分钟胶囊底（手机端计时 pill） */
+  --color-call-timer: #fcf8ee; /* d09 计时胶囊底（桌面叠舞台右上） */
+  --color-call-timer-text: #4c5a4f; /* d09 计时文字（时钟图标同色吸收） */
+  --color-call-caption: #4b6550; /* m06 字幕气泡底（d09 rgba(66,92,72,.88) 吸收同族） */
+  --color-call-mic: #4e6753; /* m06 大麦克风圆钮 */
+  --color-call-mic-desktop: #5a7560; /* d09 大麦克风圆钮（桌面） */
+  --color-call-on-green: #fbf8f0; /* 深绿底上的图标/文字（d09 mic icon；气泡白字同族吸收） */
+  --shadow-call-stage: 0 8px 30px rgba(60, 70, 50, 0.12); /* d09 舞台 */
+  --shadow-call-stage-mobile: 0 6px 18px rgba(60, 50, 30, 0.12); /* m06 舞台 */
+  --shadow-call-timer: 0 2px 8px rgba(0, 0, 0, 0.08); /* d09 计时胶囊 */
+  --shadow-call-mic: 0 4px 12px rgba(60, 80, 60, 0.2); /* d09 麦克风圆钮 */
+
+  /* ---- B5 call-summary（07_WEBSITE d10/m07 逐屏采样；「记下计划」页） ---- */
+  --color-plan-page: #faf7f3; /* d10 页面底 */
+  --color-plan-page-mobile: #fbf6ee; /* m07 页面底 */
+  --color-plan-avatar-card: #f9f7f2; /* d10 人像卡底 */
+  --color-plan-bubble: #e5e8e0; /* d10 对话气泡底（尾巴同色） */
+  --color-plan-bubble-mobile: #e2e3cf; /* m07 对话气泡底（尾巴同色） */
+  --color-plan-bubble-text: #3a5440; /* d10 气泡/计划一句话文字 */
+  --color-plan-text-mobile: #3f4a41; /* m07 计划一句话文字 */
+  --color-plan-card: #ffffff; /* d10 计划卡白 */
+  --color-plan-card-mobile: #fdfaf5; /* m07 计划卡 */
+  --color-plan-save: #5e7a63; /* d10 「记下来」实心钮 */
+  --color-plan-save-mobile: #647b61; /* m07 「记下来」实心钮 */
+  --color-plan-on-save: #ffffff; /* 实心钮上的文字（d10/m07 均纯白） */
+  --color-plan-nosave-border: #4f6b55; /* d10 「这次不保存」描边（m07 同 --color-primary） */
+  --color-plan-nosave-text: #2f4a37; /* d10 「这次不保存」文字（m07 同 --color-primary） */
+  --shadow-plan-avatar: 0 8px 26px rgba(60, 70, 55, 0.12); /* d10 人像卡 */
+  --shadow-plan-bubble: 0 2px 10px rgba(60, 70, 55, 0.05); /* d10 对话气泡 */
+  --shadow-plan-card: 0 8px 28px rgba(60, 70, 55, 0.1); /* d10 计划卡 */
+  --shadow-plan-card-mobile: 0 4px 14px rgba(80, 70, 50, 0.09); /* m07 计划卡 */
+
+  /* ---- B6 audio（07_WEBSITE d13/m09 逐屏采样；桌/移成对，B5 同惯例） ---- */
+  --color-audio-page: #f3ede0; /* d13 页面底（照片加载前的兜底底色） */
+  --color-audio-page-mobile: #f8f4ee; /* m09 页面底（顶图渐隐的目标色） */
+  --color-audio-row: rgba(252, 250, 244, 0.9); /* d13 行卡（照片上的半透明白） */
+  --color-audio-row-mobile: rgba(255, 255, 255, 0.8); /* m09 行卡 */
+  --color-audio-row-title: #2f4a37; /* m09 录音题名 */
+  --color-audio-play: #5f7d5f; /* d13 播放圆钮 */
+  --color-audio-play-mobile: #5a7157; /* m09 播放圆钮 / CTA / 听完引导主钮 */
+  --color-audio-title: #4a6650; /* d13 衬线大标题 */
+  --color-audio-title-mobile: #3f5a45; /* m09 标题 */
+  --color-audio-sub: #4a5a4a; /* d13 副题 */
+  --color-audio-sub-mobile: #4a6650; /* m09 副题 */
+  --color-audio-time: #3f4a40; /* d13 时长 */
+  --color-audio-time-mobile: #9a9c96; /* m09 时长灰 */
+  --color-audio-wave: #7d8f7d; /* d13 波形（第二行稿内 #b9c4b6 同族取深值） */
+  --color-audio-wave-mobile: #a9bca6; /* m09 波形 */
+  --color-audio-quota-bg: rgba(250, 247, 238, 0.93); /* d13 quota 整宽卡 */
+  --color-audio-quota-bg-mobile: #f3efe3; /* m09 quota 奶油卡 */
+  --color-audio-quota-text: #1f2a20; /* d13 quota 文字 */
+  --color-audio-quota-num: #5a7a5c; /* d13 quota 数字绿 */
+  --color-audio-quota-text-mobile: #4a6650; /* m09 cap 文字（同 primary） */
+  --color-audio-cta: #678765; /* d13 主按钮绿 */
+  --shadow-audio-row: 0 4px 16px rgba(120, 100, 60, 0.08); /* d13 行卡 */
+  --shadow-audio-row-mobile: 0 2px 12px rgba(120, 110, 90, 0.06); /* m09 行卡 */
+  --shadow-audio-quota: 0 6px 22px rgba(120, 100, 60, 0.1); /* d13 quota 卡 */
+  --shadow-audio-cta: 0 5px 12px rgba(70, 100, 75, 0.28); /* d13 主按钮 */
+  --shadow-audio-cta-mobile: 0 3px 8px rgba(70, 90, 60, 0.18); /* m09 圆钮/CTA */
+
+  /* ---- B8 myplan（07_WEBSITE d16/m12 逐屏采样；桌/移成对，B6 同惯例） ---- */
+  --color-myplan-page-mobile: #fdf8ed; /* m12 页面底 */
+  --color-myplan-card: #fdfbf8; /* d16 计划卡/人像卡 */
+  --color-myplan-card-mobile: #fdfaf5; /* m12 卡片 */
+  --color-myplan-greet: #46604b; /* d16 称呼问候/分钟行 */
+  --color-myplan-greet-mobile: #2d4b3a; /* m12 大问候 */
+  --color-myplan-minutes-mobile: #4a6650; /* m12 分钟行 */
+  --color-myplan-label: #5f6e61; /* d16 「上次保存的计划」 */
+  --color-myplan-label-mobile: #2d4b3a; /* m12 卡题（衬线） */
+  --color-myplan-line: #3c423d; /* d16 计划一句话 */
+  --color-myplan-line-mobile: #3a4a3d; /* m12 计划一句话 */
+  --color-myplan-caption: #686d66; /* d16 人像卡说明 */
+  --color-myplan-caption-mobile: #3a3a36; /* m12 人像卡说明 */
+  --color-myplan-pill-border: #4f6650; /* d16 修改/删除描边 */
+  --color-myplan-pill-text: #3f5a45; /* d16 修改/删除文字 */
+  --color-myplan-pill-border-mobile: #5f7d67; /* m12 修改/删除描边 */
+  --color-myplan-pill-text-mobile: #4a6650; /* m12 修改/删除文字 */
+  --color-myplan-cta: #536852; /* d16 「和 Dr Minna 聊聊」（SAGE） */
+  --color-myplan-cta-mobile: #5f7455; /* m12 「和 Dr Minna 聊聊」 */
+  --color-myplan-sprig: #4f7352; /* m12 卡内 sprig（备用装饰色） */
+  --color-myplan-sprig-top: #5d7a60; /* m12 顶部装饰 sprig（备用装饰色） */
+  --color-myplan-divider: #eeeae1; /* d16 计划卡分隔线 */
+  --shadow-myplan-card: 0 8px 28px rgba(90, 80, 50, 0.08); /* d16 双卡 */
+  --shadow-myplan-card-mobile: 0 6px 24px rgba(130, 110, 70, 0.1); /* m12 双卡 */
+  --shadow-myplan-cta-mobile: 0 3px 8px rgba(70, 90, 60, 0.18); /* m12 CTA */
+  /* ---- B9 emergency（07_WEBSITE m13/d18 逐屏采样；紧急求助页） ---- */
+  --color-emergency-page: #f8f4ee; /* m13 移动页底 */
+  --color-emergency-page-desktop: #f6f4f0; /* d18 桌面页底 */
+  --color-on-brick: #ffffff; /* 砖红胶囊/实心钮上的白字（m13.b1-b3/d18.r-b1-b3 纯白） */
+  --color-emergency-danger-border: #b0695a; /* m13.danger 砖红描边 */
+  --color-emergency-title: #a65745; /* m13.h1/flag 砖红标题与标记行 */
+  --color-emergency-title-desktop: #935047; /* d18.r-title/r-h/r-note 桌面砖红 */
+  --color-emergency-pill: #ab5f4c; /* m13 实心砖红胶囊（999/110/120） */
+  --color-emergency-pill-desktop: #935047; /* d18.r-btn1-3 桌面实心砖红钮 */
+  --color-emergency-hotline-card: #fcfbf7; /* m13.hotline 情绪支援白卡 */
+  --color-emergency-hotline-text: #34483a; /* m13 热线行深字 */
+  --color-emergency-hotline-text-desktop: #5c6564; /* d18.r-l1/l2 热线行灰绿 */
+  --color-emergency-support-title: #3f5a45; /* m13.h2/h3 卡题深绿（=primary-active 同值） */
+  --color-emergency-contact-bg: #f8f5ef; /* m13.contact 可以联系描边卡底 */
+  --color-emergency-contact-border: #7d947e; /* m13.contact/返回首页 灰绿描边 */
+  --color-emergency-referral-text: #4a6650; /* m13.c1-c3 转介行绿字 */
+  --color-emergency-referral-panel: #edefea; /* d18.l-list 转介面板底 */
+  --color-emergency-msg-text: #4d5553; /* d18.l-msg/l-hk… 转介正文 */
+  --color-emergency-rule: #dcdfd8; /* d18.l-rule 转介面板分隔线 */
+  --color-emergency-rule-desktop: #e7e2dc; /* d18.r-rule 热线行分隔线 */
+  --color-emergency-card-desktop: #f8f6f2; /* d18.card-l/r 桌面双卡底 */
+  --color-emergency-card-border-sage: #94a892; /* d18.card-l/返回首页 桌面灰绿描边 */
+  --color-emergency-card-border-brick: #cba49a; /* d18.card-r 桌面砖红卡描边 */
+  --color-emergency-home-bg: #fcfaf6; /* m13.home 返回首页钮底 */
+  --color-emergency-home-text-desktop: #5a7260; /* d18.l-b2 返回首页字 */
+  --color-emergency-go: #6d8b6f; /* m13.go 继续聊实心绿（移动） */
+  --color-emergency-go-desktop: #607861; /* d18.l-btn1 继续聊实心绿（桌面） */
+  --shadow-emergency-hotline: 0 3px 14px rgba(120, 110, 90, 0.1); /* m13.hotline 白卡阴影 */
+  --shadow-emergency-pill: 0 2px 4px rgba(120, 60, 40, 0.15); /* m13 砖红胶囊投影 */
+
+  /* ---- B10 queue + 离线态（07_WEBSITE d17-connection-queue 逐屏采样） ---- */
+  --color-queue-page: #f6f3ec; /* d17.bg 径向渐变深端 */
+  --color-queue-page-hero: #f8f6f0; /* d17.bg 径向渐变浅端 */
+  --color-queue-card: #fbf9f6; /* d17.card-l/r 白卡 */
+  --color-on-sage: #ffffff; /* 鼠尾草实心钮上的白字（d17.l-btn1-t/r-btn1-t 纯白） */
+  --color-queue-btn: #5d775e; /* d17.l-btn1/r-btn1 实心鼠尾草钮（重新连接/先看看育儿视频） */
+  --color-queue-outline: #7f967f; /* d17.l-btn2/r-btn2 描边 */
+  --color-queue-outline-text: #4f6b54; /* d17.l-btn2-t/r-btn2-t 描边钮文字 */
+  --color-queue-small: #7a7a76; /* d17.r-small/l-small 次要小字灰 */
+  --shadow-queue-card: 0 8px 30px rgba(90, 80, 50, 0.08); /* d17 白卡柔阴影 */
+  /* ---- B11 library+video（07_WEBSITE d11/d12/m08 逐屏采样；视频库大卡 + 播放态） ---- */
+  --color-cat-page: #f9f6ef; /* d11 页面渐变浅端 */
+  --color-cat-page-alt: #f8f4ec; /* d11 页面渐变深端 */
+  --color-cat-page-mobile: #fcf7ee; /* m08 移动端页面底 */
+  --color-cat-card: #fdfcf9; /* d11 大卡底 */
+  --color-cat-badge: #55664f; /* d11 时长 badge 底 */
+  --color-cat-heading: #3f5a45; /* d11 分类页题 / m08 topic 绿 */
+  --color-cat-title: #3f4a40; /* d11 卡题 / d12 提示文字 */
+  --color-cat-back: #6b8570; /* m08 返回箭头灰绿 */
+  --color-video-title: #2f4a38; /* d12 播放页页题深绿 */
+  --color-video-prompt-card: #f9f6f0; /* d12 提示卡底 */
+  --color-video-chat: #5f7d61; /* d12 「和 Dr Minna 聊聊」实心钮（桌面） */
+  --color-video-chat-mobile: #617458; /* m08 同钮（移动） */
+  --color-video-next-border: #6f8f76; /* d12 「下一支视频」描边（桌面） */
+  --color-video-next-border-mobile: #617458; /* m08 描边（移动） */
+  --color-video-caption: #9a9b94; /* d12 分钟小字 */
+  --color-video-caption-mobile: #7b7e76; /* m08 分钟小字 */
+  --color-video-dur: #8d9088; /* m08 下一支行卡时长灰 */
+  --color-video-progress: #8aa88b; /* d12 进度条已播段 */
+  --color-video-progress-dot: #6f8f72; /* d12 进度圆点 */
+  --shadow-cat-card: 0 4px 18px rgba(120, 100, 60, 0.1), 0 0 0 1px rgba(255, 255, 255, 0.9); /* d11 大卡（含 1px 白描边） */
+  --shadow-cat-card-mobile: 0 3px 14px rgba(120, 100, 70, 0.1); /* m08 卡（暖褐阴影，与 --shadow-card 同族） */
+  --shadow-video-player: 0 10px 30px rgba(90, 80, 50, 0.18); /* d12 播放器 */
+  --shadow-video-prompt: 0 4px 18px rgba(120, 100, 60, 0.08); /* d12 提示卡 */
+  /* ---- C1 disclaimer（07_WEBSITE d20/m14 逐屏采样；家长知情与确认书） ---- */
+  --color-disclaimer-cta: #51725d; /* d20 「同意并继续」按钮绿（比主钮浅一档） */
+  --shadow-disclaimer-cta: 0 4px 12px rgba(60, 90, 70, 0.25); /* d20 可点态按钮投影 */
 }

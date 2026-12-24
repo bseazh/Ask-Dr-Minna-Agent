@@ -84,9 +84,11 @@ test('J-ACC-01: invite desk issues the code, the family registers and consents i
   expect(reg.ok(), 'B6 setup: taken phone registered via the desk code').toBeTruthy()
 
   const page = await parentPage(browser)
-  // B2 · 点注册 (N1 -> N2): the register invite line opens the register tab.
+  // B2 · 点注册 (N1 -> N2): the register invite line (below the lead, B2
+  // restyle) opens the panel on the register tab.
   await page.goto('/login')
-  await page.getByRole('tab', { name: '手机号注册' }).click()
+  await page.getByTestId('register-link').click()
+  await expect(page.getByRole('tab', { name: '手机号注册' })).toBeVisible()
   await expect(page.getByText('邀请码由学校老师提供；学校从邀请码带出，无需选择。')).toBeVisible()
 
   // B4 · 码无效或用完 (S1 -> N2E): a made-up code is rejected and the form
@@ -108,8 +110,17 @@ test('J-ACC-01: invite desk issues the code, the family registers and consents i
   await expect(page.getByText('这个手机号已经注册过啦，可以直接用密码登录。')).toBeVisible()
 
   // B7 · 通过 | 建家长号 (S1 -> N3): fresh number + the desk-issued code.
+  // C1: 注册成功先进「家长知情与确认书」（登录 → disclaimer → consent）。
   await page.locator('.phone-combo input').fill(digits)
   await page.getByRole('button', { name: /立即注册并领取 20 分钟面对面额度/ }).click()
+  await page.waitForURL('**/disclaimer', { timeout: 20_000 })
+  await expect(page.getByRole('heading', { name: '家长知情与确认书——AI育儿教育平台（试点）' })).toBeVisible()
+
+  // C1 · 逐条勾选四项确认（全勾才能继续），进 consent 门。
+  const discBoxes = page.getByTestId(/^disclaimer-check-\d$/)
+  await expect(discBoxes).toHaveCount(4)
+  for (let i = 0; i < 4; i += 1) await discBoxes.nth(i).check()
+  await page.getByTestId('disclaimer-cta').click()
   await page.waitForURL('**/consent', { timeout: 20_000 })
   await expect(page.getByRole('heading', { name: '开始之前，请先读一读' })).toBeVisible()
 
@@ -136,8 +147,9 @@ test('J-ACC-02: wrong passwords lock the account and the ops reset releases it',
   const digits = parent.phone.replace(/^\+86/, '')
 
   const page = await parentPage(browser)
-  // B9 · 提交登录 (N1 -> S2).
+  // B9 · 提交登录 (N1 -> S2). B2 restyle: 方式 A expands the sign-in panel.
   await page.goto('/login')
+  await page.getByTestId('method-a').click()
   await page.locator('input[autocomplete="username"]').fill(digits)
 
   // B11 · 密码错误 | 少于五次 (S2 -> N5): each wrong try answers politely and
@@ -177,6 +189,7 @@ test('J-ACC-02: wrong passwords lock the account and the ops reset releases it',
   // Back on N1: the fresh password signs in immediately.
   await logout(page)
   await page.goto('/login')
+  await page.getByTestId('method-a').click()
   await page.locator('input[autocomplete="username"]').fill(digits)
   await page.locator('input[autocomplete="current-password"]').fill(newPassword)
   await page.locator('form button[type="submit"]').click()

@@ -42,7 +42,8 @@ const EIGHT_CATEGORY_LABELS = [
   'ADHD 注意力问题',
   '自闭谱系',
   '学习困难',
-  '电子产品与游戏',
+  // B1：瓦片文案取 d02 逐字值（自带换行位），textContent 里保留 \n。
+  '电子产品与\n游戏',
   '亲子关系',
   '学校问题',
   '青春期',
@@ -66,7 +67,9 @@ test('signing in lands an existing parent on /parent', async ({ page, request })
   const { phone, password } = await createConsentedParent(request)
 
   await page.goto('/login')
-  await page.getByRole('tab', { name: '密码登录' }).click()
+  // B2 restyle (ruling D2): 方式 A expands the sign-in panel; the password
+  // sub-tab is the default inside it.
+  await page.getByTestId('method-a').click()
   await page.locator('input[autocomplete="username"]').fill(phone)
   await page.locator('input[autocomplete="current-password"]').fill(password)
   await page.locator('form button[type="submit"]').click()
@@ -111,9 +114,19 @@ test('eight category icons resolve and the talk button stays on one line', async
   expect(talk.scrollWidth, 'talk button does not wrap').toBeLessThanOrEqual(talk.clientWidth)
   expect(talk.clientHeight, 'talk button is one text line').toBeLessThan(60)
 
-  // Footer nav reaches billing and emergency (no orphan parent pages).
-  await expect(page.locator('.footer-nav .nav-link', { hasText: '分钟账单' })).toBeVisible()
-  await expect(page.locator('.footer-nav .nav-link--sos', { hasText: '紧急求助' })).toBeVisible()
+  // A2: the home page's own footer is replaced by the global site footer
+  // (d05/m02 copy), and billing/emergency stay reachable from the drawer
+  // (constraint 7 — no orphan parent pages).
+  const siteFooter = page.getByTestId('site-footer')
+  await expect(siteFooter).toBeVisible()
+  await expect(siteFooter).toContainText('遇到紧急情况，请马上拨打 999')
+  await page.getByTestId('ph-drawer-toggle').click()
+  const drawer = page.getByTestId('ph-drawer')
+  await expect(drawer).toBeVisible()
+  await expect(drawer).toContainText('分钟账单')
+  await expect(drawer).toContainText('紧急求助')
+  await page.keyboard.press('Escape')
+  await expect(drawer).not.toBeVisible()
 
   fs.mkdirSync(OUT_DIR, { recursive: true })
   await page.screenshot({ path: `${OUT_DIR}/w7_home_mobile_final.png`, fullPage: true })

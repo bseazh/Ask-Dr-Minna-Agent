@@ -170,65 +170,70 @@ function proofRows(proofs: PaymentProof[] | undefined): PaymentProof[] {
 </template>
 
 <style scoped>
+/* B12 modern 对齐（UI 对齐 07_WEBSITE）：390 移动基准 + ≥1280 桌面版式
+   （标题宋体衬线，d13/d15 处理惯例）；颜色只引用 token（hex 闸：本页
+   33 → 0）；卡片 --radius-card/--shadow-card，按钮胶囊主绿；功能不动：
+   转账凭证上传、分钟数申报、待审/通过/驳回列表。 */
 .parent-page {
-  max-width: 375px;
+  max-width: 520px;
   margin: 0 auto;
-  min-height: 100vh;
-  padding: 20px 16px 32px;
-  background: #f7f6ee;
-  color: #2b4b3a;
-  font-family: 'Noto Serif SC', 'Songti SC', serif;
+  min-height: 100dvh;
+  padding: 24px 16px 48px;
+  background: var(--color-page);
+  color: var(--color-heading);
+  font-family: var(--font-sans);
   box-sizing: border-box;
 }
 
 .page-mark {
   margin: 0 0 12px;
-  font-family: 'Azeret Mono', ui-monospace, monospace;
   font-size: 11px;
   letter-spacing: 0.18em;
   text-transform: uppercase;
-  color: #7d8b80;
+  color: var(--color-muted-soft);
 }
 
 .page-title {
   margin: 0 0 14px;
-  font-size: 24px;
+  font-size: var(--text-title);
   font-weight: 600;
-  color: #294d39;
+  color: var(--color-heading);
 }
 
 .balance-card {
-  border: 1px solid #dfe5d9;
-  border-radius: 16px;
-  background: #fffdf5;
-  padding: 16px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-card);
+  background: var(--color-card);
+  box-shadow: var(--shadow-card);
+  padding: 18px 20px;
 }
 
 .balance-label {
   margin: 0;
   font-size: 12px;
-  color: #6b7a6f;
+  color: var(--color-body);
 }
 
 .balance-value {
   margin: 6px 0 0;
   font-size: 34px;
   font-weight: 600;
-  color: #294d39;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-heading);
 }
 
 .balance-unit {
   margin-left: 4px;
   font-size: 14px;
   font-weight: 400;
-  color: #6b7a6f;
+  color: var(--color-body);
 }
 
 .balance-note {
   margin: 10px 0 0;
   font-size: 12px;
   line-height: 1.7;
-  color: #7d8b80;
+  color: var(--color-muted-soft);
 }
 
 .upload-block,
@@ -240,7 +245,7 @@ function proofRows(proofs: PaymentProof[] | undefined): PaymentProof[] {
   margin: 0 0 10px;
   font-size: 17px;
   font-weight: 600;
-  color: #294d39;
+  color: var(--color-heading);
 }
 
 .field {
@@ -252,36 +257,42 @@ function proofRows(proofs: PaymentProof[] | undefined): PaymentProof[] {
   display: block;
   margin-bottom: 4px;
   font-size: 13px;
-  color: #6b7a6f;
+  color: var(--color-body);
 }
 
 .file-input,
 .text-input {
   width: 100%;
-  border: 1px solid #dfe5d9;
+  border: 1px solid var(--color-border);
   border-radius: 12px;
-  background: #fffdf5;
+  background: var(--color-card);
   padding: 10px 12px;
   font-size: 14px;
   font-family: inherit;
-  color: #2b4b3a;
+  color: var(--color-heading);
   box-sizing: border-box;
 }
 
 .primary-button {
   width: 100%;
   border: none;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   padding: 13px 16px;
   font-size: 15px;
   font-family: inherit;
-  color: #fffdf5;
-  background: #3d5d49;
+  font-weight: 600;
+  color: var(--color-card);
+  background: var(--color-primary);
   cursor: pointer;
 }
 
+.primary-button:active {
+  background: var(--color-primary-active);
+}
+
 .primary-button:disabled {
-  opacity: 0.55;
+  background: var(--color-disabled);
+  cursor: not-allowed;
 }
 
 .list-head {
@@ -300,10 +311,11 @@ function proofRows(proofs: PaymentProof[] | undefined): PaymentProof[] {
 }
 
 .proof-row {
-  border: 1px solid #dfe5d9;
-  border-radius: 14px;
-  background: #fffdf5;
-  padding: 12px 14px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-card);
+  background: var(--color-card);
+  box-shadow: var(--shadow-card);
+  padding: 14px 16px;
 }
 
 .proof-line {
@@ -315,70 +327,86 @@ function proofRows(proofs: PaymentProof[] | undefined): PaymentProof[] {
 
 .proof-minutes {
   font-size: 15px;
-  color: #294d39;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-heading);
 }
 
 .proof-meta {
   margin: 6px 0 0;
-  font-family: 'Azeret Mono', ui-monospace, monospace;
   font-size: 11px;
-  color: #7d8b80;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-muted-soft);
 }
 
 .status-pill {
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   padding: 3px 10px;
   font-size: 12px;
 }
 
 .status-pill--pending {
-  background: #f1eee0;
-  color: #7a6f4e;
+  background: var(--color-warn-bg);
+  color: var(--color-warn);
 }
 
 .status-pill--approved {
-  background: #e6efe4;
-  color: #3d6b4f;
+  background: var(--color-mint-panel);
+  color: var(--color-primary);
 }
 
 .status-pill--rejected {
-  background: #f5e7e0;
-  color: #a4553f;
+  background: var(--color-urgent-bg);
+  color: var(--color-urgent);
 }
 
 .muted-line {
   margin: 10px 0 0;
   font-size: 12px;
   line-height: 1.7;
-  color: #7d8b80;
+  color: var(--color-muted-soft);
 }
 
 .warn-line {
   margin: 10px 0 0;
   font-size: 12px;
   line-height: 1.7;
-  color: #a4553f;
+  color: var(--color-urgent);
 }
 
 .ok-line {
   margin: 10px 0 0;
   font-size: 12px;
   line-height: 1.7;
-  color: #3d6b4f;
+  color: var(--color-primary);
 }
 
+/* 描边胶囊按参考惯例走主绿描边（d09/B4 语言）。 */
 .ghost-button {
-  border: 1px solid #dfe5d9;
-  border-radius: 999px;
-  background: #fffdf5;
+  border: 1px solid var(--color-primary);
+  border-radius: var(--radius-pill);
+  background: transparent;
   padding: 6px 14px;
   font-size: 12px;
   font-family: inherit;
-  color: #3d5d49;
+  color: var(--color-primary);
   cursor: pointer;
 }
 
 .ghost-button:disabled {
   opacity: 0.5;
+}
+
+/* ---- 桌面（≥1280，AM8 断点纪律）：衬线大标题、舒展栏宽 ---- */
+@media (min-width: 1280px) {
+  .parent-page {
+    max-width: 760px;
+    padding: 36px 40px 64px;
+  }
+
+  .page-title {
+    font-family: var(--font-serif);
+    font-size: 34px;
+    font-weight: 700;
+  }
 }
 </style>

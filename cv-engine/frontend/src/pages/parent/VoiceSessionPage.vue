@@ -547,8 +547,8 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <!-- WP4: immersive page — the bottom tab bar would cover the own controls. -->
-  <ParentHeader immersive />
+  <!-- 满屏舞台页：无底部导航可让位（A2 删除），头部仍发布 --parent-header-h。 -->
+  <ParentHeader />
   <main class="voice-page" :class="`voice-page--${viewState}`">
     <div class="voice-shell">
       <!-- The clone-voice sink lives at the page root so it stays mounted in
@@ -560,8 +560,8 @@ onUnmounted(() => {
         <header class="report-head">
           <span class="report-icon" aria-hidden="true">
             <svg viewBox="0 0 24 24">
-              <path d="M6 3.5h9.5L19 7v13.5H6Z" fill="#e7f2e4" stroke="#2f5243" stroke-width="1.5" stroke-linejoin="round" />
-              <path d="M9 11h7M9 14.5h7M9 18h4" stroke="#2f5243" stroke-width="1.5" stroke-linecap="round" />
+              <path d="M6 3.5h9.5L19 7v13.5H6Z" fill="var(--color-mint-panel)" stroke="var(--color-checklist-title)" stroke-width="1.5" stroke-linejoin="round" />
+              <path d="M9 11h7M9 14.5h7M9 18h4" stroke="var(--color-checklist-title)" stroke-width="1.5" stroke-linecap="round" />
             </svg>
           </span>
           <h2 class="report-title">{{ t('parent.voice.reportTitle') }}</h2>
@@ -638,9 +638,9 @@ onUnmounted(() => {
             </p>
             <span class="call-lang-pill" data-testid="voice-lang-locked">
               <svg class="call-lang-lock" viewBox="0 0 24 24" aria-hidden="true">
-                <rect x="5" y="10.5" width="14" height="9.5" rx="2.5" fill="#bfd8c6" stroke="#2f5243" stroke-width="1.6" />
-                <path d="M8 10.5V8a4 4 0 0 1 8 0v2.5" fill="none" stroke="#2f5243" stroke-width="1.8" stroke-linecap="round" />
-                <circle cx="12" cy="15.2" r="1.5" fill="#2f5243" />
+                <rect x="5" y="10.5" width="14" height="9.5" rx="2.5" fill="var(--color-chip-bg)" stroke="var(--color-checklist-title)" stroke-width="1.6" />
+                <path d="M8 10.5V8a4 4 0 0 1 8 0v2.5" fill="none" stroke="var(--color-checklist-title)" stroke-width="1.8" stroke-linecap="round" />
+                <circle cx="12" cy="15.2" r="1.5" fill="var(--color-checklist-title)" />
               </svg>
               {{ t('parent.voice.langLocked') }}
             </span>
@@ -695,9 +695,9 @@ onUnmounted(() => {
 
             <button type="button" class="mic mic-live" data-testid="voice-hangup" @click="hangupAndReport">
               <svg class="mic-icon" viewBox="0 0 24 24" aria-hidden="true">
-                <path d="M6.5 5.5 17.5 18.5" stroke="#e7f2e4" stroke-width="1.9" stroke-linecap="round" />
-                <path d="M4.5 13.5v-3h3" fill="none" stroke="#e7f2e4" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" transform="rotate(-45 6 12)" />
-                <path d="M17.5 10.5v3h-3" fill="none" stroke="#e7f2e4" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" transform="rotate(-45 18 12)" />
+                <path d="M6.5 5.5 17.5 18.5" stroke="var(--color-mint-panel)" stroke-width="1.9" stroke-linecap="round" />
+                <path d="M4.5 13.5v-3h3" fill="none" stroke="var(--color-mint-panel)" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" transform="rotate(-45 6 12)" />
+                <path d="M17.5 10.5v3h-3" fill="none" stroke="var(--color-mint-panel)" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" transform="rotate(-45 18 12)" />
               </svg>
               {{ t('parent.voice.hangupReport') }}
             </button>
@@ -780,9 +780,9 @@ onUnmounted(() => {
             <span class="lang-title">{{ t('parent.voice.langLabel') }}</span>
             <span v-if="languageLocked" class="lang-lock" data-testid="voice-lang-locked">
               <svg class="lang-lock-icon" viewBox="0 0 24 24" aria-hidden="true">
-                <rect x="5" y="10.5" width="14" height="9.5" rx="2.5" fill="#bfd8c6" stroke="#2f5243" stroke-width="1.6" />
-                <path d="M8 10.5V8a4 4 0 0 1 8 0v2.5" fill="none" stroke="#2f5243" stroke-width="1.8" stroke-linecap="round" />
-                <circle cx="12" cy="15.2" r="1.5" fill="#2f5243" />
+                <rect x="5" y="10.5" width="14" height="9.5" rx="2.5" fill="var(--color-chip-bg)" stroke="var(--color-checklist-title)" stroke-width="1.6" />
+                <path d="M8 10.5V8a4 4 0 0 1 8 0v2.5" fill="none" stroke="var(--color-checklist-title)" stroke-width="1.8" stroke-linecap="round" />
+                <circle cx="12" cy="15.2" r="1.5" fill="var(--color-checklist-title)" />
               </svg>
               {{ t('parent.voice.langLocked') }}
             </span>
@@ -830,9 +830,9 @@ onUnmounted(() => {
             @click="startCall"
           >
             <svg class="mic-icon" viewBox="0 0 24 24" aria-hidden="true">
-              <rect x="9" y="3" width="6" height="11" rx="3" fill="#e7f2e4" stroke="#fffdf7" stroke-width="1.4" />
-              <path d="M5.5 11.5a6.5 6.5 0 0 0 13 0" fill="none" stroke="#fffdf7" stroke-width="1.8" stroke-linecap="round" />
-              <path d="M12 18v3" stroke="#fffdf7" stroke-width="1.8" stroke-linecap="round" />
+              <rect x="9" y="3" width="6" height="11" rx="3" fill="var(--color-mint-panel)" stroke="var(--color-call-on-green)" stroke-width="1.4" />
+              <path d="M5.5 11.5a6.5 6.5 0 0 0 13 0" fill="none" stroke="var(--color-call-on-green)" stroke-width="1.8" stroke-linecap="round" />
+              <path d="M12 18v3" stroke="var(--color-call-on-green)" stroke-width="1.8" stroke-linecap="round" />
             </svg>
             {{ t('parent.voice.startRealtime') }}
           </button>
@@ -943,20 +943,20 @@ onUnmounted(() => {
       <div v-if="retryCardVisible" class="retry-card" role="alert" data-testid="voice-retry-card">
         <span class="retry-icon" aria-hidden="true">
           <svg v-if="retryIconKind === 'mic'" viewBox="0 0 24 24">
-            <rect x="9" y="3" width="6" height="11" rx="3" fill="#bfd8c6" stroke="#2f5243" stroke-width="1.5" />
-            <path d="M5.5 11.5a6.5 6.5 0 0 0 13 0" fill="none" stroke="#2f5243" stroke-width="1.7" stroke-linecap="round" />
-            <path d="M4 4l16 16" stroke="#a4543f" stroke-width="1.7" stroke-linecap="round" />
+            <rect x="9" y="3" width="6" height="11" rx="3" fill="var(--color-chip-bg)" stroke="var(--color-checklist-title)" stroke-width="1.5" />
+            <path d="M5.5 11.5a6.5 6.5 0 0 0 13 0" fill="none" stroke="var(--color-checklist-title)" stroke-width="1.7" stroke-linecap="round" />
+            <path d="M4 4l16 16" stroke="var(--color-urgent)" stroke-width="1.7" stroke-linecap="round" />
           </svg>
           <svg v-else-if="retryIconKind === 'network'" viewBox="0 0 24 24">
-            <path d="M4 10.5a12 12 0 0 1 16 0" fill="none" stroke="#2f5243" stroke-width="1.7" stroke-linecap="round" />
-            <path d="M7 14a8 8 0 0 1 10 0" fill="none" stroke="#2f5243" stroke-width="1.7" stroke-linecap="round" />
-            <circle cx="12" cy="18" r="1.6" fill="#2f5243" />
-            <path d="M4 4l16 16" stroke="#a4543f" stroke-width="1.7" stroke-linecap="round" />
+            <path d="M4 10.5a12 12 0 0 1 16 0" fill="none" stroke="var(--color-checklist-title)" stroke-width="1.7" stroke-linecap="round" />
+            <path d="M7 14a8 8 0 0 1 10 0" fill="none" stroke="var(--color-checklist-title)" stroke-width="1.7" stroke-linecap="round" />
+            <circle cx="12" cy="18" r="1.6" fill="var(--color-checklist-title)" />
+            <path d="M4 4l16 16" stroke="var(--color-urgent)" stroke-width="1.7" stroke-linecap="round" />
           </svg>
           <svg v-else viewBox="0 0 24 24">
-            <path d="M12 3.5 21 19.5H3Z" fill="#bfd8c6" stroke="#2f5243" stroke-width="1.5" stroke-linejoin="round" />
-            <path d="M12 9v4.2" stroke="#2f5243" stroke-width="1.7" stroke-linecap="round" />
-            <circle cx="12" cy="16.4" r="1.2" fill="#2f5243" />
+            <path d="M12 3.5 21 19.5H3Z" fill="var(--color-chip-bg)" stroke="var(--color-checklist-title)" stroke-width="1.5" stroke-linejoin="round" />
+            <path d="M12 9v4.2" stroke="var(--color-checklist-title)" stroke-width="1.7" stroke-linecap="round" />
+            <circle cx="12" cy="16.4" r="1.2" fill="var(--color-checklist-title)" />
           </svg>
         </span>
         <p class="retry-title">{{ retryTitle }}</p>
@@ -975,13 +975,16 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
-/* Soft green on cream white, 375px mobile-first (Spec 05 Step 2 prototype). */
+/* Soft green on cream white, 375px mobile-first (Spec 05 Step 2 prototype).
+   ---- VoiceSession free-voice page (07_WEBSITE has no comp for this page — tokens from the page's own
+   palette, family-matched) ---- every hex literal below now rides its closest existing tokens.css token;
+   nothing invented, no new tokens added (see docs/plans/ui-align-20261224/evidence/task-deferred/notes.md). */
 .voice-page {
   /* Wave 15 (Spec 19): dvh keeps the mobile address bar from inflating the
      stage; the sticky header rides above as its own flow element. */
   min-height: 100dvh;
-  background: #f6f1e7;
-  color: #33413a;
+  background: var(--color-page);
+  color: var(--color-heading);
   font-family: 'Inter', system-ui, -apple-system, sans-serif;
 }
 
@@ -995,7 +998,7 @@ onUnmounted(() => {
 }
 
 .voice-header {
-  border-bottom: 1px solid #e2dbc9;
+  border-bottom: 1px solid var(--color-border);
   padding-bottom: 12px;
   text-align: center;
 }
@@ -1014,7 +1017,7 @@ onUnmounted(() => {
   width: 96px;
   height: 96px;
   border-radius: 50%;
-  background: radial-gradient(circle, #e7f2e4 0%, #f6f1e7 72%);
+  background: radial-gradient(circle, var(--color-mint-panel) 0%, var(--color-page) 72%);
 }
 
 .voice-halo::before,
@@ -1066,7 +1069,7 @@ onUnmounted(() => {
 .voice-title {
   font-size: 20px;
   font-weight: 700;
-  color: #2f5243;
+  color: var(--color-checklist-title);
   margin: 6px 0 4px;
 }
 
@@ -1080,7 +1083,7 @@ onUnmounted(() => {
 .voice-sub {
   font-size: 12px;
   line-height: 1.5;
-  color: #6b7a70;
+  color: var(--color-body);
   margin: 0;
 }
 
@@ -1089,10 +1092,10 @@ onUnmounted(() => {
 .voice-free-badge {
   display: inline-block;
   margin: 10px 0 0;
-  border: 1px solid #bfd8c6;
+  border: 1px solid var(--color-chip-bg);
   border-radius: 999px;
-  background: #e7f2e4;
-  color: #2f6b4c;
+  background: var(--color-mint-panel);
+  color: var(--color-success);
   font-size: 11.5px;
   font-weight: 600;
   padding: 5px 12px;
@@ -1100,16 +1103,16 @@ onUnmounted(() => {
 
 .voice-balance {
   font-size: 11px;
-  color: #93a096;
+  color: var(--color-video-caption);
   margin: 6px 0 0;
 }
 
 /* Wave 12 FE-2: three-language selector card. */
 .lang-card {
   margin-top: 14px;
-  border: 1px solid #e2dbc9;
+  border: 1px solid var(--color-border);
   border-radius: 16px;
-  background: #fffdf7;
+  background: var(--color-panel);
   padding: 12px 14px;
 }
 
@@ -1123,7 +1126,7 @@ onUnmounted(() => {
 .lang-title {
   font-size: 12px;
   font-weight: 600;
-  color: #4d5b52;
+  color: var(--color-call-timer-text);
 }
 
 .lang-lock {
@@ -1131,7 +1134,7 @@ onUnmounted(() => {
   align-items: center;
   gap: 5px;
   font-size: 10.5px;
-  color: #6b7a70;
+  color: var(--color-body);
 }
 
 .lang-lock-icon {
@@ -1149,10 +1152,10 @@ onUnmounted(() => {
 .lang-seg-btn {
   flex: 1;
   min-height: 38px;
-  border: 1px solid #d6ddcd;
+  border: 1px solid var(--color-chip-bg);
   border-radius: 12px;
-  background: #fffdf7;
-  color: #4d5b52;
+  background: var(--color-panel);
+  color: var(--color-call-timer-text);
   font-family: inherit;
   font-size: 13px;
   font-weight: 600;
@@ -1161,41 +1164,41 @@ onUnmounted(() => {
 }
 
 .lang-seg-btn:hover:not(:disabled) {
-  border-color: #3f7a5e;
-  background: #eef4e6;
+  border-color: var(--color-primary);
+  background: var(--color-mint-panel);
 }
 
 .lang-seg-btn--active {
-  border-color: #3f7a5e;
-  background: #e7f2e4;
-  color: #2f5243;
+  border-color: var(--color-primary);
+  background: var(--color-mint-panel);
+  color: var(--color-checklist-title);
 }
 
 .lang-seg-btn:disabled {
   cursor: not-allowed;
-  color: #93a096;
-  background: #f4f2e8;
-  border-color: #e2dbc9;
+  color: var(--color-video-caption);
+  background: var(--color-tabtrack-mobile);
+  border-color: var(--color-border);
 }
 
 .lang-seg-btn--active:disabled {
-  color: #4d5b52;
-  background: #eef2e4;
-  border-color: #d6ddcd;
+  color: var(--color-call-timer-text);
+  background: var(--color-mint-panel);
+  border-color: var(--color-chip-bg);
 }
 
 .lang-desc {
   margin: 8px 0 0;
   font-size: 11px;
   line-height: 1.5;
-  color: #93a096;
+  color: var(--color-video-caption);
 }
 
 .voice-stage {
   margin-top: 14px;
-  border: 1px solid #e2dbc9;
+  border: 1px solid var(--color-border);
   border-radius: 16px;
-  background: #fffdf7;
+  background: var(--color-panel);
   padding: 18px 16px;
   text-align: center;
 }
@@ -1222,13 +1225,13 @@ onUnmounted(() => {
   width: 5px;
   height: 8px;
   border-radius: 3px;
-  background: #9db8a6;
+  background: var(--color-disabled);
   transition: height 90ms linear;
 }
 
 .wave-live .wave-bar {
   animation: wave-bounce 900ms ease-in-out infinite;
-  background: #4d8168;
+  background: var(--color-sage-tab);
 }
 
 .wave-live .wave-bar:nth-child(2) {
@@ -1257,21 +1260,21 @@ onUnmounted(() => {
 .voice-status {
   margin: 12px 0 0;
   font-size: 13px;
-  color: #4d5b52;
+  color: var(--color-call-timer-text);
 }
 
 .voice-barge-hint {
   margin: 6px 0 0;
   font-size: 11px;
-  color: #2f6b4c;
+  color: var(--color-success);
 }
 
 /* Wave 12: cream-green retry card — the only failure UX on the page. */
 .retry-card {
   margin: 14px 0 0;
-  border: 1px solid #bfd8c6;
+  border: 1px solid var(--color-chip-bg);
   border-radius: 14px;
-  background: #e7f2e4;
+  background: var(--color-mint-panel);
   padding: 14px;
   text-align: center;
 }
@@ -1287,21 +1290,21 @@ onUnmounted(() => {
   margin: 8px 0 0;
   font-size: 14px;
   font-weight: 700;
-  color: #2f5243;
+  color: var(--color-checklist-title);
 }
 
 .retry-copy {
   margin: 6px 0 0;
   font-size: 12.5px;
   line-height: 1.6;
-  color: #44614f;
+  color: var(--color-call-caption);
 }
 
 .retry-hint {
   margin: 6px 0 0;
   font-size: 11.5px;
   line-height: 1.6;
-  color: #6b7a70;
+  color: var(--color-body);
 }
 
 .retry-btn {
@@ -1311,8 +1314,8 @@ onUnmounted(() => {
   gap: 6px;
   border: none;
   border-radius: 999px;
-  background: #3f7a5e;
-  color: #fffdf7;
+  background: var(--color-primary);
+  color: var(--color-call-on-green);
   font-family: inherit;
   font-size: 13px;
   font-weight: 600;
@@ -1332,7 +1335,7 @@ onUnmounted(() => {
 .rail-title {
   margin: 0 0 8px;
   font-size: 12px;
-  color: #6b7a70;
+  color: var(--color-body);
 }
 
 /* Spec 16 M-D2: presets wrap onto multiple rows; nothing gets clipped. */
@@ -1345,10 +1348,10 @@ onUnmounted(() => {
 
 .rail-chip {
   flex: none;
-  border: 1px solid #d6ddcd;
+  border: 1px solid var(--color-chip-bg);
   border-radius: 999px;
-  background: #fffdf7;
-  color: #3f7a5e;
+  background: var(--color-panel);
+  color: var(--color-primary);
   font-size: 12px;
   padding: 7px 13px;
   cursor: pointer;
@@ -1356,19 +1359,19 @@ onUnmounted(() => {
 }
 
 .rail-chip:hover:not(:disabled) {
-  background: #eef4e6;
+  background: var(--color-mint-panel);
 }
 
 .rail-chip:disabled {
-  color: #b0bab2;
-  border-color: #e2dbc9;
+  color: var(--color-about-strip);
+  border-color: var(--color-border);
   cursor: not-allowed;
 }
 
 .voice-note {
   margin: 6px 0 0;
   font-size: 11.5px;
-  color: #8a6d3b;
+  color: var(--color-warn);
 }
 
 .voice-input-col {
@@ -1386,34 +1389,34 @@ onUnmounted(() => {
 .voice-count {
   font-size: 10px;
   font-family: 'Azeret Mono', ui-monospace, monospace;
-  color: #93a096;
+  color: var(--color-video-caption);
 }
 
 .voice-count--over {
-  color: #a4543f;
+  color: var(--color-urgent);
 }
 
 .voice-interim {
   margin: 8px 0 0;
   font-size: 13px;
-  color: #2f5243;
+  color: var(--color-checklist-title);
 }
 
 .voice-interim--draft {
-  color: #7d8a80;
+  color: var(--color-audio-wave);
 }
 
 .voice-hint {
   margin: 8px 0 0;
   font-size: 11px;
-  color: #93a096;
+  color: var(--color-video-caption);
 }
 
 .voice-hint--warn {
-  border: 1px solid #e6cf9d;
+  border: 1px solid var(--color-warn-border);
   border-radius: 999px;
-  background: #f9f1dd;
-  color: #7a5c22;
+  background: var(--color-warn-bg);
+  color: var(--color-warn);
   padding: 6px 12px;
 }
 
@@ -1424,7 +1427,7 @@ onUnmounted(() => {
   font-family: inherit;
   font-size: 11px;
   font-weight: 600;
-  color: #7a5c22;
+  color: var(--color-warn);
   text-decoration: underline;
   text-underline-offset: 3px;
   cursor: pointer;
@@ -1432,10 +1435,10 @@ onUnmounted(() => {
 
 /* Spec 16 M-D2: dual-state caption pill. */
 .asr-pill {
-  border: 1px solid #bfd8c6;
+  border: 1px solid var(--color-chip-bg);
   border-radius: 999px;
-  background: #e7f2e4;
-  color: #2f6b4c;
+  background: var(--color-mint-panel);
+  color: var(--color-success);
   font-family: inherit;
   font-size: 12px;
   font-weight: 600;
@@ -1445,9 +1448,9 @@ onUnmounted(() => {
 }
 
 .asr-pill[aria-pressed='false'] {
-  background: #fffdf7;
-  border-color: #d6ddcd;
-  color: #4d5b52;
+  background: var(--color-panel);
+  border-color: var(--color-chip-bg);
+  color: var(--color-call-timer-text);
 }
 
 .mic {
@@ -1460,20 +1463,20 @@ onUnmounted(() => {
   gap: 8px;
   border: none;
   border-radius: 999px;
-  background: #3f7a5e;
-  color: #fffdf7;
+  background: var(--color-primary);
+  color: var(--color-call-on-green);
   font-size: 15px;
   font-weight: 600;
   cursor: pointer;
 }
 
 .mic:disabled {
-  background: #c3cdc5;
+  background: var(--color-chip-bg);
   cursor: not-allowed;
 }
 
 .mic-live {
-  background: #2f5243;
+  background: var(--color-checklist-title);
 }
 
 .mic-icon {
@@ -1483,18 +1486,18 @@ onUnmounted(() => {
 }
 
 .ghost {
-  border: 1px solid #cfd8cf;
+  border: 1px solid var(--color-chip-bg);
   border-radius: 999px;
   background: transparent;
-  color: #4d5b52;
+  color: var(--color-call-timer-text);
   font-size: 12px;
   padding: 8px 14px;
   cursor: pointer;
 }
 
 .ghost:disabled {
-  color: #b0bab2;
-  border-color: #e2dbc9;
+  color: var(--color-about-strip);
+  border-color: var(--color-border);
   cursor: not-allowed;
 }
 
@@ -1507,14 +1510,14 @@ onUnmounted(() => {
 }
 
 .voice-log--dimmed .bubble-doctor {
-  background: #f4f2e8;
+  background: var(--color-tabtrack-mobile);
 }
 
 .voice-empty {
   margin: 12px 0;
   text-align: center;
   font-size: 12px;
-  color: #93a096;
+  color: var(--color-video-caption);
 }
 
 .bubble {
@@ -1529,8 +1532,8 @@ onUnmounted(() => {
 
 .bubble-parent {
   align-self: flex-end;
-  background: #dcebdd;
-  color: #2f5243;
+  background: var(--color-plan-bubble);
+  color: var(--color-checklist-title);
 }
 
 .bubble-draft {
@@ -1539,13 +1542,13 @@ onUnmounted(() => {
 
 .bubble-doctor {
   align-self: flex-start;
-  background: #fffdf7;
-  border: 1px solid #e2dbc9;
-  color: #33413a;
+  background: var(--color-panel);
+  border: 1px solid var(--color-border);
+  color: var(--color-heading);
 }
 
 .bubble-thinking {
-  color: #56695d;
+  color: var(--color-sage-deep);
   border-style: dashed;
 }
 
@@ -1556,7 +1559,7 @@ onUnmounted(() => {
   height: 4px;
   margin-left: 6px;
   border-radius: 50%;
-  background: #7d8a80;
+  background: var(--color-audio-wave);
   animation: thinking-dot 1.2s ease-in-out infinite;
 }
 
@@ -1573,7 +1576,7 @@ onUnmounted(() => {
 .voice-error {
   margin: 10px 0 0;
   font-size: 12px;
-  color: #a4543f;
+  color: var(--color-urgent);
 }
 
 .voice-form {
@@ -1587,24 +1590,24 @@ onUnmounted(() => {
   width: 100%;
   box-sizing: border-box;
   resize: none;
-  border: 1px solid #e2dbc9;
+  border: 1px solid var(--color-border);
   border-radius: 12px;
-  background: #fffdf7;
+  background: var(--color-panel);
   padding: 10px 12px;
   font-size: 13px;
-  color: #33413a;
+  color: var(--color-heading);
   outline: none;
 }
 
 .voice-form textarea:focus {
-  border-color: #4d8168;
+  border-color: var(--color-sage-tab);
 }
 
 .voice-form button {
   border: none;
   border-radius: 999px;
-  background: #3f7a5e;
-  color: #fffdf7;
+  background: var(--color-primary);
+  color: var(--color-call-on-green);
   font-size: 13px;
   font-weight: 600;
   padding: 12px 18px;
@@ -1612,7 +1615,7 @@ onUnmounted(() => {
 }
 
 .voice-form button:disabled {
-  background: #c3cdc5;
+  background: var(--color-chip-bg);
   cursor: not-allowed;
 }
 
@@ -1648,9 +1651,9 @@ onUnmounted(() => {
   flex-direction: column;
   align-items: center;
   gap: 8px;
-  border: 1px solid #e2dbc9;
+  border: 1px solid var(--color-border);
   border-radius: 16px;
-  background: #fffdf7;
+  background: var(--color-panel);
   padding: 14px 16px 12px;
   text-align: center;
 }
@@ -1682,10 +1685,10 @@ onUnmounted(() => {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  border: 1px solid #bfd8c6;
+  border: 1px solid var(--color-chip-bg);
   border-radius: 999px;
-  background: #f4f7ee;
-  color: #2f5243;
+  background: var(--color-pill-bg);
+  color: var(--color-checklist-title);
   font-size: 11px;
   font-weight: 600;
   padding: 4px 10px;
@@ -1703,10 +1706,10 @@ onUnmounted(() => {
 
 .call-lang-btn {
   min-height: 30px;
-  border: 1px solid #d6ddcd;
+  border: 1px solid var(--color-chip-bg);
   border-radius: 10px;
-  background: #fffdf7;
-  color: #4d5b52;
+  background: var(--color-panel);
+  color: var(--color-call-timer-text);
   font-family: inherit;
   font-size: 11.5px;
   font-weight: 600;
@@ -1715,21 +1718,21 @@ onUnmounted(() => {
 }
 
 .call-lang-btn--active {
-  border-color: #3f7a5e;
-  background: #e7f2e4;
-  color: #2f5243;
+  border-color: var(--color-primary);
+  background: var(--color-mint-panel);
+  color: var(--color-checklist-title);
 }
 
 .call-lang-btn:disabled {
-  color: #7d8a80;
-  background: #f4f2e8;
-  border-color: #e2dbc9;
+  color: var(--color-audio-wave);
+  background: var(--color-tabtrack-mobile);
+  border-color: var(--color-border);
 }
 
 .call-lang-btn--active:disabled {
-  color: #4d5b52;
-  background: #eef2e4;
-  border-color: #d6ddcd;
+  color: var(--color-call-timer-text);
+  background: var(--color-mint-panel);
+  border-color: var(--color-chip-bg);
 }
 
 .call-controls {
@@ -1752,9 +1755,9 @@ onUnmounted(() => {
   min-height: 220px;
   max-height: 44vh;
   overflow-y: auto;
-  border: 1px solid #e2dbc9;
+  border: 1px solid var(--color-border);
   border-radius: 16px;
-  background: #fbf8ef;
+  background: var(--color-call-timer);
   padding: 12px;
 }
 
@@ -1762,9 +1765,9 @@ onUnmounted(() => {
 
 .report-card {
   margin-top: 14px;
-  border: 1px solid #bfd8c6;
+  border: 1px solid var(--color-chip-bg);
   border-radius: 18px;
-  background: #fffdf7;
+  background: var(--color-panel);
   padding: 18px 16px;
   box-shadow: 0 8px 22px rgba(27, 67, 50, 0.08);
 }
@@ -1773,7 +1776,7 @@ onUnmounted(() => {
   display: flex;
   align-items: center;
   gap: 10px;
-  border-bottom: 1px dashed #d6ddcd;
+  border-bottom: 1px dashed var(--color-chip-bg);
   padding-bottom: 10px;
 }
 
@@ -1787,7 +1790,7 @@ onUnmounted(() => {
   margin: 0;
   font-size: 16px;
   font-weight: 700;
-  color: #2f5243;
+  color: var(--color-checklist-title);
 }
 
 .report-loading {
@@ -1801,14 +1804,14 @@ onUnmounted(() => {
 .report-loading p {
   margin: 0 0 0 10px;
   font-size: 13px;
-  color: #6b7a70;
+  color: var(--color-body);
 }
 
 .report-loading-dot {
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: #7fa98e;
+  background: var(--color-video-progress);
   animation: report-dot 1.1s ease-in-out infinite;
 }
 
@@ -1836,7 +1839,7 @@ onUnmounted(() => {
   margin: 14px 0 0;
   font-size: 13.5px;
   line-height: 1.7;
-  color: #33413a;
+  color: var(--color-heading);
   white-space: pre-wrap;
 }
 
@@ -1844,8 +1847,8 @@ onUnmounted(() => {
   display: inline-block;
   margin-right: 6px;
   border-radius: 8px;
-  background: #e7f2e4;
-  color: #2f6b4c;
+  background: var(--color-mint-panel);
+  color: var(--color-success);
   font-size: 11.5px;
   font-weight: 700;
   padding: 2px 8px;
@@ -1870,7 +1873,7 @@ onUnmounted(() => {
   padding-left: 18px;
   font-size: 13.5px;
   line-height: 1.65;
-  color: #33413a;
+  color: var(--color-heading);
 }
 
 .report-list li::before {
@@ -1881,7 +1884,7 @@ onUnmounted(() => {
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: #7fa98e;
+  background: var(--color-video-progress);
 }
 
 .report-script {
@@ -1892,7 +1895,7 @@ onUnmounted(() => {
   margin: 16px 0 0;
   font-size: 13px;
   line-height: 1.6;
-  color: #a4543f;
+  color: var(--color-urgent);
   display: flex;
   flex-direction: column;
   align-items: flex-start;
@@ -1903,7 +1906,7 @@ onUnmounted(() => {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-  border-top: 1px dashed #d6ddcd;
+  border-top: 1px dashed var(--color-chip-bg);
   margin-top: 16px;
   padding-top: 14px;
 }
@@ -1914,8 +1917,8 @@ onUnmounted(() => {
   gap: 6px;
   border: none;
   border-radius: 999px;
-  background: #3f7a5e;
-  color: #fffdf7;
+  background: var(--color-primary);
+  color: var(--color-call-on-green);
   font-family: inherit;
   font-size: 13px;
   font-weight: 600;
@@ -1924,14 +1927,18 @@ onUnmounted(() => {
 }
 
 .report-btn--secondary {
-  background: #e7f2e4;
-  border: 1px solid #bfd8c6;
-  color: #2f6b4c;
+  background: var(--color-mint-panel);
+  border: 1px solid var(--color-chip-bg);
+  color: var(--color-success);
 }
 
-/* ==================== Wave 13: desktop two-column call ==================== */
+/* ==================== Wave 13: desktop two-column call ====================
+   AM8 sweep (B12): the page-owned 900px query moves to the shell's 1280
+   breakpoint — 900–1279 (hamburger-header windows) now render the same
+   mobile composition instead of pairing a hamburger header with a desktop
+   two-column body. */
 
-@media (min-width: 900px) {
+@media (min-width: 1280px) {
   .voice-shell {
     max-width: 1020px;
   }
