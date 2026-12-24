@@ -49,8 +49,10 @@ const router = createRouter({
       name: 'parent-about',
       component: () => import('../pages/parent/AboutPage.vue'),
     },
-    // ---- UI 对齐 A2/C1：家长知情与确认书（参考 d20/m14）。占位页，C1 插入
-    // 登录→disclaimer→consent 的正式流程。公开路由（无登录态也可看）。 ----
+    // ---- UI 对齐 C1：家长知情与确认书真页（参考 d20/m14），取代 A2 占位卡。
+    // 登录 → 本页逐条知情 → /consent → 首页（D4 拍板）；受保护路由（见
+    // guards.ts 的 PARENT_PROTECTED_ROUTES），未登录直访被送去
+    // /login?redirect=/disclaimer。 ----
     {
       path: '/disclaimer',
       name: 'parent-disclaimer',
@@ -263,6 +265,8 @@ installWave1Guards(router)
 const PARENT_CATALOG_ROUTES = new Set([
   '/parent',
   '/parent/about',
+  // C1：确认书真页也走同一条「无 token → /login 带 redirect」规则。
+  '/disclaimer',
   '/parent/library',
   '/parent/articles',
   '/parent/audio',
@@ -293,7 +297,9 @@ const ROUTE_TITLES: Record<string, string> = {
   '/login': 'parent.login.title',
   '/parent': 'parent.header.navHome',
   '/parent/about': 'parent.header.navAbout',
-  '/disclaimer': 'parent.login.disclaimerTitle',
+  // C1：占位期借用 parent.login.disclaimerTitle；真页有自己的段（同值语义，
+  // 但标签题按文档名走 parent.disclaimer.docTitle）。
+  '/disclaimer': 'parent.disclaimer.docTitle',
   '/parent/chat': 'parent.textChat.title',
   '/parent/library': 'parent.library.title',
   '/parent/articles': 'parent.articles.title',

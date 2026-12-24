@@ -158,4 +158,8 @@
   --shadow-plan-bubble: 0 2px 10px rgba(60, 70, 55, 0.05); /* d10 对话气泡 */
   --shadow-plan-card: 0 8px 28px rgba(60, 70, 55, 0.1); /* d10 计划卡 */
   --shadow-plan-card-mobile: 0 4px 14px rgba(80, 70, 50, 0.09); /* m07 计划卡 */
+
+  /* ---- C1 disclaimer（07_WEBSITE d20/m14 逐屏采样；家长知情与确认书） ---- */
+  --color-disclaimer-cta: #51725d; /* d20 「同意并继续」按钮绿（比主钮浅一档） */
+  --shadow-disclaimer-cta: 0 4px 12px rgba(60, 90, 70, 0.25); /* d20 可点态按钮投影 */
 }

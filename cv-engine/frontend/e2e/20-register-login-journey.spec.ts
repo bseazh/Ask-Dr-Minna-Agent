@@ -110,8 +110,17 @@ test('J-ACC-01: invite desk issues the code, the family registers and consents i
   await expect(page.getByText('这个手机号已经注册过啦，可以直接用密码登录。')).toBeVisible()
 
   // B7 · 通过 | 建家长号 (S1 -> N3): fresh number + the desk-issued code.
+  // C1: 注册成功先进「家长知情与确认书」（登录 → disclaimer → consent）。
   await page.locator('.phone-combo input').fill(digits)
   await page.getByRole('button', { name: /立即注册并领取 20 分钟面对面额度/ }).click()
+  await page.waitForURL('**/disclaimer', { timeout: 20_000 })
+  await expect(page.getByRole('heading', { name: '家长知情与确认书——AI育儿教育平台（试点）' })).toBeVisible()
+
+  // C1 · 逐条勾选四项确认（全勾才能继续），进 consent 门。
+  const discBoxes = page.getByTestId(/^disclaimer-check-\d$/)
+  await expect(discBoxes).toHaveCount(4)
+  for (let i = 0; i < 4; i += 1) await discBoxes.nth(i).check()
+  await page.getByTestId('disclaimer-cta').click()
   await page.waitForURL('**/consent', { timeout: 20_000 })
   await expect(page.getByRole('heading', { name: '开始之前，请先读一读' })).toBeVisible()
 

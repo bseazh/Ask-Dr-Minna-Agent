@@ -56,6 +56,9 @@ const ROUTES: GateRoute[] = [
   { name: 'account-data', path: '/parent/account-data', auth: true, gate: true },
   // C2：about 正式页（d07/m04）入闸（占位期未在表；追加行，不动既有条目）。
   { name: 'about', path: '/parent/about', auth: true, gate: true },
+  // C1：确认书真页（d20/m14）入闸——长正文段落是重点检查对象（占位期未在表；
+  // 追加行，不动既有条目；auth=true 走已同意账号，验证只读态渲染）。
+  { name: 'disclaimer', path: '/disclaimer', auth: true, gate: true },
 ]
 
 const OVERFLOW_LIMIT = 392 // 390 视口 + 2px 取整容差

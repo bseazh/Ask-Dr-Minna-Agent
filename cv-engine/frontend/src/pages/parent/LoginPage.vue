@@ -16,12 +16,17 @@
 // 获取邀请码」 opens the panel on the register sub-tab. Everything that
 // existed before is preserved: password sign-in, invite-code registration,
 // the disclaimer sheet, three locales.
+// C1 (2026-12-24): success no longer goes straight to /consent — the funnel
+// is 登录 → /disclaimer (informed-consent document) → /consent → home;
+// already-consented parents skip the document and land on their target
+// (see enterApp).
 // Layout: mobile-first = m03 (blob top, card below); ≥1280px = d06
 // (portrait left, card right) — the same single breakpoint the shell uses.
 import { computed, ref, onBeforeUnmount } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import {
+  getLatestConsent,
   parentPasswordLogin,
   registerParentAccount,
   setParentToken,
@@ -115,15 +120,32 @@ function localPhoneValid(countryCode: string, digits: string): boolean {
   return countryCode === '+86' ? isMainlandMobile(digits) : isHkMoMobile(digits)
 }
 
-function enterApp(res: SmsVerifyResponse) {
+/**
+ * C1（2026-12-24）同意链改造：登录 → /disclaimer（家长知情与确认书，逐条
+ * 勾选）→ /consent（开始之前）→ 首页。登录成功后的去向优先级：
+ *   1. query.redirect —— 登录前被打断的目标，直送（未同意账号进页后会被
+ *      业务接口 403 CONSENT_REQUIRED 漏斗送去 /consent，同意后落地原目标）；
+ *   2. 登录应答 needs_consent=true（新注册/未同意）→ 先看确认书；
+ *   3. 其余查 /consent/latest（B3 的 accepted 位）：已同意的老用户跳过
+ *      确认书直达首页；未同意（或查询失败——读取失败不拦登录，宁可再看
+ *      一次确认书）→ /disclaimer。
+ */
+async function enterApp(res: SmsVerifyResponse) {
   setParentToken(res.access_token)
   const redirect = typeof route.query.redirect === 'string' ? route.query.redirect : ''
-  // Carry the redirect hint through the consent gate so the parent lands where
-  // they were heading before being stopped; otherwise the home page.
-  const target = res.needs_consent
-    ? { path: '/consent', query: redirect ? { redirect } : {} }
-    : redirect || '/parent'
-  void router.push(target)
+  if (redirect) {
+    void router.push(redirect)
+    return
+  }
+  let needsDisclaimer = res.needs_consent
+  if (!needsDisclaimer) {
+    try {
+      needsDisclaimer = (await getLatestConsent()).accepted !== true
+    } catch {
+      needsDisclaimer = true
+    }
+  }
+  void router.push(needsDisclaimer ? '/disclaimer' : '/parent')
 }
 
 function friendlyError(error: unknown): string {
@@ -166,7 +188,7 @@ async function submitPasswordLogin() {
   }
   submitting.value = true
   try {
-    enterApp(await parentPasswordLogin(account.value.trim(), password.value))
+    await enterApp(await parentPasswordLogin(account.value.trim(), password.value))
   } catch (error) {
     errorMessage.value = friendlyError(error)
   } finally {
@@ -215,7 +237,7 @@ async function onRegister() {
   }
   registering.value = true
   try {
-    enterApp(
+    await enterApp(
       await registerParentAccount({
         phone: regDigits.value,
         country_code: countryCode.value,
