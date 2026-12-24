@@ -12,3 +12,4 @@
 | CL-6 | 通话页工具箱的暂停/恢复经引擎 WS 中继给 voice-agent（`ledger_pause` / `ledger_resume`），引擎不自动恢复 | FR-027 `[测试:TestWebSocketRelaysLedgerPauseResumeToAgent]` |
 | CL-7 | 会话中心跨通道同一会话：文字/语音/通话共享 conversation id（指针，非身份） | 里程碑一 spec |
 | CL-8 | prep 页「直接就绪」分支疑似绕过 admit 计量（F-2）——**已知缺陷，独立 intent 修** | known-issues / 清理 spec F-2 |
+| CL-9 | 滑期重置（C-1）：按注册日「日+时刻」锚点（+08:00）每周期把余额顶回 1200s，追加 `max(0, 1200-余额)`（只补不减）、幂等键 `grant:{uid}:period:{n}`、短月夹到月末、worker sweep + admit/tick/finish 惰性两路兜底（2026-12-24 实现） | 裁决 C-1（RT4）`[测试:test_balance_resets_on_registration_anniversary]、[测试:test_period_grant_is_idempotent]、[测试:test_concurrent_period_grants_write_exactly_one_row]、[测试:test_month_end_anchors_clamp_short_months]` |

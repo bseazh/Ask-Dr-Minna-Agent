@@ -11,6 +11,9 @@
 | AC-BR-05 | 历史窗映射与截断 | `buildHistoryWindow` | unit(前端) | PASS |
 | AC-BR-08 | 断连降级 | `test_brain_lang_and_degrade.py` | unit(minna-core) | PASS |
 | AC-BR-06 | 会话键跨通道 | `test_brain_meta_tap.py` | unit(voice-agent) | PASS |
-| AC-BR-07 | F12/F18/F19 口径（F14 一项已实现，移入 auth-consent 规格） | （边界清单 87 条内对应条目） | RED 队列 | **RED（待实现）** |
+| AC-BR-07 | F12/F18/F19 三条口径全部实现（2026-12-24）：语义判定行见 specs/safety-alerts AC-SA-04、试点门见 AC-SA-07、账本守卫/周期重置见 specs/calls-and-ledger AC-CL-08/09（F14 已移入 auth-consent AC-AU-08） | （跨规格指针，测试行登记在归属矩阵） | 跨规格 | PASS |
+| AC-BR-09 | X-Minna-Language 头优先于 body language | `test_header_body_language_conflict_resolved` | unit(minna-core) | PASS |
+| AC-BR-09 | 粤语家长 UI 回落 zh-TW、语音 pin 独立 | `test_yue_speaker_ui_fallback` | unit(minna-core) | PASS |
+| AC-BR-09 | 三语 locale 叶子键集合逐字节一致、无空值 | `cv-engine/frontend/tests/unit/i18nKeys.test.ts` | unit(前端) | PASS |
 | AC-BR-04 | 裸书名两道门拦截（D-F09-1 已修） | `test_bare_book_title_without_trigger_word_is_scrubbed` | unit(minna-core) | PASS |
 | AC-BR-04 | 端到端引用卡 | `e2e/wave16-citations-captions.spec.ts` | e2e | 环境受限（KI-2） |

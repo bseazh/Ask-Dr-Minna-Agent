@@ -9,4 +9,4 @@
 | BR-3 | 知识检索两段式 meta：`searching` → `citations`（引用卡脱敏：无 viking://、无 .md、无英文 slug、无 emoji） | specs/18 |
 | BR-4 | 多轮改写带最近 ≤4 轮历史窗（每条截 500 字） | specs/18 `[测试:前端 buildHistoryWindow]` |
 | BR-5 | 跨通道会话键：`X-Minna-Session-ID`（文字）与 LiveKit participant metadata（语音）同一 conversation id | FR-019 |
-| BR-6 | 边界清单里的 4 条口径裁决（F12 按注册日重置 / F18 先语义判定 / F14 硬删+二次确认 / F19 含结束日）**已裁决待实现**——实现走 RED 队列 | sources/milestone-1-boundary-checklist.md |
+| BR-6 | 边界清单里的 4 条口径裁决**全部已实现（2026-12-24）**：F12 按注册日重置（specs/calls-and-ledger AC-CL-09）、F18 先语义判定超时一律上报（specs/safety-alerts AC-SA-04）、F19 含结束日（同 AC-SA-07）、F14 硬删+二次确认（specs/auth-consent AC-AU-08） | sources/milestone-1-boundary-checklist.md `[测试:test_balance_resets_on_registration_anniversary]、[测试:test_semantic_gate_timeout_falls_back_to_report]、[测试:test_pilot_gate_day_after_end_blocks]` |
