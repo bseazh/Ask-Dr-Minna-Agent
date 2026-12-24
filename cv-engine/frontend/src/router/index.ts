@@ -82,6 +82,15 @@ const router = createRouter({
       name: 'parent-toolbox',
       component: () => import('../pages/parent/ToolboxPage.vue'),
     },
+    // ---- C3 checklist：孩子发展检查清单真页（参考 d15/m11）。合并提示：B1 在
+    // 主树用 ComingSoonPage 占位注册过同一路径 —— 合并时保留本块（真页），
+    // 删除占位块；下面 PARENT_CATALOG_ROUTES / ROUTE_TITLES 的
+    // '/parent/checklist' 行同理各只留一条。 ----
+    {
+      path: '/parent/checklist',
+      name: 'parent-checklist',
+      component: () => import('../pages/parent/ChecklistPage.vue'),
+    },
     // ---- Wave 2: L2 web voice session (owned by sessions_ledger domain) ----
     {
       path: '/parent/voice',
@@ -248,6 +257,8 @@ const PARENT_CATALOG_ROUTES = new Set([
   '/parent/articles',
   '/parent/audio',
   '/parent/toolbox',
+  // C3 checklist：与 B1 的同名行重复时只留一条（见上方路由块的合并提示）。
+  '/parent/checklist',
   '/parent/voice',
   '/parent/call-prep',
   '/parent/queue',
@@ -273,6 +284,9 @@ const ROUTE_TITLES: Record<string, string> = {
   '/parent/articles': 'parent.articles.title',
   '/parent/audio': 'parent.audio.title',
   '/parent/toolbox': 'parent.toolbox.title',
+  // C3 checklist：标题用本页自己的 i18n 段（B1 占位版用的是 parent.home.toolChecklist
+  // —— 合并时两条 '/parent/checklist' 键只留一条，两把 key 都存在，取哪条都能出标题）。
+  '/parent/checklist': 'parent.checklist.title',
   '/parent/voice': 'parent.voice.title',
   '/parent/call-prep': 'parent.prep.title',
   '/parent/account-data': 'parent.accountData.title',

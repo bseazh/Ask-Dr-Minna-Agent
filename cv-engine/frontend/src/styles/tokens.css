@@ -36,6 +36,22 @@
   --color-disabled: #9db8a6; /* 禁用按钮底 */
   --color-stage: #14241b; /* 视频舞台深底 */
 
+  /* ---- C3 checklist（07_WEBSITE d15/m11 逐屏采样；桌/移成对，B1 同惯例） ---- */
+  --color-checklist-title: #2f5238; /* d15 页题深绿 */
+  --color-checklist-title-mobile: #3f5a45; /* m11 页题绿 */
+  --color-note-bg: #f3ebdf; /* d15 顶部说明条底 */
+  --color-note-bg-mobile: #f6eee3; /* m11 说明条底 */
+  --color-tabtrack: #f7f1e8; /* d15 tab 轨道底 */
+  --color-tabtrack-mobile: #f1efe9; /* m11 tab 轨道底 */
+  --color-chip-bg: #cfdacb; /* d15 分类胶囊底 */
+  --color-chip-bg-mobile: #dde3dc; /* m11 分类胶囊底 */
+  --color-pill-bg: #faf7f1; /* d15 未选选项底 */
+  --color-card-mobile: #fdfcf9; /* m11 卡片/未选选项底（比桌面卡亮半档） */
+  --color-sage-tab: #5f7d65; /* d15 选中 tab/选项绿 */
+  --color-sage-tab-mobile: #59735d; /* m11 选中 tab/选项绿 */
+  --color-sage-cta: #628065; /* d15 「看结果」按钮绿 */
+  --color-sage-cta-mobile: #5f7a62; /* m11 「看结果」按钮绿 */
+
   /* ---- 字体（系统栈，2026-12 起去掉 Google Fonts CDN） ---- */
   --font-serif: 'Iowan Old Style', Georgia, 'Songti SC', serif; /* 标题衬线 */
   --font-sans: 'PingFang SC', system-ui, sans-serif; /* 正文无衬线 */
