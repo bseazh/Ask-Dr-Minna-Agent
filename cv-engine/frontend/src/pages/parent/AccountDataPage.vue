@@ -312,8 +312,13 @@ async function submitRequest(requestType: DataRequestType): Promise<void> {
 </template>
 
 <style scoped>
+/* B12 modern 对齐（UI 对齐 07_WEBSITE）：参考组件语言换肤 —— 页面底
+   --color-page，卡片 --radius-card/--shadow-card，按钮胶囊主绿；390 移动
+   基准不动，≥1280 页题宋体衬线（d13/d15 处理惯例）；颜色只引用 token。
+   功能不动：记忆开关、删除/导出数据请求、成长测评参与码。 */
 .account-data-page {
   min-height: 100dvh;
+  background: var(--color-page);
 }
 
 .ad-main {
@@ -323,6 +328,8 @@ async function submitRequest(requestType: DataRequestType): Promise<void> {
   display: grid;
   gap: 14px;
   align-content: start;
+  font-family: var(--font-sans);
+  box-sizing: border-box;
 }
 
 .ad-kicker {
@@ -334,8 +341,8 @@ async function submitRequest(requestType: DataRequestType): Promise<void> {
 
 .ad-title {
   margin: 0;
-  font-size: 22px;
-  font-weight: 700;
+  font-size: var(--text-title);
+  font-weight: 600;
   color: var(--color-heading);
 }
 
@@ -348,8 +355,9 @@ async function submitRequest(requestType: DataRequestType): Promise<void> {
 
 .ad-card {
   border: 1px solid var(--color-border);
-  border-radius: 18px;
+  border-radius: var(--radius-card);
   background: var(--color-card);
+  box-shadow: var(--shadow-card);
   padding: 18px 20px;
   display: grid;
   gap: 10px;
@@ -433,10 +441,18 @@ async function submitRequest(requestType: DataRequestType): Promise<void> {
   color: var(--color-card);
 }
 
+.ad-btn--primary:active {
+  background: var(--color-primary-active);
+}
+
 .ad-btn--danger {
   border: none;
   background: var(--color-urgent);
   color: var(--color-card);
+}
+
+.ad-btn--danger:active {
+  background: var(--color-urgent-active);
 }
 
 .ad-btn:disabled {
@@ -552,11 +568,13 @@ async function submitRequest(requestType: DataRequestType): Promise<void> {
   font-variant-numeric: tabular-nums;
 }
 
+/* 参与码：等宽字体保留给计时数字（约束 4），码面用 sans + 字距呈现。 */
 .ad-survey-code {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: var(--font-sans);
   font-size: 15px;
   font-weight: 700;
   letter-spacing: 0.08em;
+  font-variant-numeric: tabular-nums;
   color: var(--color-heading);
   user-select: all;
 }
@@ -564,12 +582,21 @@ async function submitRequest(requestType: DataRequestType): Promise<void> {
 .ad-survey-copy {
   margin-left: auto;
   border: 1px solid var(--color-border);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: var(--color-card);
   padding: 4px 12px;
   font-family: inherit;
   font-size: 12px;
   cursor: pointer;
   color: var(--color-body);
+}
+
+/* ---- 桌面（≥1280，AM8 断点纪律）：页题宋体衬线 ---- */
+@media (min-width: 1280px) {
+  .ad-title {
+    font-family: var(--font-serif);
+    font-size: 34px;
+    font-weight: 700;
+  }
 }
 </style>
