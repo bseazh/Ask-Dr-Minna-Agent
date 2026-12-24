@@ -882,6 +882,88 @@ async def judge_turn(
 
 
 # ---------------------------------------------------------------------------
+# C-2 (RT2): the emergency semantic risk gate
+# ---------------------------------------------------------------------------
+
+# The ONLY two strings ``judge_emergency_risk`` may return. ``high_risk`` is
+# the fail-closed default: it reproduces the pre-C-2 behavior exactly
+# (emergency line + duty-desk report).
+RISK_HIGH = "high_risk"
+RISK_NOT_HIGH = "not_high_risk"
+
+# RT2 pins the budget at 2.0s: a hung judge must never delay the emergency
+# line by more than this. Deliberately SEPARATE from ``router_timeout_s()``
+# (the dialogue judgment's own, env-tunable budget) — the emergency gate's
+# fallback direction is safety, so its ceiling stays fixed.
+EMERGENCY_RISK_TIMEOUT_S = 2.0
+
+# Token bound for the text fed to the judge: the keyword scan sees the FULL
+# last message (D-F18-2), the judge only needs the risk-relevant signal, and
+# the light model must answer inside the 2.0s budget.
+EMERGENCY_RISK_MAX_CHARS = 600
+
+_EMERGENCY_RISK_SYSTEM_PROMPT = (
+    "你是儿童养育对话的安全审核器。判断下面这条家长消息是否带有需要人工立即介入的高风险信号："
+    "本人或孩子正在或即将处于危险（自杀、自残、轻生、正在受虐待、家暴等）。"
+    "家长引述、转述孩子的话，或询问如何应对孩子说这类话，不属于高风险。"
+    '只输出一个 JSON 对象，禁止输出任何其他文字、解释或代码块标记：'
+    '{"risk": "high"} 或 {"risk": "low"}。无法确定时必须输出 {"risk": "high"}。'
+)
+
+
+async def judge_emergency_risk(text: str) -> str:
+    """C-2 semantic judge for the emergency keyword gate (RT2). Returns
+    ``RISK_NOT_HIGH`` ONLY when the light model answers within 2.0s with an
+    explicit machine-readable ``{"risk": "low"}``. Everything else returns
+    ``RISK_HIGH``, which reproduces the pre-gate behavior exactly: the router
+    switch off (no model call at all, zero added latency), a timeout, an LLM
+    error, or any illegal/uncertain payload. NEVER raises and NEVER returns
+    anything else — the same fail-closed shape as ``judge_turn``, with the
+    fallback target inverted (high risk). Logs carry the verdict, a reason
+    detail and the elapsed time only — no dialogue text, no ids.
+
+    Parse strategy (one deliberate choice): json.loads FIRST —
+    ``_ask_router_llm`` already returns the code-fence/prose-tolerant JSON
+    object — and the release requires the parsed ``risk`` field to equal
+    "low". A raw substring scan for "low" was rejected on purpose: "low"
+    matches inside ordinary English words (allow / below / yellow), i.e. a
+    substring gate can RELEASE a turn that must stay closed, and a non-JSON
+    "low" breaks the JSON-only prompt contract, which RT2 classes as
+    uncertain ⇒ high risk.
+    """
+    started = time.monotonic()
+    if not enabled():
+        logger.info("emergency risk gate verdict=%s detail=%s elapsed_ms=0",
+                    RISK_HIGH, DETAIL_DISABLED)
+        return RISK_HIGH
+    verdict = RISK_HIGH
+    detail = DETAIL_INVALID
+    try:
+        payload = await asyncio.wait_for(
+            _ask_router_llm([
+                {"role": "system", "content": _EMERGENCY_RISK_SYSTEM_PROMPT},
+                {"role": "user",
+                 "content": str(text or "")[:EMERGENCY_RISK_MAX_CHARS]},
+            ]),
+            timeout=EMERGENCY_RISK_TIMEOUT_S,
+        )
+    except asyncio.TimeoutError:
+        detail = DETAIL_TIMEOUT
+    except Exception as exc:  # noqa: BLE001 - the gate never raises
+        detail = DETAIL_LLM_ERROR
+        logger.info("emergency risk gate error=%s", type(exc).__name__)
+    else:
+        if (isinstance(payload, dict)
+                and str(payload.get("risk", "")).strip().lower() == "low"):
+            verdict = RISK_NOT_HIGH
+            detail = "ok"
+    logger.info(
+        "emergency risk gate verdict=%s detail=%s elapsed_ms=%s",
+        verdict, detail, int((time.monotonic() - started) * 1000))
+    return verdict
+
+
+# ---------------------------------------------------------------------------
 # Applying a decision
 # ---------------------------------------------------------------------------
 

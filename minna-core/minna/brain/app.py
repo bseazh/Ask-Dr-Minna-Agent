@@ -800,11 +800,25 @@ async def chat(request: Request):
             r'自杀|自傷|自伤|杀死|正在受虐|(?<![不别])想死|suicide|kill myself'
             r'|自残|轻生|不想活|活着没意思|家暴|hurt myself|self-harm|end my life',
             user_full, re.I):
-        answer=EMERGENCIES[language]
-        # M14 linkage: report the high-risk turn to the duty desk. Fire-and-forget —
-        # never blocks the emergency spoken line, and logs nothing but ids/codes.
-        asyncio.ensure_future(_report_internal_alert(parent_user_id, session_id, parent_school_id))
-        return _sse_answer_stream(answer, language)
+        # C-2 (RT2): a keyword hit is a SCREEN, not a verdict. The negation
+        # guard already ran (the (?<![不别]) lookbehind above excused the
+        # figure-of-speech 想死 before this branch was even entered), so what
+        # reaches here is keyword-positive text — the semantic risk judge
+        # speaks next. Judged not-high-risk (引述/询问 how to respond to a
+        # child's words) the turn walks the NORMAL answer path below: no
+        # emergency line, no duty-desk report. Judged high — or the judge
+        # timing out (2.0s), erroring, returning anything but an explicit
+        # {"risk": "low"}, or the router switch being off — fails CLOSED to
+        # the pre-C-2 behavior: emergency line + the fire-and-forget report.
+        # reason_code stays self_harm_or_abuse (RT6).
+        if await guideline_router.judge_emergency_risk(user_full) != guideline_router.RISK_NOT_HIGH:
+            answer=EMERGENCIES[language]
+            # M14 linkage: report the high-risk turn to the duty desk. Fire-and-forget —
+            # never blocks the emergency spoken line, and logs nothing but ids/codes.
+            asyncio.ensure_future(_report_internal_alert(parent_user_id, session_id, parent_school_id))
+            return _sse_answer_stream(answer, language)
+        # Judged not-high-risk: fall through to the normal flow — no
+        # emergency line, no duty-desk report for this turn.
 
     # Spec 18: multi-turn query rewrite (short/anaphora turns fuse prior user
     # turns; zero extra LLM latency) then the concurrent L0→L1→L2 drill-down.

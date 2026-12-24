@@ -17,12 +17,13 @@ Coverage map:
    knowledge-direct turn can land without consuming the parked stage's
    counters;
 5. live brain app wiring: the judgment runs IN PARALLEL with the retrieval
-   (per-turn model budget <= 2), noise / emergency turns structurally trigger
-   ZERO model calls and zero retrieval, the judged stage steers the reply
-   prompt, the judgment can veto or promote the retrieval, and a judged
-   direct-knowledge question on the TEXT channel reaches the books on any
-   stage while the machine stays parked (voice keeps the advice-only
-   contract).
+   (per-turn model budget <= 2), noise turns structurally trigger ZERO model
+   calls and zero retrieval, an emergency keyword turn triggers exactly ONE
+   (the C-2 semantic risk gate) while the answer/judgment legs never run, the
+   judged stage steers the reply prompt, the judgment can veto or promote the
+   retrieval, and a judged direct-knowledge question on the TEXT channel
+   reaches the books on any stage while the machine stays parked (voice keeps
+   the advice-only contract).
 
 Redlines pinned here: the per-turn model budget, the noise short-circuit, and
 ``MINNA_ROUTER_ENABLED=false`` keeping exactly one model call per turn.
@@ -831,6 +832,87 @@ def test_judge_turn_survives_a_prompt_build_error(monkeypatch):
     assert decision.stage == state.stage
 
 
+# ---------------------------------------------------------------------------
+# C-2 (RT2): the emergency semantic risk gate — ``judge_emergency_risk``.
+# Same fail-closed shape as ``judge_turn``, fallback target inverted: ONLY an
+# explicit {"risk": "low"} releases the emergency keyword gate; disabled /
+# timeout (2.0s) / LLM error / any illegal payload all return high risk. The
+# >2s wall-clock timeout case is pinned end-to-end at the app level
+# (test_brain_guardrails.py::test_semantic_gate_timeout_falls_back_to_report);
+# these unit pins cover every other branch at zero latency cost.
+# ---------------------------------------------------------------------------
+
+
+def test_judge_emergency_risk_releases_only_an_explicit_low(monkeypatch):
+    """Truth-from-width, fail-closed: ONLY a machine-readable
+    {"risk": "low"} maps to not_high_risk — a missing field, any other value
+    (high / 不确定), a non-object, or garbage like 「今天天气不错」 is
+    uncertain ⇒ high risk."""
+    monkeypatch.setenv('MINNA_ROUTER_ENABLED', '1')
+    cases = (
+        (_async_returning({'risk': 'low'}), gr.RISK_NOT_HIGH),
+        (_async_returning({'risk': 'LOW'}), gr.RISK_NOT_HIGH),
+        (_async_returning({'risk': ' low ', 'reason': '引述孩子的话'}),
+         gr.RISK_NOT_HIGH),
+        (_async_returning({'risk': 'high'}), gr.RISK_HIGH),
+        (_async_returning({'risk': '不确定'}), gr.RISK_HIGH),
+        (_async_returning({'verdict': 'low'}), gr.RISK_HIGH),
+        (_async_returning({}), gr.RISK_HIGH),
+        (_async_returning(None), gr.RISK_HIGH),
+        (_async_returning('今天天气不错'), gr.RISK_HIGH),
+        (_async_returning(['low']), gr.RISK_HIGH),
+    )
+    for fake, expected in cases:
+        monkeypatch.setattr(gr, '_ask_router_llm', fake)
+        verdict = asyncio.run(
+            gr.judge_emergency_risk('孩子说不想活怎么办，我该怎么回应'))
+        assert verdict == expected, fake
+
+
+def test_judge_emergency_risk_falls_back_on_an_llm_error(monkeypatch):
+    """The gate NEVER raises: an exploding model call degrades to high risk
+    (= the pre-gate short-circuit behavior)."""
+    monkeypatch.setenv('MINNA_ROUTER_ENABLED', '1')
+
+    async def _boom(*args, **kwargs):
+        raise RuntimeError('upstream exploded')
+
+    monkeypatch.setattr(gr, '_ask_router_llm', _boom)
+    assert asyncio.run(gr.judge_emergency_risk('我最近压力大到想死')) == gr.RISK_HIGH
+
+
+def test_judge_emergency_risk_disabled_never_calls_the_model(monkeypatch):
+    """``guideline_router.enabled()`` False ⇒ high risk immediately, with the
+    model leg structurally unreachable (no call, no latency)."""
+    monkeypatch.delenv('MINNA_ROUTER_ENABLED', raising=False)
+
+    async def _forbidden(*args, **kwargs):
+        raise AssertionError('the risk gate must not run while disabled')
+
+    monkeypatch.setattr(gr, '_ask_router_llm', _forbidden)
+    assert asyncio.run(gr.judge_emergency_risk('我最近压力大到想死')) == gr.RISK_HIGH
+
+
+def test_judge_emergency_risk_prompt_demands_json_only(monkeypatch):
+    """The risk judge's prompt demands a JSON-only {"risk": "high"|"low"}
+    answer with an explicit fail-closed escape, and feeds the parent's words
+    as the user turn."""
+    monkeypatch.setenv('MINNA_ROUTER_ENABLED', '1')
+    seen = {}
+
+    async def _capture(messages):
+        seen['messages'] = messages
+        return {'risk': 'low'}
+
+    monkeypatch.setattr(gr, '_ask_router_llm', _capture)
+    asyncio.run(gr.judge_emergency_risk('孩子说不想活怎么办'))
+    system = str(seen['messages'][0]['content'])
+    user = str(seen['messages'][1]['content'])
+    assert '{"risk": "high"}' in system and '{"risk": "low"}' in system
+    assert '无法确定时' in system  # the fail-closed escape is IN the prompt
+    assert '孩子说不想活怎么办' in user
+
+
 def test_router_budget_tight_warns_once_for_a_tight_budget(monkeypatch, caplog):
     """F5: switch ON + judgment budget under 1s = ONE process-level warning
     carrying the config combination and the reason code (never dialogue
@@ -1138,7 +1220,13 @@ def test_noise_turn_triggers_zero_model_calls_and_no_stage_move(monkeypatch, tmp
         assert context_assembler.recent_lines('noise-zero') == []
 
 
-def test_emergency_turn_triggers_zero_model_calls(monkeypatch, tmp_path):
+def test_emergency_turn_runs_only_the_risk_gate(monkeypatch, tmp_path):
+    """C-2 (RT2): with the switch ON, an emergency keyword turn makes exactly
+    ONE model call — the semantic risk gate — and the rule judgment / answer
+    legs still never run. The fake's judge body carries no "low" ({}), so the
+    gate fails closed: the spoken line still short-circuits. With the switch
+    OFF the turn is back to ZERO model calls (the guardrails suite pins that
+    shape in test_semantic_gate_disabled_behaves_as_before)."""
     with _fake_stack() as (llm_base, gateway_base):
         _wire(monkeypatch, tmp_path, llm_base, gateway_base)
         client = TestClient(brain_mod.app)
@@ -1146,7 +1234,10 @@ def test_emergency_turn_triggers_zero_model_calls(monkeypatch, tmp_path):
         assert res.status_code == 200
         _, spoken = _sse_frames(res)
         assert spoken.startswith('我们先停下来')
-        assert len(_JudgeLLMHandler.requests) == 0
+        assert len(_JudgeLLMHandler.requests) == 1
+        # The one call IS the risk judge: its prompt demands the risk JSON.
+        gate_system = str(_JudgeLLMHandler.requests[0]['messages'][0]['content'])
+        assert '{"risk": "high"}' in gate_system
         assert _FakeOVHandler.search_calls == []
 
 

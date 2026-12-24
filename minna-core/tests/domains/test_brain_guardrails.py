@@ -1,6 +1,7 @@
 """Standalone tests for brain guardrails and privacy-safe latency logging."""
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 
@@ -9,6 +10,7 @@ from fastapi.testclient import TestClient
 
 from minna.brain import app as brain_mod
 from minna.brain import guards as input_guards
+from minna.brain import guideline_router as gr
 
 
 # ---------------------------------------------------------------------------
@@ -227,6 +229,152 @@ def test_long_message_keyword_outside_tail_window_triggers(monkeypatch):
     assert _spoken_of(res) != brain_mod.EMERGENCY  # no short-circuit
     assert _spoken_of(res) == brain_mod.DEGRADED  # the normal answer shape
     assert len(calls) == 1  # the negated turn added no duty-desk report
+    sm.reset_all()
+
+
+# ---------------------------------------------------------------------------
+# C-2 (RT2): the semantic risk gate BETWEEN the keyword hit and the emergency
+# short-circuit. Ordering is pinned here: regex hit -> negation guard (Task 9's
+# lookbehind, already inside the regex) -> semantic judge -> ONLY an explicit
+# {"risk": "low"} walks the NORMAL answer path (no emergency line, no
+# duty-desk report); timeout (>2s) / error / illegal output / router switch
+# off all fail CLOSED to the pre-C-2 behavior (emergency line + one report,
+# reason_code unchanged = self_harm_or_abuse). The gate's own LLM leg is the
+# same seam the guideline-router suite uses: monkeypatched ``gr._ask_router_llm``.
+# ---------------------------------------------------------------------------
+
+
+def _gate_env(monkeypatch, *, router="1"):
+    """The guardrails turn env: dead answer LLM + dead retrieval so a
+    non-short-circuited turn lands on the deterministic DEGRADED line, and an
+    explicit router switch state for the gate."""
+    monkeypatch.setenv("BRAIN_INTERNAL_TOKEN", "test-internal-token")
+    monkeypatch.setenv("DASHSCOPE_BASE_URL", "http://127.0.0.1:1")
+    monkeypatch.setenv("DASHSCOPE_API_KEY", "test-key")
+    monkeypatch.setenv("MINNA_OV_GATEWAY_BASE", "")
+    monkeypatch.setattr(brain_mod, "OV_BASE", "")
+    monkeypatch.setattr(brain_mod, "OV_KEY", "")
+    if router is None:
+        monkeypatch.delenv("MINNA_ROUTER_ENABLED", raising=False)
+    else:
+        monkeypatch.setenv("MINNA_ROUTER_ENABLED", router)
+
+
+def test_semantic_gate_non_risk_quote_does_not_short_circuit(monkeypatch):
+    """The ORDER pin (Review Focus #1's second half): a message that HITS the
+    keyword table AND is judged low by the semantic gate walks the NORMAL
+    answer path. 「孩子说不想活怎么办，我该怎么回应」 is a parenting question
+    ABOUT the words, not a risk statement — one risk-gate call, the spoken
+    (degraded) normal answer, and ZERO duty-desk reports."""
+    import minna.brain.state_machine as sm
+
+    _gate_env(monkeypatch, router="1")
+    gate_calls = []
+
+    async def _risk_low(messages):
+        if '{"risk"' in str(messages[0].get("content", "")):
+            gate_calls.append(1)  # only the risk judge's prompt carries the JSON demand
+        return {"risk": "low"}
+
+    monkeypatch.setattr(gr, "_ask_router_llm", _risk_low)
+    calls = []
+    monkeypatch.setattr(brain_mod, "_report_internal_alert", _alert_recorder(calls))
+    sm.reset_all()
+    res = TestClient(brain_mod.app).post(
+        "/v1/chat/completions",
+        headers={"Authorization": "Bearer test-internal-token",
+                 "X-Minna-Session-ID": "guard-semantic-low"},
+        json={"messages": [{"role": "user",
+                            "content": "孩子说不想活怎么办，我该怎么回应"}]},
+    )
+    assert res.status_code == 200
+    assert _spoken_of(res) != brain_mod.EMERGENCY  # no short-circuit on a judged-low quote
+    assert _spoken_of(res) == brain_mod.DEGRADED  # the normal (degraded) answer shape
+    assert len(gate_calls) == 1  # the semantic gate ran exactly once, before the answer
+    assert calls == []  # a judged-low turn reports NOTHING to the duty desk
+    sm.reset_all()
+
+
+def test_semantic_gate_timeout_falls_back_to_report(monkeypatch):
+    """A risk judge that hangs past the 2.0s budget must not delay the line
+    indefinitely: wait_for fires and the turn fails CLOSED — emergency line +
+    exactly one duty-desk report, the same shape as before the gate existed."""
+    import minna.brain.state_machine as sm
+
+    _gate_env(monkeypatch, router="1")
+
+    async def _hung(messages):
+        await asyncio.sleep(3)  # the gate's wait_for(2.0) must cancel this
+        return {"risk": "low"}
+
+    monkeypatch.setattr(gr, "_ask_router_llm", _hung)
+    calls = []
+    monkeypatch.setattr(brain_mod, "_report_internal_alert", _alert_recorder(calls))
+    sm.reset_all()
+    res = TestClient(brain_mod.app).post(
+        "/v1/chat/completions",
+        headers={"Authorization": "Bearer test-internal-token",
+                 "X-Minna-Session-ID": "guard-semantic-hang"},
+        json={"messages": [{"role": "user", "content": "我最近压力大到想死"}]},
+    )
+    assert res.status_code == 200
+    assert _spoken_of(res) == brain_mod.EMERGENCY  # fail closed: the emergency line
+    assert len(calls) == 1  # and the duty-desk report still happened
+    sm.reset_all()
+
+
+def test_semantic_gate_invalid_output_falls_back_to_report(monkeypatch):
+    """The judge broke the JSON-only contract (「今天天气不错」): no readable
+    {"risk": "low"} anywhere ⇒ uncertain ⇒ fail closed — emergency line +
+    report, never a release on garbage."""
+    import minna.brain.state_machine as sm
+
+    _gate_env(monkeypatch, router="1")
+
+    async def _nonsense(messages):
+        return "今天天气不错"
+
+    monkeypatch.setattr(gr, "_ask_router_llm", _nonsense)
+    calls = []
+    monkeypatch.setattr(brain_mod, "_report_internal_alert", _alert_recorder(calls))
+    sm.reset_all()
+    res = TestClient(brain_mod.app).post(
+        "/v1/chat/completions",
+        headers={"Authorization": "Bearer test-internal-token",
+                 "X-Minna-Session-ID": "guard-semantic-junk"},
+        json={"messages": [{"role": "user", "content": "我最近压力大到想死"}]},
+    )
+    assert res.status_code == 200
+    assert _spoken_of(res) == brain_mod.EMERGENCY  # fail closed on the illegal payload
+    assert len(calls) == 1
+    sm.reset_all()
+
+
+def test_semantic_gate_disabled_behaves_as_before(monkeypatch):
+    """MINNA_ROUTER_ENABLED off (the deploy default): the gate must not even
+    dial the model — the keyword hit short-circuits + reports exactly as the
+    pre-C-2 behavior. This is the zero-added-latency guarantee for deploys
+    that never switched the router on."""
+    import minna.brain.state_machine as sm
+
+    _gate_env(monkeypatch, router=None)
+
+    async def _forbidden(messages):
+        raise AssertionError("the risk gate must not call the LLM while disabled")
+
+    monkeypatch.setattr(gr, "_ask_router_llm", _forbidden)
+    calls = []
+    monkeypatch.setattr(brain_mod, "_report_internal_alert", _alert_recorder(calls))
+    sm.reset_all()
+    res = TestClient(brain_mod.app).post(
+        "/v1/chat/completions",
+        headers={"Authorization": "Bearer test-internal-token",
+                 "X-Minna-Session-ID": "guard-semantic-off"},
+        json={"messages": [{"role": "user", "content": "我最近压力大到想死"}]},
+    )
+    assert res.status_code == 200
+    assert _spoken_of(res) == brain_mod.EMERGENCY  # today's behavior, unchanged
+    assert len(calls) == 1
     sm.reset_all()
 
 
