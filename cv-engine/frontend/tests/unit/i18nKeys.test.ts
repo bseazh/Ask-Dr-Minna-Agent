@@ -30,9 +30,13 @@ const PINNED_LEAF_COUNTS: Record<(typeof LOCALES)[number], number> = {
   // B2 (2026-12-24): +6 parent.login.* (methodA/methodB/wechatComing/wechatNote/
   //   accountLabel/registerAsk, ruling D2) -1 phoneLabel
   //   （账号 label 改「手机号 / 邮箱」）→ 1136 + 6 - 1 = 1141.
-  'zh-CN': 1141,
-  'en-US': 1141,
-  'zh-TW': 1141,
+  // B3 (2026-12-24): +9 parent.consent.*（cardAiTitle/cardAiBody/cardDataTitle/
+  //   cardDataBody/cardNamesTitle/cardNamesBody/nicknameLabel/acceptedTitle/
+  //   acceptedCta，参考稿 d08/m05 三语同步；agreeCheckbox 改文案不计 key 数）
+  //   → 1141 + 9 = 1150.
+  'zh-CN': 1150,
+  'en-US': 1150,
+  'zh-TW': 1150,
 }
 
 /** Dot-joined paths of every leaf (non-object) value, e.g. `chat.task.status.running`. */

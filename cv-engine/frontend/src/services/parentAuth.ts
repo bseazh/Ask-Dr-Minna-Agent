@@ -52,6 +52,14 @@ export interface ConsentLatest {
   body_en?: string[]
   /** Grouped explainer cards; empty when the backend could not group safely. */
   groups?: ConsentGroup[]
+  /**
+   * B3 (UI 对齐 2026-12-24): filled only when the caller carries a bearer —
+   * `accepted` says the current version is already signed (the consent page
+   * must then render the 「你已同意」 card, never the form again), and
+   * `nickname` hands back 「你希望 AI 分身怎么称呼你？」.
+   */
+  accepted?: boolean
+  nickname?: string | null
 }
 
 export interface ConsentAcceptResponse {
@@ -186,8 +194,25 @@ export async function getLatestConsent(): Promise<ConsentLatest> {
   return request('/consent/latest')
 }
 
-export async function acceptConsent(): Promise<ConsentAcceptResponse> {
-  return request('/consent/accept', { method: 'POST', body: JSON.stringify({}) })
+/**
+ * B3 (ruling R8): the consent page's optional 「你希望 AI 分身怎么称呼你？」
+ * answer (trimmed here, ≤12 chars enforced by the input + backend) rides the
+ * accept body. A stricter/older backend that refuses the unknown field with
+ * 422 falls back to the legacy `{}` body, so acceptance itself never blocks
+ * (today's backend ignores unknown fields — this retry is a pure safety net).
+ */
+export async function acceptConsent(nickname?: string): Promise<ConsentAcceptResponse> {
+  const clean = (nickname ?? '').trim()
+  const body: Record<string, unknown> = clean ? { nickname: clean } : {}
+  try {
+    return await request('/consent/accept', { method: 'POST', body: JSON.stringify(body) })
+  } catch (error) {
+    const apiError = error as ParentApiError
+    if (apiError?.status === 422 && clean) {
+      return request('/consent/accept', { method: 'POST', body: JSON.stringify({}) })
+    }
+    throw error
+  }
 }
 
 export async function withdrawConsent(): Promise<ConsentWithdrawResponse> {

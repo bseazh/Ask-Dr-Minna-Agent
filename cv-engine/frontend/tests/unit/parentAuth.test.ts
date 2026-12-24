@@ -117,6 +117,47 @@ describe('authenticated requests via request()', () => {
   })
 })
 
+describe('acceptConsent nickname payload (B3, ruling R8)', () => {
+  it('sends { nickname } and retries with the legacy {} body on a 422 unknown-field rejection', async () => {
+    setParentToken('jwt-nick')
+    // First call: a stricter backend refuses the unknown/over-long nickname…
+    fetchMock.mockResolvedValueOnce(
+      new Response(JSON.stringify({ detail: { code: 'NICKNAME_TOO_LONG' } }), { status: 422 }),
+    )
+    // …second call with the legacy empty body must succeed (acceptance never blocks).
+    fetchMock.mockResolvedValueOnce(
+      new Response(JSON.stringify({ accepted: true, policy_version: 'v1', record_id: 'cst1' }), { status: 200 }),
+    )
+    const { acceptConsent } = await import('../../src/services/parentAuth')
+    const res = await acceptConsent('小豆丁')
+    expect(res).toMatchObject({ accepted: true })
+    expect(fetchMock.mock.calls[0][0]).toBe('/business-api/api/v1/consent/accept')
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ nickname: '小豆丁' })
+    expect(fetchMock.mock.calls[1][0]).toBe('/business-api/api/v1/consent/accept')
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({})
+  })
+
+  it('sends {} when no nickname was typed and never retries on success', async () => {
+    fetchMock.mockResolvedValueOnce(
+      new Response(JSON.stringify({ accepted: true, policy_version: 'v1', record_id: 'cst2' }), { status: 200 }),
+    )
+    const { acceptConsent } = await import('../../src/services/parentAuth')
+    await acceptConsent()
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({})
+    expect(fetchMock.mock.calls.length).toBe(1)
+  })
+
+  it('blank nicknames travel as {} and other failures surface without a retry', async () => {
+    fetchMock.mockResolvedValueOnce(
+      new Response(JSON.stringify({ detail: { code: 'X' } }), { status: 500 }),
+    )
+    const { acceptConsent } = await import('../../src/services/parentAuth')
+    await expect(acceptConsent('   ')).rejects.toMatchObject({ status: 500 })
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({})
+    expect(fetchMock.mock.calls.length).toBe(1)
+  })
+})
+
 describe('streamChatText SSE parsing', () => {
   function sseResponse(frames: string[]): Response {
     const encoded = frames.map(f => `data: ${f}\n\n`).join('')

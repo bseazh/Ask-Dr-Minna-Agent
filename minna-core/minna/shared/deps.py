@@ -60,6 +60,41 @@ def get_current_actor(
         role=UserRole(user["role"]),
         phone_e164=user.get("phone_e164"),
         consent_version=user.get("consent_version"),
+        nickname=user.get("nickname"),
+    )
+
+
+def get_optional_actor(
+    authorization: str | None = Header(default=None),
+    store: StateStore = Depends(get_store),
+) -> ActorContext | None:
+    """Like ``get_current_actor`` but anonymous/bad tokens answer ``None``.
+
+    For the one public endpoint that still wants to *personalise* its payload
+    when a valid bearer is present (``GET /consent/latest`` returns the
+    caller's nickname + already-accepted flag): the endpoint must keep serving
+    logged-out visitors (the existing domain tests hit it without headers), so
+    a missing, malformed or revoked token degrades to the anonymous shape
+    instead of a 401.
+    """
+    if not authorization or not authorization.startswith("Bearer "):
+        return None
+    token = authorization.removeprefix("Bearer ").strip()
+    user_id, claims = _resolve_user_id(token, store)
+    if not user_id:
+        return None
+    user = lookup_user(user_id)
+    if not user or user.get("status") != "active":
+        return None
+    if claims is not None and token_is_revoked(claims, user):
+        return None
+    return ActorContext(
+        user_id=user["id"],
+        school_id=user["school_id"],
+        role=UserRole(user["role"]),
+        phone_e164=user.get("phone_e164"),
+        consent_version=user.get("consent_version"),
+        nickname=user.get("nickname"),
     )
 
 

@@ -747,8 +747,27 @@
         "tags": [
           "domain:auth_consent"
         ],
-        "summary": "获取当前版本知情同意书文案（中英双语）",
+        "summary": "获取当前版本知情同意书文案（中英双语；带令牌时附带称呼与已同意状态）",
+        "description": "Policy copy stays public; a valid bearer adds the personal fields.\n\nB3 (UI 对齐 2026-12-24): ``accepted`` tells the consent page whether the\ncaller has already accepted the current version (direct visit after\nconsenting must render the 「你已同意」card instead of the form), and\n``nickname`` hands back 「你希望 AI 分身怎么称呼你？」 so the input can\npre-fill on a re-read (and B8 我的计划 will greet by it).",
         "operationId": "get_latest_consent_api_v1_consent_latest_get",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -756,6 +775,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ConsentLatestResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }
@@ -769,6 +798,7 @@
           "domain:auth_consent"
         ],
         "summary": "记录当前策略版本的家长同意（append-only）",
+        "description": "B3: ``nickname`` (optional ≤12 chars, trimmed in the service) is stored\non the users row next to ``consent_version``; anonymous / stale-version\nbehaviour is unchanged.",
         "operationId": "accept_consent_api_v1_consent_accept_post",
         "parameters": [
           {
@@ -8142,6 +8172,17 @@
             "type": "string",
             "title": "Policy Version",
             "default": "2026.12-v1"
+          },
+          "nickname": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nickname"
           }
         },
         "type": "object",
@@ -8253,6 +8294,22 @@
             "type": "array",
             "title": "Groups",
             "default": []
+          },
+          "accepted": {
+            "type": "boolean",
+            "title": "Accepted",
+            "default": false
+          },
+          "nickname": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nickname"
           }
         },
         "type": "object",

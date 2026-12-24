@@ -307,6 +307,7 @@ def _user_dict(row: User) -> dict[str, Any]:
         "phone_e164": row.phone_e164,
         "role": row.role,
         "consent_version": row.consent_version,
+        "nickname": row.nickname,
         "status": row.status,
     }
 
@@ -429,10 +430,20 @@ def accept_consent(
     actor_user_id: str,
     actor_school_id: str,
     policy_version: str,
+    nickname: str | None = None,
 ) -> dict[str, Any]:
-    """Record an append-only consent acceptance for the current policy version."""
+    """Record an append-only consent acceptance for the current policy version.
+
+    ``nickname`` (B3, UI 对齐 2026-12-24) is the optional 「你希望 AI 分身怎么
+    称呼你？」answer: trimmed, at most 12 chars, empty-after-trim stored as
+    NULL. It rides on the ``users`` row (like ``consent_version``) so the
+    avatar can greet the parent by it later (B8 我的计划).
+    """
     if policy_version != CURRENT_CONSENT_VERSION:
         raise ServiceError(400, "STALE_POLICY_VERSION")
+    clean_nickname = (nickname or "").strip()
+    if len(clean_nickname) > 12:
+        raise ServiceError(400, "NICKNAME_TOO_LONG", nickname=clean_nickname[:12])
     factory = get_session_factory()
     with factory() as session:
         user = session.get(User, actor_user_id)
@@ -449,6 +460,7 @@ def accept_consent(
             )
         )
         user.consent_version = policy_version
+        user.nickname = clean_nickname or None
         session.commit()
     return {"record_id": rec_id, "policy_version": policy_version}
 
@@ -490,6 +502,9 @@ def withdraw_consent(
             )
         )
         user.consent_version = None
+        # B3: the nickname is personal data captured at the consent gate —
+        # withdrawal deletes everything, so it goes with the rest.
+        user.nickname = None
         session.commit()
     # Phase 2 (Spec N-6): the parent's OpenViking copies die with the consent.
     # Queueing the upstream deletions is DB-only, so it cannot fail because

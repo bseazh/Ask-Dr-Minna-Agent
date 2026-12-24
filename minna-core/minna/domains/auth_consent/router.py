@@ -15,7 +15,7 @@ from minna.domains.admin_users import service as admin_users_service
 from minna.domains.auth_consent import service
 from minna.shared import login_throttle
 from minna.shared.contracts import CURRENT_CONSENT_VERSION, ActorContext, UserRole
-from minna.shared.deps import get_current_actor, get_store
+from minna.shared.deps import get_current_actor, get_optional_actor, get_store
 from minna.domains.sessions_ledger.router import require_internal_token
 from minna.shared.store import StateStore
 
@@ -72,6 +72,9 @@ class InternalIdentityVerifyRequest(BaseModel):
 
 class ConsentAcceptRequest(BaseModel):
     policy_version: str = CURRENT_CONSENT_VERSION
+    # B3 (UI 对齐 2026-12-24): 「你希望 AI 分身怎么称呼你？」 — optional ≤12-char
+    # answer captured on the consent page; validated (trim/length) in service.
+    nickname: str | None = None
 
 
 class SmsSendResponse(BaseModel):
@@ -110,6 +113,10 @@ class ConsentLatestResponse(BaseModel):
     body_zh: list[str]
     body_en: list[str]
     groups: list[ConsentGroup] = []
+    # B3 (UI 对齐 2026-12-24): personalised fields — filled only when the
+    # caller carries a valid bearer (the endpoint stays public otherwise).
+    accepted: bool = False
+    nickname: str | None = None
 
 
 class ConsentAcceptResponse(BaseModel):
@@ -377,11 +384,21 @@ def _split_consent_groups(body_zh: list[str], body_en: list[str]) -> list[Consen
 
 @router.get(
     "/api/v1/consent/latest",
-    summary="获取当前版本知情同意书文案（中英双语）",
+    summary="获取当前版本知情同意书文案（中英双语；带令牌时附带称呼与已同意状态）",
     response_model=ConsentLatestResponse,
 )
 @_api
-def get_latest_consent():
+def get_latest_consent(
+    actor: ActorContext | None = Depends(get_optional_actor),
+):
+    """Policy copy stays public; a valid bearer adds the personal fields.
+
+    B3 (UI 对齐 2026-12-24): ``accepted`` tells the consent page whether the
+    caller has already accepted the current version (direct visit after
+    consenting must render the 「你已同意」card instead of the form), and
+    ``nickname`` hands back 「你希望 AI 分身怎么称呼你？」 so the input can
+    pre-fill on a re-read (and B8 我的计划 will greet by it).
+    """
     return {
         "policy_version": CURRENT_CONSENT_VERSION,
         "title_zh": _CONSENT_TITLE_ZH,
@@ -394,6 +411,12 @@ def get_latest_consent():
             g.model_dump()
             for g in _split_consent_groups(_CONSENT_BODY_ZH, _CONSENT_BODY_EN)
         ],
+        "accepted": bool(
+            actor is not None
+            and actor.role == UserRole.PARENT
+            and actor.consent_version == CURRENT_CONSENT_VERSION
+        ),
+        "nickname": actor.nickname if actor is not None else None,
     }
 
 
@@ -408,8 +431,11 @@ def accept_consent(
     actor: ActorContext = Depends(get_current_actor),
     store: StateStore = Depends(get_store),
 ):
+    """B3: ``nickname`` (optional ≤12 chars, trimmed in the service) is stored
+    on the users row next to ``consent_version``; anonymous / stale-version
+    behaviour is unchanged."""
     result = service.accept_consent(
-        store, actor.user_id, actor.school_id, req.policy_version
+        store, actor.user_id, actor.school_id, req.policy_version, nickname=req.nickname
     )
     return {
         "accepted": True,

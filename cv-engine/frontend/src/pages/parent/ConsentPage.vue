@@ -1,21 +1,33 @@
 <script setup lang="ts">
-// Disclaimer & informed consent gate (Spec 02 M2). Both language summaries are
-// always rendered so the parent can read either version before accepting.
-// WP4.1 (customer mockup mobile-consent.png): the policy body renders as three
-// explainer cards (avatar / data / names) when the backend groups it; a flat
-// numbered list remains the fallback so reworded copy can never misplace a line.
+// Consent gate aligned 1:1 to the customer-approved reference (07_WEBSITE
+// d08 / m05, Task B3): centered serif wordmark → H1 → three icon cards with
+// the verbatim approved copy (关于 AI 分身 / 关于你的资料 / 关于称呼) → the
+// optional 「你希望 AI 分身怎么称呼你？」 input (≤12 chars, rides the accept
+// payload and is stored by the backend for B8's greeting) → the verbatim
+// checkbox line → 同意并继续 (disabled until ticked). The old bilingual
+// preamble (summary_zh/summary_en) and the backend-grouped long policy list
+// are gone: the reference cards ARE the approved wording.
+//
+// Already-consented visits (白屏 fix, A4 pin): getLatestConsent answers
+// `accepted` for a bearer caller, and the page then renders a
+// 「你已同意，可以开始使用」 fallback card instead of the form or a blank
+// page; every navigation off this page uses router.replace so the back
+// button can never bounce the parent into a /parent ⇄ /consent loop.
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
+// 参考资产（A1 拷入 src/assets/ref，保留参考原名）：三张卡的线性图标。
+import iconAiHeadUrl from '../../assets/ref/icon-ai-head.png'
+import iconShieldLockUrl from '../../assets/ref/icon-shield-lock.png'
+import iconPeopleUrl from '../../assets/ref/icon-people.png'
 import {
   acceptConsent,
   getLatestConsent,
-  type ConsentGroup,
   type ConsentLatest,
   type ParentApiError,
 } from '../../services/parentAuth'
 
-const { locale, t } = useI18n()
+const { t } = useI18n()
 const router = useRouter()
 
 const policy = ref<ConsentLatest | null>(null)
@@ -23,34 +35,27 @@ const agreed = ref(false)
 const loading = ref(true)
 const submitting = ref(false)
 const errorMessage = ref('')
+const alreadyAccepted = ref(false)
+const nickname = ref('')
 
-const zh = computed(() => locale.value.startsWith('zh'))
+/** The three reference cards; copy comes verbatim from the approved texts
+ * via i18n (d08/m05), icons from the copied reference asset set. */
+const cards = computed(() => [
+  { icon: iconAiHeadUrl, title: t('parent.consent.cardAiTitle'), body: t('parent.consent.cardAiBody') },
+  { icon: iconShieldLockUrl, title: t('parent.consent.cardDataTitle'), body: t('parent.consent.cardDataBody') },
+  { icon: iconPeopleUrl, title: t('parent.consent.cardNamesTitle'), body: t('parent.consent.cardNamesBody') },
+])
 
-const groups = computed<ConsentGroup[]>(() => policy.value?.groups ?? [])
-
-const items = computed<string[]>(() => {
-  if (!policy.value) return []
-  const zhItems = policy.value.body_zh ?? []
-  const enItems = policy.value.body_en ?? []
-  return zh.value ? zhItems : enItems.length ? enItems : zhItems
+const title = computed(() => {
+  if (!policy.value) return t('parent.consent.title')
+  return policy.value.title_zh || t('parent.consent.title')
 })
-
-function groupTitle(group: ConsentGroup): string {
-  return zh.value ? group.title_zh : group.title_en || group.title_zh
-}
-
-function groupItems(group: ConsentGroup): string[] {
-  return zh.value ? group.items_zh : group.items_en.length ? group.items_en : group.items_zh
-}
-
-/** Line-drawing icon per card, matching the customer mockup set. */
-function groupIcon(group: ConsentGroup): string {
-  return group.key
-}
 
 onMounted(async () => {
   try {
     policy.value = await getLatestConsent()
+    // 白屏兜底（A4）：已同意的家长再进 consent 一律是「已同意」卡，不是表单。
+    alreadyAccepted.value = policy.value.accepted === true
   } catch (error) {
     const apiError = error as ParentApiError
     errorMessage.value =
@@ -60,18 +65,24 @@ onMounted(async () => {
   }
 })
 
+/** Every exit from this page is a replace: no history entry pointing back at
+ * the gate, so /parent → back can never re-open the consent loop. */
+function goAfterAccept(): void {
+  const redirect = typeof router.currentRoute.value.query.redirect === 'string'
+    ? router.currentRoute.value.query.redirect
+    : ''
+  void router.replace(redirect || '/parent')
+}
+
 async function onAccept() {
   if (!agreed.value || submitting.value) return
   submitting.value = true
   errorMessage.value = ''
   try {
-    await acceptConsent()
+    await acceptConsent(nickname.value)
     // Spec 12: after agreeing, land on the parent home (the redirect hint
     // wins when the gate was hit mid-navigation).
-    const redirect = typeof router.currentRoute.value.query.redirect === 'string'
-      ? router.currentRoute.value.query.redirect
-      : ''
-    void router.push(redirect || '/parent')
+    goAfterAccept()
   } catch (error) {
     const apiError = error as ParentApiError
     errorMessage.value =
@@ -86,64 +97,60 @@ async function onAccept() {
 
 <template>
   <main class="consent-page">
-    <section class="consent-card">
+    <section class="consent-shell">
       <p class="brand-wordmark">Ask Dr Minna</p>
-      <p class="page-mark">
-        {{ t('parent.consent.versionLabel') }} · {{ policy?.policy_version ?? '—' }}
-      </p>
-      <h1 class="consent-title">
-        {{ policy ? (locale.startsWith('zh') ? policy.title_zh : policy.title_en) : t('parent.consent.title') }}
-      </h1>
 
+      <h1 v-if="loading" class="consent-title">{{ t('parent.consent.title') }}</h1>
       <p v-if="loading" class="state-line">{{ t('u.loading') }}</p>
 
-      <template v-else>
-        <blockquote class="summary-line">{{ policy?.summary_zh }}</blockquote>
-        <blockquote class="summary-line alt">{{ policy?.summary_en }}</blockquote>
-
-        <!-- Three explainer cards (customer mockup): icon + heading + lines. -->
-        <div v-if="groups.length" class="consent-groups">
-          <article v-for="group in groups" :key="group.key" class="consent-group">
-            <span class="group-icon" aria-hidden="true">
-              <!-- Head + spark: the avatar itself -->
-              <svg v-if="groupIcon(group) === 'avatar'" viewBox="0 0 48 48" fill="none">
-                <path d="M14 40v-6.5C10.8 30.7 9 26.6 9 22.2 9 14.4 15.7 8 24 8s15 6.4 15 14.2c0 4.4-1.8 8.5-5 11.3V40" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
-                <path d="M24 17l1.9 4.1 4.1 1.9-4.1 1.9L24 29l-1.9-4.1-4.1-1.9 4.1-1.9L24 17z" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"/>
-              </svg>
-              <!-- Shield + lock: how the data is kept -->
-              <svg v-else-if="groupIcon(group) === 'data'" viewBox="0 0 48 48" fill="none">
-                <path d="M24 6l14 5.5v10.2c0 8.8-5.8 15.6-14 20.3-8.2-4.7-14-11.5-14-20.3V11.5L24 6z" stroke="currentColor" stroke-width="2.6" stroke-linejoin="round"/>
-                <rect x="18" y="22" width="12" height="9" rx="2" stroke="currentColor" stroke-width="2.2"/>
-                <path d="M20.5 22v-3a3.5 3.5 0 017 0v3" stroke="currentColor" stroke-width="2.2"/>
-              </svg>
-              <!-- Two people: what to call each other -->
-              <svg v-else viewBox="0 0 48 48" fill="none">
-                <circle cx="17" cy="17" r="6" stroke="currentColor" stroke-width="2.6"/>
-                <path d="M7 38c0-5.5 4.5-10 10-10s10 4.5 10 10" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/>
-                <circle cx="33" cy="15" r="5" stroke="currentColor" stroke-width="2.6"/>
-                <path d="M31 27.5c5-.9 10 2.7 10 8.5" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/>
-              </svg>
-            </span>
-            <div class="group-body">
-              <h2 class="group-title">{{ groupTitle(group) }}</h2>
-              <p v-for="(item, index) in groupItems(group)" :key="index" class="group-item">{{ item }}</p>
-            </div>
-          </article>
+      <!-- Already accepted: the fallback card (never the form, never blank). -->
+      <template v-else-if="alreadyAccepted">
+        <h1 class="consent-title">{{ t('parent.consent.acceptedTitle') }}</h1>
+        <div class="accepted-card">
+          <button type="button" class="submit-button" @click="goAfterAccept">
+            {{ t('parent.consent.acceptedCta') }}
+          </button>
         </div>
+      </template>
 
-        <!-- Fallback: flat list (grouping unavailable — never misplace a line). -->
-        <ol v-else-if="items.length" class="consent-items">
-          <li v-for="(item, index) in items" :key="index">{{ item }}</li>
-        </ol>
+      <template v-else>
+        <h1 class="consent-title">{{ title }}</h1>
 
-        <label class="agree-row">
-          <input v-model="agreed" type="checkbox" class="agree-check">
-          <span>{{ t('parent.consent.agreeCheckbox') }}</span>
-        </label>
+        <!-- Load failure (offline / API down): plain error line, no fake form. -->
+        <p v-if="errorMessage && !policy" class="error-line">{{ errorMessage }}</p>
 
-        <p v-if="errorMessage" class="error-line">{{ errorMessage }}</p>
+        <template v-else-if="policy">
+          <!-- Three reference cards (d08/m05): icon left, copy right. -->
+          <div class="ref-cards">
+            <article v-for="card in cards" :key="card.title" class="ref-card">
+              <img class="card-icon" :src="card.icon" alt="" aria-hidden="true">
+              <div class="card-copy">
+                <h2 class="card-title">{{ card.title }}</h2>
+                <p class="card-body">{{ card.body }}</p>
+              </div>
+            </article>
+          </div>
 
-        <div class="submit-row">
+          <label class="nick-label" for="consent-nickname">
+            {{ t('parent.consent.nicknameLabel') }}
+          </label>
+          <input
+            id="consent-nickname"
+            v-model="nickname"
+            class="nick-input"
+            type="text"
+            maxlength="12"
+            :aria-label="t('parent.consent.nicknameLabel')"
+            autocomplete="off"
+          >
+
+          <label class="agree-row">
+            <input v-model="agreed" type="checkbox" class="agree-check">
+            <span>{{ t('parent.consent.agreeCheckbox') }}</span>
+          </label>
+
+          <p v-if="errorMessage" class="error-line">{{ errorMessage }}</p>
+
           <button
             type="button"
             :disabled="!agreed || submitting"
@@ -152,8 +159,7 @@ async function onAccept() {
           >
             {{ submitting ? t('parent.consent.submitting') : t('parent.consent.submit') }}
           </button>
-          <span class="withdraw-note">{{ t('parent.consent.withdrawNote') }}</span>
-        </div>
+        </template>
       </template>
     </section>
   </main>
@@ -165,180 +171,174 @@ async function onAccept() {
   display: flex;
   align-items: flex-start;
   justify-content: center;
-  padding: 24px 16px 40px;
+  padding: 40px 20px 64px;
   background: var(--color-page);
   color: var(--color-body);
-  font-family: 'Noto Serif SC', 'Songti SC', serif;
+  font-family: var(--font-sans);
   box-sizing: border-box;
 }
 
-/* Customer mockup: the three explainer cards sit directly on the page
-   background, so this shell is a plain container rather than a card. */
-.consent-card {
+.consent-shell {
   width: 100%;
-  max-width: 375px;
-  padding: 8px 4px 20px;
+  max-width: 760px;
+  display: grid;
+  justify-items: stretch;
 }
 
+/* d08/m05: the serif wordmark sits centered above the page title. */
 .brand-wordmark {
-  margin: 0 0 12px;
+  margin: 0 0 18px;
   text-align: center;
-  font-size: 26px;
-  font-weight: 700;
+  font-family: var(--font-serif);
+  font-size: 30px;
+  font-weight: 500;
   letter-spacing: 0.01em;
-  color: var(--color-primary);
-}
-
-.page-mark {
-  margin: 0 0 10px;
-  text-align: center;
-  font-family: 'Azeret Mono', ui-monospace, monospace;
-  font-size: 11px;
-  letter-spacing: 0.18em;
-  text-transform: uppercase;
-  color: var(--color-secondary);
+  color: var(--color-wordmark);
 }
 
 .consent-title {
-  margin: 0 0 14px;
+  margin: 0 0 26px;
   text-align: center;
-  font-size: 24px;
+  font-size: var(--text-title);
   color: var(--color-heading);
-  font-weight: 700;
-}
-
-/* ---- three explainer cards (customer mockup mobile-consent.png) ---- */
-.consent-groups {
-  margin-top: 16px;
-  display: grid;
-  gap: 12px;
-}
-
-.consent-group {
-  display: flex;
-  align-items: flex-start;
-  gap: 14px;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-card);
-  background: var(--color-card);
-  padding: 16px 14px;
-}
-
-.group-icon {
-  flex: none;
-  width: 44px;
-  height: 44px;
-  color: var(--color-primary);
-}
-
-.group-icon svg {
-  width: 100%;
-  height: 100%;
-}
-
-.group-body {
-  min-width: 0;
-}
-
-.group-title {
-  margin: 2px 0 6px;
-  font-size: 15px;
-  color: var(--color-heading);
-  font-weight: 700;
-}
-
-.group-item {
-  margin: 0 0 6px;
-  font-size: 13px;
-  line-height: 1.7;
-  color: var(--color-body);
-}
-
-.group-item:last-child {
-  margin-bottom: 0;
+  font-weight: 600;
 }
 
 .state-line {
-  margin: 12px 0;
-  font-size: 13px;
+  margin: 0;
+  text-align: center;
+  font-size: var(--text-note);
   color: var(--color-secondary);
 }
 
-.summary-line {
-  margin: 0 0 10px;
-  border-left: 2px solid var(--color-primary);
-  padding-left: 10px;
-  font-size: 13px;
-  line-height: 1.7;
-  color: var(--color-body);
-}
-
-.summary-line.alt {
-  border-left-color: var(--color-border);
-  color: var(--color-secondary);
-}
-
-.consent-items {
-  margin: 14px 0 0;
-  padding-left: 20px;
+/* ---- three reference cards (d08/m05) ---- */
+.ref-cards {
   display: grid;
-  gap: 8px;
-  font-size: 13px;
-  line-height: 1.7;
+  gap: 14px;
+}
+
+.ref-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 18px;
+  border-radius: var(--radius-card);
+  background: var(--color-card);
+  box-shadow: var(--shadow-card);
+  padding: 22px 20px;
+}
+
+.card-icon {
+  flex: none;
+  width: 56px;
+  height: 56px;
+  object-fit: contain;
+}
+
+.card-copy {
+  min-width: 0;
+}
+
+.card-title {
+  margin: 2px 0 8px;
+  font-size: 18px;
+  color: var(--color-primary);
+  font-weight: 600;
+}
+
+.card-body {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.75;
   color: var(--color-body);
 }
 
+/* ---- nickname (称呼) input ---- */
+.nick-label {
+  margin: 26px 0 12px;
+  font-size: 17px;
+  font-weight: 600;
+  color: var(--color-primary);
+}
+
+.nick-input {
+  width: 100%;
+  box-sizing: border-box;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-pill);
+  background: var(--color-panel);
+  padding: 12px 20px;
+  font-size: 16px;
+  font-family: inherit;
+  color: var(--color-heading);
+  outline: none;
+}
+
+.nick-input:focus {
+  border-color: var(--color-primary);
+}
+
+/* ---- agree checkbox ---- */
 .agree-row {
-  margin-top: 18px;
+  margin-top: 20px;
   display: flex;
   align-items: flex-start;
   gap: 10px;
-  font-size: 13px;
+  font-size: 15px;
   line-height: 1.6;
-  color: var(--color-body);
+  color: var(--color-heading);
+  cursor: pointer;
 }
 
 .agree-check {
   margin-top: 3px;
-  width: 16px;
-  height: 16px;
+  flex: none;
+  width: 18px;
+  height: 18px;
   accent-color: var(--color-primary);
 }
 
 .error-line {
   margin: 12px 0 0;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--color-urgent);
 }
 
-.submit-row {
-  margin-top: 18px;
-  display: grid;
-  gap: 8px;
-}
-
+/* ---- submit + accepted-card ---- */
 .submit-button {
+  margin-top: 22px;
+  width: 100%;
   border: none;
-  border-radius: 999px;
-  padding: 12px 20px;
-  font-size: 15px;
+  border-radius: var(--radius-pill);
+  padding: 14px 20px;
+  font-size: 17px;
   font-family: inherit;
-  color: var(--color-card);
+  color: var(--color-footer-text);
   background: var(--color-primary);
   cursor: pointer;
 }
 
 .submit-button:disabled {
   opacity: 0.45;
+  cursor: default;
 }
 
 .submit-button:active {
   background: var(--color-primary-active);
 }
 
-.withdraw-note {
-  font-size: 11px;
-  line-height: 1.6;
-  color: var(--color-secondary);
+.accepted-card {
+  display: grid;
+  justify-items: center;
+  gap: 14px;
+  border-radius: var(--radius-card);
+  background: var(--color-card);
+  box-shadow: var(--shadow-card);
+  padding: 30px 24px;
+}
+
+.accepted-card .submit-button {
+  margin-top: 0;
+  width: auto;
+  min-width: 220px;
 }
 </style>
