@@ -3,10 +3,18 @@ import { createConsentedParent, setParentToken } from './helpers'
 
 // A2 外壳验收（UI 对齐 07_WEBSITE）：Header/汉堡抽屉/全站 Footer。
 //  - 移动 390（对照 m01/m02）：头部只有 字标+叶标+汉堡；底部导航消失；
-//    抽屉含六项导航 + 账号入口 + 语言胶囊；打开抽屉锁 body 滚动。
-//  - 桌面 1440（对照 d01）：六项导航 + 「退出登录」描边胶囊 + 账号胶囊；
+//    抽屉含四项可见导航 + 账号入口 + 语言胶囊；打开抽屉锁 body 滚动。
+//  - 桌面 1440（对照 d01）：四项导航 + 「退出登录」描边胶囊 + 账号胶囊；
 //    分钟 chip 不再出现（R4）。
 //  - 全站 Footer（d05/m02）：联系 Dr Minna / 电话 / WhatsApp / 紧急一行。
+// 2026-12-25 产品负责人：顶部导航的「给疲惫的你」（/parent/audio）与「我的计划」
+// （/parent/plan）先隐藏——桌面顶栏与移动抽屉读的是同一份可见列表，两项都不渲染；
+// 只摘导航入口，路由 / 页面 / 首页页内链接保留。
+
+/** 顶栏 / 抽屉仍可见的四项（参考 d01 顺序）。 */
+const VISIBLE_NAV_LABELS = ['首页', '认识 Dr Minna', '育儿视频库', '实用工具箱']
+/** 先隐藏的两项：桌面顶栏与移动抽屉都不该再出现。 */
+const HIDDEN_NAV_LABELS = ['给疲惫的你', '我的计划']
 
 test.describe('A2 shell · mobile 390 (m01/m02)', () => {
   test.use({ viewport: { width: 390, height: 844 } })
@@ -24,7 +32,13 @@ test.describe('A2 shell · mobile 390 (m01/m02)', () => {
     await page.getByTestId('ph-drawer-toggle').click()
     const drawer = page.getByTestId('ph-drawer')
     await expect(drawer).toBeVisible()
-    await expect(drawer).toContainText('认识 Dr Minna')
+    // 抽屉与桌面顶栏共用同一份可见列表：四项在，先隐藏的两项不在。
+    for (const label of VISIBLE_NAV_LABELS) {
+      await expect(drawer.getByRole('button', { name: label, exact: true })).toBeVisible()
+    }
+    for (const label of HIDDEN_NAV_LABELS) {
+      await expect(drawer.getByRole('button', { name: label, exact: true })).toHaveCount(0)
+    }
     // 账号入口与语言胶囊进了抽屉底部（R3 的有意偏离，桌面保留胶囊）。
     await expect(drawer).toContainText('账号与数据')
     await expect(drawer.locator('.ph-langs')).toBeVisible()
@@ -73,15 +87,20 @@ test.describe('A2 shell · mobile 390 (m01/m02)', () => {
 test.describe('A2 shell · desktop 1440 (d01/d05)', () => {
   test.use({ viewport: { width: 1440, height: 900 } })
 
-  test('six reference nav items, 退出登录 outline pill, account capsule, no minutes chip', async ({ page, request }) => {
+  test('four visible nav items (给疲惫的你 / 我的计划 hidden), 退出登录 outline pill, account capsule, no minutes chip', async ({ page, request }) => {
     const { token } = await createConsentedParent(request)
     await setParentToken(page, token)
     await page.goto('/parent')
     await expect(page.locator('.ph-root')).toBeVisible()
 
     const nav = page.locator('.ph-nav')
-    for (const label of ['首页', '认识 Dr Minna', '育儿视频库', '给疲惫的你', '实用工具箱', '我的计划']) {
+    await expect(nav.locator('.ph-nav-link')).toHaveCount(VISIBLE_NAV_LABELS.length)
+    for (const label of VISIBLE_NAV_LABELS) {
       await expect(nav.locator('.ph-nav-link', { hasText: label })).toBeVisible()
+    }
+    // 2026-12-25：这两项先从导航隐藏（路由与页面保留，只是顶栏不再出现）。
+    for (const label of HIDDEN_NAV_LABELS) {
+      await expect(nav.locator('.ph-nav-link', { hasText: label })).toHaveCount(0)
     }
 
     // R3: the reference header has no account area, but our functions survive —
@@ -93,8 +112,8 @@ test.describe('A2 shell · desktop 1440 (d01/d05)', () => {
     // R4: minutes never render in the header anymore.
     await expect(page.getByTestId('ph-minutes')).toHaveCount(0)
 
-    // Fix round 1: the six-item nav must clear the locale pills (the A3
-    // capture caught 我的计划 touching 简/繁/EN at 1440).
+    // Fix round 1: the nav must clear the locale pills (the A3 capture caught
+    // 我的计划 touching 简/繁/EN at 1440).
     await expectNavClearOfLangs(page)
 
     // d05: the site footer sits under the page content.
@@ -114,8 +133,12 @@ test.describe('A2 shell · desktop 1280 (laptop tier)', () => {
     await page.goto('/parent')
     await expect(page.locator('.ph-root')).toBeVisible()
 
-    for (const label of ['首页', '认识 Dr Minna', '育儿视频库', '给疲惫的你', '实用工具箱', '我的计划']) {
+    await expect(page.locator('.ph-nav-link')).toHaveCount(VISIBLE_NAV_LABELS.length)
+    for (const label of VISIBLE_NAV_LABELS) {
       await expect(page.locator('.ph-nav-link', { hasText: label })).toBeVisible()
+    }
+    for (const label of HIDDEN_NAV_LABELS) {
+      await expect(page.locator('.ph-nav-link', { hasText: label })).toHaveCount(0)
     }
     await expect(page.getByTestId('ph-signout')).toBeVisible()
     await expect(page.getByTestId('ph-account')).toBeVisible()

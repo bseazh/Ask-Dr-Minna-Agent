@@ -6,6 +6,8 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { baseMessages } from '../../src/i18n/messages'
+// 命名空间导入：来源表 PARENT_NAV_SOURCE 缺失时逐条断言各自报红，而不是整份文件在导入处挂掉。
+import * as navItems from '../../src/components/parent/navItems'
 
 const frontendRoot = resolve(import.meta.dirname, '../..')
 const srcRoot = join(frontendRoot, 'src')
@@ -43,22 +45,34 @@ function walkSources(dir: string): string[] {
   return out
 }
 
-describe('A2 桌面 Header：参考站六项导航（d01）', () => {
+describe('A2 桌面 Header：参考站六项导航（d01），其中两项先隐藏', () => {
+  // 参考顺序的六项：来源表全部保留（认识 Dr Minna → about，给疲惫的你 → audio）。
   const NAV_PATHS = ['/parent', '/parent/about', '/parent/library', '/parent/audio', '/parent/toolbox', '/parent/plan']
+  // 2026-12-25 产品负责人：顶部的「给疲惫的你」「我的计划」先隐藏——只摘入口不删数据，
+  // 路由 / 页面 / 守卫 / 首页页内链接全部保留；恢复时只翻 hidden 标记。
+  const HIDDEN_PATHS = ['/parent/audio', '/parent/plan']
+  const VISIBLE_PATHS = ['/parent', '/parent/about', '/parent/library', '/parent/toolbox']
 
-  it('导航按参考顺序覆盖六项路由（认识 Dr Minna → about 占位，给疲惫的你 → audio）', () => {
-    let cursor = -1
-    for (const path of NAV_PATHS) {
-      const at = navItemsSrc.indexOf(`path: '${path}'`)
-      expect(at, `shared nav list missing ${path}`).toBeGreaterThan(cursor)
-      cursor = at
+  it('来源表仍是六项参考顺序，其中 audio / plan 带 hidden 标记、其余四项没有', () => {
+    const source = navItems.PARENT_NAV_SOURCE
+    expect(source.map(item => item.path)).toEqual(NAV_PATHS)
+    for (const item of source) {
+      expect(item.hidden, `${item.path} 的 hidden 标记`).toBe(HIDDEN_PATHS.includes(item.path))
     }
-    // 桌面 Header 与移动抽屉共用同一份列表（单一来源）。
+  })
+
+  it('PARENT_NAV_ITEMS 恰好是可见的四项：首页 / 认识 Dr Minna / 育儿视频库 / 实用工具箱', () => {
+    expect(navItems.PARENT_NAV_ITEMS.map(item => item.path)).toEqual(VISIBLE_PATHS)
+    // 可见列表由来源表过滤 hidden 得到（不是另抄一份，恢复时才不用改两处）。
+    expect(navItemsSrc).toMatch(/PARENT_NAV_ITEMS[^=]*=\s*PARENT_NAV_SOURCE\.filter\(/)
+  })
+
+  it('桌面 Header 与移动抽屉共用同一份可见列表（单一来源，两个组件本身不用改）', () => {
     expect(headerSrc).toContain('PARENT_NAV_ITEMS')
     expect(drawerSrc).toContain('PARENT_NAV_ITEMS')
   })
 
-  it('导航文案逐字取自参考 approved strings（zh）', () => {
+  it('导航文案逐字取自参考 approved strings（zh）——隐藏的两项文案也保留', () => {
     expect(zh('parent.header.navHome')).toBe('首页')
     expect(zh('parent.header.navAbout')).toBe('认识 Dr Minna')
     expect(zh('parent.header.navLibrary')).toBe('育儿视频库')
