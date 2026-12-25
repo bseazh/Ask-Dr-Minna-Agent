@@ -12,8 +12,10 @@ Transport only: every handler validates input shape, delegates to
 """
 from __future__ import annotations
 
+import csv
 import hashlib
 import hmac
+import io
 import os
 import re
 from datetime import date
@@ -27,12 +29,22 @@ from minna.db.adapters import get_storage
 from minna.domains.safety_admin import service
 from minna.domains.safety_admin.persistence import DEFAULT_ALERT_THRESHOLD, ServiceError
 from minna.shared.contracts import EMERGENCY_COPY, ActorContext, AlertStatus, UserRole
+from minna.shared.csv_safety import escape_csv_cell
 from minna.shared.deps import get_store, require_consented_parent, require_roles
 from minna.shared.store import StateStore, utc_now_iso
 
 router = APIRouter(tags=["domain:safety_admin"])
 
 INTERNAL_TOKEN_HEADER = "X-Internal-Token"
+
+# RF4 (D-F26-4 + 同类审计新发现): sanity upper bounds for the two ops-facing
+# integer knobs. They are worklist/display knobs, not unbounded counters —
+# anything above these is a typo or abuse and answers 422 before any write.
+# Placed on the router (not contracts.py) because both guard sites live here,
+# the constants are safety_admin-domain-only, and the concurrent-track file
+# ownership keeps this task inside safety_admin/router.py.
+MAX_ALERT_THRESHOLD = 100000
+MAX_MEMBER_CAP = 100000
 
 
 class EmergencyTriggerRequest(BaseModel):
@@ -513,10 +525,15 @@ def set_school_alert_threshold(
     payload: AlertThresholdUpdate,
     actor: ActorContext = Depends(require_roles(UserRole.OPS)),
 ):
-    if payload.alert_threshold is not None and payload.alert_threshold < 1:
+    if payload.alert_threshold is not None and not (
+        1 <= payload.alert_threshold <= MAX_ALERT_THRESHOLD
+    ):
         raise HTTPException(
             status_code=422,
-            detail={"code": "INVALID_THRESHOLD", "message": "阈值必须是不小于 1 的整数。"},
+            detail={
+                "code": "INVALID_THRESHOLD",
+                "message": f"阈值必须是不小于 1 且不超过 {MAX_ALERT_THRESHOLD} 的整数。",
+            },
         )
     if not service.set_school_alert_threshold(school_id, payload.alert_threshold):
         raise HTTPException(
@@ -650,10 +667,15 @@ def update_school_pilot(
             status_code=422,
             detail={"code": "INVALID_PAUSED", "message": "paused 必须是布尔值。"},
         )
-    if "member_cap" in provided and effective_cap is not None and effective_cap < 1:
+    if "member_cap" in provided and effective_cap is not None and not (
+        1 <= effective_cap <= MAX_MEMBER_CAP
+    ):
         raise HTTPException(
             status_code=422,
-            detail={"code": "INVALID_MEMBER_CAP", "message": "人数上限必须是不小于 1 的整数。"},
+            detail={
+                "code": "INVALID_MEMBER_CAP",
+                "message": f"人数上限必须是不小于 1 且不超过 {MAX_MEMBER_CAP} 的整数。",
+            },
         )
 
     if not service.persistence.update_school_pilot(
@@ -679,23 +701,49 @@ def export_school_summary_csv(
     actor: ActorContext = Depends(require_roles(UserRole.OPS, UserRole.REVIEWER)),
     store: StateStore = Depends(get_store),
 ):
-    """The same numbers as ``/summary`` as CSV for the ops reports archive."""
+    """The same numbers as ``/summary`` as CSV for the ops reports archive.
+
+    D-F26-1/2: rows are written through ``csv.writer`` and every cell goes
+    through ``escape_csv_cell`` (the writer handles RFC quoting, the helper
+    neutralises formula-injection leading chars such as ``= + - @`` with a
+    ``'`` prefix) — school ids come from ops-editable data, so a crafted id
+    must not survive into a spreadsheet as a live formula. Header and the 9
+    columns stay byte-identical to the previous hand-rolled format
+    (``lineterminator="\\n"`` keeps the wire format unchanged).
+    """
     summary: dict[str, dict[str, Any]] = service.school_summary(store)
-    lines = [
-        "school_id,parent_count,session_count,billable_seconds,"
-        "manual_topup_seconds,manual_topup_count,open_alert_count,"
-        "alert_threshold,over_threshold"
-    ]
+    buffer = io.StringIO()
+    writer = csv.writer(buffer, lineterminator="\n")
+    writer.writerow(
+        [
+            "school_id",
+            "parent_count",
+            "session_count",
+            "billable_seconds",
+            "manual_topup_seconds",
+            "manual_topup_count",
+            "open_alert_count",
+            "alert_threshold",
+            "over_threshold",
+        ]
+    )
     for school_id in sorted(summary):
         row = summary[school_id]
-        lines.append(
-            f"{school_id},{row['parent_count']},{row['session_count']},"
-            f"{row['billable_seconds']},{row['manual_topup_seconds']},"
-            f"{row['manual_topup_count']},{row['open_alert_count']},"
-            f"{row['alert_threshold']},{'true' if row['over_threshold'] else 'false'}"
+        writer.writerow(
+            [
+                escape_csv_cell(school_id),
+                escape_csv_cell(row["parent_count"]),
+                escape_csv_cell(row["session_count"]),
+                escape_csv_cell(row["billable_seconds"]),
+                escape_csv_cell(row["manual_topup_seconds"]),
+                escape_csv_cell(row["manual_topup_count"]),
+                escape_csv_cell(row["open_alert_count"]),
+                escape_csv_cell(row["alert_threshold"]),
+                escape_csv_cell("true" if row["over_threshold"] else "false"),
+            ]
         )
     return PlainTextResponse(
-        content="\n".join(lines) + "\n",
+        content=buffer.getvalue(),
         media_type="text/csv; charset=utf-8",
         headers={"Content-Disposition": 'attachment; filename="school-summary.csv"'},
     )
