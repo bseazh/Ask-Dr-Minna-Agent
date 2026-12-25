@@ -347,12 +347,15 @@ function friendlyRegisterError(error: unknown): string {
             <form v-if="mode === 'password'" class="login-form" @submit.prevent="submitPasswordLogin">
               <label class="field">
                 <span class="field-label">{{ t('parent.login.accountLabel') }}</span>
+                <!-- 手机号 / 邮箱双用（D2）：不得设 inputmode=tel/numeric —— 手机上会弹
+                     电话键盘只剩数字，邮箱没法输（2026-12-25 用户实测）；也不能缺
+                     autocapitalize=none，否则 iOS 会把邮箱首字母自动大写。 -->
                 <input
                   v-model="account"
                   type="text"
-                  inputmode="tel"
                   :placeholder="t('parent.login.accountPlaceholderPlain')"
                   autocomplete="username"
+                  autocapitalize="none"
                   class="field-input"
                 >
                 <span class="field-hint">{{ t('parent.login.accountHintPlain') }}</span>

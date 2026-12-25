@@ -131,6 +131,23 @@ describe('B2 login 页（d06/m03 逐字文案、token 纪律与 D2 结构）', (
     expect(pageSource).not.toContain("t('parent.login.phoneLabel')")
   })
 
+  it('账号框是手机号/邮箱双用，不得强迫数字键盘（2026-12-25 用户实测：inputmode=tel 让手机只剩数字、邮箱没法输）', () => {
+    // 密码登录表单的账号 input 块（从 v-model 到 label 结束）。
+    const block = pageSource.slice(
+      pageSource.indexOf('v-model="account"'),
+      pageSource.indexOf("t('parent.login.accountHintPlain')"),
+    )
+    expect(block).not.toMatch(/inputmode="(?:tel|numeric)"/)
+    expect(block).toMatch(/type="text"/)
+    expect(block).toMatch(/autocapitalize="none"/)
+    // 注册页手机号框不受影响：它只收手机号，就该保持数字键盘。
+    const regBlock = pageSource.slice(
+      pageSource.indexOf('v-model="regPhone"'),
+      pageSource.indexOf('v-model="regPassword"'),
+    )
+    expect(regBlock).toMatch(/inputmode="numeric"/)
+  })
+
   it('D2 结构：注册入口在说明行下（联系学校获取邀请码），blob 照片用 d06/m03 双裁剪', () => {
     expect(pageSource).toContain("t('parent.login.registerAsk')")
     expect(pageSource).toContain("t('parent.login.registerInvite')")
