@@ -31,15 +31,17 @@ test('parent home: cream header with reference nav, minutes hero and sign-out pi
   await setParentToken(page, token)
   await page.goto('/parent')
 
-  // Header (A2): brand returns home, nav covers the six reference destinations,
+  // Header (A2): brand returns home, nav covers the reference destinations,
   // the 退出登录 outline pill + account capsule are visible (R3), and the
   // minutes badge is gone from the bar (R4).
+  // 2026-12-25：顶栏的「给疲惫的你」「我的计划」先隐藏，可见导航由六项变四项
+  // （路由与页面保留，见 10-shell.spec.ts）。
   await expect(page.locator('.ph-root')).toBeVisible()
   await expect(page.getByTestId('ph-minutes')).toHaveCount(0)
   await expect(page.getByTestId('ph-signout')).toBeVisible()
   await expect(page.getByTestId('ph-account')).toBeVisible()
   const navLinks = page.locator('.ph-nav-link')
-  await expect(navLinks).toHaveCount(6)
+  await expect(navLinks).toHaveCount(4)
 
   // B1 (D3): the quick-ask bar is gone — the eight fixed reference tiles and
   // the minutes hero remain the home's interactive surface.

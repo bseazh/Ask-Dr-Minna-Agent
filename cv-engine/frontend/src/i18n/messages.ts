@@ -73,6 +73,9 @@ export const baseMessages = {
       minutes: '分钟',
       signingIn: '登录中…',
       titleLabel: '标题',
+      // 2026-12-25：公共「取消」。ParentHeader 两处弹层一直在引用 u.cancel 却从未入词典
+      //（按钮实际渲染成字面量 u.cancel），这次随「聊聊」选择框的取消按钮一并补上。
+      cancel: '取消',
     },
     parent: {
       // C4 manuals: 使用说明页（参考 07_WEBSITE d22–d26 / m16–m20）的界面文案。
@@ -253,6 +256,17 @@ export const baseMessages = {
         guideAnother: '听另一段录音',
         guideTalk: '和 Dr Minna 聊聊',
         guideHome: '返回首页',
+      },
+      talkMode: {
+        // 2026-12-25 产品负责人定案：「和 Dr Minna 聊聊」先选模式（全站四个同名按钮弹同一个
+        // 选择框）。zh 逐字；繁/EN 按现有翻译惯例。取消按钮复用 u.cancel。
+        title: '想怎么和 Dr Minna 聊聊？',
+        kicker: '数字人视频通话用面对面分钟 · 语音对话免费',
+        avatar: '数字人视频通话',
+        avatarSub: '看得到 Dr Minna · 用面对面分钟',
+        voice: '语音对话',
+        voiceSub: '免费 · 不扣分钟',
+        usedUp: '本月面对面分钟已用完',
       },
       toolbox: {
         title: '实用工具箱',
@@ -1411,6 +1425,9 @@ export const baseMessages = {
       minutes: 'min',
       signingIn: 'Signing in…',
       titleLabel: 'Title',
+      // 2026-12-25: the shared cancel label (ParentHeader's sheets already referenced
+      // u.cancel without a dictionary entry; the talk-mode chooser reuses it).
+      cancel: 'Cancel',
     },
     parent: {
       // C4 manuals: how-to page chrome (07_WEBSITE d22–d26 / m16–m20). The
@@ -1591,6 +1608,17 @@ export const baseMessages = {
         guideAnother: 'Play another recording',
         guideTalk: '和 Dr Minna 聊聊',
         guideHome: '返回首页',
+      },
+      talkMode: {
+        // 2026-12-25: the "talk with Dr Minna" mode chooser (every 「和 Dr Minna 聊聊」
+        // button opens the same sheet). Cancel reuses u.cancel.
+        title: 'How would you like to talk with Dr Minna?',
+        kicker: 'Video calls use face-to-face minutes · Voice chat is free',
+        avatar: 'Video call with the avatar',
+        avatarSub: 'See Dr Minna · uses face-to-face minutes',
+        voice: 'Voice chat',
+        voiceSub: 'Free · no minutes used',
+        usedUp: 'Your face-to-face minutes are used up for this month',
       },
       toolbox: {
         title: '实用工具箱',
@@ -2748,6 +2776,7 @@ export const baseMessages = {
       minutes: '分鐘',
       signingIn: '登入中…',
       titleLabel: '標題',
+      cancel: '取消',
     },
     parent: {
       // C4 manuals: 使用說明頁（參考 07_WEBSITE d22–d26 / m16–m20）的介面文案。
@@ -2921,6 +2950,16 @@ export const baseMessages = {
         guideAnother: '聽另一段錄音',
         guideTalk: '和 Dr Minna 聊聊',
         guideHome: '返回首頁',
+      },
+      talkMode: {
+        // 2026-12-25：「和 Dr Minna 聊聊」先選模式（全站四個同名按鈕彈同一個選擇框）。
+        title: '想怎麼和 Dr Minna 聊聊？',
+        kicker: '數字人視訊通話用面對面分鐘 · 語音對話免費',
+        avatar: '數字人視訊通話',
+        avatarSub: '看得到 Dr Minna · 用面對面分鐘',
+        voice: '語音對話',
+        voiceSub: '免費 · 不扣分鐘',
+        usedUp: '本月面對面分鐘已用完',
       },
       toolbox: {
         title: '實用工具箱',

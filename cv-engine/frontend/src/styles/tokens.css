@@ -86,6 +86,9 @@
 
   /* ---- 阴影 ---- */
   --shadow-card: 0 8px 24px rgba(120, 100, 70, 0.1); /* 卡片柔阴影（暖褐，m08 卡片采样） */
+  /* ---- 居中弹层（A2 外壳弹层同款：ParentHeader「改密码 / 撤回知情同意」弹层现用值） ---- */
+  --color-veil: rgba(27, 43, 34, 0.32); /* 弹层遮罩（深色半透明；移动抽屉遮罩同值） */
+  --shadow-sheet: 0 24px 60px rgba(27, 67, 50, 0.24); /* 弹层卡片投影 */
 
   /* ---- C2 about（d07-about 采样：联系浅灰绿条 + 返回钮） ---- */
   --color-about-strip: #b4bfb0; /* 「联系 Dr Minna」浅灰绿条（d07.contact） */
