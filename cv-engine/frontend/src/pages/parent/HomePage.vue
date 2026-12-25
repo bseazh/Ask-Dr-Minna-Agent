@@ -12,6 +12,8 @@
 //     /parent/manual-schedule（占位）、/parent/toolbox、/parent/checklist（占位）。
 //   D3：快捷提问条整体移除（参考没有；文字入口在导航/聊天页）。
 //   d05/m02 页脚：App.vue 统一挂 SiteFooter，页面自身不再有页脚。
+//   分钟卡主按钮「和 Dr Minna 聊聊」：先弹模式选择框（TalkModeChooser，全站四个同名
+//     按钮共用同一个），不再自动分流——见下方 openTalk 注释。
 // 断点：与 A2 壳同源，<1280px 一律移动版式（汉堡头），≥1280px 桌面版式——
 // 不再出现「汉堡头 + 桌面身」的错配（AM8）。
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
@@ -26,6 +28,8 @@ import {
 } from '../../services/catalog'
 import type { ParentApiError } from '../../services/parentAuth'
 import ParentHeader from '../../components/parent/ParentHeader.vue'
+import TalkModeChooser from '../../components/parent/TalkModeChooser.vue'
+import { talkModeTarget, type TalkMode } from '../../utils/talkMode'
 // 参考资产（A1 拷入 src/assets/ref，保留参考原名）。
 import d01PortraitUrl from '../../assets/ref/d01-portrait.jpg'
 import m01PortraitUrl from '../../assets/ref/m01-portrait.jpg'
@@ -112,11 +116,20 @@ async function load(): Promise<void> {
   }
 }
 
-// Prototype decision: with face-to-face minutes left the talk button opens
-// the L3 avatar call prep; at zero it degrades to the free L2 voice page
-// (约束 7：功能不砍——参考稿只画了有分钟的样子，0 分钟时 call-prep 进不去)。
+// 「和 Dr Minna 聊聊」先弹模式选择框（产品负责人定案 2026-12-25）：数字人视频通话 /
+// 语音对话由家长自己选，选完再跳转（onTalkSelect）。
+// 下线：原来的「有分钟去 /parent/call-prep、0 分钟直接去 /parent/voice」自动分流——
+// 分钟用完时选择框照常弹出，数字人置灰并写明原因，语音恒可点（判定在 utils/talkMode）。
+// 分钟数取目录接口的 remaining_seconds；目录还没加载出来时为 null = 未知，不置灰。
+const talkOpen = ref(false)
+const talkSeconds = computed(() => catalog.value?.remaining_seconds ?? null)
+
 function openTalk(): void {
-  void router.push(remaining.value > 0 ? '/parent/call-prep' : '/parent/voice')
+  talkOpen.value = true
+}
+
+function onTalkSelect(mode: TalkMode): void {
+  void router.push(talkModeTarget(mode))
 }
 
 function openPlan(): void {
@@ -273,6 +286,14 @@ onBeforeUnmount(() => {
         </div>
       </section>
     </template>
+
+    <!-- 「和 Dr Minna 聊聊」模式选择框：全站四个同名按钮共用的同一个组件（遮罩居中）。 -->
+    <TalkModeChooser
+      :open="talkOpen"
+      :remaining-seconds="talkSeconds"
+      @close="talkOpen = false"
+      @select="onTalkSelect"
+    />
   </main>
 </template>
 

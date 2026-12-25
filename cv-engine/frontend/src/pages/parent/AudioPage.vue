@@ -13,9 +13,14 @@
 // (fetch play URL → expand → autoplay on ?item= deep link → ended guide card
 // with 听另一段录音/聊聊/回首页), the real catalog data, loading/error/empty
 // states and the ledger read for the quota line all behave exactly as before.
+// 「和 Dr Minna 聊聊」（quota 条按钮 + 听完引导卡按钮）自 2026-12-25 起先弹模式选择框
+// （TalkModeChooser，产品负责人定案，全站四个同名按钮共用同一个），选完再跳转；
+// 剩余分钟取账本的 remainingSeconds（拿不到为 null = 未知，不置灰）。
 import { computed, nextTick, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
+import TalkModeChooser from '../../components/parent/TalkModeChooser.vue'
+import { talkModeTarget, type TalkMode } from '../../utils/talkMode'
 // 参考资产（A1 拷入 src/assets/ref，保留参考原名）：桌面全屏照片 + 移动顶图。
 import heroDesktopUrl from '../../assets/ref/d13-bg.jpg'
 import heroMobileUrl from '../../assets/ref/m09-photo.jpg'
@@ -121,8 +126,20 @@ function guideAnother(): void {
   close()
 }
 
+// 「和 Dr Minna 聊聊」两处入口（听完引导卡 guideTalk / quota 条 openTalk）都只打开
+// 模式选择框；下线原来的直接跳去通话准备页（call-prep）。
+const talkOpen = ref(false)
+
 function guideTalk(): void {
-  void router.push('/parent/call-prep')
+  talkOpen.value = true
+}
+
+function openTalk(): void {
+  talkOpen.value = true
+}
+
+function onTalkSelect(mode: TalkMode): void {
+  void router.push(talkModeTarget(mode))
 }
 
 function guideHome(): void {
@@ -135,10 +152,6 @@ function goBack(): void {
   const back = (window.history.state as { back?: string } | null)?.back
   if (back) router.back()
   else void router.push('/parent')
-}
-
-function goCallPrep(): void {
-  void router.push('/parent/call-prep')
 }
 
 onMounted(() => {
@@ -268,10 +281,18 @@ onMounted(() => {
             <span class="quota-post is-desktop">{{ t('parent.plan.quotaPost') }}</span>
             <span class="is-mobile">{{ t('parent.plan.minutesLeft', { n: quotaMinutes }) }}</span>
           </p>
-          <button type="button" class="chat-cta" @click="goCallPrep">
+          <button type="button" class="chat-cta" @click="openTalk">
             {{ t('parent.audio.guideTalk') }}
           </button>
         </div>
+
+        <!-- 「和 Dr Minna 聊聊」模式选择框：全站四个同名按钮共用的同一个组件（遮罩居中）。 -->
+        <TalkModeChooser
+          :open="talkOpen"
+          :remaining-seconds="remainingSeconds"
+          @close="talkOpen = false"
+          @select="onTalkSelect"
+        />
       </template>
     </div>
   </main>

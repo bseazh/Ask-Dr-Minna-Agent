@@ -91,9 +91,13 @@ const PINNED_LEAF_COUNTS: Record<(typeof LOCALES)[number], number> = {
   //   ComingSoonPage 占位页下线后零引用，删除前全仓 grep 复核，三语同步；
   //   钉数为单 locale 计，故每个 locale 各减 1）
   //   → 1177 - 1 = 1176.
-  'zh-CN': 1176,
-  'en-US': 1176,
-  'zh-TW': 1176,
+  // Talk-mode chooser (2026-12-25): +7 parent.talkMode.*（title/kicker/avatar/
+  //   avatarSub/voice/voiceSub/usedUp，「想怎么和 Dr Minna 聊聊？」选择框三语同步）
+  //   +1 u.cancel（ParentHeader 两处弹层一直在引用却从未入词典的公共「取消」，
+  //   选择框的取消按钮复用它；实测三语 u 块都没有这个键）→ 1176 + 8 = 1184.
+  'zh-CN': 1184,
+  'en-US': 1184,
+  'zh-TW': 1184,
 }
 
 /** Dot-joined paths of every leaf (non-object) value, e.g. `chat.task.status.running`. */

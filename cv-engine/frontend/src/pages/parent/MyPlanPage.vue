@@ -9,10 +9,16 @@
 // The greeting is 「你好，{nickname}。」 with the nickname B3 stored on
 // consent/accept (GET /consent/latest hands it back); without one it falls
 // back to 「你好。」. Site header/footer stay (d16/m12 carry the same shell).
+//
+// 人像卡 CTA「和 Dr Minna 聊聊」：先弹模式选择框（TalkModeChooser，产品负责人定案
+// 2026-12-25，全站四个同名按钮共用同一个），选完再跳转；剩余分钟取账本的
+// remainingSeconds（拿不到为 null = 未知，不置灰）。
 import { computed, onMounted, ref } from 'vue'
 import ParentHeader from '../../components/parent/ParentHeader.vue'
+import TalkModeChooser from '../../components/parent/TalkModeChooser.vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
+import { talkModeTarget, type TalkMode } from '../../utils/talkMode'
 // 参考资产（A1 拷入 src/assets/ref，保留参考原名）：d16/m12 人像 + 装饰叶。
 import portraitDesktopUrl from '../../assets/ref/d16-portrait.jpg'
 import portraitMobileUrl from '../../assets/ref/m12-portrait.jpg'
@@ -183,8 +189,15 @@ function reportTitle(report: SessionReportListItem): string {
   return t('parent.plan.notesFailed')
 }
 
-function goCallPrep(): void {
-  void router.push('/parent/call-prep')
+const talkOpen = ref(false)
+
+// 不再直接去 /parent/call-prep：先让家长在「数字人视频通话 / 语音对话」里选。
+function openTalk(): void {
+  talkOpen.value = true
+}
+
+function onTalkSelect(mode: TalkMode): void {
+  void router.push(talkModeTarget(mode))
 }
 
 onMounted(() => {
@@ -280,11 +293,19 @@ onMounted(() => {
             <img class="portrait is-mobile" :src="portraitMobileUrl" alt="">
           </div>
           <p class="portrait-caption">{{ t('parent.plan.caption') }}</p>
-          <button type="button" class="chat-cta" @click="goCallPrep">
+          <button type="button" class="chat-cta" @click="openTalk">
             {{ t('parent.audio.guideTalk') }}
           </button>
         </aside>
       </div>
+
+      <!-- 「和 Dr Minna 聊聊」模式选择框：全站四个同名按钮共用的同一个组件（遮罩居中）。 -->
+      <TalkModeChooser
+        :open="talkOpen"
+        :remaining-seconds="remainingSeconds"
+        @close="talkOpen = false"
+        @select="onTalkSelect"
+      />
 
       <!-- 现有完整行动方案列表 + 复盘笔记历史（约束 7 保留），折叠收起。 -->
       <details class="archive">

@@ -10,13 +10,16 @@
 //   d12/m08 播放态（同页展开，点击卡片即播）：页题（桌面在播放器上方居中 /
 //     移动在播放器下方）+ 16:9 真播放器（真实 <video controls>，不裁内容）+
 //     「提示卡」（配套提示=课程 summary，缺省用 texts/d12 的通用提示逐字）+
-//     主按钮「和 Dr Minna 聊聊」→ /parent/call-prep（0 分钟回退 /parent/voice，
-//     与 HomePage 同规）+「下一支视频」描边钮（d12）+ m08 行卡（移动端）+
-//     分钟小字（d12/m08 caption，{n}=真实 remaining_seconds）。
+//     主按钮「和 Dr Minna 聊聊」→ 先弹模式选择框（TalkModeChooser，与 HomePage 同一个
+//     组件；原「→ call-prep，0 分钟回退 voice」的自动分流已下线）+「下一支视频」描边钮
+//     （d12）+ m08 行卡（移动端）+ 分钟小字（d12/m08 caption，{n}=真实 remaining_seconds）。
+//     看完引导卡（guide-card）里的「和 Dr Minna 聊聊」同样弹这个选择框。
 //   播放结束的 Dr Minna 邀请卡（guide-card，wave7 逐字钉死）保留原位。
 //   WP3b 文章条保留（token 换色）。断点与 A2 壳同源：≥1280 桌面版式。
 import { computed, nextTick, onMounted, ref } from 'vue'
 import ParentHeader from '../../components/parent/ParentHeader.vue'
+import TalkModeChooser from '../../components/parent/TalkModeChooser.vue'
+import { talkModeTarget, type TalkMode } from '../../utils/talkMode'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import {
@@ -245,10 +248,19 @@ function guideStay(): void {
   stopPlayback()
 }
 
-// 主聊天入口 → /parent/call-prep（参考 d12/m08 主按钮）；0 分钟时 call-prep
-// 进不去，按 HomePage 同一规约回退免费 /parent/voice（约束 7：不砍功能）。
+// 「和 Dr Minna 聊聊」（提示卡主按钮 + 看完引导卡按钮）先弹模式选择框（产品负责人定案
+// 2026-12-25），选完再跳转（onTalkSelect）。
+// 下线：原来按 remaining 自动分流的「有分钟去 /parent/call-prep、0 分钟回退 /parent/voice」
+// ——分钟用完时选择框照常弹出，数字人置灰并写明原因，语音恒可点（判定在 utils/talkMode）。
+const talkOpen = ref(false)
+const talkSeconds = computed(() => catalog.value?.remaining_seconds ?? null)
+
 function openTalk(): void {
-  void router.push(remaining.value > 0 ? '/parent/call-prep' : '/parent/voice')
+  talkOpen.value = true
+}
+
+function onTalkSelect(mode: TalkMode): void {
+  void router.push(talkModeTarget(mode))
 }
 
 function guideHome(): void {
@@ -484,6 +496,14 @@ onMounted(() => {
         </section>
       </template>
     </main>
+
+    <!-- 「和 Dr Minna 聊聊」模式选择框：全站四个同名按钮共用的同一个组件（遮罩居中）。 -->
+    <TalkModeChooser
+      :open="talkOpen"
+      :remaining-seconds="talkSeconds"
+      @close="talkOpen = false"
+      @select="onTalkSelect"
+    />
   </div>
 </template>
 
