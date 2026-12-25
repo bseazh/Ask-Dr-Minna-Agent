@@ -5049,7 +5049,7 @@
           "domain:safety_admin"
         ],
         "summary": "学校汇总导出 CSV（与 summary 同源的计数；无任何 PII）",
-        "description": "The same numbers as ``/summary`` as CSV for the ops reports archive.",
+        "description": "The same numbers as ``/summary`` as CSV for the ops reports archive.\n\nD-F26-1/2: rows are written through ``csv.writer`` and every cell goes\nthrough ``escape_csv_cell`` (the writer handles RFC quoting, the helper\nneutralises formula-injection leading chars such as ``= + - @`` with a\n``'`` prefix) — school ids come from ops-editable data, so a crafted id\nmust not survive into a spreadsheet as a live formula. Header and the 9\ncolumns stay byte-identical to the previous hand-rolled format\n(``lineterminator=\"\\n\"`` keeps the wire format unchanged).",
         "operationId": "export_school_summary_csv_api_v1_admin_schools_summary_export_get",
         "parameters": [
           {

@@ -19,6 +19,7 @@ const { t } = useI18n()
 const rows = ref<SchoolEvalRow[]>([])
 const loading = ref(false)
 const loadError = ref('')
+const exporting = ref(false)
 const exportNote = ref('')
 const exportError = ref('')
 
@@ -47,6 +48,8 @@ async function refresh(): Promise<void> {
 }
 
 async function downloadCsv(): Promise<void> {
+  if (exporting.value) return // in-flight guard: a second click must not fire a second export
+  exporting.value = true
   exportError.value = ''
   exportNote.value = ''
   try {
@@ -63,6 +66,8 @@ async function downloadCsv(): Promise<void> {
     const apiError = error as SafetyApiError
     exportError.value =
       apiError.status === 401 ? t('u.sessionExpired') : t('admin.evalData.exportFailed')
+  } finally {
+    exporting.value = false
   }
 }
 
@@ -89,7 +94,7 @@ onMounted(async () => {
             type="button"
             class="primary-button"
             data-testid="eval-export"
-            :disabled="loading"
+            :disabled="loading || exporting"
             @click="downloadCsv"
           >
             {{ t('admin.evalData.export') }}
