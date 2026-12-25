@@ -61,7 +61,7 @@
 - [ ] Step 2 红 → Step 3 实现 → Step 4 绿 → Step 5 变异（去掉 `-` 前缀判断 → `-3` 用例红）→ 复原。
 - [ ] Step 6 快闸 + 提交 `feat(shared): CSV formula-injection escape helper (via TDD)`。
 
-### Task A: survey_eval 通道（并发一）：reviewer 放行 / CSV 转义落地 / 空导出 / 窗口边界 + KI-23 / 重生成频控与真实审计
+### Task 1A: survey_eval 通道（并发一）：reviewer 放行 / CSV 转义落地 / 空导出 / 窗口边界 + KI-23 / 重生成频控与真实审计
 
 **Files:** Modify: `minna-core/minna/domains/survey_eval/{service,router}.py`、`minna/db/models.py`（SurveyParticipation 加 updated_at）、Create: `alembic/versions/20261225_0015_survey_updated_at.py`；Test: `tests/domains/test_survey_eval.py`
 
@@ -80,7 +80,7 @@
 - [ ] Step 5 变异（三处：去 CSV 转义 → b 红；冷却改 0 → e 的 429 断言红；`regenerated` 改回恒 False → e 审计断言红）→ 复原绿。
 - [ ] Step 6 快闸 + openapi --check + 提交 `feat(survey_eval): F25/F-前后测 — reviewer read access, CSV escaping, window boundaries on +8, regenerate cooldown with truthful audit (via TDD)`。
 
-### Task B: safety_admin 通道（并发二）：学校 CSV 重写 + 转义 / 阈值与人数上限 / 固定话术逐字钉
+### Task 2B: safety_admin 通道（并发二）：学校 CSV 重写 + 转义 / 阈值与人数上限 / 固定话术逐字钉
 
 **Files:** Modify: `minna-core/minna/domains/safety_admin/router.py`（CSV 重写 + 两处上限）、`cv-engine/frontend/src/pages/admin/EvalDataPage.vue`（导出防连点一行修：`exporting` ref + 按钮绑定，仿 AccountDataPage 的 `issuingKind` 模式；vitest 无法测页面组件——真机验收覆盖并在报告注明）；Test: `tests/domains/test_school_summary_threshold.py`、Create: `tests/domains/test_fixed_copy_pins.py`
 
@@ -96,7 +96,7 @@
 - [ ] Step 5 变异：转义去掉 → a 红；上限去掉 → b/c 红；EMERGENCIES 任一话术加「已通知您」→ d 的无宣称断言红。复原绿。
 - [ ] Step 6 快闸 + openapi --check + 提交 `fix(safety_admin): F26 D-F26-1/2/4 — school CSV via csv.writer with formula escaping, threshold/member_cap upper bounds, verbatim copy pins (via TDD)`。
 
-### Task C: F24 备份演练（并发三）：--restore-from + 完整性预检 + 损坏拒绝测试 + 完整复跑 + 值守手册纠偏
+### Task 3C: F24 备份演练（并发三）：--restore-from + 完整性预检 + 损坏拒绝测试 + 完整复跑 + 值守手册纠偏
 
 **Files:** Modify: `minna-core/scripts/pg_backup_restore_drill.sh`、`docs/22_值守手册.md`；Create: `tests/test_backup_drill.py`（位置按 tests/ 布局核对）
 
@@ -112,7 +112,7 @@
 - [ ] Step 5 变异（去掉 `pg_restore -l` 预检 → 损坏用例红在 pg_restore 阶段而非预检文案——两段文案不同可区分）→ 复原。
 - [ ] Step 6 docs/22 四处纠偏 + 快闸 + 提交 `fix(drill): F24 D-F24-1 — --restore-from with integrity precheck, corrupt backup aborts cleanly; manual drift fixes (via TDD)`。
 
-### Task D: 文档回填 + 证据 + 收尾（串行，最后）
+### Task 4D: 文档回填 + 证据 + 收尾（串行，最后）
 
 **Files:** Modify: `specs/safety-alerts`（如有话术/CSV AC）、`specs/survey_eval`（如无 spec 集——动手前看 specs/ 是否有该域；无则按周四模式放 safety-alerts 或新建）、`docs/requirements/`、`docs/07_验收对照表.md`（4 条人工验收：F25 连点导出（浏览器防连点已修+真机待验）、F26 阈值刷新、前后测明文一次、F24 值守五步）、`docs/reports/sdd-tdd/known-issues.md`（登记审计新发现：F26 CSV 序列化脆弱（本批修）、审计 sz_pilot 归属、/survey 非家长角色可通行、阈值 PATCH 无审计、EvalDataPage 连点（本批修前端一行）、drill 脚本 bash≥4 依赖、手册漂移其余项）、`docs/reports/milestone-1/report.md` 总表、三份/四份功能记录（F25/F26/前后测/F24——更新既有 features 目录或新建，照六栏）
 
