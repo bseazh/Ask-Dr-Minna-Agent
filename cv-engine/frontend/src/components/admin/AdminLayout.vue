@@ -357,8 +357,15 @@ function signOut(): void {
   min-width: 0;
   padding: 22px 28px 36px;
 }
+</style>
 
-/* Wide tables inside any workbench page */
+<style>
+/* Wide tables inside any workbench page — global ON PURPOSE: `.wb-table`
+   markup lives in the routed pages (slot content of this layout), and scoped
+   selectors never reach slot-rendered elements. Round 3 (ui-align
+   20261224): these rules previously sat in the scoped block above, so every
+   admin table silently lost them — no cell padding, no table width, adjacent
+   columns colliding. Tokens follow the C5/admin tables (alerts/proofs). */
 .wb-table {
   width: 100%;
   border-collapse: collapse;
@@ -368,8 +375,8 @@ function signOut(): void {
 
 .wb-table th,
 .wb-table td {
-  border-bottom: 1px solid var(--color-border);
-  padding: 10px 14px;
+  border-bottom: 1px solid var(--color-admin-row-line);
+  padding: 11px 14px;
   text-align: left;
   vertical-align: middle;
 }
@@ -378,13 +385,25 @@ function signOut(): void {
   font-size: 10.5px;
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  color: var(--color-secondary);
+  color: var(--color-admin-text-secondary);
   font-weight: 500;
-  background: var(--color-panel);
+  background: var(--color-admin-thead-bg);
   white-space: nowrap;
 }
 
 .wb-table tbody tr:hover {
-  background: var(--color-panel);
+  background: var(--color-admin-row-hover);
+}
+
+/* Round 3 long-text baseline: badges never wrap mid-glyph and stacked badges
+   in one status cell keep a visible gap. Per-column min/max widths and
+   ellipsis live in each page's scoped styles next to its column classes. */
+.wb-table td .tag,
+.wb-table td .badge {
+  white-space: nowrap;
+}
+
+.wb-table td .tag + .tag {
+  margin-left: 6px;
 }
 </style>

@@ -442,7 +442,7 @@ function contentTitle(item: AdminCatalogItem): string {
                 @click="pickContent(item)"
               >
                 <span class="content-head">
-                  <span class="content-title">{{ contentTitle(item) }}</span>
+                  <span class="content-title" :title="contentTitle(item)">{{ contentTitle(item) }}</span>
                   <span v-if="item.self_review" class="tag tag--grey">{{ t('admin.status.selfReview') }}</span>
                 </span>
                 <span class="content-meta">
@@ -640,6 +640,7 @@ function contentTitle(item: AdminCatalogItem): string {
   font-size: 13.5px;
   font-weight: 600;
   color: var(--color-admin-heading);
+  overflow-wrap: anywhere;
 }
 
 .pending-meta {
@@ -991,6 +992,7 @@ function contentTitle(item: AdminCatalogItem): string {
 }
 
 .content-title {
+  min-width: 0;
   font-size: 13.5px;
   font-weight: 600;
   color: var(--color-admin-heading);

@@ -1418,10 +1418,10 @@ function catalogReviewTone(item: AdminCatalogItem): string {
         <table class="wb-table">
           <thead>
             <tr>
-              <th scope="col">{{ t('admin.uploadCenter.colContent') }}</th>
-              <th scope="col">{{ t('admin.uploadCenter.colLane') }}</th>
-              <th scope="col">{{ t('admin.uploadCenter.colStatus') }}</th>
-              <th scope="col">{{ t('admin.knowledge.colActions') }}</th>
+              <th scope="col" class="col-content">{{ t('admin.uploadCenter.colContent') }}</th>
+              <th scope="col" class="col-lane">{{ t('admin.uploadCenter.colLane') }}</th>
+              <th scope="col" class="col-status">{{ t('admin.uploadCenter.colStatus') }}</th>
+              <th scope="col" class="col-actions">{{ t('admin.knowledge.colActions') }}</th>
             </tr>
           </thead>
           <tbody>
@@ -1430,7 +1430,7 @@ function catalogReviewTone(item: AdminCatalogItem): string {
                 <span class="row-file">
                   <FileTypeIcon :kind="shelfIconKind(row)" class="shelf-icon" />
                   <span class="row-copy">
-                    <span class="row-title">{{ row.title }}</span>
+                    <span class="row-title" :title="row.title">{{ row.title }}</span>
                     <span class="row-sub cv-mono">{{ row.id }}</span>
                   </span>
                 </span>
@@ -2264,6 +2264,23 @@ function catalogReviewTone(item: AdminCatalogItem): string {
   overflow-x: auto;
 }
 
+/* Round 3 column widths: content column wide (title ellipsizes), lane and
+   status fixed-ish so badges stop colliding with the description text.
+   Full text stays available via the title attribute. */
+.col-content {
+  min-width: 260px;
+  max-width: 480px;
+}
+
+.col-lane {
+  width: 130px;
+}
+
+.col-status {
+  min-width: 170px;
+  white-space: nowrap;
+}
+
 .row-file {
   display: flex;
   align-items: center;
@@ -2275,6 +2292,12 @@ function catalogReviewTone(item: AdminCatalogItem): string {
   --fti-size: 36px;
 }
 
+/* Round 3: single clean glyph in shelf rows — the corner ext chip reads as a
+   second stacked badge at 36px (upload cards keep their chip). */
+.shelf-icon :deep(.fti-badge) {
+  display: none;
+}
+
 .row-copy {
   min-width: 0;
 }
@@ -2283,6 +2306,9 @@ function catalogReviewTone(item: AdminCatalogItem): string {
   display: block;
   font-weight: 600;
   color: var(--color-admin-heading);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .row-sub {
@@ -2290,6 +2316,9 @@ function catalogReviewTone(item: AdminCatalogItem): string {
   margin-top: 2px;
   font-size: 11px;
   color: var(--color-admin-text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .actions-cell {

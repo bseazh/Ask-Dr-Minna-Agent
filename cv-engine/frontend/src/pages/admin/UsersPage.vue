@@ -226,22 +226,22 @@ async function act(userId: string, action: () => Promise<unknown>, okMessage: st
         <table class="wb-table">
           <thead>
             <tr>
-              <th scope="col">{{ t('admin.users.colUser') }}</th>
-              <th scope="col">{{ t('admin.users.colSchool') }}</th>
-              <th scope="col">{{ t('admin.users.colRole') }}</th>
-              <th scope="col">{{ t('admin.users.colStatus') }}</th>
-              <th scope="col">{{ t('admin.users.colBalance') }}</th>
-              <th scope="col">{{ t('admin.users.colCreated') }}</th>
-              <th scope="col">{{ t('admin.users.colActions') }}</th>
+              <th scope="col" class="col-user">{{ t('admin.users.colUser') }}</th>
+              <th scope="col" class="col-school">{{ t('admin.users.colSchool') }}</th>
+              <th scope="col" class="col-role">{{ t('admin.users.colRole') }}</th>
+              <th scope="col" class="col-status">{{ t('admin.users.colStatus') }}</th>
+              <th scope="col" class="col-balance">{{ t('admin.users.colBalance') }}</th>
+              <th scope="col" class="col-created">{{ t('admin.users.colCreated') }}</th>
+              <th scope="col" class="col-actions">{{ t('admin.users.colActions') }}</th>
             </tr>
           </thead>
           <tbody>
             <tr v-for="row in rows" :key="row.id">
               <td>
-                <span class="row-title">{{ row.phone_masked || '—' }}</span>
-                <span class="row-sub">{{ row.id }}</span>
+                <span class="row-title" :title="row.phone_masked || ''">{{ row.phone_masked || '—' }}</span>
+                <span class="row-sub" :title="row.id">{{ row.id }}</span>
               </td>
-              <td>{{ row.school_id }}</td>
+              <td class="cell-clip" :title="row.school_id">{{ row.school_id }}</td>
               <td>
                 <div class="role-cell">
                   <select v-model="roleDrafts[row.id]" class="field-input role-select" :aria-label="t('admin.users.colRole')">
@@ -433,10 +433,43 @@ async function act(userId: string, action: () => Promise<unknown>, okMessage: st
   overflow-x: auto;
 }
 
+/* Round 3 column widths: account column wide, control/date columns fixed-ish
+   with nowrap so cells stop touching their neighbours. Full text stays
+   available via the title attribute. */
+.col-user {
+  min-width: 170px;
+}
+
+.col-school {
+  width: 110px;
+}
+
+.col-role {
+  min-width: 130px;
+}
+
+.col-status {
+  width: 92px;
+}
+
+.col-balance,
+.col-created {
+  white-space: nowrap;
+}
+
+.cell-clip {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .row-title {
   display: block;
   font-weight: 600;
   color: var(--color-admin-heading);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .row-sub {
@@ -444,6 +477,9 @@ async function act(userId: string, action: () => Promise<unknown>, okMessage: st
   margin-top: 2px;
   font-size: 11px;
   color: var(--color-admin-text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .role-cell {
