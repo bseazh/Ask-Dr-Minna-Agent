@@ -1,0 +1,48 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font: 13px/1.55 -apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
+         background: #f4f2ec; color: #26312b; padding: 18px; width: 1360px; }
+  .card { background: #fffdf8; border: 1px solid #d8d2c2; border-radius: 10px; overflow: hidden; }
+  .head { padding: 14px 20px; border-bottom: 2px solid #2e4a3a; display: flex; justify-content: space-between; align-items: baseline; gap: 16px; }
+  .head h1 { font-size: 16px; color: #22352a; }
+  .head .meta { font-size: 11px; color: #7a7466; white-space: nowrap; }
+  table { border-collapse: collapse; width: 100%; table-layout: fixed; }
+  th, td { border-bottom: 1px solid #e4decf; padding: 10px 14px; vertical-align: top; word-break: break-word; }
+  thead th { font-size: 12px; text-align: left; background: #ece7d8; color: #4d4a40; }
+  thead th.before { background: #f6e3df; color: #7c3030; }
+  thead th.after { background: #e2efe3; color: #275136; }
+  tbody th { width: 110px; background: #f4f1e6; font-weight: 600; color: #55524a; font-size: 12px; }
+  .rowlabel { font-size: 12px; }
+  td pre { font: 12px/1.6 'SF Mono', Menlo, Consolas, monospace; white-space: pre-wrap; word-break: break-all; color: #333; }
+  .badge { display: inline-block; font-size: 11px; border-radius: 999px; padding: 1px 10px; margin-left: 8px; vertical-align: 1px; }
+  .badge.bad { background: #7c3030; color: #fff; }
+  .badge.good { background: #275136; color: #fff; }
+  .badge.pin { background: #6b6353; color: #fff; }
+  .only-note { margin: 10px 20px 14px; font-size: 11px; color: #8a8474; }
+  .db-list dt { font-size: 11px; color: #7a7466; margin-top: 6px; font-family: 'SF Mono', Menlo, monospace; }
+  .db-list dd { font-family: 'SF Mono', Menlo, monospace; font-size: 12px; white-space: pre-wrap; word-break: break-all; }
+  .steps { margin-top: 8px; border-top: 1px dashed #d8d2c2; padding-top: 6px; }
+  .steps div { font-family: 'SF Mono', Menlo, monospace; font-size: 11px; color: #5c6b60; white-space: pre-wrap; }
+</style></head>
+<body><div class="card">
+  <div class="head"><h1>D-F24-1 · 损坏备份拒绝：pg_restore -l 预检在建临时库前拒绝、无残留（改前无 --restore-from 旗标）</h1><div class="meta">改前 = 6440dfb @ minna_base5_evidence · 改后 = 9ffbb8a @ minna_evidence</div></div>
+  <table>
+    <thead><tr>
+      <th style="width:110px">对比项</th>
+      <th class="before">改前（基线 6440dfb）<span class="badge bad">缺陷</span></th>
+      <th class="after">改后（本分支 9ffbb8a）<span class="badge good">修复</span></th>
+    </tr></thead>
+    <tbody>
+      <tr><th class="rowlabel">输入</th>
+        <td><pre>bash scripts/pg_backup_restore_drill.sh --restore-from &lt;day5_corrupt_gn3lmhwp.dump：672 字节垃圾文本（非 pg_dump custom 归档）&gt;；TEST_DB=minna_drill_corrupt_test；另跑一次 --bogus-flag（用法错误对照）</pre></td>
+        <td><pre>bash scripts/pg_backup_restore_drill.sh --restore-from &lt;day5_corrupt_gqfqxjq_.dump：672 字节垃圾文本（非 pg_dump custom 归档）&gt;；TEST_DB=minna_drill_corrupt_test；另跑一次 --bogus-flag（用法错误对照）</pre></td></tr>
+      <tr><th class="rowlabel">状态码或返回</th>
+        <td><pre>损坏备份：exit=2，[FAIL]=无，完整性文案=无，残留库=False；用法错误：exit=2，Unknown argument=有，完整性文案=未混入——脚本不认识该旗标（无完整性预检可言）</pre><div class="steps"><div>drill --restore-from &lt;损坏文件&gt; → 2（Unknown argument: --restore-from (supported: --dry-run, --report FILE)）</div><div>drill --bogus-flag（用法错误对照） → 2（Unknown argument: --bogus-flag (supported: --dry-run, --report FILE)）</div></div></td>
+        <td><pre>损坏备份：exit=1，[FAIL]=有，完整性文案=有，残留库=False；用法错误：exit=2，Unknown argument=有，完整性文案=未混入——损坏备份在建临时库前被拒、两类失败可区分</pre><div class="steps"><div>drill --restore-from &lt;损坏文件&gt; → 1（[FAIL] dump integrity check failed (pg_restore -l)）</div><div>drill --bogus-flag（用法错误对照） → 2（Unknown argument: --bogus-flag (supported: --dry-run, --report FILE, --restore-from FILE)）</div></div></td></tr>
+      <tr><th class="rowlabel">库里的结果</th>
+        <td><dl class="db-list"><dt>minna_drill_corrupt_test 是否存在（应 False）</dt><dd>False</dd><dt>stderr 末 400 字（损坏备份）</dt><dd>Unknown argument: --restore-from (supported: --dry-run, --report FILE) ⏎ </dd></dl></td>
+        <td><dl class="db-list"><dt>minna_drill_corrupt_test 是否存在（应 False）</dt><dd>False</dd><dt>stderr 末 400 字（损坏备份）</dt><dd>[FAIL] dump integrity check failed (pg_restore -l) ⏎ </dd></dl></td></tr>
+    </tbody>
+  </table>
+  <div class="only-note">场景键 D-F24-1 · 证据来自真实运行（capture.py，TestClient 对 PYTHONPATH 指向的那套代码 + 独立证据库）· 手机号均为假号段，卡面不含对话正文</div>
+</div></body></html>

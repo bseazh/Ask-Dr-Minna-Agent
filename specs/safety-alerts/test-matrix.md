@@ -46,3 +46,7 @@
 | AC-SA-06 | 徽章字符串三语齐全、无裸键 | `tests/unit/aiBadgeMessages.test.ts` | unit(前端) | PASS |
 | AC-SA-06 | 三语文案三页端到端 | `e2e/wp6-ai-badge.spec.ts` | e2e | PASS |
 | AC-SA-01/03 | 后台端到端 | `e2e/09-emergency.spec.ts`、`10-admin.spec.ts` | e2e | PASS |
+| AC-SA-09 | 汇总导出每格转义：`=`/`-` 开头学校编号落盘带 `'`、表头/9 列不变、JSON 汇总保留原始 id | `test_school_summary_csv_escapes_formula_leading_chars` | unit(minna-core) | PASS |
+| AC-SA-09 | 阈值上限：10^9 → 422 `INVALID_THRESHOLD`、恰 100000 接受 | `test_threshold_upper_bound` | unit(minna-core) | PASS |
+| AC-SA-09 | 人数上限：10^9 → 422 `INVALID_MEMBER_CAP`、恰 100000 接受 | `test_member_cap_upper_bound` | unit(minna-core) | PASS |
+| AC-SA-09 | 上限常量钉死 = 100000（`MAX_ALERT_THRESHOLD`/`MAX_MEMBER_CAP`） | `test_upper_bound_constants_are_pinned` | unit(minna-core) | PASS |

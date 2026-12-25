@@ -32,6 +32,8 @@
 | --restore-from 正常路径 | 同一份真实 dump 走 `--restore-from` 入口:预检通过(不误杀有效备份)、恢复 25/25 一致、清理完成,RESULT: PASS。 |
 | 损坏备份拒绝(新测试) | `minna-core/tests/scripts/test_backup_drill.py`(subprocess 级):672 字节垃圾文件跑 `--restore-from` → 退出码非 0、stderr 含 `[FAIL] dump integrity check failed (pg_restore -l)`、`minna_drill_corrupt_test` 全程未创建;并断言该文案与用法错误(`Unknown argument`)两类失败可区分。变异检查:去掉预检后损坏用例红在 `[FAIL] pg_restore failed`(阶段 5/7),两段文案可区分;复原后回归绿。 |
 | 值守手册纠偏 | `docs/22_值守手册.md` 四处:§6 删除 G-16「失败不落日志」缺口段(已上线:失败重试 3 次并留 ERROR 日志);§2 删除不存在的 `POST /api/v1/admin/alerts/trigger` 段;§2/§4 各补一句 0014 同会话同原因未归档去重说明;§8 固定 14 表清单改为以演练脚本动态清单为准(迁移新增表自动纳入),并给出脚本一键跑法与 `--restore-from` 用法。 |
-| 提交号 | `待回填`(本任务分支 feat/m1-day5-c) |
+| 提交号 | feat：7e77446（分支 feat/m1-day5-c，并入 feat/m1-day5-ops-eval=9ffbb8a）；docs：`待回填`（手册四处纠偏随本批文档提交） |
 
-**没做的已知问题**:①默认 `PG_BIN`/`PG_USER` 常量仍是 16/postgres 未改——属主环境各异,统一走 env 覆盖,如需改默认值待负责人裁决;②「恢复后应用能连上」的应用级冒烟仍是生产演练步骤(见手册第 8 节),本批未做;③备份归档策略、PITR/WAL 维持原状(前次记录已注明,待运维裁决)。
+**没做的已知问题**:①默认 `PG_BIN`/`PG_USER` 常量仍是 16/postgres 未改——属主环境各异,统一走 env 覆盖,如需改默认值待负责人裁决;②「恢复后应用能连上」的应用级冒烟仍是生产演练步骤(见手册第 8 节),本批未做;③备份归档策略、PITR/WAL 维持原状(前次记录已注明,待运维裁决);④值守五步的真机人工复验登记 ACC-M15-01(docs/07 v19)待验。
+
+**证据（2026-12-25 补）**:`docs/reports/milestone-1/features/_day5-evidence/` 的 `D-F24-1` 键——对改前 6440dfb(脚本无 `--restore-from`,Unknown argument 退出)与改后 9ffbb8a(672 字节垃圾文件被 `pg_restore -l` 预检在建临时库前拒绝、`[FAIL]` 完整性文案、无残留库、与用法错误两类文案互不混入)各真跑一次 subprocess,改后观测值与 `tests/scripts/test_backup_drill.py` 断言逐条核对;对比卡在 `f24-备份恢复演练/{before,after}/D-F24-1_*.png`。规格半边:`specs/ops-duty/`(新建,AC-OD-01)。

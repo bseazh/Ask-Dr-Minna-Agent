@@ -65,7 +65,7 @@ def survey_code(
 
 @router.get(
     "/api/v1/admin/eval-data",
-    summary="各校评估汇总：家长数/会话数/计费秒数/告警数/问卷参与数（不含原话；仅运营）",
+    summary="各校评估汇总：家长数/会话数/计费秒数/告警数/问卷参与数（不含原话；运营/审核员）",
 )
 def eval_data(
     # RF1: eval surfaces follow the house OPS+REVIEWER dual-role rule.
@@ -77,7 +77,7 @@ def eval_data(
 
 @router.get(
     "/api/v1/admin/eval-data/export",
-    summary="评估汇总导出 CSV（去标识化：无 user_id 无原话；仅运营）",
+    summary="评估汇总导出 CSV（去标识化：无 user_id 无原话；运营/审核员）",
     response_class=PlainTextResponse,
 )
 def export_eval_data(

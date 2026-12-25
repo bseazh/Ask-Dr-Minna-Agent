@@ -21,3 +21,16 @@
 - 回访逐字:`cd minna-core && MINNA_DATABASE_URL='...' PYTHONPATH=. ../cv-engine/.venv/bin/pytest tests/domains/test_plans_reports.py -q`
 - 两分钟提醒:`... pytest tests/domains/test_sessions_ledger.py -q`
 - 紧急/降级四语:`... pytest tests/domains/test_brain_guardrails.py tests/domains/test_brain_lang_and_degrade.py -q`
+
+## 2026-12-25 追加：周五批（D-F26-2 话术逐字钉制 / D-F26-1·2 学校汇总 CSV 重写 / RF4 阈值与人数上限封顶）
+
+| 栏 | 内容 |
+| --- | --- |
+| 一句话效果 | 模板半边从「测试锁定零散」升级为「逐字钉制一套齐全」：两分钟提醒/继续收听/回访接续语/欢迎语逐字等于确认稿、紧急话术四语 ≤60 汉字且零「已通知」宣称、路由复用同一合同对象（`is` 同一性，分叉即红）——此前审计发现 EMERGENCY_COPY 等零断言、按变量比较的钉法会随常量漂移静默失效。汇总半边：导出 CSV 重写为 csv.writer+逐格公式转义（表头/9 列不变、正常数据逐字节等价），阈值/人数上限加 10 万封顶（超限 422、恰 10 万接受、留空语义不变）。 |
+| 改前 | `EMERGENCY_COPY`、`TWO_MINUTE_REMINDER_COPY` 等固定话术无逐字断言（改文案不发红）；部分用 `== contracts.X` 按变量比较（常量改了测试跟着过）；sessions_ledger 路由若本地复制一份字符串无人察觉；学校汇总导出是 f-string 手拼 CSV（引号/逗号会破格式、`=cmd` 开头的学校编号落盘即公式）；阈值/人数上限无上限校验（10^9 照单入库）。 |
+| 改后 | 新 `tests/domains/test_fixed_copy_pins.py`（8 例）：逐字断言 + `is` 同一性 + 四语字数/宣称词正则双查；`safety_admin/router.py` 导出改 `io.StringIO + csv.writer(lineterminator="\\n")` 逐格 `escape_csv_cell`；路由级常量 `MAX_ALERT_THRESHOLD`/`MAX_MEMBER_CAP`=100000，>上限 422 `INVALID_THRESHOLD`/`INVALID_MEMBER_CAP`。 |
+| 怎么验证的 | 模块对测试 17 passed（minna_test_b）；钉制变异验证：改任一常量或往紧急话术加「已通知您」对应断言即红（docstring 载明变异步骤）；上限/转义各有接口级测试（10^9→422、恰 100000→200、`=cmd|rm_rf`/`-minus_school` 编号落盘带 `'`、JSON 汇总保留原始 id）；7 键证据卡 `D-F26-4` 真实运行改前 200 照单入库 vs 改后 422（psql 抽验库里只留 100000）。 |
+| 提交号 | feat：ee022af（分支 feat/m1-day5-b，并入 feat/m1-day5-ops-eval=9ffbb8a）；docs：`待回填` |
+| 没做的已知问题 | ①阈值 PATCH 与试点 PUT 成功路径零审计（谁改的阈值不可追溯，safety_admin 路由整体无 record_audit）登记 KI-45；②宣称词正则漏「已经报警/已经上报」等变体登记 KI-47；③话术运行时配置化、欢迎语最终逐字确认维持前次记录口径不变。 |
+
+**证据**：`docs/reports/milestone-1/features/_day5-evidence/`（`D-F26-4` 键 × 改前/改后，改后观测值与 `test_threshold_upper_bound`/`test_member_cap_upper_bound` 断言逐条核对）；规格半边：`specs/safety-alerts` AC-SA-09 + `specs/brain` AC-BR-10。

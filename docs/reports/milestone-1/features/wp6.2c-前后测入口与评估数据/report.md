@@ -31,3 +31,16 @@
 - 全量:`cd minna-core && MINNA_DATABASE_URL='postgresql+psycopg://postgres@127.0.0.1:5432/minna_test' ./scripts/run_domain_tests.sh all`
 - 迁移:`cd minna-core && MINNA_DATABASE_URL=... /Users/haizhao/project/minna/repo/cv-engine/.venv/bin/alembic upgrade head`(0009 已对 minna_test 与 minna_e2e 跑过)
 - 前端:`cd cv-engine/frontend && npm run type-check`;E2E:`npx playwright test`
+
+## 2026-12-25 追加：周五批（RF1 reviewer 放行 / RF2 窗口 +8 / RF5 频控与真实审计 / D-F25-1 CSV 转义 / 空导出钉 / 导出防连点）
+
+| 栏 | 内容 |
+| --- | --- |
+| 一句话效果 | 评估数据面从「仅运营」放开为「运营+审核员」双角色（家长仍 403）；导出 CSV 每格过公式注入转义（`=HYPERLINK(...)` 校名落盘带 `'` 前缀）；问卷窗「今天」从裸 UTC 改为 UTC+8 校历日（UTC 深夜不再把窗内首日误关）；重生成参与码加 30 秒冷却（连点 429、首发豁免、跨 kind 独立）且审计如实区分首发/重生成；两种「空导出」可区分的行为补了测试钉；前端导出按钮加 in-flight 防连点。 |
+| 改前 | reviewer 读评估数据被 403 挡住（与全库后台双角色惯例不一致）；校名带表格公式原样落盘（Excel 打开即执行）；survey 门与试点门用不同「今天」锚点（KI-23：UTC 16-24 点窗口错一天、套件抖动）；连点两次「生成参与码」秒出新码且审计把重生成谎报成首发（`regenerated` 恒 False）；空 schools 表的导出行为无测试钉；EvalDataPage 导出可连点重复触发下载。 |
+| 改后 | `require_roles(OPS, REVIEWER)`（两端点）；`export_eval_csv` 逐格 `escape_csv_cell`（表头/7 列不变）；`survey_window` 默认 `today=_survey_today()`（UTC+8，与试点门同锚、独立实现不耦合）；四日边界经 `today=` 注入缝锚点无关钉死；迁移 `0016_survey_updated_at` + UPSERT 写 `updated_at` 作冷却钟 + `RETURNING (xmax = 0)` 判插入/更新（审计 `regenerated` 真实值，429 不写审计行、明文永不入审计）；`test_export_empty_school_list`（replica 会话 in-body DELETE FROM schools）；`EvalDataPage.vue` exporting ref + finally 清守卫。 |
+| 怎么验证的 | 本文件六栏之外全量套件 955 passed / 5 skipped（minna_test_a，×2 遍防 UTC 抖动）；新增测试逐条钉死（reviewer 三角色矩阵、`=HYPERLINK`/`-` 转义格值、空导出两态+审计 0、today= 四边界+冻结 17:00 UTC 签发、5s→429/31s→200+审计序列 [False,False,True]、上限常量）；7 键改前改后证据卡真实运行（见下）；openapi.json 已重刷且 `--check` 过（「仅运营」→「运营/审核员」）。 |
+| 提交号 | feat：be6a0c2（分支 feat/m1-day5-a，并入 feat/m1-day5-ops-eval=9ffbb8a）；前端防连点在 ee022af（feat/m1-day5-b）；文档/证据：`待回填`（本追加节与总表一起提交） |
+| 没做的已知问题 | ①首发并发双击竞态（FOR UPDATE 锁不到不存在的行 → UNIQUE 冲突 500）登记 KI-42 不修；②评估导出审计 school_id=None 被兜底成 sz_pilot 登记 KI-43；③`/survey/*` 员工令牌不设防（require_consented_parent 只拦家长分支）登记 KI-44；④`eval_summary(school_id=…)` 死参数登记 KI-46；⑤前后测明文一次性展示与导出防连点的真机复验登记 ACC-M1-12 / ACC-M13-02（docs/07 v19）待验。 |
+
+**证据**：`docs/reports/milestone-1/features/_day5-evidence/`（capture.py 默认拒守卫；`D-F25-1`/`reviewer`/`empty-export`/`D-PRE-1`/`D-PRE-3` 五键 × 改前 6440dfb@minna_base5_evidence(0015) / 改后 9ffbb8a@minna_evidence(0016)，改后观测值与测试断言逐条核对后再渲染；D-PRE-3/D-F26-4 两卡 psql 抽验一致）。规格半边：`specs/survey-eval/`（新建，AC-SE-01..07）。

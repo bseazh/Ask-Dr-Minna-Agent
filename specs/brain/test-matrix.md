@@ -17,3 +17,11 @@
 | AC-BR-09 | 三语 locale 叶子键集合逐字节一致、无空值 | `cv-engine/frontend/tests/unit/i18nKeys.test.ts` | unit(前端) | PASS |
 | AC-BR-04 | 裸书名两道门拦截（D-F09-1 已修） | `test_bare_book_title_without_trigger_word_is_scrubbed` | unit(minna-core) | PASS |
 | AC-BR-04 | 端到端引用卡 | `e2e/wave16-citations-captions.spec.ts` | e2e | 环境受限（KI-2） |
+| AC-BR-10 | 两分钟提醒逐字（S02 确认稿） | `test_two_minute_reminder_copy_verbatim` | unit(minna-core) | PASS |
+| AC-BR-10 | 继续收听话术逐字 | `test_audio_continue_copy_verbatim` | unit(minna-core) | PASS |
+| AC-BR-10 | sessions_ledger 路由 `is` 同一性复用合同对象（不分叉） | `test_ledger_router_serves_the_contract_objects_without_forking` | unit(minna-core) | PASS |
+| AC-BR-10 | 回访接续语逐字 + brain/prompts 再导出同一对象 | `test_return_greeting_template_verbatim_and_reexport_identity` | unit(minna-core) | PASS |
+| AC-BR-10 | 欢迎语逐字稿 | `test_default_welcome_text_verbatim` | unit(minna-core) | PASS |
+| AC-BR-10 | 紧急话术四语齐全且 ≤60 汉字（en ≤200 字符） | `test_emergencies_cover_four_languages_and_stay_bounded` | unit(minna-core) | PASS |
+| AC-BR-10 | 紧急话术零「已通知」宣称（四语全查） | `test_emergencies_never_claim_a_notification` | unit(minna-core) | PASS |
+| AC-BR-10 | EMERGENCY_COPY 逐字且无宣称 | `test_emergency_copy_verbatim_and_claim_free` | unit(minna-core) | PASS |

@@ -101,3 +101,16 @@ C-3 裁决（R2/R3）使 `tests/domains/test_parent_requests.py::test_delete_req
 | KI-39 | 信息 | 去重抑制的重复触发不留审计痕迹：只有实际建行的路径写 `alert_created` 审计，被 0014 部分唯一索引吞掉的重复（如同会话第五次「想死」）在审计流里不可见，排障只能靠应用日志。 | `minna/domains/safety_admin/persistence.py:143-156`（docstring 明示只有 created 行写审计） | 是否给抑制事件记一行 `alert_suppressed` 审计需定口径（审计量 vs 可追溯性） |
 | KI-40 | 低 | 语言别名表缺繁体「粵語」：pin 别名表只有简体「粤语」→ yue，家长用繁体「粵語」钉制会回落默认 pin。 | `minna/brain/prompts.py:425-442`（别名表；:433 仅简体） | 一行补别名 + 对应检测用例；随下次动语言块顺手修 |
 | KI-41 | 低 | N9/RT6：brain 告警 `reason_code` 本批仍硬编码 `self_harm_or_abuse`——语义判定细化分类（如儿童风险走 `child_at_risk`）需要第二条码从 brain 一路接到 core 的合法码集；细分口径未拍板前分类粒度粗（与现状一致，方向安全）。 | `minna/brain/app.py:538`（payload 硬编码）、`:851`（RT6 注记）；合法码集 `minna/domains/safety_admin/persistence.py:71` | 细分口径拍板后补 brain→REASON_CODES 接线 + 去重键影响评估（换码会绕开同会话去重） |
+
+## 周五批次只登记不修（2026-12-25，Task 4D · feat/m1-day5-ops-eval）
+
+周五三轨（F25/F26/前后测/F24）评审与审计新发现，逐条打开文件核对过行号后登记；本批已修的同类项（F26 CSV 序列化脆弱→csv.writer+逐格转义、EvalDataPage 导出连点→in-flight 守卫、演练脚本 mapfile bash≥4 依赖→read 循环、「仅运营」过时文案→运营/审核员+openapi 已重刷）不在此列。**仍然禁止把这里的条目当正确行为写进测试预期。**
+
+| # | 严重度 | 现象 | 证据 | 备注 |
+|---|---|---|---|---|
+| KI-42 | 低 | 问卷码**首发**并发双击竞态：冷却检查用 `SELECT … FOR UPDATE`，锁不到尚不存在的行——两路并发首发都过检查，`UNIQUE(user_id, kind)` 让第二路 INSERT 抛 IntegrityError（未捕获）→ 500 无业务错误码；重生成路径有行可锁+冷却复查，不受影响。窗口亚毫秒级、pre-existing（0009 UPSERT 起），0016 冷却未改首发插入路径。 | `minna-core/minna/domains/survey_eval/service.py:178-210`（:179 FOR UPDATE、:192-210 INSERT 无 IntegrityError 兜底） | 修法=捕 IntegrityError 返回幂等结果或改 `ON CONFLICT` 后置冷却判定；连点主防线已在前端防连点+429 冷却，此为残余竞态 |
+| KI-43 | 低 | 评估导出审计行归属歧义：导出跨全校但审计 `school_id=None`，`record_audit` 的 `school_id or "sz_pilot"` 兜底把这条跨校动作记到深圳试点名下。 | `minna-core/minna/domains/knowledge/service.py:381`、`minna-core/minna/domains/survey_eval/router.py:94`（传 None） | 单校试点下无害；多校化前置项，修法=审计层区分「跨校」语义或导出审计带真实学校集 |
+| KI-44 | 低 | `/survey/*` 的「仅家长」对员工令牌不设防：`require_consented_parent` 只给 PARENT 加同意门，ops/reviewer 令牌直通——员工可给自己的 user_id 签发/重生成前后测参与码（试点口径下员工不该有参与码；评审 RF1 放行的是 admin 评估面，不是这条）。 | `minna-core/minna/shared/deps.py:101-113`（:105 仅 PARENT 分支）、`minna-core/minna/domains/survey_eval/router.py:36、:48`（依赖它守 survey 面） | 修法=survey 面改显式 `require_roles(PARENT)` 或在 deps 里加 parent-only 守卫；动前先盘点 require_consented_parent 其余使用点 |
+| KI-45 | 低 | 学校级运营写入面零审计：`alert-threshold` PATCH、试点 PUT（阈值/人数上限/暂停/窗口）成功路径都不写 audit_logs（`safety_admin/router.py` 整个路由无 record_audit 调用）——对照：问卷码签发与评估导出都有审计。运营改了谁的阈值/上限目前不可追溯。 | `minna-core/minna/domains/safety_admin/router.py:523-549`（阈值 PATCH 无审计）、`:628`（试点 PUT 同） | 修法=两处成功路径补 record_audit（actor+school+前后值）；量小但要先定 detail 形状 |
+| KI-46 | 信息 | `eval_summary(school_id=...)` 是死参数：唯一两个调用点都不传参，`:264-265` 的过滤分支永不生效——按需单校导出时不要误以为参数已接线。 | `minna-core/minna/domains/survey_eval/service.py:219、:264-265`；调用点 `router.py:74`、`:302` | 修法=删参数或接线路由 query 参数；纯清理 |
+| KI-47 | 信息 | 话术宣称词正则变体缺口：`CLAIM_PHRASE_RE` 枚举 已报警/已通知/已联系/已经通知/已经联系/已上报（+英文），仍漏「已经报警/已经上报」「（已）报警了」等时态/口语变体——当前钉住的常量都不含这些词（绿），但将来改稿时正则覆盖面比审稿人的语感窄。 | `minna-core/tests/domains/test_fixed_copy_pins.py:31-34` | 修法=扩正则或改「禁词表+人工审」双保险；随下次动话术钉制顺手扩 |
