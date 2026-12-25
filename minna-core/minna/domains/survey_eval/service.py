@@ -24,12 +24,13 @@ import csv
 import hashlib
 import io
 import secrets
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
 from sqlalchemy import text
 
 from minna.db.session import get_engine, get_session_factory
+from minna.shared.csv_safety import escape_csv_cell
 from minna.shared.store import new_id
 
 KINDS = ("pre", "post")
@@ -37,6 +38,11 @@ KINDS = ("pre", "post")
 # 12-char random code; the alphabet drops 0/O, 1/I/L and other look-alikes.
 CODE_ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"
 CODE_LENGTH = 12
+
+# RF5: re-issuing the same (parent, kind) code inside this window is a 429
+# (REGEN_RATE_LIMITED) — protects the plaintext-code surface from double-taps
+# and accidental hammering. First issuance is exempt (no row yet).
+REGEN_COOLDOWN_SECONDS = 30
 
 
 class SurveyError(Exception):
@@ -52,6 +58,19 @@ def _utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
 
+def _survey_today() -> date:
+    """The survey gate's "today" — the school calendar date, fixed UTC+8.
+
+    RF2/KI-23: same anchor and rationale as the pilot gate's ``_pilot_today``
+    (D-F19-2): both pilot schools live at +8, so between UTC 16:00–24:00 the
+    plain UTC date is still "yesterday" in school terms and windows were
+    mis-dated by a full day. Deliberately NOT imported from
+    ``safety_admin`` — the two modules are deployed artefacts of their own
+    domains and keep their own anchors (same computation, no coupling).
+    """
+    return (_utcnow() + timedelta(hours=8)).date()
+
+
 def _hash_code(code: str) -> str:
     return hashlib.sha256(code.encode("utf-8")).hexdigest()
 
@@ -64,11 +83,13 @@ def survey_window(school_id: str, *, today: date | None = None) -> dict[str, Any
     """The school's pilot window for the survey card, or None when unconfigured.
 
     Window semantics match the pilot gate (WP6.2b): ``started <= today <= ends``.
+    ``today`` defaults to the school calendar date at UTC+8 (RF2/KI-23, via
+    ``_survey_today`` — same anchor as the pilot gate's ``_pilot_today``).
     Paused only blocks NEW conversations (P6) — it does not close the survey
     window, so it is reported but never gates code issuance.
     """
     if today is None:
-        today = _utcnow().date()
+        today = _survey_today()
     with get_engine().connect() as conn:
         row = conn.execute(
             text(
@@ -129,33 +150,66 @@ def issue_code(
     kind: str,
     *,
     today: date | None = None,
+    now: datetime | None = None,
 ) -> dict[str, Any]:
     """Generate (or regenerate) the participation code for (parent, kind).
 
     Outside the pilot window (or unconfigured school) this is refused — the
     survey is a pilot-window activity. The plaintext code is returned exactly
     here; every later read only sees the stored SHA-256.
+
+    RF5: a regenerate (row already exists for this (user, kind)) inside
+    ``REGEN_COOLDOWN_SECONDS`` is refused with 429 ``REGEN_RATE_LIMITED``;
+    the first issuance is exempt. The returned dict carries
+    ``regenerated`` (insert vs update, via ``RETURNING (xmax = 0)``) so the
+    router can audit it truthfully.
     """
     if kind not in KINDS:
         raise SurveyError(422, "INVALID_SURVEY_KIND")
     _ensure_window_open(school_id, today=today)
+    if now is None:
+        now = _utcnow()
 
     code = "".join(secrets.choice(CODE_ALPHABET) for _ in range(CODE_LENGTH))
     code_hash = _hash_code(code)
     with get_session_factory()() as session:
-        # UPSERT on the UNIQUE(user_id, kind): the new hash invalidates the
-        # previous code for this kind.
-        session.execute(
+        # Cooldown check + UPSERT on the same locked row (FOR UPDATE keeps a
+        # concurrent double-tap from slipping past the check).
+        existing = session.execute(
             text(
-                "INSERT INTO survey_participations (id, school_id, user_id, kind, code_hash) "
-                "VALUES (:id, :sid, :uid, :kind, :chash) "
-                "ON CONFLICT (user_id, kind) DO UPDATE SET "
-                "code_hash = EXCLUDED.code_hash, school_id = EXCLUDED.school_id"
+                "SELECT updated_at FROM survey_participations "
+                "WHERE user_id = :uid AND kind = :kind FOR UPDATE"
             ),
-            {"id": new_id("svy"), "sid": school_id, "uid": user_id, "kind": kind, "chash": code_hash},
-        )
+            {"uid": user_id, "kind": kind},
+        ).mappings().first()
+        if existing is not None and (
+            (now - existing["updated_at"]).total_seconds() < REGEN_COOLDOWN_SECONDS
+        ):
+            raise SurveyError(429, "REGEN_RATE_LIMITED")
+        # UPSERT on the UNIQUE(user_id, kind): the new hash invalidates the
+        # previous code for this kind. xmax is 0 only for a fresh INSERT —
+        # an ON CONFLICT UPDATE row carries the locking xid.
+        inserted = session.execute(
+            text(
+                "INSERT INTO survey_participations "
+                "(id, school_id, user_id, kind, code_hash, updated_at) "
+                "VALUES (:id, :sid, :uid, :kind, :chash, :now) "
+                "ON CONFLICT (user_id, kind) DO UPDATE SET "
+                "code_hash = EXCLUDED.code_hash, school_id = EXCLUDED.school_id, "
+                "updated_at = :now "
+                "RETURNING (xmax = 0) AS inserted"
+            ),
+            {
+                "id": new_id("svy"),
+                "sid": school_id,
+                "uid": user_id,
+                "kind": kind,
+                "chash": code_hash,
+                "now": now,
+            },
+        ).scalar_one()
         session.commit()
-    return {"kind": kind, "code": code}
+    return {"kind": kind, "code": code, "regenerated": not bool(inserted)}
 
 
 # ---------------------------------------------------------------------------
@@ -239,11 +293,16 @@ EVAL_CSV_COLUMNS = (
 
 
 def export_eval_csv() -> tuple[str, int]:
-    """De-identified CSV of :func:`eval_summary`. Returns (content, school_count)."""
+    """De-identified CSV of :func:`eval_summary`. Returns (content, school_count).
+
+    F25: every cell (header literals included — identity there, but the
+    contract is "every cell") passes the shared formula-injection escape
+    before it is written.
+    """
     rows = eval_summary()
     buf = io.StringIO()
     writer = csv.writer(buf)
-    writer.writerow(EVAL_CSV_COLUMNS)
+    writer.writerow([escape_csv_cell(col) for col in EVAL_CSV_COLUMNS])
     for row in rows:
-        writer.writerow([row[col] for col in EVAL_CSV_COLUMNS])
+        writer.writerow([escape_csv_cell(row[col]) for col in EVAL_CSV_COLUMNS])
     return buf.getvalue(), len(rows)

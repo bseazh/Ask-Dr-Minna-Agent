@@ -554,6 +554,9 @@ class SurveyParticipation(Base):
     kind: Mapped[str] = mapped_column(String(10))
     code_hash: Mapped[str] = mapped_column(String(64))
     created_at: Mapped[object] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    # 0016 (RF5): last-write stamp, set explicitly by the issue_code UPSERT —
+    # the 30s regenerate-cooldown anchor (the cooldown compares it to now).
+    updated_at: Mapped[object] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
 # ---------------------------------------------------------------------------

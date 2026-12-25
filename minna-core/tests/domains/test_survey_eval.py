@@ -8,7 +8,9 @@ CSV export is de-identified with an audit line.
 """
 from __future__ import annotations
 
-from datetime import timedelta
+import csv
+import io
+from datetime import date, datetime, timedelta, timezone
 
 import pytest
 from fastapi.testclient import TestClient
@@ -23,20 +25,19 @@ from tests.conftest import login_and_consent
 SCHOOL = "sz_pilot"
 
 
-def _utc_today():
-    """N4 fix: the survey gate's own date source, read at call time.
+def _survey_today():
+    """RF2/KI-23: the survey gate's own date source, read at call time.
 
-    Production ``survey_window`` derives "today" from ``service._utcnow()
-    .date()`` (UTC — verified at service.py). The old module constant
-    ``TODAY = date.today()`` read the machine-local date instead: on a UTC+8
-    host between 16:00–24:00 UTC it runs one day AHEAD of the production
-    anchor, so ``test_issue_code_outside_window_403``'s "past" window ended
-    exactly on the production today → in-window → 200 instead of 403.
-    Computing the windows from production's own anchor (and at call time,
-    not import time, so a suite crossing UTC midnight cannot go stale) makes
-    them deterministic.
+    Production ``survey_window`` derives "today" from ``service
+    ._survey_today()`` — UTC+8, the same school-calendar anchor as the pilot
+    gate's ``_pilot_today`` (D-F19-2). The previous helper (``_utc_today``)
+    read the raw UTC date instead: between UTC 16:00–24:00 it ran one day
+    BEHIND the production anchor, so windows computed from it straddled the
+    real boundary and the suite wobbled (KI-23). Reading production's own
+    anchor (at call time, not import time, so a suite crossing midnight
+    cannot go stale) makes them deterministic again.
     """
-    return service._utcnow().date()
+    return service._survey_today()
 
 
 @pytest.fixture(autouse=True)
@@ -71,7 +72,7 @@ def _issue_headers(client: TestClient, phone: str) -> dict[str, str]:
 # ---------------------------------------------------------------------------
 
 def test_status_and_issue_code_in_window(client: TestClient):
-    _set_window(str(_utc_today() - timedelta(days=7)), str(_utc_today() + timedelta(days=7)))
+    _set_window(str(_survey_today() - timedelta(days=7)), str(_survey_today() + timedelta(days=7)))
     h = _issue_headers(client, "+861777020001")
 
     status = client.get("/api/v1/survey/status", headers=h)
@@ -110,7 +111,7 @@ def test_status_and_issue_code_in_window(client: TestClient):
 
 def test_issue_code_outside_window_403(client: TestClient):
     # window entirely in the past
-    _set_window(str(_utc_today() - timedelta(days=30)), str(_utc_today() - timedelta(days=1)))
+    _set_window(str(_survey_today() - timedelta(days=30)), str(_survey_today() - timedelta(days=1)))
     h = _issue_headers(client, "+861777020002")
     res = client.post("/api/v1/survey/code", json={"kind": "pre"}, headers=h)
     assert res.status_code == 403, res.text
@@ -130,11 +131,21 @@ def test_issue_code_outside_window_403(client: TestClient):
         assert conn.execute(text("SELECT count(*) FROM survey_participations")).scalar_one() == 0
 
 
-def test_regenerate_invalidates_previous_code(client: TestClient):
-    _set_window(str(_utc_today() - timedelta(days=1)), str(_utc_today() + timedelta(days=1)))
+def test_regenerate_invalidates_previous_code(client: TestClient, monkeypatch: pytest.MonkeyPatch):
+    # RF5: the two issues must sit outside the 30s regenerate cooldown, so
+    # the clock is frozen at t0 for the first and advanced past it for the
+    # second (the cooldown itself is
+    # test_regenerate_rate_limited_and_audited_truthfully's subject). The
+    # window is anchored to the frozen instant's +8 date so the gate reads
+    # it as open under the frozen clock.
+    t0 = datetime(2026, 6, 16, 9, 0, 0, tzinfo=timezone.utc)
+    school_today = (t0 + timedelta(hours=8)).date()
+    _set_window(str(school_today - timedelta(days=1)), str(school_today + timedelta(days=1)))
     h = _issue_headers(client, "+861777020003")
 
+    monkeypatch.setattr(service, "_utcnow", lambda: t0)
     first = client.post("/api/v1/survey/code", json={"kind": "post"}, headers=h).json()["code"]
+    monkeypatch.setattr(service, "_utcnow", lambda: t0 + timedelta(seconds=31))
     second = client.post("/api/v1/survey/code", json={"kind": "post"}, headers=h).json()["code"]
     assert first != second
 
@@ -165,12 +176,109 @@ def test_regenerate_invalidates_previous_code(client: TestClient):
 
 
 def test_survey_code_kind_validation_and_auth(client: TestClient):
-    _set_window(str(_utc_today() - timedelta(days=1)), str(_utc_today() + timedelta(days=1)))
+    _set_window(str(_survey_today() - timedelta(days=1)), str(_survey_today() + timedelta(days=1)))
     h = _issue_headers(client, "+861777020004")
     # unknown kind → 422 (Literal)
     assert client.post("/api/v1/survey/code", json={"kind": "mid"}, headers=h).status_code == 422
     # no token → 401
     assert client.post("/api/v1/survey/code", json={"kind": "pre"}).status_code in (401, 403)
+
+
+def test_survey_window_day_boundaries(client: TestClient, monkeypatch: pytest.MonkeyPatch):
+    """Window boundary semantics (RF2/KI-23), pinned anchor-independently.
+
+    The service-level half goes through the ``today=`` injection seam, so the
+    four day-boundary asserts hold whichever "today" production derives. The
+    HTTP half proves the KI-23 fix: production must derive "today" at UTC+8
+    (same anchor as the pilot gate), demonstrated against a frozen 17:00-UTC
+    instant — at that instant the +8 calendar has already rolled over, while
+    the old raw-UTC anchor was still on "yesterday" and mis-closed a window
+    that had started today.
+    """
+    # -- service level, via the today= seam (anchor-agnostic) --
+    _set_window("2026-06-16", "2026-06-30")
+    assert service.survey_window(SCHOOL, today=date(2026, 6, 16))["in_window"] is True
+    assert service.survey_window(SCHOOL, today=date(2026, 6, 30))["in_window"] is True
+    assert service.survey_window(SCHOOL, today=date(2026, 6, 15))["in_window"] is False
+    assert service.survey_window(SCHOOL, today=date(2026, 7, 1))["in_window"] is False
+
+    # -- HTTP issue path --
+    h = _issue_headers(client, "+861777020008")
+
+    # window strictly in the +8 future → closed for the parent (403)
+    future = service._utcnow().date() + timedelta(days=8)
+    _set_window(str(future), str(future + timedelta(days=1)))
+    res = client.post("/api/v1/survey/code", json={"kind": "pre"}, headers=h)
+    assert res.status_code == 403, res.text
+    assert res.json()["detail"]["code"] == "SURVEY_WINDOW_CLOSED"
+
+    # KI-23: a window that STARTED today (+8 calendar) must be open at
+    # 17:00 UTC — the +8 date has rolled over; raw UTC would still be on
+    # "yesterday" and wrongly 403. Frozen clock keeps the case deterministic.
+    frozen = datetime(2026, 6, 16, 17, 0, 0, tzinfo=timezone.utc)
+    monkeypatch.setattr(service, "_utcnow", lambda: frozen)
+    school_today = (frozen + timedelta(hours=8)).date()  # 2026-06-17
+    _set_window(str(school_today), str(school_today + timedelta(days=7)))
+    res = client.post("/api/v1/survey/code", json={"kind": "pre"}, headers=h)
+    assert res.status_code == 200, res.text
+    assert len(res.json()["code"]) == service.CODE_LENGTH
+
+
+def test_regenerate_rate_limited_and_audited_truthfully(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+):
+    """RF5: 30s regenerate cooldown + truthful ``regenerated`` audit.
+
+    First issuance is exempt (no row yet → no cooldown); a repeat inside the
+    cooldown is 429 ``REGEN_RATE_LIMITED``; after it elapses the regenerate
+    succeeds and the audit line flips to ``regenerated: true``. The clock is
+    frozen via the ``_utcnow`` seam so the 5s/31s spacing is exact.
+    """
+    t0 = datetime(2026, 6, 16, 9, 0, 0, tzinfo=timezone.utc)
+    monkeypatch.setattr(service, "_utcnow", lambda: t0)
+    school_today = (t0 + timedelta(hours=8)).date()
+    _set_window(str(school_today - timedelta(days=1)), str(school_today + timedelta(days=1)))
+    h = _issue_headers(client, "+861777020009")
+
+    def _audits() -> list[dict]:
+        with get_engine().connect() as conn:
+            return [
+                dict(r)
+                for r in conn.execute(
+                    text(
+                        "SELECT detail FROM audit_logs "
+                        "WHERE action = 'survey_code_issued' ORDER BY created_at"
+                    )
+                ).mappings()
+            ]
+
+    # first issuance: exempt from the cooldown, audited as NOT regenerated
+    first = client.post("/api/v1/survey/code", json={"kind": "pre"}, headers=h)
+    assert first.status_code == 200, first.text
+    audits = _audits()
+    assert len(audits) == 1
+    assert audits[0]["detail"]["regenerated"] is False
+
+    # t0+5s: same (parent, kind) inside the cooldown → 429
+    monkeypatch.setattr(service, "_utcnow", lambda: t0 + timedelta(seconds=5))
+    again = client.post("/api/v1/survey/code", json={"kind": "pre"}, headers=h)
+    assert again.status_code == 429, again.text
+    assert again.json()["detail"]["code"] == "REGEN_RATE_LIMITED"
+    # the rate-limited attempt wrote no audit line
+    assert len(_audits()) == 1
+
+    # the OTHER kind stays independent: no cooldown across kinds
+    other = client.post("/api/v1/survey/code", json={"kind": "post"}, headers=h)
+    assert other.status_code == 200, other.text
+
+    # t0+31s: cooldown elapsed → regenerate succeeds, audited truthfully
+    monkeypatch.setattr(service, "_utcnow", lambda: t0 + timedelta(seconds=31))
+    later = client.post("/api/v1/survey/code", json={"kind": "pre"}, headers=h)
+    assert later.status_code == 200, later.text
+    assert later.json()["code"] != first.json()["code"]
+    audits = _audits()
+    assert len(audits) == 3  # first + post-kind + post-cooldown; the 429 wrote none
+    assert audits[-1]["detail"]["regenerated"] is True
 
 
 # ---------------------------------------------------------------------------
@@ -250,8 +358,108 @@ def test_eval_export_csv_deidentified_and_audited(client: TestClient):
     assert set(audits[0]["detail"].keys()) == {"school_count"}
 
 
+def test_reviewer_can_read_eval_summary_and_export(client: TestClient):
+    """RF1: the eval surfaces follow the house OPS+REVIEWER dual-role rule.
+
+    The reviewer gains read access; the two existing contracts are pinned
+    unchanged: parents stay 403, ops stays 200.
+    """
+    _seed_eval_rows()
+    _, ops_h = login_and_consent(client, phone="+861777010013", role="ops")
+    _, reviewer_h = login_and_consent(client, phone="+861777010014", role="reviewer")
+    _, parent_h = login_and_consent(client, phone="+861777020007")
+
+    # parents cannot read the eval data (unchanged)
+    assert client.get("/api/v1/admin/eval-data", headers=parent_h).status_code == 403
+    assert client.get("/api/v1/admin/eval-data/export", headers=parent_h).status_code == 403
+
+    # ops keeps access (unchanged)
+    assert client.get("/api/v1/admin/eval-data", headers=ops_h).status_code == 200
+    assert client.get("/api/v1/admin/eval-data/export", headers=ops_h).status_code == 200
+
+    # RF1: reviewer reads both
+    res = client.get("/api/v1/admin/eval-data", headers=reviewer_h)
+    assert res.status_code == 200, res.text
+    assert res.json()["schools"][0]["school_id"]
+
+    res = client.get("/api/v1/admin/eval-data/export", headers=reviewer_h)
+    assert res.status_code == 200, res.text
+    assert res.headers["content-type"].startswith("text/csv")
+
+
+def test_csv_escapes_formula_leading_chars(client: TestClient):
+    """F25: every exported eval cell passes the formula-injection escape.
+
+    A school whose NAME carries a spreadsheet formula (ops-controlled field,
+    but the export leaves the machine) must land with a ``'`` prefix; the
+    same for any other risky leading char (``-``), matching the Task 0
+    helper contract.
+    """
+    _seed_eval_rows()
+    with get_engine().begin() as conn:
+        conn.execute(
+            text("UPDATE schools SET name = :n WHERE id = :sid"),
+            {"n": '=HYPERLINK("http://evil.example")', "sid": SCHOOL},
+        )
+        conn.execute(
+            text("UPDATE schools SET name = :n WHERE id = :sid"),
+            {"n": "-负数开头也要转义", "sid": "mo_pilot"},
+        )
+    _, ops_h = login_and_consent(client, phone="+861777010015", role="ops")
+
+    res = client.get("/api/v1/admin/eval-data/export", headers=ops_h)
+    assert res.status_code == 200, res.text
+    rows = {r[0]: r for r in csv.reader(io.StringIO(res.text))}
+    assert rows[SCHOOL][1] == "'=HYPERLINK(\"http://evil.example\")"
+    assert rows["mo_pilot"][1] == "'-负数开头也要转义"
+
+
+def test_export_empty_school_list(client: TestClient):
+    """Zero schools vs zero activity — the export must tell them apart.
+
+    Schools present but no activity → one all-zero row per school. Schools
+    table emptied in-body (``DELETE FROM schools``) → header-only body with
+    ``school_count == 0`` in the audit line.
+    """
+    _, ops_h = login_and_consent(client, phone="+861777010016", role="ops")
+
+    # schools exist, zero activity: one all-zero row per seeded school
+    res = client.get("/api/v1/admin/eval-data/export", headers=ops_h)
+    assert res.status_code == 200, res.text
+    rows = list(csv.reader(io.StringIO(res.text)))
+    assert rows[0] == list(service.EVAL_CSV_COLUMNS)
+    assert len(rows) == 3  # header + sz_pilot + mo_pilot
+    for row in rows[1:]:
+        assert row[2:] == ["0", "0", "0", "0", "0"]
+
+    # in-body DELETE FROM schools: header-only body, audit school_count == 0.
+    # users/user_identities/consent_records still reference their school, and
+    # the ops user must stay alive to authenticate the export — bypass the FK
+    # for this one statement (test DB only; the connection is session-local
+    # and the setting is reset before commit).
+    with get_engine().connect() as conn:
+        conn.execute(text("SET session_replication_role = replica"))
+        conn.execute(text("DELETE FROM schools"))
+        conn.execute(text("SET session_replication_role = DEFAULT"))
+        conn.commit()
+
+    res = client.get("/api/v1/admin/eval-data/export", headers=ops_h)
+    assert res.status_code == 200, res.text
+    assert res.text.splitlines() == [",".join(service.EVAL_CSV_COLUMNS)]
+
+    with get_engine().connect() as conn:
+        audits = conn.execute(
+            text(
+                "SELECT detail FROM audit_logs WHERE action = 'eval_data_export' "
+                "ORDER BY created_at"
+            )
+        ).mappings().all()
+    assert len(audits) == 2  # the first (2 schools) + the empty export
+    assert audits[-1]["detail"] == {"school_count": 0}
+
+
 def test_survey_code_issue_audited_without_code(client: TestClient):
-    _set_window(str(_utc_today() - timedelta(days=1)), str(_utc_today() + timedelta(days=1)))
+    _set_window(str(_survey_today() - timedelta(days=1)), str(_survey_today() + timedelta(days=1)))
     h = _issue_headers(client, "+861777020006")
     code = client.post("/api/v1/survey/code", json={"kind": "pre"}, headers=h).json()["code"]
 
