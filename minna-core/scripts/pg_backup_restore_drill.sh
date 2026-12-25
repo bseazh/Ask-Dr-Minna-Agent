@@ -7,6 +7,9 @@
 #   ./pg_backup_restore_drill.sh                 # real drill (dump -> restore -> compare -> cleanup)
 #   ./pg_backup_restore_drill.sh --dry-run       # read-only preflight, no dump file, no scratch DB
 #   ./pg_backup_restore_drill.sh --report FILE   # additionally write a Markdown per-table report
+#   ./pg_backup_restore_drill.sh --restore-from FILE
+#                                                # skip the dump stage: restore the given dump file
+#                                                # (integrity prechecked with `pg_restore -l` first)
 #
 # Environment overrides (defaults match the local dev stack):
 #   PG_BIN=/opt/homebrew/opt/postgresql@16/bin
@@ -25,6 +28,7 @@ export PGHOST="${PG_HOST}" PGPORT="${PG_PORT}" PGUSER="${PG_USER}"
 
 DRY_RUN=false
 REPORT_FILE=""
+RESTORE_FROM=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --dry-run) DRY_RUN=true ;;
@@ -32,13 +36,22 @@ while [[ $# -gt 0 ]]; do
       [[ $# -ge 2 ]] || { echo "--report requires a file argument" >&2; exit 2; }
       REPORT_FILE="$2"; shift ;;
     --report=*) REPORT_FILE="${1#--report=}" ;;
-    *) echo "Unknown argument: ${1} (supported: --dry-run, --report FILE)" >&2; exit 2 ;;
+    --restore-from)
+      [[ $# -ge 2 ]] || { echo "--restore-from requires a file argument" >&2; exit 2; }
+      RESTORE_FROM="$2"; shift ;;
+    --restore-from=*) RESTORE_FROM="${1#--restore-from=}" ;;
+    *) echo "Unknown argument: ${1} (supported: --dry-run, --report FILE, --restore-from FILE)" >&2; exit 2 ;;
   esac
   shift
 done
 
-DUMP_FILE="$(mktemp -t minna_drill.XXXXXX)"
-trap 'rm -f "${DUMP_FILE}"; if [[ "${DB_CREATED:-false}" == "true" ]]; then "${PG_BIN}/dropdb" --if-exists "${TEST_DB}" >/dev/null 2>&1 || true; fi' EXIT
+# DUMP_FILE is what the restore stage reads. With --restore-from it is the
+# caller's file and must NEVER be deleted by the trap; without it, it is our
+# own mktemp dump, which the trap cleans up.
+TMP_DUMP_FILE="$(mktemp -t minna_drill.XXXXXX)"
+DUMP_FILE="${TMP_DUMP_FILE}"
+if [[ -n "${RESTORE_FROM}" ]]; then DUMP_FILE="${RESTORE_FROM}"; fi
+trap 'rm -f "${TMP_DUMP_FILE}"; if [[ "${DB_CREATED:-false}" == "true" ]]; then "${PG_BIN}/dropdb" --if-exists "${TEST_DB}" >/dev/null 2>&1 || true; fi' EXIT
 
 PSQL=("${PG_BIN}/psql")
 TABLES=()
@@ -81,7 +94,8 @@ collect_source_tables() {
   local list
   list="$(sql_scalar "${SRC_DB}" "SELECT tablename FROM pg_tables WHERE schemaname='public' ORDER BY tablename")" \
     || fail "cannot list tables in ${SRC_DB}"
-  mapfile -t TABLES <<< "${list}"
+  # bash 3.2 (macOS default) has no mapfile; the read loop is equivalent.
+  while IFS= read -r line; do TABLES+=("${line}"); done <<< "${list}"
   echo "public tables in ${SRC_DB}: ${#TABLES[@]}"
 }
 
@@ -119,13 +133,25 @@ main() {
     return 0
   fi
 
-  echo "=== [3/7] pg_dump ${SRC_DB} (custom format) ==="
+  echo "=== [3/7] Dump stage ==="
   local dump_start dump_end dump_secs dump_bytes
   dump_start=$(date +%s)
-  "${PG_BIN}/pg_dump" -Fc -h "${PG_HOST}" -p "${PG_PORT}" -U "${PG_USER}" -d "${SRC_DB}" -f "${DUMP_FILE}" \
-    || fail "pg_dump failed"
-  dump_end=$(date +%s)
-  dump_secs=$((dump_end - dump_start))
+  if [[ -n "${RESTORE_FROM}" ]]; then
+    # D-F24-1: restore-from flow. Integrity-precheck the provided file BEFORE
+    # any restore attempt (and before the scratch DB is created) so a corrupt
+    # backup is rejected with its own wording instead of a mid-restore failure.
+    echo "restore source (--restore-from): ${DUMP_FILE} (dump stage skipped)"
+    "${PG_BIN}/pg_restore" -l "${DUMP_FILE}" >/dev/null 2>&1 \
+      || fail "dump integrity check failed (pg_restore -l)"
+    echo "dump integrity OK (pg_restore -l)"
+    dump_secs=0
+  else
+    echo "pg_dump ${SRC_DB} (custom format)"
+    "${PG_BIN}/pg_dump" -Fc -h "${PG_HOST}" -p "${PG_PORT}" -U "${PG_USER}" -d "${SRC_DB}" -f "${DUMP_FILE}" \
+      || fail "pg_dump failed"
+    dump_end=$(date +%s)
+    dump_secs=$((dump_end - dump_start))
+  fi
   dump_bytes=$(wc -c < "${DUMP_FILE}" | tr -d ' ')
   echo "dump OK: ${DUMP_FILE} (${dump_bytes} bytes, ${dump_secs}s)"
 

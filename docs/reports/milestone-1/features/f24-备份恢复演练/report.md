@@ -19,3 +19,19 @@
 
 - 演练步骤:`docs/22_值守手册.md` 第 8 节(命令可直接复制执行)
 - 演练库名:`minna_drill_restore`(一次性,演练后删除)
+
+## 2026-12-25 追加:D-F24-1 `--restore-from` + 完整性预检 + 损坏备份拒绝 + 完整复跑
+
+**改动**(本机 PG14 环境复核后纠偏,TDD 全程):
+
+| 项 | 内容 |
+| --- | --- |
+| 演练脚本升级 | `minna-core/scripts/pg_backup_restore_drill.sh` 新增 `--restore-from FILE`(跳过 dump 阶段直接恢复);恢复前先跑 `pg_restore -l` 完整性预检,损坏备份以专属文案 `[FAIL] dump integrity check failed (pg_restore -l)` 在建临时库**之前**拒绝(不产生残留库,trap 清理语义保持);另把 `mapfile` 换成等价 read 循环(本机 bash 3.2.57 无 mapfile,脚本此前在本机根本跑不起来);其余逻辑(set -euo pipefail、trap、动态表清单、计数对比、--report)原样保留。 |
+| 环境纠偏 | 脚本默认 `PG_BIN=postgresql@16`/`PG_USER=postgres` 与本机不符;本机为 PostgreSQL 14.20(Homebrew postgresql@14)、超级用户 `Apple`、bash 3.2.57。演示/测试统一经 env 传入 `PG_BIN=/opt/homebrew/opt/postgresql@14/bin PG_USER=Apple`。 |
+| 完整复跑(RF3) | 2026-12-25 11:11 真跑:minna_e2e(25 张表,动态清单)→ dump 320683 bytes → 恢复到一次性库 `minna_drill_c_test` → **25/25 表计数全部一致** → 临时库清理复查不存在,RESULT: PASS;恢复库 schema 版本与源库同为 `0015_users_nickname`。逐表结果见 [drill-20261225.md](drill-20261225.md)。 |
+| --restore-from 正常路径 | 同一份真实 dump 走 `--restore-from` 入口:预检通过(不误杀有效备份)、恢复 25/25 一致、清理完成,RESULT: PASS。 |
+| 损坏备份拒绝(新测试) | `minna-core/tests/scripts/test_backup_drill.py`(subprocess 级):672 字节垃圾文件跑 `--restore-from` → 退出码非 0、stderr 含 `[FAIL] dump integrity check failed (pg_restore -l)`、`minna_drill_corrupt_test` 全程未创建;并断言该文案与用法错误(`Unknown argument`)两类失败可区分。变异检查:去掉预检后损坏用例红在 `[FAIL] pg_restore failed`(阶段 5/7),两段文案可区分;复原后回归绿。 |
+| 值守手册纠偏 | `docs/22_值守手册.md` 四处:§6 删除 G-16「失败不落日志」缺口段(已上线:失败重试 3 次并留 ERROR 日志);§2 删除不存在的 `POST /api/v1/admin/alerts/trigger` 段;§2/§4 各补一句 0014 同会话同原因未归档去重说明;§8 固定 14 表清单改为以演练脚本动态清单为准(迁移新增表自动纳入),并给出脚本一键跑法与 `--restore-from` 用法。 |
+| 提交号 | `待回填`(本任务分支 feat/m1-day5-c) |
+
+**没做的已知问题**:①默认 `PG_BIN`/`PG_USER` 常量仍是 16/postgres 未改——属主环境各异,统一走 env 覆盖,如需改默认值待负责人裁决;②「恢复后应用能连上」的应用级冒烟仍是生产演练步骤(见手册第 8 节),本批未做;③备份归档策略、PITR/WAL 维持原状(前次记录已注明,待运维裁决)。
