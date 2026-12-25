@@ -227,20 +227,20 @@ async function downloadExport(row: DataRequestRow): Promise<void> {
         <table class="wb-table">
           <thead>
             <tr>
-              <th scope="col">{{ t('admin.requests.colParent') }}</th>
-              <th scope="col">{{ t('admin.requests.colType') }}</th>
-              <th scope="col">{{ t('admin.requests.colStatus') }}</th>
-              <th scope="col">{{ t('admin.requests.colRequestedAt') }}</th>
-              <th scope="col">{{ t('admin.requests.colActions') }}</th>
+              <th scope="col" class="col-parent">{{ t('admin.requests.colParent') }}</th>
+              <th scope="col" class="col-type">{{ t('admin.requests.colType') }}</th>
+              <th scope="col" class="col-status">{{ t('admin.requests.colStatus') }}</th>
+              <th scope="col" class="col-requested">{{ t('admin.requests.colRequestedAt') }}</th>
+              <th scope="col" class="col-actions">{{ t('admin.requests.colActions') }}</th>
             </tr>
           </thead>
           <tbody>
             <tr v-for="row in visibleRows" :key="row.id" :data-testid="`dr-row-${row.id}`">
               <td>
-                <span class="row-title cv-mono">{{ row.user_id }}</span>
-                <span class="row-sub">{{ row.school_id }}</span>
+                <span class="row-title cv-mono" :title="row.user_id">{{ row.user_id }}</span>
+                <span class="row-sub" :title="row.school_id">{{ row.school_id }}</span>
               </td>
-              <td>{{ typeLabel(row) }}</td>
+              <td class="cell-clip" :title="typeLabel(row)">{{ typeLabel(row) }}</td>
               <td>
                 <span class="tag" :class="statusClass(row)" :data-testid="`dr-status-${row.id}`">
                   {{ statusLabel(row) }}
@@ -456,10 +456,38 @@ async function downloadExport(row: DataRequestRow): Promise<void> {
   overflow-x: auto;
 }
 
+/* Round 3 column widths: account column wide, type/status/date columns
+   fixed-ish with nowrap so cells stop touching their neighbours. Full text
+   stays available via the title attribute. */
+.col-parent {
+  min-width: 200px;
+}
+
+.col-type {
+  width: 150px;
+}
+
+.col-status {
+  width: 110px;
+}
+
+.col-requested {
+  white-space: nowrap;
+}
+
+.cell-clip {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .row-title {
   display: block;
   font-weight: 600;
   color: var(--color-admin-heading);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .row-sub {
@@ -467,6 +495,9 @@ async function downloadExport(row: DataRequestRow): Promise<void> {
   margin-top: 2px;
   font-size: 11px;
   color: var(--color-admin-text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .action-cell {

@@ -249,11 +249,11 @@ function durationLabel(seconds: number): string {
         <table class="wb-table">
           <thead>
             <tr>
-              <th scope="col">{{ t('admin.knowledge.colTitle') }}</th>
-              <th scope="col">{{ t('admin.videos.colCategory') }}</th>
-              <th scope="col">{{ t('admin.videos.colDuration') }}</th>
-              <th scope="col">{{ t('admin.videos.colStatus') }}</th>
-              <th scope="col">{{ t('admin.knowledge.colActions') }}</th>
+              <th scope="col" class="col-title">{{ t('admin.knowledge.colTitle') }}</th>
+              <th scope="col" class="col-category">{{ t('admin.videos.colCategory') }}</th>
+              <th scope="col" class="col-duration">{{ t('admin.videos.colDuration') }}</th>
+              <th scope="col" class="col-status">{{ t('admin.videos.colStatus') }}</th>
+              <th scope="col" class="col-actions">{{ t('admin.knowledge.colActions') }}</th>
             </tr>
           </thead>
           <tbody>
@@ -262,12 +262,12 @@ function durationLabel(seconds: number): string {
                 <span class="row-file">
                   <FileTypeIcon kind="video" class="shelf-icon" />
                   <span class="row-copy">
-                    <span class="row-title">{{ item.title_zh || item.title_en }}</span>
+                    <span class="row-title" :title="item.title_zh || item.title_en">{{ item.title_zh || item.title_en }}</span>
                     <span class="row-sub cv-mono">{{ item.id }}</span>
                   </span>
                 </span>
               </td>
-              <td>{{ item.category_label_zh || CATEGORY_LABELS_ZH[item.category_code] || item.category_code }}</td>
+              <td class="cell-clip" :title="item.category_label_zh || CATEGORY_LABELS_ZH[item.category_code] || item.category_code">{{ item.category_label_zh || CATEGORY_LABELS_ZH[item.category_code] || item.category_code }}</td>
               <td class="muted-cell cv-mono">{{ durationLabel(item.duration_sec) }}</td>
               <td><span class="tag tag--green">{{ t('admin.videos.published') }}</span></td>
               <td>
@@ -546,6 +546,37 @@ function durationLabel(seconds: number): string {
   overflow-x: auto;
 }
 
+/* Round 3 column widths: title wide (2-line clamp), the rest fixed-ish so
+   long text ellipsizes inside its own column instead of colliding with the
+   next one. Full text stays available via the title attribute. */
+.col-title {
+  min-width: 260px;
+  max-width: 460px;
+}
+
+.col-category {
+  width: 150px;
+}
+
+.col-duration {
+  width: 76px;
+  white-space: nowrap;
+}
+
+.col-status {
+  width: 96px;
+}
+
+.col-actions {
+  width: 96px;
+}
+
+.cell-clip {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .row-file {
   display: flex;
   align-items: center;
@@ -557,12 +588,22 @@ function durationLabel(seconds: number): string {
   --fti-size: 36px;
 }
 
+/* Round 3: single clean glyph in shelf rows — the corner ext chip reads as a
+   second stacked badge at 36px (dropzone keeps its chip). */
+.shelf-icon :deep(.fti-badge) {
+  display: none;
+}
+
 .row-copy {
   min-width: 0;
 }
 
 .row-title {
-  display: block;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
   font-weight: 600;
   color: var(--color-admin-heading);
 }
@@ -572,6 +613,9 @@ function durationLabel(seconds: number): string {
   margin-top: 2px;
   font-size: 11px;
   color: var(--color-admin-text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .muted-cell {

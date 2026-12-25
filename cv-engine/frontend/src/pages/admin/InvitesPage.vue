@@ -150,13 +150,13 @@ function redeemersLabel(row: InviteRow): string {
         <table class="wb-table">
           <thead>
             <tr>
-              <th scope="col">{{ t('admin.invites.colCode') }}</th>
-              <th scope="col">{{ t('admin.invites.colSchool') }}</th>
-              <th scope="col">{{ t('admin.invites.colStatus') }}</th>
-              <th scope="col">{{ t('admin.invites.colQuota') }}</th>
-              <th scope="col">{{ t('admin.invites.colRedeemedBy') }}</th>
-              <th scope="col">{{ t('admin.invites.colExpires') }}</th>
-              <th scope="col">{{ t('admin.invites.colActions') }}</th>
+              <th scope="col" class="col-code">{{ t('admin.invites.colCode') }}</th>
+              <th scope="col" class="col-school">{{ t('admin.invites.colSchool') }}</th>
+              <th scope="col" class="col-status">{{ t('admin.invites.colStatus') }}</th>
+              <th scope="col" class="col-quota">{{ t('admin.invites.colQuota') }}</th>
+              <th scope="col" class="col-redeemed">{{ t('admin.invites.colRedeemedBy') }}</th>
+              <th scope="col" class="col-expires">{{ t('admin.invites.colExpires') }}</th>
+              <th scope="col" class="col-actions">{{ t('admin.invites.colActions') }}</th>
             </tr>
           </thead>
           <tbody>
@@ -166,7 +166,7 @@ function redeemersLabel(row: InviteRow): string {
                   {{ row.code }}
                 </span>
               </td>
-              <td>{{ row.school_id }}</td>
+              <td class="cell-clip" :title="row.school_id">{{ row.school_id }}</td>
               <td>
                 <span class="tag" :class="row.status === 'active' ? 'tag--green' : 'tag--red'">
                   {{ row.status === 'active' ? t('admin.invites.statusActive') : t('admin.invites.statusDisabled') }}
@@ -280,6 +280,33 @@ function redeemersLabel(row: InviteRow): string {
   border: 1px solid var(--color-admin-border-soft);
   border-radius: 14px;
   overflow-x: auto;
+}
+
+/* Round 3 column widths: code/school/quota/redeem/expiry columns fixed-ish
+   with nowrap so cells stop touching their neighbours; school cell ellipsizes
+   with the full id on its title attribute. */
+.col-code {
+  min-width: 130px;
+}
+
+.col-school {
+  width: 120px;
+}
+
+.col-status {
+  width: 96px;
+}
+
+.col-quota,
+.col-redeemed,
+.col-expires {
+  white-space: nowrap;
+}
+
+.cell-clip {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .code-cell {

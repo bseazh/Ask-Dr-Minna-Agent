@@ -391,12 +391,12 @@ function excerpt(item: OvBook): string {
         <table class="wb-table">
           <thead>
             <tr>
-              <th scope="col">{{ t('admin.knowledge.colTitle') }}</th>
-              <th scope="col">{{ t('admin.knowledge.colType') }}</th>
-              <th scope="col">{{ t('admin.review.licenseSource') }}</th>
-              <th scope="col">{{ t('admin.review.parseStatus') }}</th>
-              <th scope="col">{{ t('admin.review.publishStatus') }}</th>
-              <th scope="col">{{ t('admin.knowledge.colActions') }}</th>
+              <th scope="col" class="col-title">{{ t('admin.knowledge.colTitle') }}</th>
+              <th scope="col" class="col-type">{{ t('admin.knowledge.colType') }}</th>
+              <th scope="col" class="col-license">{{ t('admin.review.licenseSource') }}</th>
+              <th scope="col" class="col-parse">{{ t('admin.review.parseStatus') }}</th>
+              <th scope="col" class="col-publish">{{ t('admin.review.publishStatus') }}</th>
+              <th scope="col" class="col-actions">{{ t('admin.knowledge.colActions') }}</th>
             </tr>
           </thead>
           <tbody>
@@ -405,8 +405,8 @@ function excerpt(item: OvBook): string {
                 <span class="row-file">
                   <FileTypeIcon kind="pdf" class="shelf-icon" />
                   <span class="row-copy">
-                    <span class="row-title">{{ book.title }}</span>
-                    <span class="row-sub">{{ excerpt(book) }}</span>
+                    <span class="row-title" :title="book.title">{{ book.title }}</span>
+                    <span class="row-sub" :title="excerpt(book)">{{ excerpt(book) }}</span>
                   </span>
                 </span>
               </td>
@@ -429,8 +429,8 @@ function excerpt(item: OvBook): string {
                 <span class="row-file">
                   <FileTypeIcon :kind="assetIconKind(row.asset_type)" class="shelf-icon" />
                   <span class="row-copy">
-                    <span class="row-title">{{ row.title || row.version_id }}</span>
-                    <span class="row-sub cv-mono">{{ row.version_id }} · v{{ row.version_no ?? 1 }}</span>
+                    <span class="row-title" :title="row.title || row.version_id">{{ row.title || row.version_id }}</span>
+                    <span class="row-sub cv-mono" :title="`${row.version_id} · v${row.version_no ?? 1}`">{{ row.version_id }} · v{{ row.version_no ?? 1 }}</span>
                   </span>
                 </span>
               </td>
@@ -792,6 +792,28 @@ function excerpt(item: OvBook): string {
   overflow-x: auto;
 }
 
+/* Round 3 column widths: title wide (clamped), type/license/status columns
+   fixed-ish with nowrap so cells stop touching their neighbours. Full text
+   stays available via the title attribute. */
+.col-title {
+  min-width: 260px;
+  max-width: 460px;
+}
+
+.col-type {
+  width: 84px;
+}
+
+.col-license,
+.col-parse,
+.col-publish {
+  white-space: nowrap;
+}
+
+.col-actions {
+  white-space: nowrap;
+}
+
 .row-file {
   display: flex;
   align-items: center;
@@ -803,12 +825,22 @@ function excerpt(item: OvBook): string {
   --fti-size: 36px;
 }
 
+/* Round 3: single clean glyph in shelf rows — the corner ext chip reads as a
+   second stacked badge at 36px (upload cards keep their chip). */
+.shelf-icon :deep(.fti-badge) {
+  display: none;
+}
+
 .row-copy {
   min-width: 0;
 }
 
 .row-title {
-  display: block;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
   font-weight: 600;
   color: var(--color-admin-heading);
 }
@@ -819,7 +851,9 @@ function excerpt(item: OvBook): string {
   font-size: 11.5px;
   line-height: 1.5;
   color: var(--color-admin-text-muted);
-  max-width: 420px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .muted-cell {
