@@ -2,9 +2,11 @@
 
 Parent: ``GET /api/v1/survey/status`` (window + issue state, never a plaintext
 code), ``POST /api/v1/survey/code`` (issue/regenerate — the one endpoint that
-ever returns the plaintext code; 403 outside the pilot window).
-Ops: ``GET /api/v1/admin/eval-data`` (per-school aggregates, Q-12: counts
-only), ``GET /api/v1/admin/eval-data/export`` (de-identified CSV + audit).
+ever returns the plaintext code; 403 outside the pilot window; a repeat
+inside the 30s cooldown is 429 REGEN_RATE_LIMITED).
+Ops/reviewer (RF1, house dual-role rule): ``GET /api/v1/admin/eval-data``
+(per-school aggregates, Q-12: counts only), ``GET
+/api/v1/admin/eval-data/export`` (de-identified CSV + audit).
 """
 from __future__ import annotations
 
@@ -55,7 +57,7 @@ def survey_code(
         actor_id=actor.user_id,
         target_type="survey_participation",
         target_id=payload.kind,
-        detail={"regenerated": False},  # fingerprints only — never the code
+        detail={"regenerated": result["regenerated"]},  # truthful RF5 signal; never the code
         school_id=actor.school_id,
     )
     return result
@@ -66,7 +68,8 @@ def survey_code(
     summary="各校评估汇总：家长数/会话数/计费秒数/告警数/问卷参与数（不含原话；仅运营）",
 )
 def eval_data(
-    actor: ActorContext = Depends(require_roles(UserRole.OPS)),
+    # RF1: eval surfaces follow the house OPS+REVIEWER dual-role rule.
+    actor: ActorContext = Depends(require_roles(UserRole.OPS, UserRole.REVIEWER)),
 ) -> dict:
     rows = service.eval_summary()
     return {"schools": rows}
@@ -78,7 +81,8 @@ def eval_data(
     response_class=PlainTextResponse,
 )
 def export_eval_data(
-    actor: ActorContext = Depends(require_roles(UserRole.OPS)),
+    # RF1: same dual-role rule as the summary endpoint above.
+    actor: ActorContext = Depends(require_roles(UserRole.OPS, UserRole.REVIEWER)),
 ):
     content, school_count = service.export_eval_csv()
     record_audit(
