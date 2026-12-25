@@ -4,7 +4,7 @@
 
 **Goal:** 修完飞书清单 Day 5 的 7 条「待改」+ 2 条「待写」，实现 2 条已拍板口径（reviewer 放行评估数据、问卷门 +8），完整复跑 F24 备份演练并新增损坏备份拒绝测试，登记全部清单外新发现。
 
-**Architecture:** 改动集中在 `minna-core`：`domains/survey_eval/`（reviewer、CSV 转义、窗口 +8、重生成频控与真实审计）、`domains/safety_admin/router.py`（学校 CSV 重写为 csv.writer+转义、阈值/人数上限）、新 `minna/shared/csv_safety.py`（公式注入转义helper）、`minna-core/scripts/pg_backup_restore_drill.sh`（--restore-from + 完整性预检）。前端仅一处一行修（评估导出防连点）。迁移 `0015_survey_updated_at`（重生成频控需要）。
+**Architecture:** 改动集中在 `minna-core`：`domains/survey_eval/`（reviewer、CSV 转义、窗口 +8、重生成频控与真实审计）、`domains/safety_admin/router.py`（学校 CSV 重写为 csv.writer+转义、阈值/人数上限）、新 `minna/shared/csv_safety.py`（公式注入转义helper）、`minna-core/scripts/pg_backup_restore_drill.sh`（--restore-from + 完整性预检）。前端仅一处一行修（评估导出防连点）。迁移 `0016_survey_updated_at`（重生成频控需要）。
 
 **Tech Stack:** 同主仓。F24 演练在本机 PG14（用户 Apple）真跑。
 
@@ -20,7 +20,7 @@
 | RF2 | 问卷门 +8 | `survey_window` 默认「今天」从裸 UTC 改为 **UTC+8 锚点**（与试点门一致）；同步翻转测试 helper 及其 5 个调用点；边界测试用 `today=` 注入缝保持锚点无关。 |
 | RF3 | F24 深度 | 完整复跑演练（本机 PG14 真跑：dump→恢复→计数对比）+ 新增损坏备份拒绝测试（需给演练脚本加 `--restore-from` 输入路径与 `pg_restore -l` 预检）。 |
 | RF4 | 阈值/人数上限 | 新增上限 **100000**（>100000 → 422）：`alert_threshold`（D-F26-4）与 `member_cap`（审计同类新发现）各加守卫 + 测试。 |
-| RF5 | 重生成频控 | 30 秒冷却：同 (user, kind) 30 秒内重复生成 → 429 `REGEN_RATE_LIMITED`；实现走 `0015_survey_updated_at` 迁移（UPSERT 写 updated_at，冷却按 updated_at 判）；审计 `regenerated` 改为真实值（UPSERT 插入/更新检测，`RETURNING (xmax = 0)`）。 |
+| RF5 | 重生成频控 | 30 秒冷却：同 (user, kind) 30 秒内重复生成 → 429 `REGEN_RATE_LIMITED`；实现走 `0016_survey_updated_at` 迁移（UPSERT 写 updated_at，冷却按 updated_at 判）；审计 `regenerated` 改为真实值（UPSERT 插入/更新检测，`RETURNING (xmax = 0)`）。 |
 | RF6 | 并发执行 | Task A/B/C 文件互不相交，三实现者同时派出、三评审并发；Task 0（共享 helper）先行串行；Task D（文档+证据+收尾）最后串行。 |
 | RF7 | 交付 | 完成→合并 push main→飞书 wiki 汇报（延续本周模式）；**部署仍待授权**。 |
 
@@ -63,13 +63,13 @@
 
 ### Task 1A: survey_eval 通道（并发一）：reviewer 放行 / CSV 转义落地 / 空导出 / 窗口边界 + KI-23 / 重生成频控与真实审计
 
-**Files:** Modify: `minna-core/minna/domains/survey_eval/{service,router}.py`、`minna/db/models.py`（SurveyParticipation 加 updated_at）、Create: `alembic/versions/20261225_0015_survey_updated_at.py`；Test: `tests/domains/test_survey_eval.py`
+**Files:** Modify: `minna-core/minna/domains/survey_eval/{service,router}.py`、`minna/db/models.py`（SurveyParticipation 加 updated_at）、Create: `alembic/versions/20261225_0016_survey_updated_at.py`；Test: `tests/domains/test_survey_eval.py`
 
 **Interfaces:**
 - 路由 `eval_data`/`export_eval_data`：`require_roles(UserRole.OPS, UserRole.REVIEWER)`（RF1）。
 - `export_eval_csv`：每个单元格过 `escape_csv_cell`（Task 0 helper）。
 - `survey_window` 默认 today：新 `_survey_today() = (_utcnow() + timedelta(hours=8)).date()`（RF2；docstring 注明与试点门 `_pilot_today` 同锚，各自部署物不互相 import）。
-- 迁移 0015：`ALTER TABLE survey_participations ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT now()`；UPSERT 同时写 `updated_at = :now`。
+- 迁移 0016：`ALTER TABLE survey_participations ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT now()`；UPSERT 同时写 `updated_at = :now`。
 - `issue_code(...)` 返回 dict 增加 `"regenerated": bool`：UPSERT 用 `RETURNING (xmax = 0) AS inserted` 判插入/更新；**重生成冷却**：行已存在且 `now - updated_at < REGEN_COOLDOWN_SECONDS (30)` → `SurveyError(429, {"code": "REGEN_RATE_LIMITED"})`（首条发放不受冷却限制）；router 审计 `detail={"regenerated": <真实值>}`。
 - 下游测试翻转：`_utc_today` helper 改名/改锚为 +8（docstring 同步），5 个调用点全改。
 
