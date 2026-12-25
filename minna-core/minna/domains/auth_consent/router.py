@@ -64,6 +64,18 @@ class RegisterResponse(BaseModel):
     balance_seconds: int
 
 
+class GuestEntryResponse(BaseModel):
+    """访客入口响应（AC-AU-09）：前六个字段与登录响应同形，``guest`` 恒为 true。"""
+
+    access_token: str
+    user_id: str
+    role: str
+    school_id: str
+    needs_consent: bool
+    balance_seconds: int
+    guest: bool = True
+
+
 class InternalIdentityVerifyRequest(BaseModel):
     """Engine->business API token check (FR-005). Bare bearer token, no PII."""
 
@@ -140,6 +152,9 @@ class MeResponse(BaseModel):
     school_id: str
     balance_seconds: int
     consent_version: str | None = None
+    # AC-AU-09：访客标记（带 provider='guest' 身份行即为 true）；访客的
+    # display_account 固定 "guest"、phone_masked 为 null。
+    guest: bool = False
 
 
 def _api(handler: Callable[..., Any]) -> Callable[..., Any]:
@@ -177,9 +192,13 @@ def get_me(
         raise HTTPException(status_code=401, detail={"code": "INVALID_TOKEN"})
     phone_e164 = user.get("phone_e164")
     phone_masked = service.mask_phone_e164(phone_e164)
+    # AC-AU-09：访客没有手机号也没有用户名，展示账号固定为 "guest"。
+    is_guest = service.is_guest_user(actor.user_id)
     return {
         "user_id": actor.user_id,
-        "display_account": admin_users_service.get_display_account(
+        "display_account": service.GUEST_DISPLAY_ACCOUNT
+        if is_guest
+        else admin_users_service.get_display_account(
             store, actor.user_id, fallback_label=phone_masked or actor.user_id
         ),
         "phone_masked": phone_masked,
@@ -187,6 +206,7 @@ def get_me(
         "school_id": user.get("school_id") or actor.school_id,
         "balance_seconds": service.get_balance_seconds(actor.user_id),
         "consent_version": user.get("consent_version"),
+        "guest": is_guest,
     }
 
 
@@ -278,6 +298,36 @@ def register_phone_account(req: RegisterRequest, store: StateStore = Depends(get
         "needs_consent": user["role"] == UserRole.PARENT.value
         and user.get("consent_version") != CURRENT_CONSENT_VERSION,
         "balance_seconds": result["balance_seconds"],
+    }
+
+
+@router.post(
+    "/api/v1/auth/guest",
+    summary="访客入口：免手机号/密码/邀请码，新建一个独立的家长账号并签发令牌（默认关闭）",
+    response_model=GuestEntryResponse,
+)
+@_api
+def enter_as_guest(store: StateStore = Depends(get_store)):
+    """点链接即以访客身份进入（AC-AU-09）。公开接口，没有请求体。
+
+    每次调用都是一个全新的无手机号家长账号（对话 / 记忆 / 额度完全隔离），
+    签发与登录同一个 JWT。角色和学校不从请求里取——这里根本没有请求体。
+    开关 ``MINNA_GUEST_ENTRY_ENABLED`` 未打开时是 404 ``GUEST_ENTRY_DISABLED``，
+    当日访客数到上限时是 429 ``GUEST_DAILY_LIMIT_REACHED``；两种情况都不建数据。
+    判断全在 ``service.create_guest_account``，这里只做传输层。
+    """
+    result = service.create_guest_account(store)
+    user = result["user"]
+    token = service.issue_access_token(store, user)
+    return {
+        "access_token": token,
+        "user_id": user["id"],
+        "role": user["role"],
+        "school_id": user["school_id"],
+        "needs_consent": user["role"] == UserRole.PARENT.value
+        and user.get("consent_version") != CURRENT_CONSENT_VERSION,
+        "balance_seconds": result["balance_seconds"],
+        "guest": True,
     }
 
 
