@@ -205,9 +205,9 @@ function timeLabel(proof: PaymentProof): string {
 .page-tabs {
   display: inline-flex;
   gap: 6px;
-  border: 1px solid #dfe5d9;
+  border: 1px solid var(--color-admin-border);
   border-radius: 999px;
-  background: #fffdf5;
+  background: var(--color-admin-surface);
   padding: 4px;
   justify-self: start;
 }
@@ -216,13 +216,13 @@ function timeLabel(proof: PaymentProof): string {
   border-radius: 999px;
   padding: 7px 18px;
   font-size: 13px;
-  color: #6b7a6f;
+  color: var(--color-admin-text-secondary);
   text-decoration: none;
 }
 
 .page-tab--active {
-  background: #2d6a4f;
-  color: #fffdf5;
+  background: var(--color-success);
+  color: var(--color-admin-surface);
   font-weight: 600;
 }
 
@@ -235,9 +235,9 @@ function timeLabel(proof: PaymentProof): string {
 .kpi-card {
   display: grid;
   gap: 4px;
-  border: 1px solid #dfe5d9;
+  border: 1px solid var(--color-admin-border);
   border-radius: 16px;
-  background: #fffdf5;
+  background: var(--color-admin-surface);
   padding: 16px 20px 14px;
   position: relative;
   overflow: hidden;
@@ -248,37 +248,37 @@ function timeLabel(proof: PaymentProof): string {
   position: absolute;
   inset: 0 auto 0 0;
   width: 4px;
-  background: #2d6a4f;
+  background: var(--color-success);
 }
 
 .kpi-card--amber::before {
-  background: #c98a2d;
+  background: var(--color-admin-amber);
 }
 
 .kpi-card--green::before {
-  background: #40618e;
+  background: var(--color-admin-info);
 }
 
 .kpi-card--red::before {
-  background: #b0532f;
+  background: var(--color-admin-danger-deep);
 }
 
 .kpi-value {
   font-size: 26px;
   font-weight: 600;
-  color: #294d39;
+  color: var(--color-admin-heading);
   line-height: 1.15;
 }
 
 .kpi-label {
   font-size: 12.5px;
-  color: #6b7a6f;
+  color: var(--color-admin-text-secondary);
 }
 
 .panel {
-  border: 1px solid #dfe5d9;
+  border: 1px solid var(--color-admin-border);
   border-radius: 16px;
-  background: #fffdf5;
+  background: var(--color-admin-surface);
   padding: 20px 22px;
 }
 
@@ -294,18 +294,18 @@ function timeLabel(proof: PaymentProof): string {
   margin: 0;
   font-size: 15px;
   font-weight: 600;
-  color: #294d39;
+  color: var(--color-admin-heading);
 }
 
 .panel-sub {
   margin: 4px 0 0;
   font-size: 12px;
-  color: #7d8b80;
+  color: var(--color-admin-text-muted);
 }
 
 .table-wrap {
   margin-top: 10px;
-  border: 1px solid #e2e8dd;
+  border: 1px solid var(--color-admin-border-soft);
   border-radius: 14px;
   overflow-x: auto;
 }
@@ -319,7 +319,7 @@ function timeLabel(proof: PaymentProof): string {
 
 .proofs-table th,
 .proofs-table td {
-  border-bottom: 1px solid #eceee0;
+  border-bottom: 1px solid var(--color-admin-row-line);
   padding: 11px 14px;
   text-align: left;
   vertical-align: middle;
@@ -330,9 +330,9 @@ function timeLabel(proof: PaymentProof): string {
   font-size: 10.5px;
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  color: #6b7a6f;
+  color: var(--color-admin-text-secondary);
   font-weight: 500;
-  background: #f4f6ec;
+  background: var(--color-admin-thead-bg);
   white-space: nowrap;
 }
 
@@ -341,13 +341,13 @@ function timeLabel(proof: PaymentProof): string {
 }
 
 .proofs-table tbody tr:hover {
-  background: #fafbf3;
+  background: var(--color-admin-row-hover);
 }
 
 .mono-cell {
   font-family: 'Azeret Mono', ui-monospace, monospace;
   font-size: 11.5px;
-  color: #6b7a6f;
+  color: var(--color-admin-text-secondary);
   white-space: nowrap;
 }
 
@@ -361,7 +361,7 @@ function timeLabel(proof: PaymentProof): string {
 .minutes-cell {
   font-size: 15px;
   font-weight: 600;
-  color: #294d39;
+  color: var(--color-admin-heading);
   white-space: nowrap;
 }
 
@@ -378,18 +378,18 @@ function timeLabel(proof: PaymentProof): string {
 }
 
 .status-pill--pending {
-  background: #f1eee0;
-  color: #7a6f4e;
+  background: var(--color-admin-neutral-bg);
+  color: var(--color-admin-neutral-text);
 }
 
 .status-pill--approved {
-  background: #e6efe4;
-  color: #3d6b4f;
+  background: var(--color-admin-ok-bg);
+  color: var(--color-admin-ok);
 }
 
 .status-pill--rejected {
-  background: #f5e7e0;
-  color: #a4553f;
+  background: var(--color-admin-danger-bg);
+  color: var(--color-admin-danger);
 }
 
 .decide-cell {
@@ -403,20 +403,20 @@ function timeLabel(proof: PaymentProof): string {
 
 .note-input {
   width: 210px;
-  border: 1px solid #dfe5d9;
+  border: 1px solid var(--color-admin-border);
   border-radius: 10px;
-  background: #fafbf6;
+  background: var(--color-admin-surface-soft);
   padding: 8px 10px;
   font-family: inherit;
   font-size: 12.5px;
-  color: #294d39;
+  color: var(--color-admin-heading);
   margin-right: 8px;
   box-sizing: border-box;
   outline: none;
 }
 
 .note-input:focus {
-  border-color: #2d6a4f;
+  border-color: var(--color-success);
 }
 
 .primary-button {
@@ -426,8 +426,8 @@ function timeLabel(proof: PaymentProof): string {
   font-size: 12.5px;
   font-family: inherit;
   font-weight: 600;
-  color: #fffdf5;
-  background: #2d6a4f;
+  color: var(--color-admin-surface);
+  background: var(--color-success);
   cursor: pointer;
 }
 
@@ -436,13 +436,13 @@ function timeLabel(proof: PaymentProof): string {
 }
 
 .ghost-button {
-  border: 1px solid #dfe5d9;
+  border: 1px solid var(--color-admin-border);
   border-radius: 999px;
-  background: #fffdf5;
+  background: var(--color-admin-surface);
   padding: 8px 14px;
   font-size: 12px;
   font-family: inherit;
-  color: #3d5d49;
+  color: var(--color-admin-btn-text);
   cursor: pointer;
 }
 
@@ -454,18 +454,18 @@ function timeLabel(proof: PaymentProof): string {
   margin: 12px 0 0;
   font-size: 12.5px;
   line-height: 1.7;
-  color: #a4553f;
+  color: var(--color-admin-danger);
 }
 
 .muted-line {
   margin: 8px 0 0;
   font-size: 12.5px;
-  color: #7d8b80;
+  color: var(--color-admin-text-muted);
 }
 
 .ok-line {
   margin: 12px 0 0;
   font-size: 12.5px;
-  color: #3d6b4f;
+  color: var(--color-admin-ok);
 }
 </style>

@@ -290,9 +290,9 @@ function timeLabel(alert: SafetyAlert): string {
 .kpi-card {
   display: grid;
   gap: 4px;
-  border: 1px solid #dfe5d9;
+  border: 1px solid var(--color-admin-border);
   border-radius: 16px;
-  background: #fffdf5;
+  background: var(--color-admin-surface);
   padding: 16px 20px 14px;
   position: relative;
   overflow: hidden;
@@ -303,37 +303,37 @@ function timeLabel(alert: SafetyAlert): string {
   position: absolute;
   inset: 0 auto 0 0;
   width: 4px;
-  background: #2d6a4f;
+  background: var(--color-success);
 }
 
 .kpi-card--red::before {
-  background: #b0532f;
+  background: var(--color-admin-danger-deep);
 }
 
 .kpi-card--amber::before {
-  background: #c98a2d;
+  background: var(--color-admin-amber);
 }
 
 .kpi-card--green::before {
-  background: #40618e;
+  background: var(--color-admin-info);
 }
 
 .kpi-value {
   font-size: 26px;
   font-weight: 600;
-  color: #294d39;
+  color: var(--color-admin-heading);
   line-height: 1.15;
 }
 
 .kpi-label {
   font-size: 12.5px;
-  color: #6b7a6f;
+  color: var(--color-admin-text-secondary);
 }
 
 .panel {
-  border: 1px solid #dfe5d9;
+  border: 1px solid var(--color-admin-border);
   border-radius: 16px;
-  background: #fffdf5;
+  background: var(--color-admin-surface);
   padding: 20px 22px;
 }
 
@@ -349,13 +349,13 @@ function timeLabel(alert: SafetyAlert): string {
   margin: 0;
   font-size: 15px;
   font-weight: 600;
-  color: #294d39;
+  color: var(--color-admin-heading);
 }
 
 .panel-sub {
   margin: 4px 0 0;
   font-size: 12px;
-  color: #7d8b80;
+  color: var(--color-admin-text-muted);
 }
 
 .tier-chips {
@@ -366,20 +366,20 @@ function timeLabel(alert: SafetyAlert): string {
 }
 
 .tier-chip {
-  border: 1px solid #dfe5d9;
+  border: 1px solid var(--color-admin-border);
   border-radius: 999px;
-  background: #fffdf5;
+  background: var(--color-admin-surface);
   padding: 6px 14px;
   font-size: 12px;
   font-family: inherit;
-  color: #3d5d49;
+  color: var(--color-admin-btn-text);
   cursor: pointer;
 }
 
 .tier-chip--active {
-  border-color: #2d6a4f;
-  background: #2d6a4f;
-  color: #fffdf5;
+  border-color: var(--color-success);
+  background: var(--color-success);
+  color: var(--color-admin-surface);
   font-weight: 600;
 }
 
@@ -392,23 +392,23 @@ function timeLabel(alert: SafetyAlert): string {
 }
 
 .tier-pill--urgent {
-  background: #f5e7e0;
-  color: #a4553f;
+  background: var(--color-admin-danger-bg);
+  color: var(--color-admin-danger);
 }
 
 .tier-pill--followup {
-  background: #f7ecd9;
-  color: #8a6420;
+  background: var(--color-admin-followup-bg);
+  color: var(--color-admin-followup-text);
 }
 
 .tier-pill--watch {
-  background: #eef0e6;
-  color: #6b7a6f;
+  background: var(--color-admin-watch-bg);
+  color: var(--color-admin-text-secondary);
 }
 
 .table-wrap {
   margin-top: 10px;
-  border: 1px solid #e2e8dd;
+  border: 1px solid var(--color-admin-border-soft);
   border-radius: 14px;
   overflow-x: auto;
 }
@@ -422,7 +422,7 @@ function timeLabel(alert: SafetyAlert): string {
 
 .alerts-table th,
 .alerts-table td {
-  border-bottom: 1px solid #eceee0;
+  border-bottom: 1px solid var(--color-admin-row-line);
   padding: 11px 14px;
   text-align: left;
   vertical-align: middle;
@@ -432,9 +432,9 @@ function timeLabel(alert: SafetyAlert): string {
   font-size: 10.5px;
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  color: #6b7a6f;
+  color: var(--color-admin-text-secondary);
   font-weight: 500;
-  background: #f4f6ec;
+  background: var(--color-admin-thead-bg);
   white-space: nowrap;
 }
 
@@ -443,20 +443,20 @@ function timeLabel(alert: SafetyAlert): string {
 }
 
 .alerts-table tbody tr:hover {
-  background: #fafbf3;
+  background: var(--color-admin-row-hover);
 }
 
 .row-open {
-  background: #fbf3e7;
+  background: var(--color-admin-rowopen-bg);
 }
 
 .row-open:hover {
-  background: #f9eeda;
+  background: var(--color-admin-rowopen-hover);
 }
 
 .time-cell {
   font-size: 11.5px;
-  color: #6b7a6f;
+  color: var(--color-admin-text-secondary);
   white-space: nowrap;
 }
 
@@ -467,7 +467,7 @@ function timeLabel(alert: SafetyAlert): string {
 .reason-main {
   display: block;
   font-weight: 600;
-  color: #294d39;
+  color: var(--color-admin-heading);
 }
 
 .ref-cell {
@@ -481,7 +481,7 @@ function timeLabel(alert: SafetyAlert): string {
   display: block;
   margin-top: 4px;
   font-size: 11px;
-  color: #7d8b80;
+  color: var(--color-admin-text-muted);
 }
 
 .status-pill {
@@ -492,18 +492,18 @@ function timeLabel(alert: SafetyAlert): string {
 }
 
 .status-pill--open {
-  background: #f5e7e0;
-  color: #a4553f;
+  background: var(--color-admin-danger-bg);
+  color: var(--color-admin-danger);
 }
 
 .status-pill--acknowledged {
-  background: #e6efe4;
-  color: #3d6b4f;
+  background: var(--color-admin-ok-bg);
+  color: var(--color-admin-ok);
 }
 
 .status-pill--resolved {
-  background: #f1eee0;
-  color: #7a6f4e;
+  background: var(--color-admin-neutral-bg);
+  color: var(--color-admin-neutral-text);
 }
 
 .handle-cell {
@@ -517,20 +517,20 @@ function timeLabel(alert: SafetyAlert): string {
 
 .note-input {
   width: 200px;
-  border: 1px solid #dfe5d9;
+  border: 1px solid var(--color-admin-border);
   border-radius: 10px;
-  background: #fafbf6;
+  background: var(--color-admin-surface-soft);
   padding: 8px 10px;
   font-family: inherit;
   font-size: 12.5px;
-  color: #294d39;
+  color: var(--color-admin-heading);
   margin-right: 8px;
   box-sizing: border-box;
   outline: none;
 }
 
 .note-input:focus {
-  border-color: #2d6a4f;
+  border-color: var(--color-success);
 }
 
 .primary-button {
@@ -540,8 +540,8 @@ function timeLabel(alert: SafetyAlert): string {
   font-size: 12.5px;
   font-family: inherit;
   font-weight: 600;
-  color: #fffdf5;
-  background: #2d6a4f;
+  color: var(--color-admin-surface);
+  background: var(--color-success);
   cursor: pointer;
 }
 
@@ -550,13 +550,13 @@ function timeLabel(alert: SafetyAlert): string {
 }
 
 .ghost-button {
-  border: 1px solid #dfe5d9;
+  border: 1px solid var(--color-admin-border);
   border-radius: 999px;
-  background: #fffdf5;
+  background: var(--color-admin-surface);
   padding: 8px 14px;
   font-size: 12px;
   font-family: inherit;
-  color: #3d5d49;
+  color: var(--color-admin-btn-text);
   cursor: pointer;
 }
 
@@ -568,18 +568,18 @@ function timeLabel(alert: SafetyAlert): string {
   margin: 12px 0 0;
   font-size: 12.5px;
   line-height: 1.7;
-  color: #a4553f;
+  color: var(--color-admin-danger);
 }
 
 .muted-line {
   margin: 8px 0 0;
   font-size: 12.5px;
-  color: #7d8b80;
+  color: var(--color-admin-text-muted);
 }
 
 .ok-line {
   margin: 12px 0 0;
   font-size: 12.5px;
-  color: #3d6b4f;
+  color: var(--color-admin-ok);
 }
 </style>

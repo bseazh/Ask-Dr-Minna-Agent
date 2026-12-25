@@ -309,9 +309,9 @@ function durationLabel(seconds: number): string {
 .kpi-card {
   display: grid;
   gap: 4px;
-  border: 1px solid #dfe5d9;
+  border: 1px solid var(--color-admin-border);
   border-radius: 16px;
-  background: #fffdf5;
+  background: var(--color-admin-surface);
   padding: 16px 20px 14px;
   position: relative;
   overflow: hidden;
@@ -322,33 +322,33 @@ function durationLabel(seconds: number): string {
   position: absolute;
   inset: 0 auto 0 0;
   width: 4px;
-  background: #2d6a4f;
+  background: var(--color-success);
 }
 
 .kpi-card--amber::before {
-  background: #c98a2d;
+  background: var(--color-admin-amber);
 }
 
 .kpi-card--blue::before {
-  background: #40618e;
+  background: var(--color-admin-info);
 }
 
 .kpi-value {
   font-size: 26px;
   font-weight: 600;
-  color: #294d39;
+  color: var(--color-admin-heading);
   line-height: 1.15;
 }
 
 .kpi-label {
   font-size: 12.5px;
-  color: #6b7a6f;
+  color: var(--color-admin-text-secondary);
 }
 
 .panel {
-  border: 1px solid #dfe5d9;
+  border: 1px solid var(--color-admin-border);
   border-radius: 16px;
-  background: #fffdf5;
+  background: var(--color-admin-surface);
   padding: 20px 22px;
 }
 
@@ -356,16 +356,16 @@ function durationLabel(seconds: number): string {
   margin: 0 0 12px;
   font-size: 15px;
   font-weight: 600;
-  color: #294d39;
+  color: var(--color-admin-heading);
 }
 
 .dropzone {
   display: grid;
   justify-items: center;
   gap: 6px;
-  border: 1.6px dashed #9db8a4;
+  border: 1.6px dashed var(--color-admin-dropzone-dash);
   border-radius: 14px;
-  background: #f6f8ee;
+  background: var(--color-admin-zone-bg);
   padding: 26px 18px;
   text-align: center;
   cursor: pointer;
@@ -375,8 +375,8 @@ function durationLabel(seconds: number): string {
 .dropzone:hover,
 .dropzone:focus-visible,
 .dropzone--over {
-  background: #eef3e2;
-  border-color: #2d6a4f;
+  background: var(--color-admin-active-bg);
+  border-color: var(--color-success);
   outline: none;
 }
 
@@ -389,14 +389,14 @@ function durationLabel(seconds: number): string {
 .dropzone-hint {
   margin: 0;
   font-size: 13.5px;
-  color: #294d39;
+  color: var(--color-admin-heading);
   font-weight: 600;
 }
 
 .dropzone-sub {
   margin: 0;
   font-size: 11.5px;
-  color: #7d8b80;
+  color: var(--color-admin-text-muted);
 }
 
 .visually-hidden-input {
@@ -412,23 +412,23 @@ function durationLabel(seconds: number): string {
   align-items: center;
   gap: 10px;
   margin-top: 10px;
-  border: 1px solid #dfe5d9;
+  border: 1px solid var(--color-admin-border);
   border-radius: 10px;
-  background: #fafbf6;
+  background: var(--color-admin-surface-soft);
   padding: 8px 12px;
   font-size: 12.5px;
 }
 
 .picked-name {
   font-weight: 600;
-  color: #294d39;
+  color: var(--color-admin-heading);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .picked-size {
-  color: #7d8b80;
+  color: var(--color-admin-text-muted);
   flex: none;
 }
 
@@ -450,38 +450,38 @@ function durationLabel(seconds: number): string {
   display: block;
   margin-bottom: 4px;
   font-size: 12.5px;
-  color: #6b7a6f;
+  color: var(--color-admin-text-secondary);
 }
 
 .field-input {
   width: 100%;
-  border: 1px solid #dfe5d9;
+  border: 1px solid var(--color-admin-border);
   border-radius: 10px;
-  background: #fafbf6;
+  background: var(--color-admin-surface-soft);
   padding: 9px 11px;
   font-family: inherit;
   font-size: 13px;
-  color: #294d39;
+  color: var(--color-admin-heading);
   box-sizing: border-box;
   outline: none;
 }
 
 .field-input:focus {
-  border-color: #2d6a4f;
+  border-color: var(--color-success);
 }
 
 .progress-track {
   margin-top: 12px;
   height: 6px;
   border-radius: 999px;
-  background: #e4e9dd;
+  background: var(--color-admin-track);
   overflow: hidden;
 }
 
 .progress-fill {
   height: 100%;
   border-radius: 999px;
-  background: #2d6a4f;
+  background: var(--color-success);
   transition: width 0.3s ease;
 }
 
@@ -499,8 +499,8 @@ function durationLabel(seconds: number): string {
   font-size: 13.5px;
   font-family: inherit;
   font-weight: 600;
-  color: #fffdf5;
-  background: #2d6a4f;
+  color: var(--color-admin-surface);
+  background: var(--color-success);
   cursor: pointer;
 }
 
@@ -510,13 +510,13 @@ function durationLabel(seconds: number): string {
 }
 
 .ghost-button {
-  border: 1px solid #dfe5d9;
+  border: 1px solid var(--color-admin-border);
   border-radius: 999px;
-  background: #fffdf5;
+  background: var(--color-admin-surface);
   padding: 9px 16px;
   font-size: 12.5px;
   font-family: inherit;
-  color: #3d5d49;
+  color: var(--color-admin-btn-text);
   cursor: pointer;
 }
 
@@ -534,14 +534,14 @@ function durationLabel(seconds: number): string {
 .shelf-count {
   font-family: 'Azeret Mono', ui-monospace, monospace;
   font-size: 12px;
-  color: #7d8b80;
+  color: var(--color-admin-text-muted);
 }
 
 /* Wave 11: narrow workbenches scroll the shelf sideways instead of squeezing
    the action buttons. */
 .table-wrap {
   margin-top: 10px;
-  border: 1px solid #e2e8dd;
+  border: 1px solid var(--color-admin-border-soft);
   border-radius: 14px;
   overflow-x: auto;
 }
@@ -564,18 +564,18 @@ function durationLabel(seconds: number): string {
 .row-title {
   display: block;
   font-weight: 600;
-  color: #294d39;
+  color: var(--color-admin-heading);
 }
 
 .row-sub {
   display: block;
   margin-top: 2px;
   font-size: 11px;
-  color: #7d8b80;
+  color: var(--color-admin-text-muted);
 }
 
 .muted-cell {
-  color: #7d8b80;
+  color: var(--color-admin-text-muted);
   font-size: 12px;
 }
 
@@ -588,25 +588,25 @@ function durationLabel(seconds: number): string {
 }
 
 .tag--green {
-  background: #e6efe4;
-  color: #3d6b4f;
+  background: var(--color-admin-ok-bg);
+  color: var(--color-admin-ok);
 }
 
 .chip-button {
-  border: 1px solid #dfe5d9;
+  border: 1px solid var(--color-admin-border);
   border-radius: 999px;
-  background: #fffdf5;
+  background: var(--color-admin-surface);
   padding: 5px 12px;
   font-size: 12px;
   font-family: inherit;
-  color: #3d5d49;
+  color: var(--color-admin-btn-text);
   cursor: pointer;
   white-space: nowrap;
   flex-shrink: 0;
 }
 
 .chip-button:hover {
-  border-color: #2d6a4f;
+  border-color: var(--color-success);
 }
 
 .preview-player {
@@ -614,26 +614,26 @@ function durationLabel(seconds: number): string {
   max-width: 720px;
   margin-top: 14px;
   border-radius: 14px;
-  background: #14231b;
+  background: var(--color-admin-player-bg);
   aspect-ratio: 16 / 9;
 }
 
 .warn-line {
   margin: 12px 0 0;
   font-size: 12.5px;
-  color: #a4553f;
+  color: var(--color-admin-danger);
 }
 
 .muted-line {
   margin: 8px 0 0;
   font-size: 12.5px;
-  color: #7d8b80;
+  color: var(--color-admin-text-muted);
 }
 
 .ok-line {
   margin: 12px 0 0;
   font-size: 12.5px;
-  color: #3d6b4f;
+  color: var(--color-admin-ok);
 }
 
 .cv-mono {

@@ -221,6 +221,7 @@ test('w11/B7: toolbox hub shows draft badge, photo hotspots and 5 manual cards',
 
   // Desktop (1440, d21): the big photo exposes exactly 5 click hotspots, one
   // per reference tool, and every hotspot lands on its C4 manual route.
+  await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto('/parent/toolbox')
   const photo = page.locator('.toolbox-photo')
   await expect(photo).toBeVisible({ timeout: 20_000 })

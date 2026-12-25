@@ -269,9 +269,9 @@ onMounted(async () => {
 }
 
 .panel {
-  border: 1px solid #dfe5d9;
+  border: 1px solid var(--color-admin-border);
   border-radius: 16px;
-  background: #fffdf5;
+  background: var(--color-admin-surface);
   padding: 20px 22px;
 }
 
@@ -287,26 +287,26 @@ onMounted(async () => {
   margin: 0;
   font-size: 15px;
   font-weight: 600;
-  color: #294d39;
+  color: var(--color-admin-heading);
 }
 
 .panel-sub {
   margin: 4px 0 0;
   font-size: 12px;
-  color: #7d8b80;
+  color: var(--color-admin-text-muted);
 }
 
 .privacy-note {
   margin: 8px 0 0;
-  border: 1px solid #dfe5d9;
+  border: 1px solid var(--color-admin-border);
   border-left-width: 3px;
-  border-left-color: #2d6a4f;
+  border-left-color: var(--color-success);
   border-radius: 12px;
-  background: #fffdf5;
+  background: var(--color-admin-surface);
   padding: 10px 14px;
   font-size: 12.5px;
   line-height: 1.7;
-  color: #6b7a6f;
+  color: var(--color-admin-text-secondary);
 }
 
 .card-list {
@@ -316,9 +316,9 @@ onMounted(async () => {
 }
 
 .pilot-card {
-  border: 1px solid #e2e8dd;
+  border: 1px solid var(--color-admin-border-soft);
   border-radius: 14px;
-  background: #fffdf5;
+  background: var(--color-admin-surface);
   padding: 16px 18px;
 }
 
@@ -333,14 +333,14 @@ onMounted(async () => {
   margin: 0;
   font-size: 14px;
   font-weight: 600;
-  color: #294d39;
+  color: var(--color-admin-heading);
 }
 
 .card-id {
   display: block;
   margin-top: 2px;
   font-size: 11px;
-  color: #7d8b80;
+  color: var(--color-admin-text-muted);
   word-break: break-all;
 }
 
@@ -352,13 +352,13 @@ onMounted(async () => {
 }
 
 .state-pill--open {
-  background: #e6efe4;
-  color: #3d6b4f;
+  background: var(--color-admin-ok-bg);
+  color: var(--color-admin-ok);
 }
 
 .state-pill--paused {
-  background: #f5e7e0;
-  color: #a4553f;
+  background: var(--color-admin-danger-bg);
+  color: var(--color-admin-danger);
 }
 
 .form-grid {
@@ -378,28 +378,28 @@ onMounted(async () => {
   font-size: 11px;
   letter-spacing: 0.06em;
   text-transform: uppercase;
-  color: #6b7a6f;
+  color: var(--color-admin-text-secondary);
 }
 
 .field-input {
-  border: 1px solid #dfe5d9;
+  border: 1px solid var(--color-admin-border);
   border-radius: 10px;
-  background: #fafbf6;
+  background: var(--color-admin-surface-soft);
   padding: 8px 10px;
   font-size: 12.5px;
   font-family: inherit;
-  color: #294d39;
+  color: var(--color-admin-heading);
   box-sizing: border-box;
 }
 
 .field-input:focus {
   outline: none;
-  border-color: #2d6a4f;
+  border-color: var(--color-success);
 }
 
 .field-hint {
   font-size: 11px;
-  color: #7d8b80;
+  color: var(--color-admin-text-muted);
 }
 
 .toggle-line {
@@ -412,12 +412,12 @@ onMounted(async () => {
 .toggle-box {
   width: 16px;
   height: 16px;
-  accent-color: #2d6a4f;
+  accent-color: var(--color-success);
 }
 
 .toggle-text {
   font-size: 12.5px;
-  color: #294d39;
+  color: var(--color-admin-heading);
 }
 
 .card-foot {
@@ -433,8 +433,8 @@ onMounted(async () => {
   font-size: 12.5px;
   font-family: inherit;
   font-weight: 600;
-  color: #fffdf5;
-  background: #2d6a4f;
+  color: var(--color-admin-surface);
+  background: var(--color-success);
   cursor: pointer;
 }
 
@@ -443,13 +443,13 @@ onMounted(async () => {
 }
 
 .ghost-button {
-  border: 1px solid #dfe5d9;
+  border: 1px solid var(--color-admin-border);
   border-radius: 999px;
-  background: #fffdf5;
+  background: var(--color-admin-surface);
   padding: 8px 14px;
   font-size: 12px;
   font-family: inherit;
-  color: #3d5d49;
+  color: var(--color-admin-btn-text);
   cursor: pointer;
 }
 
@@ -460,19 +460,19 @@ onMounted(async () => {
 .ok-line {
   margin: 10px 0 0;
   font-size: 12.5px;
-  color: #2d6a4f;
+  color: var(--color-success);
 }
 
 .warn-line {
   margin: 10px 0 0;
   font-size: 12.5px;
   line-height: 1.7;
-  color: #a4553f;
+  color: var(--color-admin-danger);
 }
 
 .muted-line {
   margin: 8px 0 0;
   font-size: 12.5px;
-  color: #7d8b80;
+  color: var(--color-admin-text-muted);
 }
 </style>

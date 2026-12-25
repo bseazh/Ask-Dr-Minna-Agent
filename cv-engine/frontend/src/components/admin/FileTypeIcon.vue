@@ -106,38 +106,38 @@ const badge = computed(() => {
 
 /* Category palettes: deep base + lighter accent on a calm tinted shell. */
 .fti--video {
-  --fti-base: #2b5d45;
-  --fti-accent: #58a97e;
-  --fti-tint: #e9f2ec;
-  --fti-border: #cfe2d7;
+  --fti-base: var(--color-admin-fti-video-base);
+  --fti-accent: var(--color-admin-fti-video-accent);
+  --fti-tint: var(--color-admin-fti-video-tint);
+  --fti-border: var(--color-admin-fti-video-border);
 }
 
 .fti--audio {
-  --fti-base: #0c6e60;
-  --fti-accent: #3ab49e;
-  --fti-tint: #e7f2ef;
-  --fti-border: #c8e3dd;
+  --fti-base: var(--color-admin-fti-audio-base);
+  --fti-accent: var(--color-admin-fti-audio-accent);
+  --fti-tint: var(--color-admin-fti-audio-tint);
+  --fti-border: var(--color-admin-fti-audio-border);
 }
 
 .fti--pdf {
-  --fti-base: #b04a32;
-  --fti-accent: #e2927e;
-  --fti-tint: #f9ede8;
-  --fti-border: #eed4ca;
+  --fti-base: var(--color-admin-fti-pdf-base);
+  --fti-accent: var(--color-admin-fti-pdf-accent);
+  --fti-tint: var(--color-admin-fti-pdf-tint);
+  --fti-border: var(--color-admin-fti-pdf-border);
 }
 
 .fti--doc {
-  --fti-base: #33619e;
-  --fti-accent: #8fb0dc;
-  --fti-tint: #edf2f9;
-  --fti-border: #d5e0f0;
+  --fti-base: var(--color-admin-fti-doc-base);
+  --fti-accent: var(--color-admin-fti-doc-accent);
+  --fti-tint: var(--color-admin-fti-doc-tint);
+  --fti-border: var(--color-admin-fti-doc-border);
 }
 
 .fti--tool {
-  --fti-base: #a07424;
-  --fti-accent: #d9b45e;
-  --fti-tint: #f8f1e2;
-  --fti-border: #e9dcc2;
+  --fti-base: var(--color-admin-fti-tool-base);
+  --fti-accent: var(--color-admin-fti-tool-accent);
+  --fti-tint: var(--color-admin-fti-tool-tint);
+  --fti-border: var(--color-admin-fti-tool-border);
 }
 
 .fti-shell {
@@ -147,7 +147,7 @@ const badge = computed(() => {
 }
 
 .fti-panel {
-  fill: #fffdf8;
+  fill: var(--color-admin-fti-shell);
   stroke: var(--fti-base);
   stroke-width: 2.3;
   stroke-linejoin: round;
@@ -175,7 +175,7 @@ const badge = computed(() => {
   padding: 1px 6px;
   border: 1px solid var(--fti-accent);
   border-radius: 999px;
-  background: #fffdf8;
+  background: var(--color-admin-fti-shell);
   color: var(--fti-base);
   font-size: 8.5px;
   font-weight: 700;

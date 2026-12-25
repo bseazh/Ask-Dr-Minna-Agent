@@ -124,6 +124,80 @@
   --color-admin-badge-draft-text: #8a5a2b; /* d21-toolbox badge 草稿文字 */
   --color-admin-badge-draft-border: #ead6b8; /* toolbox.tsx badge 草稿描边 */
 
+  /* ---- admin 续（round2 收编：13 个 admin 页 + FileTypeIcon 的存量十六进制字面量原样采进 token，
+       来源 d19-admin 逐屏采样与 wave11 后台自绘调色板，只收编既有色值、未发明新色相） ---- */
+  --color-admin-border: #dfe5d9; /* d19 面板/输入/胶囊描边（admin 通用细线） */
+  --color-admin-border-soft: #e2e8dd; /* d19 表格容器/命中卡描边（比 border 浅一档） */
+  --color-admin-border-mint: #cfe3d4; /* 上传中心管线/探测卡薄荷描边 */
+  --color-admin-row-line: #eceee0; /* d19 表格行分隔线 */
+  --color-admin-dropzone-dash: #9db8a4; /* d19 拖放区虚线描边 */
+  --color-admin-heading: #294d39; /* d19 面板标题/KPI 数值深绿 */
+  --color-admin-btn-text: #3d5d49; /* d19 ghost/chip 按钮文字绿 */
+  --color-admin-ok: #3d6b4f; /* d19 成功行/绿 tag 文字 */
+  --color-admin-text-body: #445c4e; /* d19 面板正文段绿灰 */
+  --color-admin-text-secondary: #6b7a6f; /* d19 次要文字/表头/KPI 标签 */
+  --color-admin-text-muted: #7d8b80; /* d19 弱化说明文字 */
+  --color-admin-text-dialog: #5c6b60; /* d19 数据请求弹窗说明段 */
+  --color-admin-danger: #a4553f; /* d19 危险/警示行砖红文字 */
+  --color-admin-danger-deep: #b0532f; /* d19 KPI 红条（比 danger 深一档） */
+  --color-admin-danger-border: #e2c3ac; /* d19 危险按钮描边 */
+  --color-admin-danger-soft-bg: #fbf1e6; /* d19 危险按钮浅底 */
+  --color-admin-danger-bg: #f5e7e0; /* d19 红 tag/待处理徽章底 */
+  --color-admin-amber: #c98a2d; /* d19 KPI 琥珀条/超额徽章底 */
+  --color-admin-amber-text: #92641c; /* d19 琥珀 tag 文字 */
+  --color-admin-amber-bg: #f4ead6; /* d19 琥珀 tag 底 */
+  --color-admin-info: #40618e; /* d19 学院蓝（KPI 蓝条/蓝 tag 文字） */
+  --color-admin-info-bg: #e3ecf5; /* d19 蓝 tag 底 */
+  --color-admin-violet: #7d5ba6; /* 上传中心 toolbox 页紫强调/tag 文字 */
+  --color-admin-violet-bg: #ece6f4; /* 紫 tag 底 */
+  --color-admin-deep: #1b4332; /* 登录侧板深绿 + 上传中心强调深绿（tab 激活/进度条/主钮） */
+  --color-admin-player-bg: #14231b; /* d19 内容/预览播放器深底 */
+  --color-admin-surface: #fffdf5; /* d19 面板/卡底奶油白（深绿底上文字同值） */
+  --color-admin-surface-soft: #fafbf6; /* d19 输入框/内嵌框浅底 */
+  --color-admin-thead-bg: #f4f6ec; /* d19 表头底 */
+  --color-admin-row-hover: #fafbf3; /* d19 表格行 hover 底 */
+  --color-admin-neutral-bg: #f1eee0; /* d19 中性（已解决/待处理）徽章底 */
+  --color-admin-neutral-text: #7a6f4e; /* d19 中性徽章文字 */
+  --color-admin-ok-bg: #e6efe4; /* d19 绿 tag/已确认徽章底 */
+  --color-admin-grey-bg: #eef0e8; /* d19 灰 tag 底 */
+  --color-admin-active-bg: #eef3e2; /* d19 拖放区 hover/tab 激活薄荷底 */
+  --color-admin-zone-bg: #f6f8ee; /* d19 拖放区/开关行/进度块静默底 */
+  --color-admin-card-tint: #f2f7ef; /* 上传中心管线/探测卡浅绿底 */
+  --color-admin-track: #e4e9dd; /* d19 进度轨道/管线序号底 */
+  --color-admin-pipe-done-bg: #dcebdd; /* 上传中心管线完成序号底 */
+  --color-admin-followup-bg: #f7ecd9; /* d19 提醒层级 pill 底 */
+  --color-admin-followup-text: #8a6420; /* d19 提醒层级 pill 文字 */
+  --color-admin-watch-bg: #eef0e6; /* d19 观察层级 pill 底 */
+  --color-admin-rowopen-bg: #fbf3e7; /* d19 未处理行高亮底 */
+  --color-admin-rowopen-hover: #f9eeda; /* d19 未处理行 hover 底 */
+  --color-admin-login-page: #f2f4ec; /* d19 登录页底 */
+  --color-admin-login-text: #2b4b3a; /* d19 登录页文字深绿 */
+  --color-admin-login-side-text: #e8f0e6; /* d19 登录侧板浅字 */
+  --color-admin-login-side-title: #fdfdf8; /* d19 登录侧板标题白 */
+  --color-admin-login-error: #a8433f; /* d19 登录错误行 */
+  --color-admin-login-ok: #2e594a; /* d19 登录成功行 */
+  --color-admin-fti-shell: #fffdf8; /* wave11 文件类型图标面板/角标白 */
+  --color-admin-fti-video-base: #2b5d45; /* wave11 图标 video 深底 */
+  --color-admin-fti-video-accent: #58a97e; /* wave11 图标 video 强调 */
+  --color-admin-fti-video-tint: #e9f2ec; /* wave11 图标 video 外壳底 */
+  --color-admin-fti-video-border: #cfe2d7; /* wave11 图标 video 外壳描边 */
+  --color-admin-fti-audio-base: #0c6e60; /* wave11 图标 audio 深底 */
+  --color-admin-fti-audio-accent: #3ab49e; /* wave11 图标 audio 强调 */
+  --color-admin-fti-audio-tint: #e7f2ef; /* wave11 图标 audio 外壳底 */
+  --color-admin-fti-audio-border: #c8e3dd; /* wave11 图标 audio 外壳描边 */
+  --color-admin-fti-pdf-base: #b04a32; /* wave11 图标 pdf 深底 */
+  --color-admin-fti-pdf-accent: #e2927e; /* wave11 图标 pdf 强调 */
+  --color-admin-fti-pdf-tint: #f9ede8; /* wave11 图标 pdf 外壳底 */
+  --color-admin-fti-pdf-border: #eed4ca; /* wave11 图标 pdf 外壳描边 */
+  --color-admin-fti-doc-base: #33619e; /* wave11 图标 doc 深底 */
+  --color-admin-fti-doc-accent: #8fb0dc; /* wave11 图标 doc 强调 */
+  --color-admin-fti-doc-tint: #edf2f9; /* wave11 图标 doc 外壳底 */
+  --color-admin-fti-doc-border: #d5e0f0; /* wave11 图标 doc 外壳描边 */
+  --color-admin-fti-tool-base: #a07424; /* wave11 图标 tool 深底 */
+  --color-admin-fti-tool-accent: #d9b45e; /* wave11 图标 tool 强调 */
+  --color-admin-fti-tool-tint: #f8f1e2; /* wave11 图标 tool 外壳底 */
+  --color-admin-fti-tool-border: #e9dcc2; /* wave11 图标 tool 外壳描边 */
+
   /* ---- B4 avatar-call（07_WEBSITE d09/m06 逐屏采样；沉浸式通话页） ---- */
   --color-call-page: #faf6ed; /* d09 通话页底 */
   --color-call-page-mobile: #f4f0e8; /* m06 通话页底 */

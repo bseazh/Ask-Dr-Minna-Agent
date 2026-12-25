@@ -125,7 +125,7 @@ onMounted(() => {
 
       <!-- d21/m15 大照片：桌面 5 个点击热区（参考站 HOTSPOTS 百分比几何），移动隐藏热区。 -->
       <div class="toolbox-photo">
-        <img class="toolbox-photo-img" :src="toolboxOpenImg" alt="打开的工具箱，里面有五件工具" />
+        <img class="toolbox-photo-img" :src="toolboxOpenImg" alt="" />
         <RouterLink
           v-for="tool in TOOLBOX_TOOLS"
           :key="tool.id"
