@@ -109,7 +109,8 @@ MINNA_DATABASE_URL='postgresql+psycopg://Apple@127.0.0.1:5432/minna_dev' $PY cap
 ## 抽查（psql 复核）
 
 `D-PRE-3` 与 `D-F26-4` 两张卡按卡面值用 psql 复核（`--keys` 单场景重跑后对
-库内实况查证，查询与输出见 `.superpowers/sdd/plan/plan-m1-day5-ops-eval/task-4D-report.md`）：
+库内实况查证；逐条查询与 psql 输出对齐的就是卡面「库里的结果」列——
+`cards/D-PRE-3.html`、`cards/D-F26-4.html`）：
 
 - D-PRE-3：`survey_participations` 行数=2（UPSERT 每 kind 一行）；
   `survey_code_issued` 审计 3 行、`regenerated` 序列 `[false,false,true]`；
