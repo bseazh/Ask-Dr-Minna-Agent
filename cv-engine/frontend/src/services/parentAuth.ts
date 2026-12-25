@@ -212,6 +212,61 @@ export async function registerParentAccount(payload: RegisterParentPayload): Pro
   return (await res.json()) as SmsVerifyResponse
 }
 
+/** 访客入口响应：登录响应同形 + `guest` 标记（2026-12-25，客户演示）。 */
+export interface GuestEntryResponse extends SmsVerifyResponse {
+  guest: boolean
+}
+
+/**
+ * 访客入口（2026-12-25）：一次调用换一个**独立的**访客家长账号 + JWT——不需要
+ * 手机号/邮箱/密码/邀请码。服务端开关默认关闭：未开放 404 GUEST_ENTRY_DISABLED、
+ * 当日名额用完 429 GUEST_DAILY_LIMIT_REACHED。
+ * Bare fetch（不走 `request`）是有意的：这两种失败要留在 /guest 页内联说明，
+ * 不能触发 401 → /login 漏斗（那会把访客送去要手机号的登录页）。也不携带浏览器
+ * 里残留的旧令牌——访客身份只由服务端新建。
+ */
+export async function enterAsGuest(): Promise<GuestEntryResponse> {
+  const res = await fetch(`${BUSINESS_API}/auth/guest`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+  })
+  if (!res.ok) throw await parseError(res)
+  return (await res.json()) as GuestEntryResponse
+}
+
+/** `GET /auth/me` 里与「访客会话能否复用」有关的字段。 */
+export interface ParentSessionProbe {
+  guest?: boolean
+  balance_seconds?: number
+}
+
+/**
+ * 访客页专用：只读探测浏览器里已有的会话，任何失败都安静地当作「没有可复用的
+ * 会话」——包括 401（残留的过期令牌就地清掉，但**不**触发 401 → /login 漏斗：
+ * 客户今天再点访客链接时，昨天的令牌早已过期，不能因此被送去登录页）。
+ */
+export async function probeParentSession(): Promise<ParentSessionProbe | null> {
+  const token = getParentToken()
+  if (!token) return null
+  let res: Response
+  try {
+    res = await fetch(`${BUSINESS_API}/auth/me`, {
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+    })
+  } catch {
+    return null
+  }
+  if (!res.ok) {
+    if (res.status === 401) clearParentToken()
+    return null
+  }
+  try {
+    return (await res.json()) as ParentSessionProbe
+  } catch {
+    return null
+  }
+}
+
 export async function getLatestConsent(): Promise<ConsentLatest> {
   return request('/consent/latest')
 }

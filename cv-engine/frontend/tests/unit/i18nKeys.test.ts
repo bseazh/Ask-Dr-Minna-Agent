@@ -95,9 +95,12 @@ const PINNED_LEAF_COUNTS: Record<(typeof LOCALES)[number], number> = {
   //   avatarSub/voice/voiceSub/usedUp，「想怎么和 Dr Minna 聊聊？」选择框三语同步）
   //   +1 u.cancel（ParentHeader 两处弹层一直在引用却从未入词典的公共「取消」，
   //   选择框的取消按钮复用它；实测三语 u 块都没有这个键）→ 1176 + 8 = 1184.
-  'zh-CN': 1184,
-  'en-US': 1184,
-  'zh-TW': 1184,
+  // 访客入口 (2026-12-25): +7 parent.guest.*（/guest 页：标题/准备中/说明/未开放/
+  //   名额已满/默认错误/用账号登录）+1 parent.header.guestLabel（顶栏访客胶囊），
+  //   三语同步 → 1184 + 8 = 1192.
+  'zh-CN': 1192,
+  'en-US': 1192,
+  'zh-TW': 1192,
 }
 
 /** Dot-joined paths of every leaf (non-object) value, e.g. `chat.task.status.running`. */

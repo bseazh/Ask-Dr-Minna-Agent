@@ -60,13 +60,22 @@ const schoolLabel = computed(() => {
   return school && school !== '-' ? school : ''
 })
 
-const accountLabel = computed(() => me.value?.display_account || me.value?.phone_masked || '')
+// 访客账号（GET /auth/me 的 guest 标记，2026-12-25 客户演示的 /guest 入口）：胶囊
+// 显示本地化的「访客」，不显示后端的占位串 guest。
+const isGuest = computed(() => me.value?.guest === true)
+
+const accountLabel = computed(() => {
+  if (isGuest.value) return t('parent.header.guestLabel')
+  return me.value?.display_account || me.value?.phone_masked || ''
+})
 
 const initials = computed(() => {
   const label = accountLabel.value
   if (!label) return ''
   const letter = label.replace(/[^A-Za-z0-9]/g, '').slice(0, 1)
-  return letter ? letter.toUpperCase() : ''
+  // 「访客 / 訪客」没有拉丁字母：取首字，胶囊不落回品牌字母 M。
+  if (!letter) return label.slice(0, 1)
+  return letter.toUpperCase()
 })
 
 function isActive(path: string): boolean {
@@ -293,7 +302,8 @@ onUnmounted(() => {
               <p v-if="schoolLabel" class="ph-menu-school">{{ t('parent.header.schoolLabel') }}{{ schoolLabel }}</p>
               <p v-if="me?.phone_masked" class="ph-menu-school">{{ me.phone_masked }}</p>
             </div>
-            <button type="button" class="ph-menu-item" role="menuitem" @click="openPassword">
+            <!-- 访客没有密码（/guest 入口不设密码）：不出「修改密码」项。 -->
+            <button v-if="!isGuest" type="button" class="ph-menu-item" role="menuitem" @click="openPassword">
               {{ t('parent.header.changePassword') }}
             </button>
             <button type="button" class="ph-menu-item" role="menuitem" @click="openWithdraw">
@@ -320,6 +330,7 @@ onUnmounted(() => {
     <!-- R3：移动端抽屉（字标+叶标+汉堡之外的一切入口都在这里）。 -->
     <MobileDrawer
       :open="drawerOpen"
+      :guest="isGuest"
       @close="closeDrawer"
       @password="openPassword"
       @withdraw="openWithdraw"

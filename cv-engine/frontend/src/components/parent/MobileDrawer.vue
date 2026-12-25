@@ -14,6 +14,8 @@ import { PARENT_NAV_ITEMS } from './navItems'
 
 const props = defineProps<{
   open: boolean
+  /** 访客账号（/guest 入口，2026-12-25）：没有密码，抽屉里不出「修改密码」。 */
+  guest?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -125,7 +127,7 @@ onBeforeUnmount(() => {
 
         <!-- R3：账号入口 + 语言胶囊（移动端从头部移到这里）。 -->
         <ul class="drawer-list drawer-list--account">
-          <li>
+          <li v-if="!guest">
             <button type="button" class="drawer-link drawer-link--small" @click="emit('password'); emit('close')">
               {{ t('parent.header.changePassword') }}
             </button>
