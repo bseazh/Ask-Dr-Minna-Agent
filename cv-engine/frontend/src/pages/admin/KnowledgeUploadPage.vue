@@ -1,7 +1,8 @@
 <script setup lang="ts">
-// Wave 6 admin knowledge workbench: KPI cards, drag-and-drop upload zone,
-// the real 18-book OpenViking shelf plus admin-uploaded versions, and the
-// live retrieval tester. Replaces the old max-w-4xl bare-form page.
+// Wave 6 admin knowledge workbench: KPI cards, the drag-and-drop upload zone
+// and the OpenViking shelf plus admin-uploaded versions, with the live
+// retrieval tester as a footer debug panel (Round 4). Replaces the old
+// max-w-4xl bare-form page.
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import FileTypeIcon, { type FileTypeIconKind } from '../../components/admin/FileTypeIcon.vue'
@@ -255,128 +256,85 @@ function excerpt(item: OvBook): string {
 
     <p v-if="shelfError" class="warn-line">{{ shelfError }}</p>
 
-    <div class="kb-columns">
-      <!-- Upload zone -->
-      <section class="panel upload-panel">
-        <h2 class="panel-title">{{ t('admin.upload.newUploadTitle') }}</h2>
+    <!-- Round 4: single-column flow. The retrieval tester is a secondary
+         debug tool and moves BELOW the shelf instead of occupying the
+         first-screen right column. -->
+    <section class="panel upload-panel">
+      <h2 class="panel-title">{{ t('admin.upload.newUploadTitle') }}</h2>
 
-        <div
-          class="dropzone"
-          :class="{ 'dropzone--over': dragOver }"
-          role="button"
-          tabindex="0"
-          :aria-label="t('admin.knowledge.dropzoneAria')"
-          @click="pickFile"
-          @keydown.enter="pickFile"
-          @dragover="onDragOver"
-          @dragleave="onDragLeave"
-          @drop="onDrop"
-        >
-          <FileTypeIcon kind="doc" class="dropzone-file-icon" />
-          <p class="dropzone-hint">{{ t('admin.knowledge.dropzoneHint') }}</p>
-          <p class="dropzone-sub">{{ t('admin.knowledge.dropzoneFormats') }}</p>
-          <input ref="fileInput" type="file" class="visually-hidden-input" tabindex="-1" @change="onFileChange" />
-        </div>
+      <div
+        class="dropzone"
+        :class="{ 'dropzone--over': dragOver }"
+        role="button"
+        tabindex="0"
+        :aria-label="t('admin.knowledge.dropzoneAria')"
+        @click="pickFile"
+        @keydown.enter="pickFile"
+        @dragover="onDragOver"
+        @dragleave="onDragLeave"
+        @drop="onDrop"
+      >
+        <FileTypeIcon kind="doc" class="dropzone-file-icon" />
+        <p class="dropzone-hint">{{ t('admin.knowledge.dropzoneHint') }}</p>
+        <p class="dropzone-sub">{{ t('admin.knowledge.dropzoneFormats') }}</p>
+        <input ref="fileInput" type="file" class="visually-hidden-input" tabindex="-1" @change="onFileChange" />
+      </div>
 
-        <p v-if="pickedFile" class="picked-file">
-          <FileTypeIcon :filename="pickedFile.name" />
-          <span class="picked-name">{{ pickedFile.name }}</span>
-          <span class="picked-size">{{ (pickedFile.size / 1024 / 1024).toFixed(2) }} MB</span>
-          <button type="button" class="chip-button" @click.stop="clearFile">{{ t('admin.knowledge.removeFile') }}</button>
-        </p>
+      <p v-if="pickedFile" class="picked-file">
+        <FileTypeIcon :filename="pickedFile.name" />
+        <span class="picked-name">{{ pickedFile.name }}</span>
+        <span class="picked-size">{{ (pickedFile.size / 1024 / 1024).toFixed(2) }} MB</span>
+        <button type="button" class="chip-button" @click.stop="clearFile">{{ t('admin.knowledge.removeFile') }}</button>
+      </p>
 
-        <div class="upload-fields">
+      <div class="upload-fields">
+        <label class="field">
+          <span class="field-label">{{ t('u.titleLabel') }}</span>
+          <input v-model="title" type="text" class="field-input" />
+        </label>
+        <div class="field-grid">
           <label class="field">
-            <span class="field-label">{{ t('u.titleLabel') }}</span>
-            <input v-model="title" type="text" class="field-input" />
+            <span class="field-label">{{ t('admin.upload.assetType') }}</span>
+            <select v-model="assetType" class="field-input">
+              <option v-for="item in ASSET_TYPES" :key="item" :value="item">{{ item }}</option>
+            </select>
           </label>
-          <div class="field-grid">
-            <label class="field">
-              <span class="field-label">{{ t('admin.upload.assetType') }}</span>
-              <select v-model="assetType" class="field-input">
-                <option v-for="item in ASSET_TYPES" :key="item" :value="item">{{ item }}</option>
-              </select>
-            </label>
-            <label class="field">
-              <span class="field-label">{{ t('admin.upload.licenseSource') }}</span>
-              <input
-                v-model="licenseSource"
-                type="text"
-                :placeholder="t('admin.upload.licensePlaceholder')"
-                class="field-input"
-              />
-            </label>
-          </div>
-          <details class="paste-box">
-            <summary>{{ t('admin.upload.pasteText') }}</summary>
-            <textarea v-model="pastedText" rows="4" class="field-input paste-area" />
-          </details>
+          <label class="field">
+            <span class="field-label">{{ t('admin.upload.licenseSource') }}</span>
+            <input
+              v-model="licenseSource"
+              type="text"
+              :placeholder="t('admin.upload.licensePlaceholder')"
+              class="field-input"
+            />
+          </label>
         </div>
+        <details class="paste-box">
+          <summary>{{ t('admin.upload.pasteText') }}</summary>
+          <textarea v-model="pastedText" rows="4" class="field-input paste-area" />
+        </details>
+      </div>
 
-        <p v-if="uploadError" class="warn-line">{{ uploadError }}</p>
+      <p v-if="uploadError" class="warn-line">{{ uploadError }}</p>
 
-        <div class="upload-actions">
-          <button type="button" :disabled="!canSubmit || uploading" class="primary-button" @click="onUpload">
-            {{ uploading ? t('admin.upload.uploading') : t('admin.upload.uploadAndParse') }}
-          </button>
-          <button type="button" class="ghost-button" @click="runTick().then(refreshShelf)">
-            {{ t('admin.upload.processQueue') }}
-          </button>
-          <button type="button" class="ghost-button" :disabled="loadingShelf" @click="refreshShelf">
-            {{ t('u.refresh') }}
-          </button>
-        </div>
+      <div class="upload-actions">
+        <button type="button" :disabled="!canSubmit || uploading" class="primary-button" @click="onUpload">
+          {{ uploading ? t('admin.upload.uploading') : t('admin.upload.uploadAndParse') }}
+        </button>
+        <button type="button" class="ghost-button" @click="runTick().then(refreshShelf)">
+          {{ t('admin.upload.processQueue') }}
+        </button>
+        <button type="button" class="ghost-button" :disabled="loadingShelf" @click="refreshShelf">
+          {{ t('u.refresh') }}
+        </button>
+      </div>
 
-        <p v-if="uploadResult" class="ok-line">
-          {{ t('admin.upload.versionCreated') }}: {{ uploadResult.version_id }} ·
-          {{ t('admin.upload.parseShort') }} {{ statusLabel(uploadResult.parse_status) }} ·
-          {{ t('admin.upload.publishShort') }} {{ statusLabel(uploadResult.publish_status) }}
-        </p>
-      </section>
-
-      <!-- OpenViking live retrieval tester -->
-      <section class="panel search-panel">
-        <h2 class="panel-title">{{ t('admin.knowledge.searchTitle') }}</h2>
-        <p class="panel-sub">{{ t('admin.knowledge.searchSub') }}</p>
-
-        <div class="search-row">
-          <input
-            v-model="searchQuery"
-            type="text"
-            class="field-input"
-            :placeholder="t('admin.knowledge.searchPlaceholder')"
-            @keydown.enter="runSearch"
-          />
-          <button type="button" class="primary-button search-button" :disabled="searching || !searchQuery.trim()" @click="runSearch">
-            {{ searching ? t('admin.knowledge.searching') : t('admin.knowledge.searchAction') }}
-          </button>
-        </div>
-
-        <p v-if="searchError" class="warn-line">{{ searchError }}</p>
-
-        <template v-if="searchResult">
-          <p class="search-meta">
-            {{ t('admin.knowledge.searchBackend') }} <strong>{{ searchResult.backend }}</strong>
-            · {{ t('admin.knowledge.searchLatency', { ms: searchResult.latency_ms }) }}
-            · {{ t('admin.knowledge.searchHits', { n: searchResult.count }) }}
-          </p>
-          <p v-if="searchResult.hits.length === 0" class="muted-line">{{ t('admin.knowledge.searchEmpty') }}</p>
-          <ul v-else class="hit-list">
-            <li v-for="(hit, index) in searchResult.hits" :key="`${hit.uri}-${index}`" class="hit-card">
-              <div class="hit-top">
-                <span class="hit-title">{{ hit.title }}</span>
-                <span class="tag" :class="isWhitelisted(hit.uri, hit.in_whitelist) ? 'tag--green' : 'tag--red'">
-                  {{ isWhitelisted(hit.uri, hit.in_whitelist) ? t('admin.knowledge.inWhitelist') : t('admin.knowledge.notInWhitelist') }}
-                </span>
-              </div>
-              <p class="hit-snippet">{{ hit.snippet }}</p>
-              <p class="hit-uri">{{ hit.uri }}</p>
-            </li>
-          </ul>
-        </template>
-        <p v-else-if="!searchError" class="muted-line">{{ t('admin.knowledge.searchIdle') }}</p>
-      </section>
-    </div>
+      <p v-if="uploadResult" class="ok-line">
+        {{ t('admin.upload.versionCreated') }}: {{ uploadResult.version_id }} ·
+        {{ t('admin.upload.parseShort') }} {{ statusLabel(uploadResult.parse_status) }} ·
+        {{ t('admin.upload.publishShort') }} {{ statusLabel(uploadResult.publish_status) }}
+      </p>
+    </section>
 
     <!-- Book shelf + uploaded versions -->
     <section class="panel shelf-panel">
@@ -401,7 +359,7 @@ function excerpt(item: OvBook): string {
           </thead>
           <tbody>
             <tr v-for="book in books" :key="book.uri">
-              <td>
+              <td class="cell-title">
                 <span class="row-file">
                   <FileTypeIcon kind="pdf" class="shelf-icon" />
                   <span class="row-copy">
@@ -425,7 +383,7 @@ function excerpt(item: OvBook): string {
               </td>
             </tr>
             <tr v-for="row in versions" :key="row.version_id">
-              <td>
+              <td class="cell-title">
                 <span class="row-file">
                   <FileTypeIcon :kind="assetIconKind(row.asset_type)" class="shelf-icon" />
                   <span class="row-copy">
@@ -448,6 +406,50 @@ function excerpt(item: OvBook): string {
           </tbody>
         </table>
       </div>
+    </section>
+
+    <!-- OpenViking live retrieval tester: a secondary debug tool, kept at the
+         page footer (Round 4) — it must not occupy the first screen. -->
+    <section class="panel search-panel">
+      <h2 class="panel-title">{{ t('admin.knowledge.searchTitle') }}</h2>
+      <p class="panel-sub">{{ t('admin.knowledge.searchSub') }}</p>
+
+      <div class="search-row">
+        <input
+          v-model="searchQuery"
+          type="text"
+          class="field-input"
+          :placeholder="t('admin.knowledge.searchPlaceholder')"
+          @keydown.enter="runSearch"
+        />
+        <button type="button" class="primary-button search-button" :disabled="searching || !searchQuery.trim()" @click="runSearch">
+          {{ searching ? t('admin.knowledge.searching') : t('admin.knowledge.searchAction') }}
+        </button>
+      </div>
+
+      <p v-if="searchError" class="warn-line">{{ searchError }}</p>
+
+      <template v-if="searchResult">
+        <p class="search-meta">
+          {{ t('admin.knowledge.searchBackend') }} <strong>{{ searchResult.backend }}</strong>
+          · {{ t('admin.knowledge.searchLatency', { ms: searchResult.latency_ms }) }}
+          · {{ t('admin.knowledge.searchHits', { n: searchResult.count }) }}
+        </p>
+        <p v-if="searchResult.hits.length === 0" class="muted-line">{{ t('admin.knowledge.searchEmpty') }}</p>
+        <ul v-else class="hit-list">
+          <li v-for="(hit, index) in searchResult.hits" :key="`${hit.uri}-${index}`" class="hit-card">
+            <div class="hit-top">
+              <span class="hit-title">{{ hit.title }}</span>
+              <span class="tag" :class="isWhitelisted(hit.uri, hit.in_whitelist) ? 'tag--green' : 'tag--red'">
+                {{ isWhitelisted(hit.uri, hit.in_whitelist) ? t('admin.knowledge.inWhitelist') : t('admin.knowledge.notInWhitelist') }}
+              </span>
+            </div>
+            <p class="hit-snippet">{{ hit.snippet }}</p>
+            <p class="hit-uri">{{ hit.uri }}</p>
+          </li>
+        </ul>
+      </template>
+      <p v-else-if="!searchError" class="muted-line">{{ t('admin.knowledge.searchIdle') }}</p>
     </section>
   </div>
 </template>
@@ -505,12 +507,8 @@ function excerpt(item: OvBook): string {
 }
 
 /* ---- panels ---- */
-.kb-columns {
-  display: grid;
-  grid-template-columns: minmax(340px, 5fr) minmax(320px, 4fr);
-  gap: 18px;
-  align-items: start;
-}
+/* Round 4: the old two-column kb-columns grid is gone — the page is a single
+   column flow (KPIs → upload → shelf → retrieval tester). */
 
 .panel {
   border: 1px solid var(--color-admin-border);
@@ -698,10 +696,12 @@ function excerpt(item: OvBook): string {
   opacity: 0.5;
 }
 
-/* ---- retrieval tester ---- */
+/* ---- retrieval tester (page footer, Round 4) ---- */
 .search-row {
   display: flex;
   gap: 10px;
+  /* Full-width panel, but the query input keeps a usable width. */
+  max-width: 560px;
 }
 
 .search-button {
@@ -800,6 +800,17 @@ function excerpt(item: OvBook): string {
   max-width: 460px;
 }
 
+/* Round 4: the single-line clamps above need a shrinkable CELL. In auto
+   table layout a long nowrap string would otherwise become the column's
+   min-content: the title column swells past the panel (1464px vs 1118px
+   wrap), the licence column gets squeezed to a sliver and every row doubles
+   in height again. max-width:0 is the canonical table-ellipsis recipe — the
+   title column takes the leftover after the content-sized columns, floored
+   by .col-title's min-width above. */
+.cell-title {
+  max-width: 0;
+}
+
 .col-type {
   width: 84px;
 }
@@ -835,12 +846,14 @@ function excerpt(item: OvBook): string {
   min-width: 0;
 }
 
+/* Round 4: title AND description both clamp to ONE ellipsised line so every
+   shelf row shares the same height (the old 2-line title clamp let long
+   English titles double their row). Full text stays on the title attribute. */
 .row-title {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
+  display: block;
   overflow: hidden;
-  overflow-wrap: anywhere;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-weight: 600;
   color: var(--color-admin-heading);
 }
@@ -938,10 +951,6 @@ function excerpt(item: OvBook): string {
 }
 
 @media (max-width: 1100px) {
-  .kb-columns {
-    grid-template-columns: 1fr;
-  }
-
   .field-grid {
     grid-template-columns: 1fr;
   }
