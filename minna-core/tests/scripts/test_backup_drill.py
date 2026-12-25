@@ -196,12 +196,20 @@ def test_corrupt_and_usage_failures_are_distinguishable(corrupt_dump: Path) -> N
     assert INTEGRITY_FAIL_WORDING not in usage.stderr
 
 
-def test_resolve_pg_prefers_valid_env_override(monkeypatch: pytest.MonkeyPatch) -> None:
-    """An explicit DRILL_PG_BIN that really contains pg_dump wins outright."""
-    monkeypatch.setenv("DRILL_PG_BIN", LOCAL_PG_BIN)
+def test_resolve_pg_prefers_valid_env_override(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """An explicit DRILL_PG_BIN that really contains pg_dump wins outright.
+
+    The override dir is fabricated in tmp_path so the assertion is
+    machine-independent (LOCAL_PG_BIN does not exist on CI runners)."""
+    fake_bin = tmp_path / "fake-pg"
+    fake_bin.mkdir()
+    (fake_bin / "pg_dump").write_text("", encoding="utf-8")
+    monkeypatch.setenv("DRILL_PG_BIN", str(fake_bin))
     monkeypatch.setenv("DRILL_PG_USER", "someone")
     resolved = _resolve_pg()
-    assert resolved["PG_BIN"] == LOCAL_PG_BIN
+    assert resolved["PG_BIN"] == str(fake_bin)
     assert resolved["PG_USER"] == "someone"
 
 
