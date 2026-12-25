@@ -546,9 +546,9 @@ function contentTitle(item: AdminCatalogItem): string {
 .kpi-card {
   display: grid;
   gap: 4px;
-  border: 1px solid #dfe5d9;
+  border: 1px solid var(--color-admin-border);
   border-radius: 16px;
-  background: #fffdf5;
+  background: var(--color-admin-surface);
   padding: 16px 20px 14px;
   position: relative;
   overflow: hidden;
@@ -559,27 +559,27 @@ function contentTitle(item: AdminCatalogItem): string {
   position: absolute;
   inset: 0 auto 0 0;
   width: 4px;
-  background: #2d6a4f;
+  background: var(--color-success);
 }
 
 .kpi-card--amber::before {
-  background: #c98a2d;
+  background: var(--color-admin-amber);
 }
 
 .kpi-card--green::before {
-  background: #40618e;
+  background: var(--color-admin-info);
 }
 
 .kpi-value {
   font-size: 26px;
   font-weight: 600;
-  color: #294d39;
+  color: var(--color-admin-heading);
   line-height: 1.15;
 }
 
 .kpi-label {
   font-size: 12.5px;
-  color: #6b7a6f;
+  color: var(--color-admin-text-secondary);
 }
 
 .review-columns {
@@ -590,9 +590,9 @@ function contentTitle(item: AdminCatalogItem): string {
 }
 
 .panel {
-  border: 1px solid #dfe5d9;
+  border: 1px solid var(--color-admin-border);
   border-radius: 16px;
-  background: #fffdf5;
+  background: var(--color-admin-surface);
   padding: 20px 22px;
 }
 
@@ -607,7 +607,7 @@ function contentTitle(item: AdminCatalogItem): string {
   margin: 0;
   font-size: 15px;
   font-weight: 600;
-  color: #294d39;
+  color: var(--color-admin-heading);
 }
 
 .pending-list {
@@ -632,14 +632,14 @@ function contentTitle(item: AdminCatalogItem): string {
 }
 
 .pending-button--active .pending-title {
-  color: #2d6a4f;
+  color: var(--color-success);
 }
 
 .pending-title {
   display: block;
   font-size: 13.5px;
   font-weight: 600;
-  color: #294d39;
+  color: var(--color-admin-heading);
 }
 
 .pending-meta {
@@ -647,12 +647,12 @@ function contentTitle(item: AdminCatalogItem): string {
   margin-top: 3px;
   font-family: 'Azeret Mono', ui-monospace, monospace;
   font-size: 11px;
-  color: #7d8b80;
+  color: var(--color-admin-text-muted);
 }
 
 .whitelist-box {
   margin-top: 18px;
-  border-top: 1px solid #dfe5d9;
+  border-top: 1px solid var(--color-admin-border);
   padding-top: 14px;
 }
 
@@ -662,13 +662,13 @@ function contentTitle(item: AdminCatalogItem): string {
   font-size: 11px;
   letter-spacing: 0.14em;
   text-transform: uppercase;
-  color: #7d8b80;
+  color: var(--color-admin-text-muted);
 }
 
 .whitelist-count {
   margin: 6px 0 0;
   font-size: 13.5px;
-  color: #294d39;
+  color: var(--color-admin-heading);
 }
 
 .whitelist-uris {
@@ -682,7 +682,7 @@ function contentTitle(item: AdminCatalogItem): string {
 .whitelist-uris li {
   font-family: 'Azeret Mono', ui-monospace, monospace;
   font-size: 10.5px;
-  color: #7d8b80;
+  color: var(--color-admin-text-muted);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -692,7 +692,7 @@ function contentTitle(item: AdminCatalogItem): string {
   margin: 0;
   font-size: 17px;
   font-weight: 600;
-  color: #294d39;
+  color: var(--color-admin-heading);
 }
 
 .preview-meta {
@@ -709,13 +709,13 @@ function contentTitle(item: AdminCatalogItem): string {
 }
 
 .meta-row dt {
-  color: #6b7a6f;
+  color: var(--color-admin-text-secondary);
   flex: none;
 }
 
 .meta-row dd {
   margin: 0;
-  color: #294d39;
+  color: var(--color-admin-heading);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -733,8 +733,8 @@ function contentTitle(item: AdminCatalogItem): string {
   font-size: 11.5px;
 }
 
-/* C5: 徽章三态贴 d19 —— 已发布 #e4ecdd/#335a3d、待审核 #fae7c0/#7a4200、
-   草稿 toolbox #f6ead8/#8a5a2b（草稿态 token 备用，当前数据模型暂无 draft 状态）。 */
+/* C5: 徽章三态贴 d19 —— 已发布 --color-admin-badge-published(-text)、待审核 --color-admin-badge-pending(-text)、
+   草稿 toolbox --color-admin-badge-draft(-text)（草稿态 token 备用，当前数据模型暂无 draft 状态）。 */
 .tag--green {
   background: var(--color-admin-badge-published);
   color: var(--color-admin-badge-published-text);
@@ -750,14 +750,14 @@ function contentTitle(item: AdminCatalogItem): string {
   max-height: 300px;
   overflow: auto;
   white-space: pre-wrap;
-  border: 1px solid #dfe5d9;
+  border: 1px solid var(--color-admin-border);
   border-radius: 12px;
-  background: #fafbf6;
+  background: var(--color-admin-surface-soft);
   padding: 14px;
   font-family: inherit;
   font-size: 13px;
   line-height: 1.75;
-  color: #294d39;
+  color: var(--color-admin-heading);
 }
 
 .comment-field {
@@ -769,28 +769,28 @@ function contentTitle(item: AdminCatalogItem): string {
   display: block;
   margin-bottom: 4px;
   font-size: 12.5px;
-  color: #6b7a6f;
+  color: var(--color-admin-text-secondary);
 }
 
 .comment-input {
   width: 100%;
-  border: 1px solid #dfe5d9;
+  border: 1px solid var(--color-admin-border);
   border-radius: 10px;
-  background: #fafbf6;
+  background: var(--color-admin-surface-soft);
   padding: 10px 12px;
   font-family: inherit;
   font-size: 13px;
-  color: #294d39;
+  color: var(--color-admin-heading);
   resize: vertical;
   box-sizing: border-box;
   outline: none;
 }
 
 .comment-input:focus {
-  border-color: #2d6a4f;
+  border-color: var(--color-success);
 }
 
-/* C5: 发布面板确认框，d19.checkbox 采样（28px 方框 / #c9c9c4 描边 / sage 勾） */
+/* C5: 发布面板确认框，d19.checkbox 采样（28px 方框 / --color-admin-check-border 描边 / sage 勾） */
 .confirm-row {
   position: relative;
   display: flex;
@@ -851,8 +851,8 @@ function contentTitle(item: AdminCatalogItem): string {
   font-size: 13.5px;
   font-family: inherit;
   font-weight: 600;
-  color: #fffdf5;
-  background: #2d6a4f;
+  color: var(--color-admin-surface);
+  background: var(--color-success);
   cursor: pointer;
 }
 
@@ -861,30 +861,30 @@ function contentTitle(item: AdminCatalogItem): string {
 }
 
 .ghost-button {
-  border: 1px solid #dfe5d9;
+  border: 1px solid var(--color-admin-border);
   border-radius: 999px;
-  background: #fffdf5;
+  background: var(--color-admin-surface);
   padding: 9px 16px;
   font-size: 12.5px;
   font-family: inherit;
-  color: #3d5d49;
+  color: var(--color-admin-btn-text);
   cursor: pointer;
 }
 
 .danger-button {
-  border: 1px solid #e2c3ac;
+  border: 1px solid var(--color-admin-danger-border);
   border-radius: 999px;
-  background: #fbf1e6;
+  background: var(--color-admin-danger-soft-bg);
   padding: 9px 16px;
   font-size: 12.5px;
   font-family: inherit;
-  color: #a4553f;
+  color: var(--color-admin-danger);
   cursor: pointer;
 }
 
 .history-box {
   margin-top: 20px;
-  border-top: 1px solid #dfe5d9;
+  border-top: 1px solid var(--color-admin-border);
   padding-top: 14px;
 }
 
@@ -901,13 +901,13 @@ function contentTitle(item: AdminCatalogItem): string {
   flex-wrap: wrap;
   gap: 10px;
   font-size: 12px;
-  color: #294d39;
+  color: var(--color-admin-heading);
 }
 
 .mono {
   font-family: 'Azeret Mono', ui-monospace, monospace;
   font-size: 11px;
-  color: #7d8b80;
+  color: var(--color-admin-text-muted);
 }
 
 .history-decision {
@@ -915,25 +915,25 @@ function contentTitle(item: AdminCatalogItem): string {
 }
 
 .history-comment {
-  color: #6b7a6f;
+  color: var(--color-admin-text-secondary);
 }
 
 .warn-line {
   margin: 12px 0 0;
   font-size: 12.5px;
-  color: #a4553f;
+  color: var(--color-admin-danger);
 }
 
 .muted-line {
   margin: 10px 0 0;
   font-size: 12.5px;
-  color: #7d8b80;
+  color: var(--color-admin-text-muted);
 }
 
 .ok-line {
   margin: 12px 0 0;
   font-size: 12.5px;
-  color: #3d6b4f;
+  color: var(--color-admin-ok);
 }
 
 @media (max-width: 1100px) {
@@ -947,7 +947,7 @@ function contentTitle(item: AdminCatalogItem): string {
 .panel-sub {
   margin: 4px 0 0;
   font-size: 12.5px;
-  color: #6b7a6f;
+  color: var(--color-admin-text-secondary);
 }
 
 .content-columns {
@@ -969,9 +969,9 @@ function contentTitle(item: AdminCatalogItem): string {
 .content-button {
   display: block;
   width: 100%;
-  border: 1px solid #dfe5d9;
+  border: 1px solid var(--color-admin-border);
   border-radius: 12px;
-  background: #fafbf6;
+  background: var(--color-admin-surface-soft);
   padding: 10px 12px;
   font-family: inherit;
   text-align: left;
@@ -979,8 +979,8 @@ function contentTitle(item: AdminCatalogItem): string {
 }
 
 .content-button--active {
-  border-color: #2d6a4f;
-  background: #eef3e2;
+  border-color: var(--color-success);
+  background: var(--color-admin-active-bg);
 }
 
 .content-head {
@@ -993,7 +993,7 @@ function contentTitle(item: AdminCatalogItem): string {
 .content-title {
   font-size: 13.5px;
   font-weight: 600;
-  color: #294d39;
+  color: var(--color-admin-heading);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1010,14 +1010,14 @@ function contentTitle(item: AdminCatalogItem): string {
   margin: 0;
   font-size: 16px;
   font-weight: 600;
-  color: #294d39;
+  color: var(--color-admin-heading);
 }
 
 .content-summary {
   margin: 10px 0 0;
   font-size: 13px;
   line-height: 1.65;
-  color: #445c4e;
+  color: var(--color-admin-text-body);
 }
 
 .content-body {
@@ -1025,14 +1025,14 @@ function contentTitle(item: AdminCatalogItem): string {
   max-height: 300px;
   overflow: auto;
   white-space: pre-wrap;
-  border: 1px solid #dfe5d9;
+  border: 1px solid var(--color-admin-border);
   border-radius: 12px;
-  background: #fafbf6;
+  background: var(--color-admin-surface-soft);
   padding: 14px;
   font-family: inherit;
   font-size: 13px;
   line-height: 1.75;
-  color: #294d39;
+  color: var(--color-admin-heading);
 }
 
 .content-player {
@@ -1040,7 +1040,7 @@ function contentTitle(item: AdminCatalogItem): string {
   max-width: 640px;
   margin-top: 10px;
   border-radius: 14px;
-  background: #14231b;
+  background: var(--color-admin-player-bg);
   aspect-ratio: 16 / 9;
 }
 
@@ -1056,17 +1056,17 @@ function contentTitle(item: AdminCatalogItem): string {
 }
 
 .tag--blue {
-  background: #e3ecf5;
-  color: #40618e;
+  background: var(--color-admin-info-bg);
+  color: var(--color-admin-info);
 }
 
 .tag--violet {
-  background: #ece6f4;
-  color: #7d5ba6;
+  background: var(--color-admin-violet-bg);
+  color: var(--color-admin-violet);
 }
 
 .tag--grey {
-  background: #eef0e8;
-  color: #6b7a6f;
+  background: var(--color-admin-grey-bg);
+  color: var(--color-admin-text-secondary);
 }
 </style>

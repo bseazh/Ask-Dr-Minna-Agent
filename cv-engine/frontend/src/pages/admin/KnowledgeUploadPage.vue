@@ -468,9 +468,9 @@ function excerpt(item: OvBook): string {
 .kpi-card {
   display: grid;
   gap: 4px;
-  border: 1px solid #dfe5d9;
+  border: 1px solid var(--color-admin-border);
   border-radius: 16px;
-  background: #fffdf5;
+  background: var(--color-admin-surface);
   padding: 16px 20px 14px;
   position: relative;
   overflow: hidden;
@@ -481,27 +481,27 @@ function excerpt(item: OvBook): string {
   position: absolute;
   inset: 0 auto 0 0;
   width: 4px;
-  background: #2d6a4f;
+  background: var(--color-success);
 }
 
 .kpi-card--amber::before {
-  background: #c98a2d;
+  background: var(--color-admin-amber);
 }
 
 .kpi-card--blue::before {
-  background: #40618e;
+  background: var(--color-admin-info);
 }
 
 .kpi-value {
   font-size: 28px;
   font-weight: 600;
-  color: #294d39;
+  color: var(--color-admin-heading);
   line-height: 1.1;
 }
 
 .kpi-label {
   font-size: 12.5px;
-  color: #6b7a6f;
+  color: var(--color-admin-text-secondary);
 }
 
 /* ---- panels ---- */
@@ -513,9 +513,9 @@ function excerpt(item: OvBook): string {
 }
 
 .panel {
-  border: 1px solid #dfe5d9;
+  border: 1px solid var(--color-admin-border);
   border-radius: 16px;
-  background: #fffdf5;
+  background: var(--color-admin-surface);
   padding: 20px 22px;
 }
 
@@ -523,13 +523,13 @@ function excerpt(item: OvBook): string {
   margin: 0 0 6px;
   font-size: 15px;
   font-weight: 600;
-  color: #294d39;
+  color: var(--color-admin-heading);
 }
 
 .panel-sub {
   margin: 0 0 12px;
   font-size: 12.5px;
-  color: #6b7a6f;
+  color: var(--color-admin-text-secondary);
 }
 
 /* ---- dropzone ---- */
@@ -537,9 +537,9 @@ function excerpt(item: OvBook): string {
   display: grid;
   justify-items: center;
   gap: 6px;
-  border: 1.6px dashed #9db8a4;
+  border: 1.6px dashed var(--color-admin-dropzone-dash);
   border-radius: 14px;
-  background: #f6f8ee;
+  background: var(--color-admin-zone-bg);
   padding: 26px 18px;
   text-align: center;
   cursor: pointer;
@@ -549,8 +549,8 @@ function excerpt(item: OvBook): string {
 .dropzone:hover,
 .dropzone:focus-visible,
 .dropzone--over {
-  background: #eef3e2;
-  border-color: #2d6a4f;
+  background: var(--color-admin-active-bg);
+  border-color: var(--color-success);
   outline: none;
 }
 
@@ -563,14 +563,14 @@ function excerpt(item: OvBook): string {
 .dropzone-hint {
   margin: 0;
   font-size: 13.5px;
-  color: #294d39;
+  color: var(--color-admin-heading);
   font-weight: 600;
 }
 
 .dropzone-sub {
   margin: 0;
   font-size: 11.5px;
-  color: #7d8b80;
+  color: var(--color-admin-text-muted);
 }
 
 /* The native input stays in the DOM for a11y & E2E but never shows its Choose File chrome */
@@ -587,23 +587,23 @@ function excerpt(item: OvBook): string {
   align-items: center;
   gap: 10px;
   margin: 10px 0 0;
-  border: 1px solid #dfe5d9;
+  border: 1px solid var(--color-admin-border);
   border-radius: 10px;
-  background: #fafbf6;
+  background: var(--color-admin-surface-soft);
   padding: 8px 12px;
   font-size: 12.5px;
 }
 
 .picked-name {
   font-weight: 600;
-  color: #294d39;
+  color: var(--color-admin-heading);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .picked-size {
-  color: #7d8b80;
+  color: var(--color-admin-text-muted);
   flex: none;
 }
 
@@ -627,29 +627,29 @@ function excerpt(item: OvBook): string {
   display: block;
   margin-bottom: 4px;
   font-size: 12.5px;
-  color: #6b7a6f;
+  color: var(--color-admin-text-secondary);
 }
 
 .field-input {
   width: 100%;
-  border: 1px solid #dfe5d9;
+  border: 1px solid var(--color-admin-border);
   border-radius: 10px;
-  background: #fafbf6;
+  background: var(--color-admin-surface-soft);
   padding: 9px 11px;
   font-family: inherit;
   font-size: 13px;
-  color: #294d39;
+  color: var(--color-admin-heading);
   box-sizing: border-box;
   outline: none;
 }
 
 .field-input:focus {
-  border-color: #2d6a4f;
+  border-color: var(--color-success);
 }
 
 .paste-box summary {
   font-size: 12.5px;
-  color: #6b7a6f;
+  color: var(--color-admin-text-secondary);
   cursor: pointer;
 }
 
@@ -673,8 +673,8 @@ function excerpt(item: OvBook): string {
   font-size: 13.5px;
   font-family: inherit;
   font-weight: 600;
-  color: #fffdf5;
-  background: #2d6a4f;
+  color: var(--color-admin-surface);
+  background: var(--color-success);
   cursor: pointer;
 }
 
@@ -684,13 +684,13 @@ function excerpt(item: OvBook): string {
 }
 
 .ghost-button {
-  border: 1px solid #dfe5d9;
+  border: 1px solid var(--color-admin-border);
   border-radius: 999px;
-  background: #fffdf5;
+  background: var(--color-admin-surface);
   padding: 9px 16px;
   font-size: 12.5px;
   font-family: inherit;
-  color: #3d5d49;
+  color: var(--color-admin-btn-text);
   cursor: pointer;
 }
 
@@ -711,11 +711,11 @@ function excerpt(item: OvBook): string {
 .search-meta {
   margin: 12px 0 0;
   font-size: 12px;
-  color: #6b7a6f;
+  color: var(--color-admin-text-secondary);
 }
 
 .search-meta strong {
-  color: #294d39;
+  color: var(--color-admin-heading);
   font-family: 'Azeret Mono', ui-monospace, monospace;
 }
 
@@ -728,9 +728,9 @@ function excerpt(item: OvBook): string {
 }
 
 .hit-card {
-  border: 1px solid #e2e8dd;
+  border: 1px solid var(--color-admin-border-soft);
   border-radius: 12px;
-  background: #fafbf6;
+  background: var(--color-admin-surface-soft);
   padding: 10px 12px;
 }
 
@@ -744,7 +744,7 @@ function excerpt(item: OvBook): string {
 .hit-title {
   font-size: 13px;
   font-weight: 600;
-  color: #294d39;
+  color: var(--color-admin-heading);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -754,14 +754,14 @@ function excerpt(item: OvBook): string {
   margin: 6px 0 4px;
   font-size: 12px;
   line-height: 1.65;
-  color: #445c4e;
+  color: var(--color-admin-text-body);
 }
 
 .hit-uri {
   margin: 0;
   font-family: 'Azeret Mono', ui-monospace, monospace;
   font-size: 10.5px;
-  color: #7d8b80;
+  color: var(--color-admin-text-muted);
   word-break: break-all;
 }
 
@@ -780,14 +780,14 @@ function excerpt(item: OvBook): string {
 .shelf-count {
   font-family: 'Azeret Mono', ui-monospace, monospace;
   font-size: 12px;
-  color: #7d8b80;
+  color: var(--color-admin-text-muted);
 }
 
 /* Wave 11: narrow workbenches scroll the shelf sideways instead of squeezing
    the action buttons. */
 .table-wrap {
   margin-top: 10px;
-  border: 1px solid #e2e8dd;
+  border: 1px solid var(--color-admin-border-soft);
   border-radius: 14px;
   overflow-x: auto;
 }
@@ -810,7 +810,7 @@ function excerpt(item: OvBook): string {
 .row-title {
   display: block;
   font-weight: 600;
-  color: #294d39;
+  color: var(--color-admin-heading);
 }
 
 .row-sub {
@@ -818,25 +818,25 @@ function excerpt(item: OvBook): string {
   margin-top: 2px;
   font-size: 11.5px;
   line-height: 1.5;
-  color: #7d8b80;
+  color: var(--color-admin-text-muted);
   max-width: 420px;
 }
 
 .muted-cell {
-  color: #7d8b80;
+  color: var(--color-admin-text-muted);
   font-size: 12px;
 }
 
 .badge {
   display: inline-block;
-  border: 1px solid #dfe5d9;
+  border: 1px solid var(--color-admin-border);
   border-radius: 6px;
-  background: #f4f6ec;
+  background: var(--color-admin-thead-bg);
   padding: 2px 8px;
   font-family: 'Azeret Mono', ui-monospace, monospace;
   font-size: 10.5px;
   letter-spacing: 0.06em;
-  color: #445c4e;
+  color: var(--color-admin-text-body);
 }
 
 .tag {
@@ -848,33 +848,33 @@ function excerpt(item: OvBook): string {
 }
 
 .tag--green {
-  background: #e6efe4;
-  color: #3d6b4f;
+  background: var(--color-admin-ok-bg);
+  color: var(--color-admin-ok);
 }
 
 .tag--amber {
-  background: #f4ead6;
-  color: #92641c;
+  background: var(--color-admin-amber-bg);
+  color: var(--color-admin-amber-text);
 }
 
 .tag--red {
-  background: #f5e7e0;
-  color: #a4553f;
+  background: var(--color-admin-danger-bg);
+  color: var(--color-admin-danger);
 }
 
 .tag--blue {
-  background: #e3ecf5;
-  color: #40618e;
+  background: var(--color-admin-info-bg);
+  color: var(--color-admin-info);
 }
 
 .chip-button {
-  border: 1px solid #dfe5d9;
+  border: 1px solid var(--color-admin-border);
   border-radius: 999px;
-  background: #fffdf5;
+  background: var(--color-admin-surface);
   padding: 5px 12px;
   font-size: 12px;
   font-family: inherit;
-  color: #3d5d49;
+  color: var(--color-admin-btn-text);
   text-decoration: none;
   cursor: pointer;
   white-space: nowrap;
@@ -882,25 +882,25 @@ function excerpt(item: OvBook): string {
 }
 
 .chip-button:hover {
-  border-color: #2d6a4f;
+  border-color: var(--color-success);
 }
 
 .warn-line {
   margin: 0;
   font-size: 12.5px;
-  color: #a4553f;
+  color: var(--color-admin-danger);
 }
 
 .muted-line {
   margin: 8px 0 0;
   font-size: 12.5px;
-  color: #7d8b80;
+  color: var(--color-admin-text-muted);
 }
 
 .ok-line {
   margin: 12px 0 0;
   font-size: 12.5px;
-  color: #3d6b4f;
+  color: var(--color-admin-ok);
 }
 
 @media (max-width: 1100px) {

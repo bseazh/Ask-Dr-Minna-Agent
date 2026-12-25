@@ -1551,9 +1551,9 @@ function catalogReviewTone(item: AdminCatalogItem): string {
   display: flex;
   align-items: center;
   gap: 12px;
-  border: 1px solid #dfe5d9;
+  border: 1px solid var(--color-admin-border);
   border-radius: 16px;
-  background: #fffdf5;
+  background: var(--color-admin-surface);
   padding: 14px 16px 12px;
   text-align: left;
   font-family: inherit;
@@ -1585,40 +1585,40 @@ function catalogReviewTone(item: AdminCatalogItem): string {
   position: absolute;
   inset: 0 auto 0 0;
   width: 4px;
-  background: #1b4332;
+  background: var(--color-admin-deep);
 }
 
 .tab-card--video::before {
-  background: #40618e;
+  background: var(--color-admin-info);
 }
 
 .tab-card--audio::before {
-  background: #c98a2d;
+  background: var(--color-admin-amber);
 }
 
 .tab-card--toolbox::before {
-  background: #7d5ba6;
+  background: var(--color-admin-violet);
 }
 
 .tab-card:hover {
-  border-color: #1b4332;
+  border-color: var(--color-admin-deep);
 }
 
 .tab-card--active {
-  background: #eef3e2;
-  border-color: #1b4332;
+  background: var(--color-admin-active-bg);
+  border-color: var(--color-admin-deep);
 }
 
 .tab-name {
   font-size: 14px;
   font-weight: 600;
-  color: #294d39;
+  color: var(--color-admin-heading);
 }
 
 .tab-badge {
   border-radius: 999px;
-  background: #1b4332;
-  color: #fffdf5;
+  background: var(--color-admin-deep);
+  color: var(--color-admin-surface);
   padding: 2px 10px;
   font-family: 'Azeret Mono', ui-monospace, monospace;
   font-size: 11px;
@@ -1626,14 +1626,14 @@ function catalogReviewTone(item: AdminCatalogItem): string {
 
 .tab-sub {
   font-size: 11.5px;
-  color: #6b7a6f;
+  color: var(--color-admin-text-secondary);
 }
 
 /* ---- panels ---- */
 .panel {
-  border: 1px solid #dfe5d9;
+  border: 1px solid var(--color-admin-border);
   border-radius: 16px;
-  background: #fffdf5;
+  background: var(--color-admin-surface);
   padding: 20px 22px;
 }
 
@@ -1641,13 +1641,13 @@ function catalogReviewTone(item: AdminCatalogItem): string {
   margin: 0 0 6px;
   font-size: 15px;
   font-weight: 600;
-  color: #294d39;
+  color: var(--color-admin-heading);
 }
 
 .panel-sub {
   margin: 0 0 14px;
   font-size: 12.5px;
-  color: #6b7a6f;
+  color: var(--color-admin-text-secondary);
 }
 
 .work-columns {
@@ -1668,9 +1668,9 @@ function catalogReviewTone(item: AdminCatalogItem): string {
   display: grid;
   justify-items: center;
   gap: 6px;
-  border: 1.6px dashed #9db8a4;
+  border: 1.6px dashed var(--color-admin-dropzone-dash);
   border-radius: 14px;
-  background: #f6f8ee;
+  background: var(--color-admin-zone-bg);
   padding: 26px 18px;
   text-align: center;
   cursor: pointer;
@@ -1680,8 +1680,8 @@ function catalogReviewTone(item: AdminCatalogItem): string {
 .dropzone:hover,
 .dropzone:focus-visible,
 .dropzone--over {
-  background: #eef3e2;
-  border-color: #1b4332;
+  background: var(--color-admin-active-bg);
+  border-color: var(--color-admin-deep);
   outline: none;
 }
 
@@ -1702,14 +1702,14 @@ function catalogReviewTone(item: AdminCatalogItem): string {
 .dropzone-hint {
   margin: 0;
   font-size: 13.5px;
-  color: #294d39;
+  color: var(--color-admin-heading);
   font-weight: 600;
 }
 
 .dropzone-sub {
   margin: 0;
   font-size: 11.5px;
-  color: #7d8b80;
+  color: var(--color-admin-text-muted);
 }
 
 .tool-dropzones {
@@ -1730,33 +1730,33 @@ function catalogReviewTone(item: AdminCatalogItem): string {
   align-items: center;
   gap: 10px;
   margin: 10px 0 0;
-  border: 1px solid #dfe5d9;
+  border: 1px solid var(--color-admin-border);
   border-radius: 10px;
-  background: #fafbf6;
+  background: var(--color-admin-surface-soft);
   padding: 8px 12px;
   font-size: 12.5px;
 }
 
 .picked-name {
   font-weight: 600;
-  color: #294d39;
+  color: var(--color-admin-heading);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .picked-size {
-  color: #7d8b80;
+  color: var(--color-admin-text-muted);
   flex: none;
 }
 
 .picked-meta {
-  border: 1px solid #dfe5d9;
+  border: 1px solid var(--color-admin-border);
   border-radius: 999px;
-  background: #eef3e2;
+  background: var(--color-admin-active-bg);
   padding: 2px 8px;
   font-size: 11px;
-  color: #1b4332;
+  color: var(--color-admin-deep);
   flex: none;
 }
 
@@ -1764,9 +1764,9 @@ function catalogReviewTone(item: AdminCatalogItem): string {
 .switch-row {
   display: grid;
   gap: 8px;
-  border: 1px solid #dfe5d9;
+  border: 1px solid var(--color-admin-border);
   border-radius: 12px;
-  background: #f6f8ee;
+  background: var(--color-admin-zone-bg);
   padding: 10px 12px;
 }
 
@@ -1781,7 +1781,7 @@ function catalogReviewTone(item: AdminCatalogItem): string {
   width: 16px;
   height: 16px;
   margin: 2px 0 0;
-  accent-color: #1b4332;
+  accent-color: var(--color-admin-deep);
   flex: none;
 }
 
@@ -1798,12 +1798,12 @@ function catalogReviewTone(item: AdminCatalogItem): string {
 .switch-name {
   font-size: 12.5px;
   font-weight: 600;
-  color: #294d39;
+  color: var(--color-admin-heading);
 }
 
 .switch-sub {
   font-size: 11.5px;
-  color: #7d8b80;
+  color: var(--color-admin-text-muted);
 }
 
 .switch-queue-note {
@@ -1815,9 +1815,9 @@ function catalogReviewTone(item: AdminCatalogItem): string {
 .pipe-card {
   display: grid;
   gap: 10px;
-  border: 1px solid #cfe3d4;
+  border: 1px solid var(--color-admin-border-mint);
   border-radius: 14px;
-  background: #f2f7ef;
+  background: var(--color-admin-card-tint);
   padding: 14px 16px;
 }
 
@@ -1825,7 +1825,7 @@ function catalogReviewTone(item: AdminCatalogItem): string {
   margin: 0;
   font-size: 13px;
   font-weight: 700;
-  color: #1b4332;
+  color: var(--color-admin-deep);
 }
 
 .pipe-steps {
@@ -1850,8 +1850,8 @@ function catalogReviewTone(item: AdminCatalogItem): string {
   place-items: center;
   font-size: 12px;
   flex: none;
-  background: #e4e9dd;
-  color: #6b7a6f;
+  background: var(--color-admin-track);
+  color: var(--color-admin-text-secondary);
 }
 
 .pipe-copy {
@@ -1862,31 +1862,31 @@ function catalogReviewTone(item: AdminCatalogItem): string {
 
 .pipe-name {
   font-size: 12.5px;
-  color: #445c4e;
+  color: var(--color-admin-text-body);
 }
 
 .pipe-state {
   font-size: 11px;
-  color: #7d8b80;
+  color: var(--color-admin-text-muted);
 }
 
 .pipe-step--active .pipe-index {
-  background: #1b4332;
-  color: #fffdf5;
+  background: var(--color-admin-deep);
+  color: var(--color-admin-surface);
 }
 
 .pipe-step--active .pipe-name {
-  color: #1b4332;
+  color: var(--color-admin-deep);
   font-weight: 600;
 }
 
 .pipe-step--done .pipe-index {
-  background: #dcebdd;
-  color: #1b4332;
+  background: var(--color-admin-pipe-done-bg);
+  color: var(--color-admin-deep);
 }
 
 .pipe-step--done .pipe-name {
-  color: #294d39;
+  color: var(--color-admin-heading);
 }
 
 .pipe-step--skipped {
@@ -1894,13 +1894,13 @@ function catalogReviewTone(item: AdminCatalogItem): string {
 }
 
 .pipe-step--failed .pipe-index {
-  background: #f5e7e0;
-  color: #a4553f;
+  background: var(--color-admin-danger-bg);
+  color: var(--color-admin-danger);
 }
 
 .pipe-step--failed .pipe-name,
 .pipe-step--failed .pipe-state {
-  color: #a4553f;
+  color: var(--color-admin-danger);
 }
 
 .pipe-uri-line {
@@ -1908,22 +1908,22 @@ function catalogReviewTone(item: AdminCatalogItem): string {
   align-items: center;
   gap: 10px;
   min-width: 0;
-  border-top: 1px dashed #cfe3d4;
+  border-top: 1px dashed var(--color-admin-border-mint);
   padding-top: 10px;
 }
 
 .pipe-uri {
   font-size: 11px;
-  color: #1b4332;
+  color: var(--color-admin-deep);
   font-weight: 600;
   word-break: break-all;
 }
 
 /* ---- Wave 9 transcript markdown reader ---- */
 .transcript-box {
-  border: 1px solid #dfe5d9;
+  border: 1px solid var(--color-admin-border);
   border-radius: 12px;
-  background: #fafbf6;
+  background: var(--color-admin-surface-soft);
   padding: 10px 14px;
 }
 
@@ -1931,14 +1931,14 @@ function catalogReviewTone(item: AdminCatalogItem): string {
   cursor: pointer;
   font-size: 12.5px;
   font-weight: 600;
-  color: #294d39;
+  color: var(--color-admin-heading);
 }
 
 .transcript-chars {
   margin-left: 8px;
   font-size: 11px;
   font-weight: 400;
-  color: #7d8b80;
+  color: var(--color-admin-text-muted);
 }
 
 .transcript-body {
@@ -1946,7 +1946,7 @@ function catalogReviewTone(item: AdminCatalogItem): string {
   font-family: inherit;
   font-size: 12.5px;
   line-height: 1.7;
-  color: #445c4e;
+  color: var(--color-admin-text-body);
   white-space: pre-wrap;
   word-break: break-word;
   max-height: 240px;
@@ -1979,52 +1979,52 @@ function catalogReviewTone(item: AdminCatalogItem): string {
   display: block;
   margin-bottom: 4px;
   font-size: 12.5px;
-  color: #6b7a6f;
+  color: var(--color-admin-text-secondary);
 }
 
 .field-input {
   width: 100%;
-  border: 1px solid #dfe5d9;
+  border: 1px solid var(--color-admin-border);
   border-radius: 10px;
-  background: #fafbf6;
+  background: var(--color-admin-surface-soft);
   padding: 9px 11px;
   font-family: inherit;
   font-size: 13px;
-  color: #294d39;
+  color: var(--color-admin-heading);
   box-sizing: border-box;
   outline: none;
 }
 
 .field-input:focus {
-  border-color: #1b4332;
+  border-color: var(--color-admin-deep);
 }
 
 /* ---- real byte progress ---- */
 .progress-block {
-  border: 1px solid #dfe5d9;
+  border: 1px solid var(--color-admin-border);
   border-radius: 12px;
-  background: #f6f8ee;
+  background: var(--color-admin-zone-bg);
   padding: 12px 14px;
 }
 
 .progress-track {
   height: 6px;
   border-radius: 999px;
-  background: #e4e9dd;
+  background: var(--color-admin-track);
   overflow: hidden;
 }
 
 .progress-fill {
   height: 100%;
   border-radius: 999px;
-  background: #1b4332;
+  background: var(--color-admin-deep);
   transition: width 0.2s ease;
 }
 
 .progress-label {
   margin: 8px 0 0;
   font-size: 11.5px;
-  color: #445c4e;
+  color: var(--color-admin-text-body);
 }
 
 /* ---- buttons ---- */
@@ -2046,8 +2046,8 @@ function catalogReviewTone(item: AdminCatalogItem): string {
   font-size: 13.5px;
   font-family: inherit;
   font-weight: 600;
-  color: #fffdf5;
-  background: #1b4332;
+  color: var(--color-admin-surface);
+  background: var(--color-admin-deep);
   cursor: pointer;
 }
 
@@ -2057,13 +2057,13 @@ function catalogReviewTone(item: AdminCatalogItem): string {
 }
 
 .ghost-button {
-  border: 1px solid #dfe5d9;
+  border: 1px solid var(--color-admin-border);
   border-radius: 999px;
-  background: #fffdf5;
+  background: var(--color-admin-surface);
   padding: 9px 16px;
   font-size: 12.5px;
   font-family: inherit;
-  color: #3d5d49;
+  color: var(--color-admin-btn-text);
   text-decoration: none;
   cursor: pointer;
 }
@@ -2073,24 +2073,24 @@ function catalogReviewTone(item: AdminCatalogItem): string {
 }
 
 .chip-button {
-  border: 1px solid #dfe5d9;
+  border: 1px solid var(--color-admin-border);
   border-radius: 999px;
-  background: #fffdf5;
+  background: var(--color-admin-surface);
   padding: 5px 12px;
   font-size: 12px;
   font-family: inherit;
-  color: #3d5d49;
+  color: var(--color-admin-btn-text);
   text-decoration: none;
   cursor: pointer;
 }
 
 .chip-button:hover {
-  border-color: #1b4332;
+  border-color: var(--color-admin-deep);
 }
 
 .chip-button--danger:hover {
-  border-color: #a4553f;
-  color: #a4553f;
+  border-color: var(--color-admin-danger);
+  color: var(--color-admin-danger);
 }
 
 /* ---- OpenViking result ---- */
@@ -2103,14 +2103,14 @@ function catalogReviewTone(item: AdminCatalogItem): string {
 
 .ov-uri {
   font-size: 11px;
-  color: #3d6b4f;
+  color: var(--color-admin-ok);
   word-break: break-all;
 }
 
 .extract-box {
-  border: 1px solid #dfe5d9;
+  border: 1px solid var(--color-admin-border);
   border-radius: 12px;
-  background: #fafbf6;
+  background: var(--color-admin-surface-soft);
   padding: 12px 14px;
 }
 
@@ -2118,14 +2118,14 @@ function catalogReviewTone(item: AdminCatalogItem): string {
   margin: 0 0 6px;
   font-size: 12px;
   font-weight: 600;
-  color: #294d39;
+  color: var(--color-admin-heading);
 }
 
 .extract-body {
   margin: 0;
   font-size: 12.5px;
   line-height: 1.7;
-  color: #445c4e;
+  color: var(--color-admin-text-body);
   white-space: pre-wrap;
   word-break: break-word;
   max-height: 180px;
@@ -2133,9 +2133,9 @@ function catalogReviewTone(item: AdminCatalogItem): string {
 }
 
 .probe-box {
-  border: 1px solid #cfe3d4;
+  border: 1px solid var(--color-admin-border-mint);
   border-radius: 12px;
-  background: #f2f7ef;
+  background: var(--color-admin-card-tint);
   padding: 12px 14px;
 }
 
@@ -2143,7 +2143,7 @@ function catalogReviewTone(item: AdminCatalogItem): string {
   margin: 0 0 8px;
   font-size: 12.5px;
   font-weight: 600;
-  color: #294d39;
+  color: var(--color-admin-heading);
 }
 
 .search-row {
@@ -2158,11 +2158,11 @@ function catalogReviewTone(item: AdminCatalogItem): string {
 .search-meta {
   margin: 12px 0 0;
   font-size: 12px;
-  color: #6b7a6f;
+  color: var(--color-admin-text-secondary);
 }
 
 .search-meta strong {
-  color: #294d39;
+  color: var(--color-admin-heading);
   font-family: 'Azeret Mono', ui-monospace, monospace;
 }
 
@@ -2175,9 +2175,9 @@ function catalogReviewTone(item: AdminCatalogItem): string {
 }
 
 .hit-card {
-  border: 1px solid #e2e8dd;
+  border: 1px solid var(--color-admin-border-soft);
   border-radius: 12px;
-  background: #fafbf6;
+  background: var(--color-admin-surface-soft);
   padding: 10px 12px;
 }
 
@@ -2191,7 +2191,7 @@ function catalogReviewTone(item: AdminCatalogItem): string {
 .hit-title {
   font-size: 13px;
   font-weight: 600;
-  color: #294d39;
+  color: var(--color-admin-heading);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -2201,14 +2201,14 @@ function catalogReviewTone(item: AdminCatalogItem): string {
   margin: 6px 0 4px;
   font-size: 12px;
   line-height: 1.65;
-  color: #445c4e;
+  color: var(--color-admin-text-body);
 }
 
 .hit-uri {
   margin: 0;
   font-family: 'Azeret Mono', ui-monospace, monospace;
   font-size: 10.5px;
-  color: #7d8b80;
+  color: var(--color-admin-text-muted);
   word-break: break-all;
 }
 
@@ -2217,7 +2217,7 @@ function catalogReviewTone(item: AdminCatalogItem): string {
   width: 100%;
   max-width: 720px;
   border-radius: 14px;
-  background: #14231b;
+  background: var(--color-admin-player-bg);
   aspect-ratio: 16 / 9;
 }
 
@@ -2259,7 +2259,7 @@ function catalogReviewTone(item: AdminCatalogItem): string {
    the action buttons into vertical text stacks. */
 .table-wrap {
   margin-top: 10px;
-  border: 1px solid #e2e8dd;
+  border: 1px solid var(--color-admin-border-soft);
   border-radius: 14px;
   overflow-x: auto;
 }
@@ -2282,14 +2282,14 @@ function catalogReviewTone(item: AdminCatalogItem): string {
 .row-title {
   display: block;
   font-weight: 600;
-  color: #294d39;
+  color: var(--color-admin-heading);
 }
 
 .row-sub {
   display: block;
   margin-top: 2px;
   font-size: 11px;
-  color: #7d8b80;
+  color: var(--color-admin-text-muted);
 }
 
 .actions-cell {
@@ -2312,33 +2312,33 @@ function catalogReviewTone(item: AdminCatalogItem): string {
 }
 
 .tag--green {
-  background: #e6efe4;
-  color: #3d6b4f;
+  background: var(--color-admin-ok-bg);
+  color: var(--color-admin-ok);
 }
 
 .tag--amber {
-  background: #f4ead6;
-  color: #92641c;
+  background: var(--color-admin-amber-bg);
+  color: var(--color-admin-amber-text);
 }
 
 .tag--red {
-  background: #f5e7e0;
-  color: #a4553f;
+  background: var(--color-admin-danger-bg);
+  color: var(--color-admin-danger);
 }
 
 .tag--blue {
-  background: #e3ecf5;
-  color: #40618e;
+  background: var(--color-admin-info-bg);
+  color: var(--color-admin-info);
 }
 
 .tag--violet {
-  background: #ece6f4;
-  color: #7d5ba6;
+  background: var(--color-admin-violet-bg);
+  color: var(--color-admin-violet);
 }
 
 .tag--grey {
-  background: #eef0e8;
-  color: #6b7a6f;
+  background: var(--color-admin-grey-bg);
+  color: var(--color-admin-text-secondary);
 }
 
 .shelf-printable {
@@ -2348,19 +2348,19 @@ function catalogReviewTone(item: AdminCatalogItem): string {
 .warn-line {
   margin: 0;
   font-size: 12.5px;
-  color: #a4553f;
+  color: var(--color-admin-danger);
 }
 
 .muted-line {
   margin: 8px 0 0;
   font-size: 12.5px;
-  color: #7d8b80;
+  color: var(--color-admin-text-muted);
 }
 
 .ok-line {
   margin: 0;
   font-size: 12.5px;
-  color: #3d6b4f;
+  color: var(--color-admin-ok);
 }
 
 .cv-mono {

@@ -127,8 +127,8 @@ function goParentLogin(): void {
   align-items: center;
   justify-content: center;
   padding: 32px 20px;
-  background: #f2f4ec;
-  color: #2b4b3a;
+  background: var(--color-admin-login-page);
+  color: var(--color-admin-login-text);
   font-family: 'Noto Serif SC', 'Songti SC', serif;
   box-sizing: border-box;
 }
@@ -138,7 +138,7 @@ function goParentLogin(): void {
   grid-template-columns: minmax(280px, 380px) minmax(320px, 420px);
   width: 100%;
   max-width: 860px;
-  background: #1b4332;
+  background: var(--color-admin-deep);
   border-radius: 22px;
   overflow: hidden;
   box-shadow: 0 24px 60px rgba(27, 67, 50, 0.25);
@@ -146,7 +146,7 @@ function goParentLogin(): void {
 
 .panel-side {
   padding: 36px 30px;
-  color: #e8f0e6;
+  color: var(--color-admin-login-side-text);
   display: flex;
   flex-direction: column;
 }
@@ -164,7 +164,7 @@ function goParentLogin(): void {
   margin: 0 0 10px;
   font-size: 24px;
   line-height: 1.3;
-  color: #fdfdf8;
+  color: var(--color-admin-login-side-title);
   font-weight: 600;
 }
 
@@ -198,11 +198,11 @@ function goParentLogin(): void {
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: #74c69d;
+  background: var(--color-success-on-dark);
 }
 
 .panel-form {
-  background: #fffdf5;
+  background: var(--color-admin-surface);
   padding: 36px 34px 30px;
 }
 
@@ -212,13 +212,13 @@ function goParentLogin(): void {
   font-size: 11px;
   letter-spacing: 0.18em;
   text-transform: uppercase;
-  color: #7d8b80;
+  color: var(--color-admin-text-muted);
 }
 
 .form-title {
   margin: 0 0 20px;
   font-size: 21px;
-  color: #294d39;
+  color: var(--color-admin-heading);
   font-weight: 600;
 }
 
@@ -235,24 +235,24 @@ function goParentLogin(): void {
   display: block;
   margin-bottom: 5px;
   font-size: 12.5px;
-  color: #6b7a6f;
+  color: var(--color-admin-text-secondary);
 }
 
 .field-input {
   width: 100%;
-  border: 1px solid #dfe5d9;
+  border: 1px solid var(--color-admin-border);
   border-radius: 12px;
-  background: #fafbf6;
+  background: var(--color-admin-surface-soft);
   padding: 10px 12px;
   font-family: inherit;
   font-size: 14px;
-  color: #294d39;
+  color: var(--color-admin-heading);
   box-sizing: border-box;
   outline: none;
 }
 
 .field-input:focus {
-  border-color: #2d6a4f;
+  border-color: var(--color-success);
 }
 
 .password-row {
@@ -262,10 +262,10 @@ function goParentLogin(): void {
 
 .toggle-visibility {
   flex: none;
-  border: 1px solid #dfe5d9;
+  border: 1px solid var(--color-admin-border);
   border-radius: 12px;
-  background: #fafbf6;
-  color: #3d5d49;
+  background: var(--color-admin-surface-soft);
+  color: var(--color-admin-btn-text);
   font-family: inherit;
   font-size: 12.5px;
   padding: 10px 12px;
@@ -275,13 +275,13 @@ function goParentLogin(): void {
 .error-line {
   margin: 0;
   font-size: 12.5px;
-  color: #a8433f;
+  color: var(--color-admin-login-error);
 }
 
 .ok-line {
   margin: 0 0 12px;
   font-size: 13px;
-  color: #2e594a;
+  color: var(--color-admin-login-ok);
 }
 
 .submit-button {
@@ -291,8 +291,8 @@ function goParentLogin(): void {
   padding: 12px 16px;
   font-size: 15px;
   font-family: inherit;
-  color: #fffdf5;
-  background: #2d6a4f;
+  color: var(--color-admin-surface);
+  background: var(--color-success);
   cursor: pointer;
 }
 
@@ -301,7 +301,7 @@ function goParentLogin(): void {
 }
 
 .submit-button:active {
-  background: #1b4332;
+  background: var(--color-admin-deep);
 }
 
 .link-button {
@@ -309,7 +309,7 @@ function goParentLogin(): void {
   background: transparent;
   font-family: inherit;
   font-size: 12.5px;
-  color: #445c4e;
+  color: var(--color-admin-text-body);
   text-decoration: underline;
   text-underline-offset: 3px;
   padding: 0;
