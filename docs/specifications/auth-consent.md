@@ -3,7 +3,8 @@
 ## 端点（minna-core）
 - `POST /auth/register` `{phone, country_code, password, invite_code}`（裸 fetch，失败内联）
 - `POST /auth/password/login` `{account, password}`（家长以 E.164 作 account，与后台共用端点）
-- `GET /auth/me`（404 静默降级、401 走漏斗）；`POST /auth/password/set`
+- `POST /auth/guest`（无请求体，公开；开关 `MINNA_GUEST_ENTRY_ENABLED` 默认关闭 → 404；每次调用新建一个独立的访客家长账号并签发令牌，`guest: true`，每日上限见 AC-AU-09）
+- `GET /auth/me`（404 静默降级、401 走漏斗；带 `guest` 标记）；`POST /auth/password/set`
 - `GET /consent/latest`（含三卡分组，OpenViking 断连有 fallback）；`POST /consent/accept`；`POST /consent/withdraw`
 
 ## 漏斗（前端 parentAuth.ts）

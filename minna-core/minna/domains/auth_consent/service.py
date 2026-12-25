@@ -9,6 +9,8 @@ Business rules (Spec 02 redlines):
 - ``users.phone_e164`` is the canonical unique primary key; merging re-points
   every identity of the anonymous account onto the phone-primary account and
   never loses balance or action plans.
+- 访客账号（AC-AU-09）是上一条的唯一例外：``phone_e164`` 为 NULL，靠
+  ``provider='guest'`` 身份行标记，之后也无法再登录。
 - Withdrawing consent cascades into message/plan deletion and revocation of
   every active token; the ``deletion_requests`` row starts ``pending`` so the
   data-purge worker finishes ``chat_sessions`` / ``session_reports`` /
@@ -19,9 +21,10 @@ from __future__ import annotations
 import logging
 import os
 import re
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select, text
 from sqlalchemy.exc import IntegrityError
 
 from minna.db.adapters import get_otp_provider
@@ -418,6 +421,134 @@ def login_with_phone(
             _grant_initial_minutes_pg(session, uid, school_id)
             session.commit()
         return _user_dict(row)
+
+
+# ---------------------------------------------------------------------------
+# 访客入口（AC-AU-09）：点链接即入，不需要手机号 / 密码 / 邀请码
+# ---------------------------------------------------------------------------
+
+# 开关默认关闭，而且是显式 opt-in：只有 1/true/on/yes（大小写不敏感）算打开，
+# 未设置或其它任何值一律视为关闭。读法同 ``fixed_otp_enabled``（环境变量名提成
+# 常量 + 去空白转小写后查集合），只是极性相反——那边默认开、这边默认关。
+GUEST_ENTRY_ENABLED_ENV = "MINNA_GUEST_ENTRY_ENABLED"
+_TRUTHY = frozenset({"1", "true", "on", "yes"})
+
+# 每日上限：一个 UTC+8 自然日内最多新建多少个访客账号；非法值回退默认 100。
+GUEST_DAILY_LIMIT_ENV = "MINNA_GUEST_DAILY_LIMIT"
+DEFAULT_GUEST_DAILY_LIMIT = 100
+
+# 访客标记：``user_identities`` 里的一行 (provider='guest', provider_uid=<用户 id>)。
+GUEST_PROVIDER = "guest"
+# 访客在 /auth/me 里的展示账号：没有手机号也没有用户名，固定显示这个。
+GUEST_DISPLAY_ACCOUNT = "guest"
+
+# 每日上限的统计口径：按「访客标记行」的 ``created_at`` 计（建号事务里的 now()，
+# 与 ``users.created_at`` 同一时刻），落在 UTC+8 自然日 [零点, 次日零点) 内的行数。
+# 选标记行而不是 users 行：标记行本身就是「访客」的定义，不必再联表。
+GUEST_DAY_TZ = timezone(timedelta(hours=8))
+# 事务级 advisory 锁的键：把「计数 → 建号」串行化，多路并发进入时上限不会被超发
+# （口径同邀请码核销 / member_cap 的 N3 先例）。
+_GUEST_LIMIT_LOCK_KEY = "guest_entry:daily_limit"
+
+
+def guest_entry_enabled() -> bool:
+    """访客开关：只有显式的 1/true/on/yes 才算打开，未设置一律关闭。"""
+    return os.environ.get(GUEST_ENTRY_ENABLED_ENV, "").strip().lower() in _TRUTHY
+
+
+def guest_daily_limit() -> int:
+    """每日访客上限：非负整数照用（0 = 运营临时关门），未设置或非法值回退默认 100。"""
+    raw = os.environ.get(GUEST_DAILY_LIMIT_ENV, "").strip()
+    return int(raw) if raw.isdigit() else DEFAULT_GUEST_DAILY_LIMIT
+
+
+def guest_day_window_utc(now: datetime | None = None) -> tuple[datetime, datetime]:
+    """``now`` 所在的 UTC+8 自然日，换算成 UTC 上的左闭右开区间 ``[start, end)``。"""
+    moment = now or datetime.now(timezone.utc)
+    local_midnight = moment.astimezone(GUEST_DAY_TZ).replace(
+        hour=0, minute=0, second=0, microsecond=0
+    )
+    start_utc = local_midnight.astimezone(timezone.utc)
+    return start_utc, start_utc + timedelta(days=1)
+
+
+def is_guest_user(user_id: str) -> bool:
+    """该用户带 ``provider='guest'`` 身份行即为访客（``/auth/me`` 的 ``guest`` 标记）。"""
+    with get_session_factory()() as session:
+        row = session.execute(
+            select(UserIdentity.id)
+            .where(UserIdentity.user_id == user_id, UserIdentity.provider == GUEST_PROVIDER)
+            .limit(1)
+        ).scalar_one_or_none()
+        return row is not None
+
+
+def _count_guests_created_between(session, start_utc: datetime, end_utc: datetime) -> int:
+    """``[start_utc, end_utc)`` 内新建的访客数（按访客标记行的 ``created_at``）。"""
+    return int(
+        session.execute(
+            select(func.count())
+            .select_from(UserIdentity)
+            .where(
+                UserIdentity.provider == GUEST_PROVIDER,
+                UserIdentity.created_at >= start_utc,
+                UserIdentity.created_at < end_utc,
+            )
+        ).scalar_one()
+    )
+
+
+def create_guest_account(store: StateStore) -> dict[str, Any]:
+    """新建一个独立的访客家长账号并发放欢迎额度（AC-AU-09）。
+
+    - 开关未打开 -> 404 ``GUEST_ENTRY_DISABLED``：接口当它不存在，一行数据都不建；
+    - 当日（UTC+8 自然日）访客数已达上限 -> 429 ``GUEST_DAILY_LIMIT_REACHED``，同样不建数据。
+
+    每次调用都是一个全新的账号：``phone_e164`` 为 NULL（没有手机号 / 密码 / 邀请
+    码，之后也无法再登录——设计如此）；角色和学校写死为家长 + 默认试点校，本接口
+    没有请求体，什么都不从请求里取；``consent_version`` 留 NULL，访客必须自己走
+    知情同意，这里绝不替他同意。欢迎额度复用 ``_grant_initial_minutes_pg``：和
+    注册 / OTP 登录是同一条幂等账本行，不是另写的一套。
+    """
+    if not guest_entry_enabled():
+        raise ServiceError(404, "GUEST_ENTRY_DISABLED")
+    limit = guest_daily_limit()
+    day_start_utc, day_end_utc = guest_day_window_utc()
+    school_id = DEFAULT_PILOT_SCHOOL_ID
+    with get_session_factory()() as session:
+        # 先取事务级 advisory 锁再计数：锁在提交 / 回滚时自动释放，所以「计数 →
+        # 建号」是一个串行化整体，多路并发进入时不会各自读到旧计数而超发。
+        session.execute(
+            text("SELECT pg_advisory_xact_lock(hashtext(:key))"),
+            {"key": _GUEST_LIMIT_LOCK_KEY},
+        )
+        if _count_guests_created_between(session, day_start_utc, day_end_utc) >= limit:
+            raise ServiceError(429, "GUEST_DAILY_LIMIT_REACHED")
+        uid = new_id("usr")
+        session.add(
+            User(
+                id=uid,
+                school_id=school_id,
+                phone_e164=None,
+                role=UserRole.PARENT.value,
+                consent_version=None,
+                status="active",
+            )
+        )
+        session.add(
+            UserIdentity(
+                id=new_id("ide"),
+                school_id=school_id,
+                user_id=uid,
+                provider=GUEST_PROVIDER,
+                provider_uid=uid,
+            )
+        )
+        session.flush()
+        _grant_initial_minutes_pg(session, uid, school_id)
+        session.commit()
+        user = _user_dict(session.get(User, uid))
+    return {"user": user, "balance_seconds": get_balance_seconds(uid)}
 
 
 # ---------------------------------------------------------------------------
