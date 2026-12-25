@@ -58,6 +58,18 @@ call-minna.hehaizhao.site {
         @blocked path /api/* /ws/*
         respond @blocked 404
         handle {
+            # 2026-12-25 cache policy: SPA entries (/, /guest, /parent/*, anything
+            # falling back to index.html) must revalidate on EVERY navigation.
+            # Without Cache-Control the browser heuristic-cached index.html for
+            # ~10% of its age (days, after a long-stable deploy), so users kept
+            # seeing the old UI until Cmd+Shift+R. Hashed bundles are immutable.
+            # NOTE: same-name header directives sort matched-first, generic-last,
+            # so the two matchers below are deliberately disjoint (not override).
+            @spa-entry {
+                not path /assets/*
+            }
+            header @spa-entry Cache-Control "no-cache"
+            header /assets/* Cache-Control "public, max-age=31536000, immutable"
             root * /srv/minna-test
             try_files {path} /index.html
             file_server
