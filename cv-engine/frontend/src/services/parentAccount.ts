@@ -21,7 +21,8 @@ const BUSINESS_API_PARENT = '/business-api/api/v1'
 export interface ParentMe {
   user_id: string
   display_account: string
-  phone_masked: string
+  /** 访客账号（/guest 入口）没有手机号，后端返回 null。 */
+  phone_masked: string | null
   role: string
   school_id: string
   balance_seconds: number

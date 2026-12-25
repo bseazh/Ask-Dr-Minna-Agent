@@ -1,0 +1,183 @@
+{
+  "side": "before",
+  "captured_at": "2026-12-25T03:45:39.167791+00:00",
+  "code_sha": "6440dfbcacb68c4f95421abc136db5287956b1cb",
+  "database": "minna_base5_evidence",
+  "keys": {
+    "D-F25-1": {
+      "input": "ops GET /api/v1/admin/eval-data/export；库里 sz_pilot 校名==HYPERLINK(\"http://evil.example\")、mo_pilot 校名=-负数开头也要转义（表格会把这两种开头当公式执行）",
+      "result": "导出 200；sz_pilot 校名单元格==HYPERLINK(\"http://evil.example\")；mo_pilot 校名单元格=-负数开头也要转义——原样落盘（表格打开即按公式执行）",
+      "steps": [
+        {
+          "call": "UPDATE schools SET name='=HYPERLINK(...)' / '-负数开头也要转义'",
+          "status": 200,
+          "code": null
+        },
+        {
+          "call": "GET /admin/eval-data/export（ops）",
+          "status": 200,
+          "code": null
+        }
+      ],
+      "db": {
+        "audit_logs（eval_data_export）": "[{'detail': {'school_count': 2}}]"
+      }
+    },
+    "reviewer": {
+      "input": "三个账号各带令牌 GET /api/v1/admin/eval-data 与 /export 各一次（ops=运营、reviewer=审核员、parent=家长；导出前无任何业务数据）",
+      "result": "ops：summary=200 export=200；reviewer：summary=403（FORBIDDEN_ROLE） export=403（FORBIDDEN_ROLE）；parent：summary=403（FORBIDDEN_ROLE） export=403（FORBIDDEN_ROLE）——评估面仅运营（审核员被拦）",
+      "steps": [
+        {
+          "call": "GET /admin/eval-data（ops）",
+          "status": 200,
+          "code": null
+        },
+        {
+          "call": "GET /admin/eval-data（reviewer）",
+          "status": 403,
+          "code": "FORBIDDEN_ROLE"
+        },
+        {
+          "call": "GET /admin/eval-data/export（reviewer）",
+          "status": 403,
+          "code": "FORBIDDEN_ROLE"
+        },
+        {
+          "call": "GET /admin/eval-data（parent）",
+          "status": 403,
+          "code": "FORBIDDEN_ROLE"
+        }
+      ],
+      "db": {}
+    },
+    "empty-export": {
+      "input": "ops GET /admin/eval-data/export 两次：第一次两所试点学校都在、零业务活动；第二次之前会话内 DELETE FROM schools（replica 绕 FK，测试同款）",
+      "result": "第一次 200：3 行（表头+2 校），全 0 行 2 行；第二次 200：1 行（仅表头），审计 school_count=0——两种空可区分（行为钉，两边一致）",
+      "steps": [
+        {
+          "call": "GET /admin/eval-data/export（学校在、零活动）",
+          "status": 200,
+          "code": null
+        },
+        {
+          "call": "DELETE FROM schools（replica 会话）",
+          "status": 200,
+          "code": null
+        },
+        {
+          "call": "GET /admin/eval-data/export（schools 已空）",
+          "status": 200,
+          "code": null
+        }
+      ],
+      "db": {
+        "schools 行数": "0",
+        "audit_logs（eval_data_export）逐条 school_count": "[2, 0]"
+      }
+    },
+    "D-PRE-1": {
+      "input": "①服务层 survey_window(today=…) 四探针：窗 [06-16, 06-30]，today=06-16/06-30/06-15/07-01；②冻结 service._utcnow=2026-06-16 17:00 UTC（+8 校历=06-17），窗口 [06-17, 06-24]（+8 的今天开始）后家长 POST /survey/code",
+      "result": "四边界（today= 缝，锚点无关）：起日=True 止日=True 前一日=False 后一日=False；未来窗签发=403（SURVEY_WINDOW_CLOSED）；冻结 17:00 UTC「今天开始」窗签发=403（SURVEY_WINDOW_CLOSED）；判定日锚点=n/a（改前无 _survey_today，锚点=_utcnow().date() 裸 UTC）——裸 UTC 日期落后校历一天，窗开了却 403",
+      "steps": [
+        {
+          "call": "survey_window(today=06-16/06-30/06-15/07-01)",
+          "status": 200,
+          "code": "in_window=[True, True, False, False]"
+        },
+        {
+          "call": "POST /survey/code（未来窗，对照）",
+          "status": 403,
+          "code": "SURVEY_WINDOW_CLOSED"
+        },
+        {
+          "call": "POST /survey/code（冻结 17:00 UTC，窗=+8 今天开始）",
+          "status": 403,
+          "code": "SURVEY_WINDOW_CLOSED"
+        }
+      ],
+      "db": {
+        "survey_participations 行数": "0"
+      }
+    },
+    "D-PRE-3": {
+      "input": "冻结 service._utcnow：t0 首发 pre → t0+5s 再发 pre（冷却窗内）→ 发 post（跨 kind 对照）→ t0+31s 再发 pre（冷却过后）；每步后读 survey_code_issued 审计",
+      "result": "首发=200（审计 regenerated=False）；t0+5s 再发=200（新码 True），审计行 2 条；post（跨 kind）=200；t0+31s 再发=200，新码≠首发码=True，审计行共 4 条、regenerated 序列=[False, False, False, False]——无冷却照常出新码、审计把重生成谎报成首发",
+      "steps": [
+        {
+          "call": "POST /survey/code kind=pre（t0 首发）",
+          "status": 200,
+          "code": "regenerated=False"
+        },
+        {
+          "call": "POST /survey/code kind=pre（t0+5s，冷却窗内）",
+          "status": 200,
+          "code": null
+        },
+        {
+          "call": "POST /survey/code kind=post（跨 kind）",
+          "status": 200,
+          "code": null
+        },
+        {
+          "call": "POST /survey/code kind=pre（t0+31s，冷却过后）",
+          "status": 200,
+          "code": "regenerated=False"
+        }
+      ],
+      "db": {
+        "survey_participations 行数（该家长，UPSERT）": "2",
+        "audit_logs（survey_code_issued）regenerated 序列": "[False, False, False, False]"
+      }
+    },
+    "D-F26-4": {
+      "input": "ops PATCH alert-threshold=1000000000 → PUT pilot member_cap=1000000000 → PATCH alert-threshold=100000 → PUT pilot member_cap=100000（恰上限）",
+      "result": "阈值 10^9 → 200（None）；人数上限 10^9 → 200（None）；恰 100000：阈值=200 上限=200；库里 alert_threshold=100000 member_cap=100000——10^9 照单入库（无上限守卫）",
+      "steps": [
+        {
+          "call": "PATCH alert-threshold=10^9",
+          "status": 200,
+          "code": null
+        },
+        {
+          "call": "PUT pilot member_cap=10^9",
+          "status": 200,
+          "code": null
+        },
+        {
+          "call": "PATCH alert-threshold=100000（恰上限）",
+          "status": 200,
+          "code": null
+        },
+        {
+          "call": "PUT pilot member_cap=100000（恰上限）",
+          "status": 200,
+          "code": null
+        }
+      ],
+      "db": {
+        "schools.alert_threshold": "100000",
+        "schools.member_cap": "100000"
+      }
+    },
+    "D-F24-1": {
+      "input": "bash scripts/pg_backup_restore_drill.sh --restore-from <day5_corrupt_gn3lmhwp.dump：672 字节垃圾文本（非 pg_dump custom 归档）>；TEST_DB=minna_drill_corrupt_test；另跑一次 --bogus-flag（用法错误对照）",
+      "result": "损坏备份：exit=2，[FAIL]=无，完整性文案=无，残留库=False；用法错误：exit=2，Unknown argument=有，完整性文案=未混入——脚本不认识该旗标（无完整性预检可言）",
+      "steps": [
+        {
+          "call": "drill --restore-from <损坏文件>",
+          "status": 2,
+          "code": "Unknown argument: --restore-from (supported: --dry-run, --report FILE)"
+        },
+        {
+          "call": "drill --bogus-flag（用法错误对照）",
+          "status": 2,
+          "code": "Unknown argument: --bogus-flag (supported: --dry-run, --report FILE)"
+        }
+      ],
+      "db": {
+        "minna_drill_corrupt_test 是否存在（应 False）": "False",
+        "stderr 末 400 字（损坏备份）": "Unknown argument: --restore-from (supported: --dry-run, --report FILE) ⏎ "
+      }
+    }
+  }
+}
