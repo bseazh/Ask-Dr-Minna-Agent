@@ -7,7 +7,7 @@
 
 ## 改了什么
 
-**Commit 1（admin hex→tokens）**：652 处字面量 → 0。规则：与既有 token 精确同值的直接复用（`--color-success` / `--color-success-on-dark`）；其余按 C5 已采的 d19-admin 调色板与 wave11 后台自绘调色板**原值收编**为 69 个新 `--color-admin-*` token，集中在 `tokens.css` 的「admin 续」块（紧随 C5 块，带采样来源注释），未发明任何新色相。KnowledgeReviewPage 两条采样注释内的 7 处 hex 引用改写为 token 名（值本身只在注释中出现，无实际样式使用）。纯色值替换，零逻辑/类名/布局改动。
+**Commit 1（admin hex→tokens）**：652 处字面量 → 0。规则：与既有 token 精确同值的直接复用（`--color-success` / `--color-success-on-dark`）；其余按 C5 已采的 d19-admin 调色板与 wave11 后台自绘调色板**原值收编**为 71 个新 `--color-admin-*` token，集中在 `tokens.css` 的「admin 续」块（紧随 C5 块，带采样来源注释），未发明任何新色相。KnowledgeReviewPage 两条采样注释内的 7 处 hex 引用改写为 token 名（值本身只在注释中出现，无实际样式使用）。纯色值替换，零逻辑/类名/布局改动。
 
 逐文件迁移计数（grep `#[0-9a-fA-F]{3,8}` 出现次数）：
 
