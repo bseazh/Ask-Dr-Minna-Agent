@@ -31,6 +31,14 @@ const router = createRouter({
       name: 'consent',
       component: () => import('../pages/parent/ConsentPage.vue'),
     },
+    // ---- 访客入口（2026-12-25，客户演示）：公开路由，不进任何登录守卫表。页面自己
+    // 调 POST /auth/guest 换一个独立的访客家长账号，再沿 确认书 → 同意 → 数字人
+    // 通话准备页 走（访客只免账号信息，不绕过同意门）。开关未开时页面内联说明。 ----
+    {
+      path: '/guest',
+      name: 'guest-entry',
+      component: () => import('../pages/parent/GuestPage.vue'),
+    },
     {
       path: '/parent/chat',
       name: 'parent-text-chat',
@@ -307,6 +315,7 @@ const DEFAULT_TITLE = 'Ask Dr Minna · 育儿支持'
 
 const ROUTE_TITLES: Record<string, string> = {
   '/login': 'parent.login.title',
+  '/guest': 'parent.guest.title',
   '/parent': 'parent.header.navHome',
   '/parent/about': 'parent.header.navAbout',
   // C1：占位期借用 parent.login.disclaimerTitle；真页有自己的段（同值语义，

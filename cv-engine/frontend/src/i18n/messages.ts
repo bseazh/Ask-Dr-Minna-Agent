@@ -611,6 +611,16 @@ export const baseMessages = {
         empty: '先写一句话再发送吧。',
         tooLong: '已经超过 500 字啦，可以拆成两条慢慢说。',
       },
+      // 访客入口（2026-12-25，客户演示）：/guest 页 + 顶栏访客标识。
+      guest: {
+        title: '访客体验',
+        preparing: '正在为你准备访客体验…',
+        preparingSub: '不需要手机号和密码，马上就能和 Dr Minna 的 AI 分身聊聊。',
+        errDisabled: '访客体验暂时没有开放。你可以用账号登录后再试。',
+        errLimit: '今天的访客体验名额已经用完了，请明天再来。',
+        errDefault: '访客体验没有准备好，请稍后再试。',
+        signIn: '用账号登录',
+      },
       header: {
         navAria: '快捷导航',
         navHome: '首页',
@@ -620,6 +630,8 @@ export const baseMessages = {
         navToolbox: '实用工具箱',
         navPlan: '我的计划',
         accountFallback: '家长账号',
+        // 访客账号胶囊（/guest 入口）：本地化的「访客」。
+        guestLabel: '访客',
         schoolLabel: '校区：',
         changePassword: '修改密码',
         newPassword: '新密码',
@@ -1949,6 +1961,16 @@ export const baseMessages = {
         empty: 'Write a sentence first, then send.',
         tooLong: 'That is over 500 characters; try splitting it into two messages.',
       },
+      // 访客入口（2026-12-25，客户演示）：/guest 页 + 顶栏访客标识。
+      guest: {
+        title: 'Guest visit',
+        preparing: 'Getting your guest session ready…',
+        preparingSub: 'No phone number or password needed — you can talk to Dr Minna\'s AI avatar right away.',
+        errDisabled: 'Guest access is not open right now. Please sign in with an account instead.',
+        errLimit: 'Today\'s guest places are all used. Please come back tomorrow.',
+        errDefault: 'The guest session could not be prepared. Please try again later.',
+        signIn: 'Sign in',
+      },
       header: {
         navAria: 'Quick navigation',
         navHome: 'Home',
@@ -1958,6 +1980,8 @@ export const baseMessages = {
         navToolbox: 'Toolbox',
         navPlan: 'My plan',
         accountFallback: 'Parent account',
+        // 访客账号胶囊（/guest 入口）：本地化的「访客」。
+        guestLabel: 'Guest',
         schoolLabel: 'School: ',
         changePassword: 'Change password',
         newPassword: 'New password',
@@ -3276,6 +3300,16 @@ export const baseMessages = {
         empty: '先寫一句話再傳送吧。',
         tooLong: '已經超過 500 字啦，可以拆成兩條慢慢說。',
       },
+      // 访客入口（2026-12-25，客户演示）：/guest 页 + 顶栏访客标识。
+      guest: {
+        title: '訪客體驗',
+        preparing: '正在為你準備訪客體驗…',
+        preparingSub: '不需要手機號和密碼，馬上就能和 Dr Minna 的 AI 分身聊聊。',
+        errDisabled: '訪客體驗暫時沒有開放。你可以用帳號登入後再試。',
+        errLimit: '今天的訪客體驗名額已經用完了，請明天再來。',
+        errDefault: '訪客體驗沒有準備好，請稍後再試。',
+        signIn: '用帳號登入',
+      },
       header: {
         navAria: '快速導覽',
         navHome: '首頁',
@@ -3285,6 +3319,8 @@ export const baseMessages = {
         navToolbox: '實用工具箱',
         navPlan: '我的計畫',
         accountFallback: '家長帳號',
+        // 访客账号胶囊（/guest 入口）：本地化的「访客」。
+        guestLabel: '訪客',
         schoolLabel: '校區：',
         changePassword: '修改密碼',
         newPassword: '新密碼',

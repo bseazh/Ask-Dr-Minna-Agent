@@ -26,6 +26,8 @@ export interface ParentMe {
   school_id: string
   balance_seconds: number
   consent_version: string
+  /** 访客账号标记（/guest 入口，2026-12-25）；旧后端不返回时为 undefined。 */
+  guest?: boolean
 }
 
 function authHeaders(): Record<string, string> {
