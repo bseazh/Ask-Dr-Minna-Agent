@@ -17,6 +17,7 @@ export interface SessionLaunchState {
   streaming_mode: string
   return_path?: string
   avatar_enabled?: boolean
+  avatar_provider?: string
   /** Phase 6 (FR-019): the page-admitted session-center conversation id —
    * the ledger row AND the brain dialogue key the voice-agent reports against. */
   conversation_id?: string
@@ -80,6 +81,7 @@ export function buildSessionLaunchState(
     streaming_mode: response.streaming_mode || 'livekit',
     return_path: returnPath ? normalizeReturnPath(returnPath) : undefined,
     avatar_enabled: response.avatar_enabled,
+    avatar_provider: response.avatar_provider,
     conversation_id: conversationId?.trim() || undefined,
     idle_strategy: normalizeIdleStrategy(response.idle_strategy || ''),
     audio_input: response.audio_input,
@@ -115,6 +117,7 @@ export function loadSessionLaunchState(sessionId: string): SessionLaunchState | 
     // the brain dialogue key, so voice turns never reached long-term memory.
     conversation_id: parsed.conversation_id,
     avatar_enabled: parsed.avatar_enabled,
+    avatar_provider: parsed.avatar_provider,
     idle_strategy: normalizeIdleStrategy(parsed.idle_strategy || ''),
     audio_input: parsed.audio_input,
     baidu_xiling: parsed.baidu_xiling,

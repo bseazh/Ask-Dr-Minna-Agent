@@ -178,3 +178,34 @@ class TestParticipantMetadataWaitCondition:
 
     def test_empty_room_metadata_waits_for_parent(self):
         assert needs_participant_metadata({}) is True
+
+
+class TestAnamSfuAvatarProvider:
+    def test_avatar_provider_extracted_from_room_or_participant(self):
+        from agent import should_start_anam_sfu
+
+        meta_room = extract_session_meta(
+            "minna-voice-anam-1",
+            room_metadata=json.dumps({"session_id": "anam-1", "avatar_provider": "anam_sfu"}),
+        )
+        assert meta_room["avatar_provider"] == "anam_sfu"
+        assert should_start_anam_sfu(meta_room["avatar_provider"]) is True
+
+        meta_part = extract_session_meta(
+            "minna-voice-anam-2",
+            room_metadata=json.dumps({"session_id": "anam-2"}),
+            participant_metadata=json.dumps({"avatar_provider": "ANAM_SFU"}),
+        )
+        assert meta_part["avatar_provider"] == "anam_sfu"
+        assert should_start_anam_sfu(meta_part["avatar_provider"]) is True
+
+    def test_pure_voice_and_baidu_rooms_do_not_start_anam(self):
+        from agent import should_start_anam_sfu
+
+        meta_voice = extract_session_meta(
+            "minna-voice-l2",
+            room_metadata=json.dumps({"session_id": "l2", "language": "zh-CN"}),
+        )
+        assert meta_voice["avatar_provider"] == ""
+        assert should_start_anam_sfu(meta_voice["avatar_provider"]) is False
+        assert should_start_anam_sfu("baidu_xiling") is False

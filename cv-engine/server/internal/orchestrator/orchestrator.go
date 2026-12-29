@@ -77,10 +77,14 @@ func (o *Orchestrator) HealthCheck(ctx context.Context) error {
 func (o *Orchestrator) SetupSession(ctx context.Context, session *Session, roomMgr *livekit.RoomManager) ([]string, error) {
 	warnings := []string{}
 	roomName := livekit.RoomName(session.ID)
-	roomMetaBytes, _ := json.Marshal(map[string]string{
+	roomMeta := map[string]string{
 		"session_id": session.ID,
 		"language":   session.Language,
-	})
+	}
+	if session.AvatarProvider != "" {
+		roomMeta["avatar_provider"] = session.AvatarProvider
+	}
+	roomMetaBytes, _ := json.Marshal(roomMeta)
 	if err := roomMgr.CreateRoomWithMetadata(ctx, roomName, string(roomMetaBytes)); err != nil {
 		return warnings, err
 	}

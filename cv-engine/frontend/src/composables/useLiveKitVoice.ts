@@ -5,6 +5,7 @@ import {
   RoomEvent,
   Track,
   type RemoteAudioTrack,
+  type RemoteVideoTrack,
 } from 'livekit-client'
 import { createSession, deleteSession, getCharacters } from '../services/api'
 import { parseEngineKnowledgeEvent, type ChatKnowledgeCitation } from '../services/knowledge'
@@ -87,6 +88,8 @@ export function useLiveKitVoice(options: LiveKitVoiceOptions = {}) {
   const reconnecting = ref(false)
   /** Autoplay policy blocked the remote audio; one tap resumes playback. */
   const playbackBlocked = ref(false)
+  /** True once a server-side avatar (e.g. Anam SFU) publishes a video track. */
+  const remoteVideoActive = ref(false)
   const softError = ref('')
   /**
    * Wave 14 (Spec 18): true while the pipeline reports the knowledge-base
@@ -102,6 +105,8 @@ export function useLiveKitVoice(options: LiveKitVoiceOptions = {}) {
   let localStream: MediaStream | null = null
   let localMicTrack: MediaStreamTrack | null = null
   let remoteAudioEl: HTMLAudioElement | null = null
+  let remoteVideoEl: HTMLVideoElement | null = null
+  let remoteVideoTrack: RemoteVideoTrack | null = null
   let connectTimer: ReturnType<typeof setTimeout> | null = null
   let disposed = false
   let ownsEngineSession = true
@@ -153,6 +158,46 @@ export function useLiveKitVoice(options: LiveKitVoiceOptions = {}) {
 
   function setRemoteAudioElement(el: HTMLAudioElement | null): void {
     remoteAudioEl = el
+  }
+
+  function setRemoteVideoElement(el: HTMLVideoElement | null): void {
+    if (remoteVideoTrack && remoteVideoEl && remoteVideoEl !== el) {
+      try {
+        remoteVideoTrack.detach(remoteVideoEl)
+      } catch {
+        // already detached
+      }
+    }
+    remoteVideoEl = el
+    if (remoteVideoTrack && remoteVideoEl) {
+      remoteVideoTrack.attach(remoteVideoEl)
+      void remoteVideoEl.play().catch(() => {})
+    }
+  }
+
+  function attachRemoteVideoTrack(track: RemoteVideoTrack): void {
+    remoteVideoTrack = track
+    if (remoteVideoEl) {
+      track.attach(remoteVideoEl)
+      void remoteVideoEl.play().catch(() => {})
+    }
+    remoteVideoActive.value = true
+  }
+
+  function detachRemoteVideoTrack(track?: RemoteVideoTrack): void {
+    const target = track ?? remoteVideoTrack
+    if (target) {
+      try {
+        if (remoteVideoEl) target.detach(remoteVideoEl)
+        else target.detach()
+      } catch {
+        // already detached
+      }
+    }
+    if (!track || track === remoteVideoTrack) {
+      remoteVideoTrack = null
+      remoteVideoActive.value = false
+    }
   }
 
   function attachRemoteTrack(track: RemoteAudioTrack): void {
@@ -360,6 +405,13 @@ export function useLiveKitVoice(options: LiveKitVoiceOptions = {}) {
     nextRoom.on(RoomEvent.TrackSubscribed, track => {
       if (track.kind === Track.Kind.Audio) {
         attachRemoteTrack(track as RemoteAudioTrack)
+      } else if (track.kind === Track.Kind.Video) {
+        attachRemoteVideoTrack(track as RemoteVideoTrack)
+      }
+    })
+    nextRoom.on(RoomEvent.TrackUnsubscribed, track => {
+      if (track.kind === Track.Kind.Video) {
+        detachRemoteVideoTrack(track as RemoteVideoTrack)
       }
     })
     nextRoom.on(RoomEvent.ConnectionStateChanged, state => {
@@ -583,6 +635,11 @@ export function useLiveKitVoice(options: LiveKitVoiceOptions = {}) {
       remoteAudioEl.pause()
       remoteAudioEl.srcObject = null
     }
+    detachRemoteVideoTrack()
+    if (remoteVideoEl) {
+      remoteVideoEl.pause()
+      remoteVideoEl.srcObject = null
+    }
     stopMeter()
     if (localStream) {
       localStream.getTracks().forEach(track => track.stop())
@@ -643,7 +700,10 @@ export function useLiveKitVoice(options: LiveKitVoiceOptions = {}) {
     bargeIn,
     sendTextInput,
     clearTranscript,
-    setRemoteAudioElement,    micMuted,
+    setRemoteAudioElement,
+    setRemoteVideoElement,
+    remoteVideoActive,
+    micMuted,
     toggleMicMuted,
     resumePlayback,
   }

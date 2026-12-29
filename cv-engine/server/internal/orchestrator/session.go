@@ -62,7 +62,9 @@ type Session struct {
 	SpeakingStyle string `json:"speaking_style,omitempty"`
 	// SpeechRate pins the TTS speaking rate override (MiniMax 0.5-2.0); 0 uses the character default.
 	SpeechRate float64 `json:"speech_rate,omitempty"`
-	state      SessionState
+	// AvatarProvider records which avatar renderer serves this session ("anam_sfu" or "baidu_xiling").
+	AvatarProvider string `json:"avatar_provider,omitempty"`
+	state          SessionState
 	Mode       PipelineMode `json:"mode"`
 
 	CreatedAt    time.Time `json:"created_at"`
