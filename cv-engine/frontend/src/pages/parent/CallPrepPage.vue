@@ -228,9 +228,9 @@ onUnmounted(() => {
         </div>
       </section>
 
-      <section class="prep-lang" aria-label="通话语言">
-        <p class="prep-lang-label">{{ zh ? '选择本次通话语言' : 'Call language' }}</p>
-        <div class="prep-lang-group" role="radiogroup" :aria-label="zh ? '选择本次通话语言' : 'Call language'">
+      <section class="prep-lang" :aria-label="t('parent.prep.callLangAria')">
+        <p class="prep-lang-label">{{ t('parent.prep.callLangLabel') }}</p>
+        <div class="prep-lang-group" role="radiogroup" :aria-label="t('parent.prep.callLangLabel')">
           <button
             v-for="opt in VOICE_LANGUAGES"
             :key="opt.code"

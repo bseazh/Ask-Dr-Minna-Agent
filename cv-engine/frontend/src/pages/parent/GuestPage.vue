@@ -15,6 +15,7 @@
 import { onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
+import LocaleSwitcher from '../../components/parent/LocaleSwitcher.vue'
 import {
   enterAsGuest,
   getLatestConsent,
@@ -86,8 +87,11 @@ onMounted(() => {
 
 <template>
   <main class="guest-page">
-    <!-- 字标（与确认书页同款：衬线两行 + 深绿），链接回首页。 -->
-    <p class="guest-brand">Ask Dr Minna</p>
+    <!-- 字标（与确认书页同款：衬线两行 + 深绿），右侧常驻三语切换。 -->
+    <div class="guest-topbar">
+      <p class="guest-brand">Ask Dr Minna</p>
+      <LocaleSwitcher />
+    </div>
 
     <section class="guest-card" role="status" aria-live="polite" data-testid="guest-entry-card">
       <template v-if="state === 'entering'">
@@ -125,8 +129,18 @@ onMounted(() => {
   font-family: var(--font-sans);
 }
 
+.guest-topbar {
+  width: 100%;
+  max-width: 420px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 40px;
+}
+
 .guest-brand {
-  margin: 0 0 40px;
+  margin: 0;
   font-family: var(--font-serif);
   font-size: 26px;
   line-height: 32px;

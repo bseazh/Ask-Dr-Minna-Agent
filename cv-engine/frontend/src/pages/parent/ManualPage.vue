@@ -9,15 +9,15 @@ import { computed } from 'vue'
 import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import ParentHeader from '../../components/parent/ParentHeader.vue'
-import { MANUALS, MANUAL_IDS, type ManualId } from '../../constants/manuals'
+import { getManual, MANUAL_IDS, type ManualId } from '../../constants/manuals'
 
 const route = useRoute()
-const { t } = useI18n()
+const { locale, t } = useI18n()
 
 const manualId = computed(() => (typeof route.params.id === 'string' ? route.params.id : ''))
 const manual = computed(() =>
   (MANUAL_IDS as string[]).includes(manualId.value)
-    ? MANUALS[manualId.value as ManualId]
+    ? getManual(manualId.value as ManualId, locale.value)
     : null,
 )
 

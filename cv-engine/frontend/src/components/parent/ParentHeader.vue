@@ -18,16 +18,16 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { setLocale, type SupportedLocale } from '../../i18n'
 import { clearParentToken, getParentToken } from '../../services/parentAuth'
 import { withdrawConsent } from '../../services/parentAuth'
 import { fetchParentMe, setParentPassword, type ParentMe } from '../../services/parentAccount'
 import { isWeakPassword } from '../../utils/passwordRules'
 import { PARENT_NAV_ITEMS } from './navItems'
+import LocaleSwitcher from './LocaleSwitcher.vue'
 import MobileDrawer from './MobileDrawer.vue'
 import leafUrl from '../../assets/ref/logo-leaf.png'
 
-const { t, locale } = useI18n()
+const { t } = useI18n()
 const route = useRoute()
 const router = useRouter()
 
@@ -48,12 +48,6 @@ const passwordBusy = ref(false)
 // Consent-withdraw confirm sheet.
 const withdrawOpen = ref(false)
 const withdrawBusy = ref(false)
-
-const languageOptions = [
-  { locale: 'zh-CN' as const, badge: '简' },
-  { locale: 'zh-TW' as const, badge: '繁' },
-  { locale: 'en-US' as const, badge: 'EN' },
-]
 
 const schoolLabel = computed(() => {
   const school = me.value?.school_id?.trim()
@@ -81,10 +75,6 @@ const initials = computed(() => {
 function isActive(path: string): boolean {
   if (path === '/parent') return route.path === '/parent'
   return route.path.startsWith(path)
-}
-
-function switchLocale(next: SupportedLocale): void {
-  setLocale(next)
 }
 
 function toggleMenu(): void {
@@ -265,20 +255,8 @@ onUnmounted(() => {
           </svg>
         </button>
 
-        <!-- R3 有意偏离：参考站头部右侧只有「退出登录」胶囊；语言胶囊与账号
-             胶囊是我们保留的既有功能（桌面端）。 -->
-        <div class="ph-langs" role="group" :aria-label="t('locale.switchLabel')">
-          <button
-            v-for="option in languageOptions"
-            :key="option.locale"
-            type="button"
-            class="ph-lang"
-            :class="{ 'ph-lang--active': locale === option.locale }"
-            @click="switchLocale(option.locale)"
-          >
-            {{ option.badge }}
-          </button>
-        </div>
+        <!-- R3 有意偏离：语言胶囊桌面/移动均常驻头部，方便随时切换三语。 -->
+        <LocaleSwitcher class="ph-langs" />
 
         <div ref="capsuleRef" class="ph-capsule-wrap">
           <button
@@ -833,14 +811,18 @@ onUnmounted(() => {
   }
 
   .ph-nav,
-  .ph-langs,
   .ph-capsule-wrap,
   .ph-signout {
     display: none;
   }
 
+  .ph-right {
+    gap: 8px;
+  }
+
   .ph-drawer-toggle {
     display: grid;
+    order: 2;
   }
 }
 </style>

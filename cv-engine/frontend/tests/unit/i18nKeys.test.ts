@@ -13,6 +13,13 @@ import { describe, expect, it } from 'vitest'
 import { baseMessages } from '../../src/i18n/messages'
 import { detectInitialLocale } from '../../src/i18n/index'
 import { isVoiceLanguage, storedVoiceLanguage, VOICE_LANGUAGE_STORAGE_KEY } from '../../src/constants/voiceLanguages'
+import {
+  getDisclaimerCheckboxes,
+  getDisclaimerIntro,
+  getDisclaimerSections,
+} from '../../src/constants/disclaimerSections'
+import { getToolboxTools } from '../../src/constants/toolboxTools'
+import { getManual, getManuals, MANUAL_IDS } from '../../src/constants/manuals'
 
 type MsgNode = Record<string, unknown>
 
@@ -98,9 +105,13 @@ const PINNED_LEAF_COUNTS: Record<(typeof LOCALES)[number], number> = {
   // 访客入口 (2026-12-25): +7 parent.guest.*（/guest 页：标题/准备中/说明/未开放/
   //   名额已满/默认错误/用账号登录）+1 parent.header.guestLabel（顶栏访客胶囊），
   //   三语同步 → 1184 + 8 = 1192.
-  'zh-CN': 1192,
-  'en-US': 1192,
-  'zh-TW': 1192,
+  // Trilingual UI & content pass (2026-12-29): +5 (parent.disclaimer.introAria,
+  //   parent.prep.callLangAria, parent.prep.callLangLabel,
+  //   parent.header.langSwitcherAria, parent.header.siteTitle),
+  //   三语同步 → 1192 + 5 = 1197.
+  'zh-CN': 1197,
+  'en-US': 1197,
+  'zh-TW': 1197,
 }
 
 /** Dot-joined paths of every leaf (non-object) value, e.g. `chat.task.status.running`. */
@@ -185,5 +196,69 @@ describe('yue speaker UI fallback vs voice pin (F23 ③, frontend half)', () => 
     expect(isVoiceLanguage('yue')).toBe(true)
     expect(storedVoiceLanguage()).toBe('yue')
     window.localStorage.removeItem(VOICE_LANGUAGE_STORAGE_KEY)
+  })
+})
+
+describe('trilingual content constants (disclaimer, toolbox, manuals)', () => {
+  it('returns distinct, non-empty zh-CN, zh-TW, and en-US disclaimer intro, sections, and checkboxes', () => {
+    const intros = LOCALES.map((l) => getDisclaimerIntro(l))
+    expect(new Set(intros.map((i) => i.title)).size).toBe(3)
+    expect(new Set(intros.map((i) => i.intro)).size).toBe(3)
+
+    const sectionsByLocale = LOCALES.map((l) => getDisclaimerSections(l))
+    for (const sections of sectionsByLocale) {
+      expect(sections).toHaveLength(6)
+      for (const sec of sections) {
+        expect(sec.heading.trim().length).toBeGreaterThan(0)
+        if (sec.id !== 's6') expect(sec.paragraphs[0]?.trim().length).toBeGreaterThan(0)
+      }
+    }
+    expect(new Set(sectionsByLocale.map((s) => s[0].heading)).size).toBe(3)
+    expect(new Set(sectionsByLocale.map((s) => s[0].paragraphs[0])).size).toBe(3)
+
+    const checksByLocale = LOCALES.map((l) => getDisclaimerCheckboxes(l))
+    for (const checks of checksByLocale) {
+      expect(checks).toHaveLength(4)
+      for (const item of checks) expect(item.text.trim().length).toBeGreaterThan(0)
+    }
+    expect(new Set(checksByLocale.map((c) => c[0].text)).size).toBe(3)
+
+    // zh-HK maps to zh-TW formal written Chinese
+    expect(getDisclaimerIntro('zh-HK')).toEqual(getDisclaimerIntro('zh-TW'))
+  })
+
+  it('returns distinct, non-empty zh-CN, zh-TW, and en-US toolbox tools', () => {
+    const byLocale = LOCALES.map((l) => getToolboxTools(l))
+    for (const tools of byLocale) {
+      expect(tools).toHaveLength(5)
+      for (const tool of tools) {
+        expect(tool.title.trim().length).toBeGreaterThan(0)
+        expect(tool.blurb.trim().length).toBeGreaterThan(0)
+      }
+    }
+    for (let i = 0; i < 5; i++) {
+      expect(new Set(byLocale.map((list) => list[i].blurb)).size).toBe(3)
+    }
+    expect(getToolboxTools('zh-Hant-HK')).toEqual(getToolboxTools('zh-TW'))
+  })
+
+  it('returns distinct, non-empty zh-CN, zh-TW, and en-US manuals for all 5 tools', () => {
+    for (const id of MANUAL_IDS) {
+      const entries = LOCALES.map((l) => getManual(id, l))
+      for (const m of entries) {
+        expect(m.title.trim().length).toBeGreaterThan(0)
+        expect(m.short.trim().length).toBeGreaterThan(0)
+        expect(m.sections.what[0]?.trim().length).toBeGreaterThan(0)
+        expect(m.sections.when[0]?.trim().length).toBeGreaterThan(0)
+        expect(m.sections.steps.length).toBeGreaterThan(0)
+        expect(m.sections.say.length).toBeGreaterThan(0)
+        expect(m.sections.caution[0]?.trim().length).toBeGreaterThan(0)
+        expect(m.sections.source.trim().length).toBeGreaterThan(0)
+      }
+      expect(new Set(entries.map((m) => m.sections.what[0])).size).toBe(3)
+      expect(new Set(entries.map((m) => m.sections.steps[0])).size).toBe(3)
+      expect(new Set(entries.map((m) => m.sections.source)).size).toBe(3)
+    }
+    expect(getManuals('zh-HK')).toEqual(getManuals('zh-TW'))
   })
 })

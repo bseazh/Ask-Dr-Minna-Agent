@@ -16,6 +16,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
+import LocaleSwitcher from '../../components/parent/LocaleSwitcher.vue'
 // 参考资产（A1 拷入 src/assets/ref，保留参考原名）：三张卡的线性图标。
 import iconAiHeadUrl from '../../assets/ref/icon-ai-head.png'
 import iconShieldLockUrl from '../../assets/ref/icon-shield-lock.png'
@@ -102,7 +103,10 @@ async function onAccept() {
 <template>
   <main class="consent-page">
     <section class="consent-shell">
-      <p class="brand-wordmark">Ask Dr Minna</p>
+      <div class="consent-topbar">
+        <p class="brand-wordmark">Ask Dr Minna</p>
+        <LocaleSwitcher />
+      </div>
 
       <h1 v-if="loading" class="consent-title">{{ t('parent.consent.title') }}</h1>
       <p v-if="loading" class="state-line">{{ t('u.loading') }}</p>
@@ -190,6 +194,18 @@ async function onAccept() {
 }
 
 /* d08/m05: the serif wordmark sits centered above the page title. */
+.consent-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.consent-topbar .brand-wordmark {
+  margin: 0;
+}
+
 .brand-wordmark {
   margin: 0 0 18px;
   text-align: center;

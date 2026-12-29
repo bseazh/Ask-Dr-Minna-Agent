@@ -22,6 +22,7 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
+import LocaleSwitcher from '../../components/parent/LocaleSwitcher.vue'
 // 参考资产（A1 拷入 src/assets/ref，保留参考原名）：d10/m07 人像裁剪 + 计划叶图标。
 import portraitDesktopUrl from '../../assets/ref/d10-portrait.jpg'
 import portraitMobileUrl from '../../assets/ref/m07-portrait.jpg'
@@ -202,6 +203,9 @@ onUnmounted(stopReportPolling)
 
 <template>
   <main class="summary-page">
+    <div class="summary-topbar">
+      <LocaleSwitcher />
+    </div>
     <h1 class="sr-only">{{ t('parent.summary.title') }}</h1>
 
     <div v-if="state === 'loading'" class="state-block" aria-busy="true">
@@ -310,6 +314,13 @@ onUnmounted(stopReportPolling)
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   align-items: start;
+}
+
+.summary-topbar {
+  display: flex;
+  justify-content: flex-end;
+  max-width: 1120px;
+  margin: 0 auto 12px;
 }
 
 .sr-only {
