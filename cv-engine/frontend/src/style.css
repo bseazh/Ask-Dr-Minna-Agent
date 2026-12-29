@@ -20,6 +20,20 @@ body {
   -moz-osx-font-smoothing: grayscale;
 }
 
+/* Trilingual typography refinement: Traditional Chinese font stack & CJK heading rhythm. */
+:lang(zh-Hant),
+:lang(zh-TW),
+:lang(zh-HK) {
+  font-family: 'PingFang HK', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif;
+}
+
+:lang(zh) h1,
+:lang(zh) h2,
+:lang(zh) h3 {
+  letter-spacing: 0;
+  line-height: 1.3;
+}
+
 /* 标题衬线（Intent：标题用衬线，正文和表格无衬线） */
 .cv-display-title {
   font-family: var(--font-serif);

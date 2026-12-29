@@ -8,9 +8,9 @@
 import { onBeforeUnmount, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { setLocale, type SupportedLocale } from '../../i18n'
 import { clearParentToken } from '../../services/parentAuth'
 import { PARENT_NAV_ITEMS } from './navItems'
+import LocaleSwitcher from './LocaleSwitcher.vue'
 
 const props = defineProps<{
   open: boolean
@@ -25,23 +25,13 @@ const emit = defineEmits<{
   signOut: []
 }>()
 
-const { t, locale } = useI18n()
+const { t } = useI18n()
 const route = useRoute()
 const router = useRouter()
-
-const languageOptions = [
-  { locale: 'zh-CN' as const, badge: '简' },
-  { locale: 'zh-TW' as const, badge: '繁' },
-  { locale: 'en-US' as const, badge: 'EN' },
-]
 
 function isActive(path: string): boolean {
   if (path === '/parent') return route.path === '/parent'
   return route.path.startsWith(path)
-}
-
-function switchLocale(next: SupportedLocale): void {
-  setLocale(next)
 }
 
 function go(path: string): void {
@@ -154,18 +144,7 @@ onBeforeUnmount(() => {
           </li>
         </ul>
 
-        <div class="ph-langs drawer-langs" role="group" :aria-label="t('locale.switchLabel')">
-          <button
-            v-for="option in languageOptions"
-            :key="option.locale"
-            type="button"
-            class="ph-lang"
-            :class="{ 'ph-lang--active': locale === option.locale }"
-            @click="switchLocale(option.locale)"
-          >
-            {{ option.badge }}
-          </button>
-        </div>
+        <LocaleSwitcher class="ph-langs drawer-langs" />
       </nav>
     </div>
   </Teleport>

@@ -17,20 +17,26 @@
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
+import LocaleSwitcher from '../../components/parent/LocaleSwitcher.vue'
 import {
   DISCLAIMER_ACKNOWLEDGMENTS,
-  DISCLAIMER_INTRO,
-  DISCLAIMER_SECTIONS,
+  getDisclaimerCheckboxes,
+  getDisclaimerIntro,
+  getDisclaimerSections,
 } from '../../constants/disclaimerSections'
 import { getLatestConsent } from '../../services/parentAuth'
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const route = useRoute()
 const router = useRouter()
 
+const disclaimerIntro = computed(() => getDisclaimerIntro(locale.value))
+const disclaimerSections = computed(() => getDisclaimerSections(locale.value))
+const disclaimerCheckboxes = computed(() => getDisclaimerCheckboxes(locale.value))
+
 // 正文前五节（各自一张卡）；s6 单独渲染（卡内是四只勾选框）。
-const bodySections = DISCLAIMER_SECTIONS.filter((section) => section.id !== 's6')
-const confirmSection = DISCLAIMER_SECTIONS.find((section) => section.id === 's6')
+const bodySections = computed(() => disclaimerSections.value.filter((section) => section.id !== 's6'))
+const confirmSection = computed(() => disclaimerSections.value.find((section) => section.id === 's6'))
 
 /** 四条确认勾选状态（d20：ready = 四框全勾才能继续）。 */
 const checked = ref<Record<string, boolean>>(
@@ -40,7 +46,7 @@ const checked = ref<Record<string, boolean>>(
 /** 已同意家长直访：只读态（预勾 + 禁用，不可再改）。 */
 const readonly = ref(false)
 
-const ready = computed(() => DISCLAIMER_ACKNOWLEDGMENTS.every((item) => checked.value[item.id]))
+const ready = computed(() => disclaimerCheckboxes.value.every((item) => checked.value[item.id]))
 
 onMounted(async () => {
   try {
@@ -71,15 +77,16 @@ function printPage(): void {
   <main class="disclaimer-page">
     <header class="disc-head">
       <RouterLink class="disc-wm" to="/login">Ask Dr Minna</RouterLink>
+      <LocaleSwitcher />
     </header>
     <div class="disc-rule" role="presentation" />
 
     <article class="disc-doc">
-      <h1 class="disc-h1">{{ DISCLAIMER_INTRO.title }}</h1>
+      <h1 class="disc-h1">{{ disclaimerIntro.title }}</h1>
 
-      <section class="disc-card" aria-label="致家长">
-        <p class="disc-to">{{ DISCLAIMER_INTRO.to }}</p>
-        <p class="disc-intro">{{ DISCLAIMER_INTRO.intro }}</p>
+      <section class="disc-card" :aria-label="t('parent.disclaimer.introAria')">
+        <p class="disc-to">{{ disclaimerIntro.to }}</p>
+        <p class="disc-intro">{{ disclaimerIntro.intro }}</p>
       </section>
 
       <section v-for="section in bodySections" :key="section.id" class="disc-card" :aria-label="section.heading">
@@ -95,7 +102,7 @@ function printPage(): void {
           {{ t('parent.disclaimer.acceptedNotice') }}
         </p>
         <label
-          v-for="(item, index) in DISCLAIMER_ACKNOWLEDGMENTS"
+          v-for="(item, index) in disclaimerCheckboxes"
           :key="item.id"
           class="disc-check-row"
           :class="{ 'disc-check-row--readonly': readonly }"
@@ -139,6 +146,8 @@ function printPage(): void {
   height: 65px;
   display: flex;
   align-items: center;
+  justify-content: space-between;
+  gap: 12px;
   padding: 0 20px;
 }
 

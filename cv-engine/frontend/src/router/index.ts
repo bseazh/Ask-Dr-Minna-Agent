@@ -1,6 +1,7 @@
+import { watch } from 'vue'
 import { createRouter, createWebHistory } from 'vue-router'
 import { getParentToken } from '../services/parentAuth'
-import { translate } from '../i18n'
+import { i18n, translate } from '../i18n'
 import { installWave1Guards } from './guards'
 
 const router = createRouter({
@@ -13,12 +14,17 @@ const router = createRouter({
     return { left: 0, top: 0 }
   },
   routes: [
-    // Parents open the root domain: they must always land on the parent home,
-    // never on the retired upstream landing or character workspaces.
+    // Public landing page at `/` (signed-in parents redirect to `/parent` in beforeEach).
+    // `/welcome` always renders the public landing page even when signed in.
     {
       path: '/',
       name: 'landing',
-      redirect: { path: '/parent' },
+      component: () => import('../pages/public/LandingPage.vue'),
+    },
+    {
+      path: '/welcome',
+      name: 'welcome',
+      component: () => import('../pages/public/LandingPage.vue'),
     },
     // ---- Wave 1: parent entry (owned by auth_consent domain) ----
     {
@@ -310,8 +316,10 @@ const PARENT_CATALOG_ROUTES = new Set([
 
 // Wave 11: the browser tab follows the route — the bare "frontend" build
 // artifact never shows again. Admin pages reuse their workbenchTitle meta;
-// parent pages map by path; everything else keeps the brand line.
-const DEFAULT_TITLE = 'Ask Dr Minna · 育儿支持'
+// parent pages map by path; everything else keeps the localized brand line.
+function defaultBrandTitle(): string {
+  return translate('parent.header.siteTitle')
+}
 
 const ROUTE_TITLES: Record<string, string> = {
   '/login': 'parent.login.title',
@@ -340,16 +348,33 @@ const ROUTE_TITLES: Record<string, string> = {
   '/parent/manual-schedule': 'parent.manuals.docTitle',
 }
 
-router.afterEach(to => {
+function syncDocumentTitle(to: { path: string; meta: Record<string, unknown> }): void {
   // Translate exactly once: workbenchTitle carries an i18n key, ROUTE_TITLES a
   // key too — re-translating the already-localized string just warns in intlify.
   const section =
     (typeof to.meta.workbenchTitle === 'string' ? translate(to.meta.workbenchTitle) : '')
     || (ROUTE_TITLES[to.path] ? translate(ROUTE_TITLES[to.path]) : '')
-  document.title = section ? `${section} · ${DEFAULT_TITLE}` : DEFAULT_TITLE
+  const brand = defaultBrandTitle()
+  document.title = section ? `${section} · ${brand}` : brand
+}
+
+router.afterEach(to => {
+  syncDocumentTitle(to)
 })
 
+watch(
+  () => i18n.global.locale.value,
+  () => {
+    if (typeof document !== 'undefined') {
+      syncDocumentTitle(router.currentRoute.value)
+    }
+  },
+)
+
 router.beforeEach(to => {
+  if (to.path === '/' && getParentToken()) {
+    return { path: '/parent' }
+  }
   // Dynamic call route: guard by prefix since the session id is part of the path.
   const onParentRoute =
     PARENT_CATALOG_ROUTES.has(to.path)

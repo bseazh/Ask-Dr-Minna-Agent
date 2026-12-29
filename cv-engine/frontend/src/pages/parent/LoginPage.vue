@@ -25,6 +25,7 @@
 import { computed, ref, onBeforeUnmount } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
+import LocaleSwitcher from '../../components/parent/LocaleSwitcher.vue'
 import {
   getLatestConsent,
   parentPasswordLogin,
@@ -283,7 +284,10 @@ function friendlyRegisterError(error: unknown): string {
 <template>
   <main class="login-page">
     <div class="login-shell">
-      <p class="login-wm">Ask Dr Minna</p>
+      <div class="login-topbar">
+        <p class="login-wm">Ask Dr Minna</p>
+        <LocaleSwitcher />
+      </div>
       <div class="login-grid">
         <!-- blob 异形照片（d06 竖裁 / m03 横裁，按断点显隐；圆角四角不等值仿参考 blob） -->
         <div class="login-portrait">
@@ -499,6 +503,13 @@ function friendlyRegisterError(error: unknown): string {
   width: 100%;
   max-width: 520px;
   margin: 0 auto;
+}
+
+.login-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
 }
 
 .login-wm {
