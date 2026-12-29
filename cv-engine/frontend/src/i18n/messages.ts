@@ -186,6 +186,7 @@ export const baseMessages = {
       // 中文原稿，同 C4 手册惯例）；此处只有页面外壳，三语齐全。
       disclaimer: {
         docTitle: '家长知情与确认书',
+        introAria: '致家长',
         print: '下载打印 · PDF',
         acceptedNotice: '您已完成本确认书的确认。以下内容为只读存档，勾选框不可再更改。',
       },
@@ -560,6 +561,8 @@ export const baseMessages = {
         checkMicHint: '想恢复：点浏览器地址栏左侧的锁形图标，把麦克风权限改为「允许」，然后点「重试」。',
         checkRetry: '重试',
         checkChecking: '正在检查网络和麦克风…',
+        callLangAria: '通话语言',
+        callLangLabel: '选择本次通话语言',
       },
       avatarCall: {
         statusConnecting: '正在连接',
@@ -636,6 +639,8 @@ export const baseMessages = {
         signIn: '用账号登录',
       },
       header: {
+        siteTitle: 'Ask Dr Minna · 育儿支持',
+        langSwitcherAria: '切换界面语言',
         navAria: '快捷导航',
         navHome: '首页',
         navAbout: '认识 Dr Minna',
@@ -1550,6 +1555,7 @@ export const baseMessages = {
       // constants/disclaimerSections.ts (C4-manual convention); chrome only.
       disclaimer: {
         docTitle: 'Parent Notice & Confirmation',
+        introAria: 'To Parents',
         print: 'Download & print · PDF',
         acceptedNotice:
           'You have already confirmed this notice. It is shown read-only below, and the boxes can no longer be changed.',
@@ -1923,6 +1929,8 @@ export const baseMessages = {
         checkMicHint: 'To fix it: tap the padlock at the left of the address bar, set Microphone to Allow, then tap Try again.',
         checkRetry: 'Try again',
         checkChecking: 'Checking the network and microphone…',
+        callLangAria: 'Call language',
+        callLangLabel: 'Choose call language',
       },
       avatarCall: {
         statusConnecting: 'Connecting',
@@ -2000,6 +2008,8 @@ export const baseMessages = {
         signIn: 'Sign in',
       },
       header: {
+        siteTitle: 'Ask Dr Minna · Parenting Support',
+        langSwitcherAria: 'Switch display language',
         navAria: 'Quick navigation',
         navHome: 'Home',
         navAbout: 'About Dr Minna',
@@ -2908,6 +2918,7 @@ export const baseMessages = {
       // 中文原稿，同 C4 手冊慣例）；此處只有頁面外殼，三語齊全。
       disclaimer: {
         docTitle: '家長知情與確認書',
+        introAria: '致家長',
         print: '下載列印 · PDF',
         acceptedNotice: '您已完成本確認書的確認。以下內容為唯讀存檔，勾選框不可再更改。',
       },
@@ -3274,6 +3285,8 @@ export const baseMessages = {
         checkMicHint: '想恢復：點瀏覽器地址欄左側的鎖形圖標，把麥克風權限改為「允許」，然後點「重試」。',
         checkRetry: '重試',
         checkChecking: '正在檢查網路和麥克風…',
+        callLangAria: '通話語言',
+        callLangLabel: '選擇本次通話語言',
       },
       avatarCall: {
         statusConnecting: '正在連線',
@@ -3350,6 +3363,8 @@ export const baseMessages = {
         signIn: '用帳號登入',
       },
       header: {
+        siteTitle: 'Ask Dr Minna · 育兒支援',
+        langSwitcherAria: '切換介面語言',
         navAria: '快速導覽',
         navHome: '首頁',
         navAbout: '認識 Dr Minna',

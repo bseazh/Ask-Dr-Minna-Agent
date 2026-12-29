@@ -19,7 +19,7 @@ import {
   type CatalogItem,
   type HomeCatalog,
 } from '../../services/catalog'
-import { TOOLBOX_HOTSPOTS, TOOLBOX_TOOLS } from '../../constants/toolboxTools'
+import { TOOLBOX_HOTSPOTS, getToolboxTools } from '../../constants/toolboxTools'
 import toolboxOpenImg from '../../assets/ref/toolbox-open.jpg'
 
 type LoadState = 'loading' | 'ready' | 'error'
@@ -28,6 +28,7 @@ const { locale, t } = useI18n()
 const router = useRouter()
 const route = useRoute()
 const zh = computed(() => locale.value.startsWith('zh'))
+const toolboxTools = computed(() => getToolboxTools(locale.value))
 
 const state = ref<LoadState>('loading')
 const catalog = ref<HomeCatalog | null>(null)
@@ -127,7 +128,7 @@ onMounted(() => {
       <div class="toolbox-photo">
         <img class="toolbox-photo-img" :src="toolboxOpenImg" alt="" />
         <RouterLink
-          v-for="tool in TOOLBOX_TOOLS"
+          v-for="tool in toolboxTools"
           :key="tool.id"
           class="toolbox-hot"
           :to="tool.manualRoute"
@@ -144,7 +145,7 @@ onMounted(() => {
       <p class="toolbox-hint">{{ t('parent.toolbox.hubHint') }}</p>
 
       <nav class="toolbox-cards" :aria-label="t('parent.toolbox.title')">
-        <RouterLink v-for="tool in TOOLBOX_TOOLS" :key="tool.id" class="toolbox-card" :to="tool.manualRoute">
+        <RouterLink v-for="tool in toolboxTools" :key="tool.id" class="toolbox-card" :to="tool.manualRoute">
           <img class="toolbox-card-img" :src="tool.photo" alt="" />
           <span class="toolbox-card-text">
             <span class="toolbox-card-name">{{ tool.title }}</span>
