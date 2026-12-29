@@ -61,9 +61,10 @@ type CreateSessionRequest struct {
 type CreateSessionResponse struct {
 	SessionID     string                    `json:"session_id"`
 	Mode          string                    `json:"mode"`
-	StreamingMode string                    `json:"streaming_mode"`
-	AvatarEnabled bool                      `json:"avatar_enabled"`
-	IdleStrategy  string                    `json:"idle_strategy"`
+	StreamingMode  string                    `json:"streaming_mode"`
+	AvatarEnabled  bool                      `json:"avatar_enabled"`
+	AvatarProvider string                    `json:"avatar_provider,omitempty"`
+	IdleStrategy   string                    `json:"idle_strategy"`
 	AudioInput    *AudioInputResponse       `json:"audio_input,omitempty"`
 	BaiduXiling   *baiduXilingSessionConfig `json:"baidu_xiling,omitempty"`
 	LiveKitURL    string                    `json:"livekit_url,omitempty"`
@@ -374,12 +375,29 @@ func (r *Router) handleCreateSession(w http.ResponseWriter, req *http.Request) {
 		log.Printf("audio-only session %s suppresses external avatar room for character %s", sessionID, body.CharacterID)
 	}
 	if isBaiduXilingCharacter && !audioOnly {
-		baiduConfig, err := buildBaiduXilingSessionConfig(sessionCharacter)
-		if err != nil {
-			writeJSON(w, http.StatusServiceUnavailable, ErrorResponse{Error: err.Error()})
-			return
+		avatarProvider := strings.ToLower(strings.TrimSpace(os.Getenv("AVATAR_PROVIDER")))
+		if avatarProvider == "anam_sfu" {
+			// Server-side Anam over LiveKit SFU: voice-agent attaches
+			// livekit.plugins.anam.AvatarSession and publishes 768x1152 video + audio.
+			session.AvatarProvider = "anam_sfu"
+			resp.AvatarProvider = "anam_sfu"
+			resp.BaiduXiling = &baiduXilingSessionConfig{
+				FigureID:         "anam-sfu",
+				Width:            768,
+				Height:           1152,
+				AudioSampleRate:  16000,
+				AudioMaxPCMBytes: 48000,
+			}
+		} else {
+			baiduConfig, err := buildBaiduXilingSessionConfig(sessionCharacter)
+			if err != nil {
+				writeJSON(w, http.StatusServiceUnavailable, ErrorResponse{Error: err.Error()})
+				return
+			}
+			session.AvatarProvider = "baidu_xiling"
+			resp.AvatarProvider = "baidu_xiling"
+			resp.BaiduXiling = baiduConfig
 		}
-		resp.BaiduXiling = baiduConfig
 		resp.IdleImageURL = characterStandbyImageURL(sessionCharacter)
 		// The figure's own preview video doubles as the standby video.
 		resp.IdleVideoURLs = baiduXilingPreviewVideoURLs(sessionCharacter)
@@ -417,6 +435,9 @@ func (r *Router) handleCreateSession(w http.ResponseWriter, req *http.Request) {
 				}
 				if conversationID := strings.TrimSpace(body.ConversationID); conversationID != "" {
 					metaMap["conversation_id"] = conversationID
+				}
+				if session.AvatarProvider != "" {
+					metaMap["avatar_provider"] = session.AvatarProvider
 				}
 				metaBytes, _ := json.Marshal(metaMap)
 				token, err := livekit.GenerateTokenWithMetadata(

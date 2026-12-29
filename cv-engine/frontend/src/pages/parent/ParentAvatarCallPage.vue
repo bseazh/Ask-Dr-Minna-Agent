@@ -53,9 +53,15 @@ const launchState = ref<SessionLaunchState | null>(null)
 const launchMissing = ref(false)
 
 const baiduPlayerRef = ref<InstanceType<typeof BaiduXilingPlayer> | null>(null)
+const anamVideoRef = ref<HTMLVideoElement | null>(null)
 const pendingBaiduAudioEvents: BaiduXilingAudioEvent[] = []
 
 const baiduConfig = computed<BaiduXilingSessionConfig | null>(() => launchState.value?.baidu_xiling ?? null)
+const isAnamSfu = computed(
+  () =>
+    launchState.value?.avatar_provider === 'anam_sfu'
+    || launchState.value?.baidu_xiling?.figure_id === 'anam-sfu',
+)
 
 // --- engine wiring ----------------------------------------------------------
 // Phase 6 (FR-026): the parent mic publishes into the LiveKit room and the
@@ -290,19 +296,38 @@ function feedReplyAudioEvent(event: BaiduXilingAudioEvent) {
 
 registerBaiduXilingAudioHandler(feedReplyAudioEvent)
 
-// Keep the LiveKit remote <audio> element silent so only Baidu Xiling plays
-// audible lip-synced speech (LiveKit still carries the parent mic for ASR).
-function ensureMutedRemoteElement(): HTMLAudioElement {
+// Keep the LiveKit remote <audio> element silent in Baidu Xiling mode so only
+// the Baidu iframe plays lip-synced speech; in Anam SFU mode, LiveKit carries
+// the synced Anam audio track so the element stays unmuted (controlled by the
+// output mute button).
+let livekitRemoteAudioEl: HTMLAudioElement | null = null
+
+function ensureRemoteAudioElement(silent: boolean): HTMLAudioElement {
   const el = document.createElement('audio')
   el.autoplay = true
-  el.muted = true
-  el.volume = 0
-  el.dataset.silent = '1'
+  el.muted = silent
+  el.volume = silent ? 0 : 1
+  if (silent) {
+    el.dataset.silent = '1'
+  }
   el.setAttribute('playsinline', '')
+  livekitRemoteAudioEl = el
   return el
 }
 
-lk.setRemoteAudioElement(ensureMutedRemoteElement())
+lk.setRemoteAudioElement(ensureRemoteAudioElement(true))
+
+watch(anamVideoRef, (el) => {
+  lk.setRemoteVideoElement(el)
+}, { immediate: true })
+
+watch(lk.remoteVideoActive, (active) => {
+  if (!isAnamSfu.value || !active) return
+  baiduConnectionState.value = { rtcReady: true, wsReady: true }
+  baiduAvatarError.value = ''
+  clearBaiduAvatarReadyTimer()
+  void sendWSMessage({ type: 'client_media_ready' })
+})
 
 watch(baiduPlayerRef, (player) => {
   if (!player || baiduAvatarError.value || pendingBaiduAudioEvents.length === 0) return
@@ -431,6 +456,13 @@ function interruptSpeaking() {
 
 async function toggleOutputMute() {
   baiduOutputMuted.value = !baiduOutputMuted.value
+  if (isAnamSfu.value) {
+    if (livekitRemoteAudioEl) {
+      livekitRemoteAudioEl.muted = baiduOutputMuted.value
+      livekitRemoteAudioEl.volume = baiduOutputMuted.value ? 0 : 1
+    }
+    return
+  }
   applyBaiduVoiceOutputMuted()
   if (!baiduOutputMuted.value && baiduVoiceAudioContext?.state === 'suspended') {
     await baiduVoiceAudioContext.resume().catch(() => {})
@@ -551,6 +583,9 @@ onMounted(async () => {
     return
   }
   launchState.value = state
+  if (isAnamSfu.value) {
+    lk.setRemoteAudioElement(ensureRemoteAudioElement(false))
+  }
   void loadToolbox()
   startLedgerPolling()
   if (baiduConfig.value) {
@@ -627,8 +662,16 @@ onUnmounted(() => {
       <!-- Big rounded portrait stage (m06: 2:3 portrait / d09: wide). -->
       <section class="stage-card">
         <div class="stage-screen">
+          <video
+            v-if="isAnamSfu"
+            ref="anamVideoRef"
+            class="stage-player stage-video"
+            autoplay
+            playsinline
+            data-testid="anam-sfu-video"
+          />
           <BaiduXilingPlayer
-            v-if="baiduConfig"
+            v-else-if="baiduConfig"
             ref="baiduPlayerRef"
             :config="baiduConfig"
             class="stage-player"
@@ -949,6 +992,14 @@ onUnmounted(() => {
   height: 100%;
   border: none;
   display: block;
+}
+
+.stage-video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  background: #000;
 }
 
 /* F22: corner badge on the avatar picture (NFR-C-02 「AI 生成」角标). */

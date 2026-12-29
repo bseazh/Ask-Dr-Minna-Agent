@@ -38,6 +38,7 @@ export interface CreateSessionResponse {
   mode: PipelineMode
   streaming_mode: string // "livekit"
   avatar_enabled?: boolean
+  avatar_provider?: string
   idle_strategy?: 'cached_video' | 'silent_inference'
   audio_input?: {
     enabled: boolean

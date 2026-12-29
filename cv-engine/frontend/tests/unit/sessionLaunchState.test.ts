@@ -95,4 +95,15 @@ describe('save / load / clear round-trip', () => {
     expect(loaded?.livekit_token).toBe('tok')
     expect('anam' in (loaded as unknown as Record<string, unknown>)).toBe(false)
   })
+
+  it('preserves avatar_provider across save / load round-trip', () => {
+    const state = buildSessionLaunchState(
+      { ...baseResponse, avatar_provider: 'anam_sfu' },
+      'char-1',
+      'standard',
+    )
+    saveSessionLaunchState(state)
+    const loaded = loadSessionLaunchState('s-9')
+    expect(loaded?.avatar_provider).toBe('anam_sfu')
+  })
 })

@@ -157,6 +157,11 @@ def extract_session_meta(
         or str(part_meta.get("conversation_id") or "").strip()
     )
 
+    avatar_provider = (
+        str(room_meta.get("avatar_provider") or "").strip().lower()
+        or str(part_meta.get("avatar_provider") or "").strip().lower()
+    )
+
     raw_lang = (
         room_meta.get("language")
         or part_meta.get("language")
@@ -170,7 +175,23 @@ def extract_session_meta(
         "voice_id": voice_id,
         "parent_user_id": parent_user_id,
         "conversation_id": conversation_id,
+        "avatar_provider": avatar_provider,
     }
+
+
+DEFAULT_ANAM_AVATAR_ID = "01a415ba-6689-4e48-a550-807cce24aa93"
+DEFAULT_ANAM_AVATAR_MODEL = "cara-4"
+DEFAULT_ANAM_VIDEO_WIDTH = 768
+DEFAULT_ANAM_VIDEO_HEIGHT = 1152
+
+
+def should_start_anam_sfu(avatar_provider: str) -> bool:
+    """Only paid L3 avatar rooms tagged avatar_provider='anam_sfu' start Anam.
+
+    Free L2 voice rooms omit avatar_provider so they stay audio-only and incur
+    zero Anam credits.
+    """
+    return (avatar_provider or "").strip().lower() == "anam_sfu"
 
 
 def _env_float(name: str, default: float) -> float:
@@ -512,6 +533,8 @@ async def minna_voice(ctx: JobContext) -> None:
     session_id = meta["session_id"]
     language = meta["language"]
     voice_id = meta["voice_id"]
+    avatar_provider = meta.get("avatar_provider", "")
+    use_anam_sfu = should_start_anam_sfu(avatar_provider)
     # FR-020: parent identity travels to the brain on every turn. Room
     # metadata is only a hint; the trusted value comes from the session
     # center's owner lookup (server-side), refreshed once per room.
@@ -650,12 +673,14 @@ async def minna_voice(ctx: JobContext) -> None:
                 await ledger.resume()
 
     bridge = ServerWSBridge(session_id, on_client_event=handle_client_event)
-    # Relay native 16kHz PCM16 directly from MiniMax TTS to the browser's
-    # Baidu Xiling iframe (same lossless path used before LiveKit migration),
-    # eliminating browser-side WebAudio decimation stutter and lip-sync drift.
-    synthesis.on_pcm_chunk = lambda req_id, pcm, first, last: bridge.send_baidu_xiling_audio(
-        req_id, pcm, first, last
-    )
+    # In Baidu Xiling mode, relay native 16kHz PCM16 directly from MiniMax TTS
+    # to the browser's iframe. In Anam SFU mode, livekit.plugins.anam receives
+    # MiniMax audio server-side and publishes synced 768x1152 video + audio
+    # straight into the LiveKit room, so WS PCM relay is unnecessary.
+    if not use_anam_sfu:
+        synthesis.on_pcm_chunk = lambda req_id, pcm, first, last: bridge.send_baidu_xiling_audio(
+            req_id, pcm, first, last
+        )
     await bridge.start()
     ctx.add_shutdown_callback(bridge.aclose)
 
@@ -712,6 +737,35 @@ async def minna_voice(ctx: JobContext) -> None:
 
     ctx.add_shutdown_callback(_stop_ledger_tasks)
     ctx.add_shutdown_callback(_ledger_finish)
+
+    if use_anam_sfu:
+        from livekit.plugins import anam
+
+        avatar_id = os.getenv("ANAM_AVATAR_ID", "").strip() or DEFAULT_ANAM_AVATAR_ID
+        avatar_model = os.getenv("ANAM_AVATAR_MODEL", "").strip() or DEFAULT_ANAM_AVATAR_MODEL
+        video_w = int(os.getenv("ANAM_VIDEO_WIDTH", str(DEFAULT_ANAM_VIDEO_WIDTH)))
+        video_h = int(os.getenv("ANAM_VIDEO_HEIGHT", str(DEFAULT_ANAM_VIDEO_HEIGHT)))
+        avatar = anam.AvatarSession(
+            persona_config=anam.PersonaConfig(
+                name=os.getenv("ANAM_PERSONA_NAME", "Minna"),
+                avatarId=avatar_id,
+                avatarModel=avatar_model,
+            ),
+            session_options=anam.SessionOptions(
+                video_width=video_w,
+                video_height=video_h,
+            ),
+            api_key=os.getenv("ANAM_API_KEY", "").strip() or None,
+        )
+        logger.info(
+            "starting Anam SFU avatar session=%s avatar_id=%s model=%s size=%dx%d",
+            session_id,
+            avatar_id,
+            avatar_model,
+            video_w,
+            video_h,
+        )
+        await avatar.start(session, room=ctx.room)
 
     assistant = MinnaVoiceAssistant(language=language, on_assistant_chunk=lambda t, f: bridge.send_transcript("assistant", t, f))
     await session.start(agent=assistant, room=ctx.room)
