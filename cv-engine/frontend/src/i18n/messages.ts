@@ -387,6 +387,12 @@ export const baseMessages = {
         bubbleAsk: '你想让我把这个计划记下来吗？下次我们可以接着聊，听听你们玩得怎么样。',
         detailsTitle: '本次通话详情',
         saveCta: '记下来，下次接着聊',
+        recTitle: '为您推荐的相关视频',
+        recLoading: '正在为您挑选相关视频…',
+        recWatch: '播放视频',
+        recClose: '关闭视频',
+        recFallbackMandarin: '普通话',
+        recFallbackOther: '其他语言',
       },
       plan: {
         // B8：与导航一致改「我的计划」（原「我的方案」不计 key 数）。
@@ -1756,6 +1762,12 @@ export const baseMessages = {
         bubbleAsk: 'Shall I keep this plan for you? Next time we can pick up where you left off and hear how it went.',
         detailsTitle: 'Call details',
         saveCta: 'Save it for next time',
+        recTitle: 'Recommended videos for you',
+        recLoading: 'Finding relevant videos for you…',
+        recWatch: 'Watch video',
+        recClose: 'Close video',
+        recFallbackMandarin: 'Mandarin',
+        recFallbackOther: 'Other language',
       },
       plan: {
         title: 'My plan',
@@ -3111,6 +3123,12 @@ export const baseMessages = {
         bubbleAsk: '你想讓我把這個計畫記下來嗎？下次我們可以接著聊，聽聽你們玩得怎麼樣。',
         detailsTitle: '本次通話詳情',
         saveCta: '記下來，下次接著聊',
+        recTitle: '為您推薦的相關影片',
+        recLoading: '正在為您挑選相關影片…',
+        recWatch: '播放影片',
+        recClose: '關閉影片',
+        recFallbackMandarin: '普通話',
+        recFallbackOther: '其他語言',
       },
       plan: {
         // B8：與導航一致改「我的計畫」。

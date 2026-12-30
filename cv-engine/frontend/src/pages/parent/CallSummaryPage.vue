@@ -31,11 +31,18 @@ import planLeafUrl from '../../assets/ref/icon-plan-leaf.png'
 import { getParentToken } from '../../services/parentAuth'
 import type { ParentApiError } from '../../services/parentAuth'
 import { fetchMyLedger, fetchReport, savePlan, triggerReport } from '../../services/plans'
+import {
+  fetchRecommendedVideos,
+  formatDuration,
+  toMediaUrl,
+  type RecommendedVideoItem,
+} from '../../services/catalog'
+import { storedVoiceLanguage } from '../../constants/voiceLanguages'
 
 type SaveState = 'idle' | 'saving' | 'error'
 type LoadState = 'loading' | 'ready' | 'error'
 
-const { t } = useI18n()
+const { locale, t } = useI18n()
 const router = useRouter()
 const route = useRoute()
 
@@ -47,6 +54,10 @@ const loadError = ref('')
 const reportQueued = ref(false)
 
 const sessionId = computed(() => (typeof route.query.session_id === 'string' ? route.query.session_id : ''))
+const conversationId = computed(() =>
+  typeof route.query.conversation_id === 'string' ? route.query.conversation_id : '',
+)
+const recQuery = computed(() => (typeof route.query.query === 'string' ? route.query.query : ''))
 const durationSeconds = computed(() => {
   const raw = typeof route.query.duration_seconds === 'string' ? Number(route.query.duration_seconds) : NaN
   return Number.isFinite(raw) && raw > 0 ? Math.round(raw) : 0
@@ -188,6 +199,53 @@ function requireToken(): boolean {
   return Boolean(getParentToken())
 }
 
+// --- Post-call video recommendations (Plan 1, non-blocking & fail-closed) ---
+const recLoading = ref(false)
+const recItems = ref<RecommendedVideoItem[]>([])
+const activeVideo = ref<RecommendedVideoItem | null>(null)
+
+function recTitleOf(item: RecommendedVideoItem): string {
+  if (locale.value === 'zh-TW') return item.title_tw || item.title_zh || item.title_en
+  if (locale.value.startsWith('en')) return item.title_en || item.title_zh || item.title_tw
+  return item.title_zh || item.title_tw || item.title_en
+}
+
+function recFallbackLabel(item: RecommendedVideoItem): string {
+  const lang = (item.language || '').toLowerCase()
+  if (lang === 'zh' || lang === 'zh-cn') return t('parent.summary.recFallbackMandarin')
+  return t('parent.summary.recFallbackOther')
+}
+
+function openVideo(item: RecommendedVideoItem): void {
+  if (!item.play_url) return
+  activeVideo.value = item
+}
+
+function closeVideo(): void {
+  activeVideo.value = null
+}
+
+async function loadRecommendations(): Promise<void> {
+  if (!sessionId.value && !conversationId.value && !recQuery.value) return
+  recLoading.value = true
+  try {
+    const res = await fetchRecommendedVideos({
+      session_id: sessionId.value || null,
+      conversation_id: conversationId.value || null,
+      query: recQuery.value || null,
+      locale: locale.value,
+      voice_language: storedVoiceLanguage(),
+      limit: 3,
+    })
+    recItems.value = Array.isArray(res.items) ? res.items.slice(0, 3) : []
+  } catch {
+    // Fail-closed: hide recommendations cleanly on any error.
+    recItems.value = []
+  } finally {
+    recLoading.value = false
+  }
+}
+
 onMounted(() => {
   if (!requireToken()) {
     void router.push({ path: '/login', query: { redirect: route.fullPath } })
@@ -196,6 +254,7 @@ onMounted(() => {
   void load()
   void queueReport()
   void pollReport()
+  void loadRecommendations()
 })
 
 onUnmounted(stopReportPolling)
@@ -291,6 +350,80 @@ onUnmounted(stopReportPolling)
               </p>
             </div>
           </details>
+
+          <!-- Post-call video recommendations (fail-closed: hidden when empty/error) -->
+          <section
+            v-if="recLoading || recItems.length > 0"
+            class="rec-section"
+            data-testid="summary-recommendations"
+            :aria-busy="recLoading"
+          >
+            <h2 class="rec-heading">{{ t('parent.summary.recTitle') }}</h2>
+
+            <p v-if="recLoading && recItems.length === 0" class="rec-loading">
+              {{ t('parent.summary.recLoading') }}
+            </p>
+
+            <div v-if="activeVideo && activeVideo.play_url" class="rec-player-card" data-testid="rec-player">
+              <div class="rec-player-head">
+                <p class="rec-player-title">{{ recTitleOf(activeVideo) }}</p>
+                <button
+                  type="button"
+                  class="rec-close-btn"
+                  data-testid="rec-player-close"
+                  @click="closeVideo"
+                >
+                  {{ t('parent.summary.recClose') }}
+                </button>
+              </div>
+              <video
+                :key="activeVideo.id"
+                class="rec-video"
+                :src="toMediaUrl(activeVideo.play_url)"
+                :poster="toMediaUrl(activeVideo.cover_url) || undefined"
+                controls
+                autoplay
+                playsinline
+              />
+              <p v-if="activeVideo.reason" class="rec-player-reason">{{ activeVideo.reason }}</p>
+            </div>
+
+            <div v-if="recItems.length > 0" class="rec-grid">
+              <button
+                v-for="item in recItems"
+                :key="item.id"
+                type="button"
+                class="rec-card"
+                :class="{ 'is-active': activeVideo?.id === item.id }"
+                :data-testid="`rec-card-${item.id}`"
+                @click="openVideo(item)"
+              >
+                <div class="rec-thumb-wrap">
+                  <img
+                    v-if="item.cover_url"
+                    class="rec-thumb"
+                    :src="toMediaUrl(item.cover_url)"
+                    :alt="recTitleOf(item)"
+                    loading="lazy"
+                  />
+                  <div v-else class="rec-thumb rec-thumb--placeholder" aria-hidden="true" />
+                  <span v-if="item.duration_seconds > 0" class="rec-duration">
+                    {{ formatDuration(item.duration_seconds) }}
+                  </span>
+                </div>
+                <div class="rec-card-body">
+                  <div class="rec-meta-row">
+                    <span v-if="item.language_fallback" class="rec-lang-badge">
+                      {{ recFallbackLabel(item) }}
+                    </span>
+                  </div>
+                  <p class="rec-card-title">{{ recTitleOf(item) }}</p>
+                  <p v-if="item.reason" class="rec-card-reason">{{ item.reason }}</p>
+                  <span class="rec-watch-cta">{{ t('parent.summary.recWatch') }}</span>
+                </div>
+              </button>
+            </div>
+          </section>
         </section>
       </div>
     </template>
@@ -573,6 +706,186 @@ onUnmounted(stopReportPolling)
   color: var(--color-secondary);
 }
 
+/* ---- Post-call video recommendations (token-only CSS, 0 hex literals) ---- */
+.rec-section {
+  margin-top: 28px;
+}
+
+.rec-heading {
+  margin: 0 0 12px;
+  font-size: 17px;
+  font-weight: 600;
+  color: var(--color-heading);
+}
+
+.rec-loading {
+  margin: 0;
+  font-size: 13px;
+  color: var(--color-secondary);
+}
+
+.rec-player-card {
+  margin-bottom: 14px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-card);
+  background: var(--color-card);
+  box-shadow: var(--shadow-card);
+  padding: 12px;
+}
+
+.rec-player-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.rec-player-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--color-heading);
+}
+
+.rec-close-btn {
+  flex: none;
+  border: 1px solid var(--color-primary);
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--color-primary);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  padding: 5px 12px;
+  cursor: pointer;
+}
+
+.rec-video {
+  width: 100%;
+  border-radius: 12px;
+  background: var(--color-stage);
+  aspect-ratio: 16 / 9;
+  display: block;
+}
+
+.rec-player-reason {
+  margin: 10px 0 0;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--color-secondary);
+}
+
+.rec-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+
+.rec-card {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  padding: 0;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-card);
+  background: var(--color-card);
+  box-shadow: var(--shadow-card);
+  overflow: hidden;
+  text-align: left;
+  font-family: inherit;
+  cursor: pointer;
+  transition: transform 0.15s ease, border-color 0.15s ease;
+}
+
+.rec-card:hover {
+  transform: translateY(-2px);
+  border-color: var(--color-primary);
+}
+
+.rec-card.is-active {
+  border-color: var(--color-primary);
+  background: var(--color-mint-panel);
+}
+
+.rec-thumb-wrap {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  background: var(--color-mint-panel);
+  overflow: hidden;
+}
+
+.rec-thumb {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.rec-thumb--placeholder {
+  background: var(--color-mint-panel);
+}
+
+.rec-duration {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  border-radius: var(--radius-pill);
+  background: var(--color-stage);
+  color: var(--color-card);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.2;
+  padding: 3px 8px;
+}
+
+.rec-card-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 14px 14px;
+}
+
+.rec-meta-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.rec-lang-badge {
+  display: inline-block;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-pill);
+  background: var(--color-mint-panel);
+  color: var(--color-primary);
+  font-size: 11px;
+  font-weight: 500;
+  padding: 2px 8px;
+}
+
+.rec-card-title {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.45;
+  font-weight: 600;
+  color: var(--color-heading);
+}
+
+.rec-card-reason {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--color-secondary);
+}
+
+.rec-watch-cta {
+  margin-top: 2px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-primary);
+}
+
 /* ---- loading / error 兜底态 ---- */
 .state-block {
   max-width: 356px;
@@ -793,6 +1106,21 @@ onUnmounted(stopReportPolling)
   .details-summary {
     font-size: 17px;
     padding: 14px 0;
+  }
+
+  .rec-section {
+    max-width: 878px;
+    margin-top: 32px;
+  }
+
+  .rec-heading {
+    font-size: 20px;
+    margin-bottom: 14px;
+  }
+
+  .rec-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 16px;
   }
 }
 

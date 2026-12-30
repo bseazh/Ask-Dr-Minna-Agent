@@ -159,3 +159,55 @@ export function fetchParentArticles(): Promise<{ articles: ParentArticle[]; coun
 export function fetchParentArticle(itemId: string): Promise<{ article: ParentArticle }> {
   return request(`/catalog/articles/${encodeURIComponent(itemId)}`)
 }
+
+// ---- Plan 1: Post-call video recommendations (POST /catalog/recommend) ----
+
+export interface RecommendedVideoItem {
+  id: string
+  title_zh: string
+  title_tw: string
+  title_en: string
+  category_code: string
+  duration_seconds: number
+  language: string
+  language_fallback: boolean
+  reason: string
+  cover_url: string | null
+  play_url: string | null
+}
+
+export interface RecommendVideosRequest {
+  session_id?: string | null
+  conversation_id?: string | null
+  query?: string | null
+  locale: string
+  voice_language?: string | null
+  limit?: number
+}
+
+export interface RecommendVideosResponse {
+  items: RecommendedVideoItem[]
+  query_summary: string
+}
+
+/** POST /catalog/recommend — 3-layer hybrid post-call video recommendations. */
+export async function fetchRecommendedVideos(
+  payload: RecommendVideosRequest,
+): Promise<RecommendVideosResponse> {
+  let res: Response
+  try {
+    res = await fetch(`${BUSINESS_API}/catalog/recommend`, {
+      method: 'POST',
+      headers: authHeaders(),
+      body: JSON.stringify(payload),
+    })
+  } catch (error) {
+    throw toApiError(error)
+  }
+  if (!res.ok) {
+    const error = await parseError(res)
+    handleParentApiFailure(res.status, error.code)
+    throw error
+  }
+  return (await res.json()) as RecommendVideosResponse
+}
