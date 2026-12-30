@@ -195,7 +195,7 @@ export const baseMessages = {
         avatarAlt: 'Dr Minna 数字人头像',
         minuteRule:
           '每月有 20 分钟可以和 Dr Minna 的 AI 分身面对面聊。你开始说话时才计时。用完后，还可以和 AI 分身接着用语音聊。',
-        minutesHeading: '本月面对面聊天还剩',
+        minutesHeading: '本月和 Dr Minna 的 AI 分身聊天还剩',
         minutesUnit: '分钟',
         footerEmergency: '遇到紧急情况，请马上拨打 999（香港、澳门），或 110、120（内地）。',
         talkButton: '和 Dr Minna 聊聊',
@@ -242,7 +242,7 @@ export const baseMessages = {
         // texts/d12.prompt 逐字；分钟小字 = texts/d12.caption 逐字（数字参数化）；
         // backAria/nextVideoAria 为无障碍标签。繁/EN 按现有翻译惯例。
         promptGeneric: '看完这段视频，你有什么想聊的吗？如果你愿意，我们可以聊聊。你也可以再看看这个主题的其他视频。',
-        minutesLeft: '本月面对面聊天还剩 {n} 分钟',
+        minutesLeft: '本月和 Dr Minna 的 AI 分身聊天还剩 {n} 分钟',
         backAria: '返回',
         nextVideoAria: '播放下一支视频',
       },
@@ -423,8 +423,8 @@ export const baseMessages = {
         balanceAbout: '本月剩余约 {n} 分钟。',
         // B6（UI 对齐 d13/m09）：分钟 quota 行逐字文案（audio 页底部 quota 条
         // 与 myplan 问候行共用；d13 桌面拆 前/数字/后 三段，手机稿整行）。
-        minutesLeft: '本月面对面聊天还剩 {n} 分钟',
-        quotaPre: '本月面对面聊天还剩',
+        minutesLeft: '本月和 Dr Minna 的 AI 分身聊天还剩 {n} 分钟',
+        quotaPre: '本月和 Dr Minna 的 AI 分身聊天还剩',
         quotaPost: '分钟',
         // B8（UI 对齐 d16/m12）：称呼问候 + 上次计划卡 + 人像卡逐字文案。
         greetNickname: '你好，{nickname}。',
@@ -573,7 +573,7 @@ export const baseMessages = {
         captionsShow: '显示字幕',
         captionsHide: '隐藏字幕',
         captionsOffNote: '字幕已关闭。点「显示字幕」可以看到对话文字。',
-        minutesPill: '本月面对面聊天还剩 {time}',
+        minutesPill: '本月和 Dr Minna 的 AI 分身聊天还剩 {time}',
         captionIdle: '我还在听，你可以接着说。',
         avatarError: '数字人画面暂时没连上，可以先继续语音或文字交流。',
         degradeVoice: '转免费语音通话',
@@ -1565,7 +1565,7 @@ export const baseMessages = {
         avatarAlt: 'Dr Minna avatar',
         minuteRule:
           'Each month you have 20 minutes of face-to-face time with the Dr Minna avatar. The timer starts when you begin to speak. Afterwards you can continue by voice chat.',
-        minutesHeading: 'Face-to-face chat minutes left this month',
+        minutesHeading: 'Chat time left with Dr Minna’s AI twin this month',
         minutesUnit: 'min',
         footerEmergency: 'In an emergency, call 999 (Hong Kong / Macau) or 110 / 120 (mainland China) right away.',
         talkButton: 'Talk with Dr Minna',
@@ -1611,7 +1611,7 @@ export const baseMessages = {
         // card line (texts/d12.prompt), monthly-minutes caption, a11y labels.
         promptGeneric:
           'After watching this video, is there anything you would like to talk about? If you like, we can chat. You can also watch other videos on this topic.',
-        minutesLeft: 'You have {n} minutes of face-to-face chat left this month',
+        minutesLeft: 'You have {n} minutes left with Dr Minna’s AI twin this month',
         backAria: 'Back',
         nextVideoAria: 'Play the next video',
       },
@@ -1791,8 +1791,8 @@ export const baseMessages = {
         balanceAbout: 'About {n} minutes left this month.',
         // B6 (d13/m09): the minutes-quota line, verbatim from the reference
         // (shared by the audio page quota bar and the myplan greeting row).
-        minutesLeft: '{n} min of face-to-face chat left this month',
-        quotaPre: 'Face-to-face chat left this month:',
+        minutesLeft: '{n} min left with Dr Minna’s AI twin this month',
+        quotaPre: 'Chat time left with Dr Minna’s AI twin this month:',
         quotaPost: 'min',
         // B8 (d16/m12): nickname greeting + last-saved plan card + portrait card.
         greetNickname: 'Hello, {nickname}.',
@@ -1941,7 +1941,7 @@ export const baseMessages = {
         captionsShow: 'Show captions',
         captionsHide: 'Hide captions',
         captionsOffNote: 'Captions are off. Tap "Show captions" to read the conversation.',
-        minutesPill: 'Face-to-face left this month: {time}',
+        minutesPill: 'Time left with Dr Minna’s AI twin this month: {time}',
         captionIdle: 'I\'m still listening — go on.',
         avatarError: 'The avatar video did not connect. You can keep going with voice or text.',
         degradeVoice: 'Switch to free voice call',
@@ -2927,7 +2927,7 @@ export const baseMessages = {
         avatarAlt: 'Dr Minna 數位人頭像',
         minuteRule:
           '每月有 20 分鐘可以和 Dr Minna 的 AI 分身面對面聊。你開始說話時才計時。用完後，還可以和 AI 分身接著用語音聊。',
-        minutesHeading: '本月面對面聊天還剩',
+        minutesHeading: '本月和 Dr Minna 的 AI 分身聊天還剩',
         minutesUnit: '分鐘',
         footerEmergency: '遇到緊急情況，請馬上撥打 999（香港、澳門），或 110、120（內地）。',
         talkButton: '和 Dr Minna 聊聊',
@@ -2970,7 +2970,7 @@ export const baseMessages = {
         askAboutCourse: '剛看完這節課，有些困惑想請教',
         // B11 (2026-12-24)：library+video 改版（d11/d12/m08），同 zh 注（繁体惯例：影片）。
         promptGeneric: '看完這段影片，你有什麼想聊的嗎？如果你願意，我們可以聊聊。你也可以再看看這個主題的其他影片。',
-        minutesLeft: '本月面對面聊天還剩 {n} 分鐘',
+        minutesLeft: '本月和 Dr Minna 的 AI 分身聊天還剩 {n} 分鐘',
         backAria: '返回',
         nextVideoAria: '播放下一支影片',
       },
@@ -3147,8 +3147,8 @@ export const baseMessages = {
         balanceAbout: '本月剩餘約 {n} 分鐘。',
         // B6（UI 對齊 d13/m09）：分鐘 quota 行逐字文案（audio 頁底部 quota 條
         // 與 myplan 问候行共用）。
-        minutesLeft: '本月面對面聊天還剩 {n} 分鐘',
-        quotaPre: '本月面對面聊天還剩',
+        minutesLeft: '本月和 Dr Minna 的 AI 分身聊天還剩 {n} 分鐘',
+        quotaPre: '本月和 Dr Minna 的 AI 分身聊天還剩',
         quotaPost: '分鐘',
         // B8（UI 對齊 d16/m12）：稱呼问候 + 上次計畫卡 + 人像卡逐字文案。
         greetNickname: '你好，{nickname}。',
@@ -3297,7 +3297,7 @@ export const baseMessages = {
         captionsShow: '顯示字幕',
         captionsHide: '隱藏字幕',
         captionsOffNote: '字幕已關閉。點「顯示字幕」可以看到對話文字。',
-        minutesPill: '本月面對面聊天還剩 {time}',
+        minutesPill: '本月和 Dr Minna 的 AI 分身聊天還剩 {time}',
         captionIdle: '我還在聽，你可以接著說。',
         avatarError: '數字人畫面暫時沒連上，可以先繼續語音或文字交流。',
         degradeVoice: '轉免費語音通話',
