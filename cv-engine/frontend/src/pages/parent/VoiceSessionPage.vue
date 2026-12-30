@@ -39,6 +39,12 @@ import {
   type SessionMessageRole,
 } from '../../services/sessions'
 import { buildHistoryWindow, type ChatKnowledgeCitation } from '../../services/knowledge'
+import {
+  fetchRecommendedVideos,
+  formatDuration,
+  toMediaUrl,
+  type RecommendedVideoItem,
+} from '../../services/catalog'
 import CitationPill from '../../components/parent/CitationPill.vue'
 import {
   VOICE_LANGUAGES,
@@ -378,6 +384,8 @@ async function showReport(durationSeconds: number) {
   reportVisible.value = true
   reportLoading.value = true
   reportFailed.value = false
+  // Recommendations load in parallel with the Brain summary, non-blocking.
+  void loadRecommendations()
   try {
     const res = await generateSessionReport(sessionId.value, payload)
     reportText.value = res.report
@@ -416,6 +424,72 @@ async function copyReport() {
   }
 }
 
+// --- Post-chat video recommendations (mirror CallSummaryPage: non-blocking & fail-closed) ---
+// The L2 voice session keeps its transcript in memory only (chat_messages is
+// not written on this path), so the in-memory logTurns double as the recall
+// query: DB turns win when present, the live transcript is the fallback.
+const recLoading = ref(false)
+const recItems = ref<RecommendedVideoItem[]>([])
+const activeVideo = ref<RecommendedVideoItem | null>(null)
+
+function recTitleOf(item: RecommendedVideoItem): string {
+  if (locale.value === 'zh-TW') return item.title_tw || item.title_zh || item.title_en
+  if (locale.value.startsWith('en')) return item.title_en || item.title_zh || item.title_tw
+  return item.title_zh || item.title_tw || item.title_en
+}
+
+function recFallbackLabel(item: RecommendedVideoItem): string {
+  const lang = (item.language || '').toLowerCase()
+  if (lang === 'zh' || lang === 'zh-cn') return t('parent.summary.recFallbackMandarin')
+  return t('parent.summary.recFallbackOther')
+}
+
+function openVideo(item: RecommendedVideoItem): void {
+  if (!item.play_url) return
+  activeVideo.value = item
+}
+
+function closeVideo(): void {
+  activeVideo.value = null
+}
+
+/** Join the live transcript into one query string (parent + doctor turns, capped).
+ *  Typed turns and the LiveKit engine's own transcript can carry the same
+ *  utterance twice (preset-chip open, ASR echo), so de-dupe identical text. */
+function transcriptAsQuery(): string {
+  const seen = new Set<string>()
+  const lines: string[] = []
+  for (const turn of logTurns.value) {
+    const text = turn.content.trim()
+    if (!text || seen.has(text)) continue
+    seen.add(text)
+    lines.push(text)
+  }
+  return lines.join('\n').slice(0, 1500)
+}
+
+async function loadRecommendations(): Promise<void> {
+  const query = transcriptAsQuery()
+  if (!sessionId.value && !query) return
+  recLoading.value = true
+  try {
+    const res = await fetchRecommendedVideos({
+      session_id: sessionId.value || null,
+      conversation_id: null,
+      query: query || null,
+      locale: locale.value,
+      voice_language: language.value,
+      limit: 3,
+    })
+    recItems.value = Array.isArray(res.items) ? res.items.slice(0, 3) : []
+  } catch {
+    // Fail-closed: hide recommendations cleanly on any error.
+    recItems.value = []
+  } finally {
+    recLoading.value = false
+  }
+}
+
 /** Report card action: wipe this session's transcript and start fresh. */
 async function restartChat() {
   lk.clearTranscript()
@@ -430,6 +504,8 @@ async function restartChat() {
   reportFailed.value = false
   reportText.value = ''
   reportTranscript = null
+  recItems.value = []
+  activeVideo.value = null
   sessionReady.value = false
   await admit()
 }
@@ -614,6 +690,79 @@ onUnmounted(() => {
             {{ t('parent.voice.reportRestart') }}
           </button>
         </div>
+        <!-- Post-chat video recommendations (fail-closed: hidden when empty/error).
+             Nested INSIDE the report card so it renders under the summary,
+             mirroring the post-call recommendations on CallSummaryPage. -->
+        <section
+          v-if="recLoading || recItems.length > 0"
+          class="rec-section"
+          data-testid="voice-recommendations"
+          :aria-busy="recLoading"
+        >
+          <h2 class="rec-heading">{{ t('parent.summary.recTitle') }}</h2>
+
+          <p v-if="recLoading && recItems.length === 0" class="rec-loading">
+            {{ t('parent.summary.recLoading') }}
+          </p>
+
+          <div v-if="activeVideo && activeVideo.play_url" class="rec-player-card" data-testid="rec-player">
+            <div class="rec-player-head">
+              <p class="rec-player-title">{{ recTitleOf(activeVideo) }}</p>
+              <button
+                type="button"
+                class="rec-close-btn"
+                data-testid="rec-player-close"
+                @click="closeVideo"
+              >
+                {{ t('parent.summary.recClose') }}
+              </button>
+            </div>
+            <video
+              :key="activeVideo.id"
+              class="rec-video"
+              :src="toMediaUrl(activeVideo.play_url)"
+              :poster="toMediaUrl(activeVideo.cover_url) || undefined"
+              controls
+              autoplay
+              playsinline
+            />
+            <p v-if="activeVideo.reason" class="rec-player-reason">{{ activeVideo.reason }}</p>
+          </div>
+
+          <div v-if="recItems.length > 0" class="rec-grid">
+            <button
+              v-for="item in recItems"
+              :key="item.id"
+              type="button"
+              class="rec-card"
+              :class="{ 'is-active': activeVideo?.id === item.id }"
+              :data-testid="`rec-card-${item.id}`"
+              @click="openVideo(item)"
+            >
+              <div class="rec-thumb-wrap">
+                <img
+                  v-if="item.cover_url"
+                  class="rec-thumb"
+                  :src="toMediaUrl(item.cover_url)"
+                  :alt="recTitleOf(item)"
+                  loading="lazy"
+                />
+                <div v-else class="rec-thumb rec-thumb--placeholder" aria-hidden="true" />
+                <span v-if="item.duration_seconds > 0" class="rec-duration">
+                  {{ formatDuration(item.duration_seconds) }}
+                </span>
+              </div>
+              <div class="rec-card-body">
+                <div v-if="item.language_fallback" class="rec-meta-row">
+                  <span class="rec-lang-badge">{{ recFallbackLabel(item) }}</span>
+                </div>
+                <p class="rec-card-title">{{ recTitleOf(item) }}</p>
+                <p v-if="item.reason" class="rec-card-reason">{{ item.reason }}</p>
+                <span class="rec-watch-cta">{{ t('parent.summary.recWatch') }}</span>
+              </div>
+            </button>
+          </div>
+        </section>
       </section>
 
       <!-- =============================== CALL =============================== -->
@@ -1983,6 +2132,198 @@ onUnmounted(() => {
   .voice-log--live {
     max-height: none;
     min-height: 420px;
+  }
+}
+
+/* ---- Post-chat video recommendations (mirrors CallSummaryPage; token-only CSS) ---- */
+.rec-section {
+  margin-top: 28px;
+}
+
+.rec-heading {
+  margin: 0 0 12px;
+  font-size: 17px;
+  font-weight: 600;
+  color: var(--color-heading);
+}
+
+.rec-loading {
+  margin: 0;
+  font-size: 13px;
+  color: var(--color-secondary);
+}
+
+.rec-player-card {
+  margin-bottom: 14px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-card);
+  background: var(--color-card);
+  box-shadow: var(--shadow-card);
+  padding: 12px;
+}
+
+.rec-player-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.rec-player-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--color-heading);
+}
+
+.rec-close-btn {
+  flex: none;
+  border: 1px solid var(--color-primary);
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--color-primary);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  padding: 5px 12px;
+  cursor: pointer;
+}
+
+.rec-video {
+  width: auto;
+  max-width: 100%;
+  max-height: 520px;
+  margin: 0 auto;
+  border-radius: 12px;
+  background: var(--color-stage);
+  object-fit: contain;
+  display: block;
+}
+
+.rec-player-reason {
+  margin: 10px 0 0;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--color-secondary);
+}
+
+.rec-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+
+.rec-card {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  padding: 0;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-card);
+  background: var(--color-card);
+  box-shadow: var(--shadow-card);
+  overflow: hidden;
+  text-align: left;
+  font-family: inherit;
+  cursor: pointer;
+  transition: transform 0.15s ease, border-color 0.15s ease;
+}
+
+.rec-card:hover {
+  transform: translateY(-2px);
+  border-color: var(--color-primary);
+}
+
+.rec-card.is-active {
+  border-color: var(--color-primary);
+  background: var(--color-mint-panel);
+}
+
+.rec-thumb-wrap {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 3 / 4;
+  background: var(--color-mint-panel);
+  overflow: hidden;
+}
+
+.rec-thumb {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 50% 18%;
+  display: block;
+}
+
+.rec-thumb--placeholder {
+  background: var(--color-mint-panel);
+}
+
+.rec-duration {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  border-radius: var(--radius-pill);
+  background: var(--color-stage);
+  color: var(--color-card);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.2;
+  padding: 3px 8px;
+}
+
+.rec-card-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 14px 14px;
+}
+
+.rec-meta-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.rec-lang-badge {
+  display: inline-block;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-pill);
+  background: var(--color-mint-panel);
+  color: var(--color-primary);
+  font-size: 11px;
+  font-weight: 500;
+  padding: 2px 8px;
+}
+
+.rec-card-title {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.45;
+  font-weight: 600;
+  color: var(--color-heading);
+}
+
+.rec-card-reason {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--color-secondary);
+}
+
+.rec-watch-cta {
+  margin-top: 2px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-primary);
+}
+/* 桌面端推荐卡三列并排（与 CallSummaryPage 同款），竖版封面不再一张占满一屏。
+   必须排在基础 .rec-grid 之后——同优先级下后者覆盖前者。 */
+@media (min-width: 1280px) {
+  .rec-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 16px;
   }
 }
 </style>
