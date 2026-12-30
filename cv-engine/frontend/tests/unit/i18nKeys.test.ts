@@ -112,9 +112,12 @@ const PINNED_LEAF_COUNTS: Record<(typeof LOCALES)[number], number> = {
   // Post-call video recommendations (2026-12-30): +6 parent.summary.rec*
   //   (recTitle/recLoading/recWatch/recClose/recFallbackMandarin/recFallbackOther),
   //   三语同步 → 1197 + 6 = 1203.
-  'zh-CN': 1203,
-  'en-US': 1203,
-  'zh-TW': 1203,
+  // Admin video S3 upload + ASR/MD/embedding + download/delete (2026-12-30):
+  //   +10 admin.uploadCenter.video.* + 5 admin.uploadCenter.{actionDownload,
+  //   actionDelete,actionDeleteConfirm,errDownload,errDelete} → 1203 + 15 = 1218.
+  'zh-CN': 1218,
+  'en-US': 1218,
+  'zh-TW': 1218,
 }
 
 /** Dot-joined paths of every leaf (non-object) value, e.g. `chat.task.status.running`. */

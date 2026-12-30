@@ -8,11 +8,12 @@ import { computed, nextTick, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import FileTypeIcon, { type FileTypeIconKind } from '../../components/admin/FileTypeIcon.vue'
 import {
+  deleteCatalogItem,
   fetchAdminCatalogItems,
+  fetchCatalogDownloadUrl,
   fetchCatalogPlayUrl,
   fetchKnowledgePipeline,
   toCatalogMediaUrl,
-  unpublishCatalogItem,
   uploadAudio,
   uploadKnowledgeAsset,
   uploadToolbox,
@@ -178,7 +179,17 @@ const videoDragging = ref(false)
 const videoProgress = ref<AdminProgress | null>(null)
 const videoUploading = ref(false)
 const videoError = ref('')
-const videoDone = ref<{ id: string; playUrl: string; bytes: number } | null>(null)
+const videoDone = ref<{
+  id: string
+  playUrl: string
+  bytes: number
+  s3Key: string
+  storageBackend: string
+  asrStatus: string
+  markdownSummary: string
+  recommendScenarios: string[]
+  embeddingIndexed: boolean
+} | null>(null)
 const videoFileInput = ref<HTMLInputElement | null>(null)
 
 // --- audio tab state ---
@@ -209,7 +220,9 @@ const previewKind = ref<'video' | 'audio'>('video')
 const previewUrl = ref('')
 const previewPrintableUrl = ref('')
 const previewError = ref('')
-const unpublishingId = ref('')
+const downloadingId = ref('')
+const confirmDeleteId = ref('')
+const deletingId = ref('')
 
 const kbCanSubmit = computed(() =>
   Boolean(kbFile.value && kbTitle.value.trim() && kbLicense.value.trim()),
@@ -607,6 +620,12 @@ async function onVideoUpload(): Promise<void> {
       id: result.item.id,
       playUrl: toCatalogMediaUrl(result.play_url),
       bytes: result.bytes,
+      s3Key: result.s3_key ?? '',
+      storageBackend: result.storage_backend ?? (result.s3_key ? 's3' : 'local'),
+      asrStatus: result.asr_status ?? '',
+      markdownSummary: result.markdown_summary ?? '',
+      recommendScenarios: Array.isArray(result.recommend_scenarios) ? result.recommend_scenarios : [],
+      embeddingIndexed: Boolean(result.embedding_indexed),
     }
     clearVideoFile()
     videoTitle.value = ''
@@ -818,11 +837,45 @@ async function probeRow(row: ShelfRow): Promise<void> {
   probeInputEl.value?.focus({ preventScroll: true })
 }
 
-async function unpublishRow(row: ShelfRow): Promise<void> {
-  if (!row.catalog || unpublishingId.value === row.id) return
-  unpublishingId.value = row.id
+async function downloadRow(row: ShelfRow): Promise<void> {
+  if (!row.catalog || downloadingId.value === row.id) return
+  downloadingId.value = row.id
+  shelfError.value = ''
   try {
-    await unpublishCatalogItem(row.id)
+    const res = await fetchCatalogDownloadUrl(row.id)
+    const href = toCatalogMediaUrl(res.download_url)
+    if (href) {
+      const link = document.createElement('a')
+      link.href = href
+      link.download = res.filename || `${row.id}.mp4`
+      link.target = '_blank'
+      link.rel = 'noopener'
+      document.body.appendChild(link)
+      link.click()
+      link.remove()
+    }
+  } catch (error) {
+    shelfError.value = t('admin.uploadCenter.errDownload', { msg: (error as AdminApiError).message })
+  } finally {
+    downloadingId.value = ''
+  }
+}
+
+function requestDeleteRow(row: ShelfRow): void {
+  confirmDeleteId.value = row.id
+}
+
+function cancelDeleteRow(): void {
+  confirmDeleteId.value = ''
+}
+
+async function confirmDeleteRow(row: ShelfRow): Promise<void> {
+  if (!row.catalog || deletingId.value === row.id) return
+  deletingId.value = row.id
+  shelfError.value = ''
+  try {
+    await deleteCatalogItem(row.id)
+    confirmDeleteId.value = ''
     if (previewingId.value === row.id) {
       previewingId.value = ''
       previewUrl.value = ''
@@ -830,9 +883,9 @@ async function unpublishRow(row: ShelfRow): Promise<void> {
     }
     await refreshAll()
   } catch (error) {
-    shelfError.value = t('admin.uploadCenter.errUnpublish', { msg: (error as AdminApiError).message })
+    shelfError.value = t('admin.uploadCenter.errDelete', { msg: (error as AdminApiError).message })
   } finally {
-    unpublishingId.value = ''
+    deletingId.value = ''
   }
 }
 
@@ -1228,6 +1281,46 @@ function catalogReviewTone(item: AdminCatalogItem): string {
 
           <template v-if="videoDone">
             <p class="ok-line">{{ t('admin.uploadCenter.video.doneLine', { mb: mb(videoDone.bytes) }) }}</p>
+            <div class="ingest-card" data-testid="video-ingest-card">
+              <p class="ingest-card-title">{{ t('admin.uploadCenter.video.ingestTitle') }}</p>
+              <dl class="ingest-meta">
+                <div class="ingest-meta-row">
+                  <dt>{{ t('admin.uploadCenter.video.storageLabel') }}</dt>
+                  <dd>
+                    <span class="tag" :class="videoDone.storageBackend === 's3' ? 'tag--green' : 'tag--blue'">
+                      {{ videoDone.storageBackend === 's3' ? t('admin.uploadCenter.video.storageS3') : t('admin.uploadCenter.video.storageLocal') }}
+                    </span>
+                    <span v-if="videoDone.s3Key" class="ingest-key cv-mono">{{ videoDone.s3Key }}</span>
+                  </dd>
+                </div>
+                <div v-if="videoDone.asrStatus" class="ingest-meta-row">
+                  <dt>{{ t('admin.uploadCenter.video.asrLabel') }}</dt>
+                  <dd>
+                    <span class="tag" :class="videoDone.asrStatus === 'ok' || videoDone.asrStatus === 'done' ? 'tag--green' : 'tag--amber'">
+                      {{ videoDone.asrStatus }}
+                    </span>
+                  </dd>
+                </div>
+                <div class="ingest-meta-row">
+                  <dt>{{ t('admin.uploadCenter.video.vectorLabel') }}</dt>
+                  <dd>
+                    <span class="tag" :class="videoDone.embeddingIndexed ? 'tag--green' : 'tag--amber'">
+                      {{ videoDone.embeddingIndexed ? t('admin.uploadCenter.video.vectorIndexed') : t('admin.uploadCenter.video.vectorPending') }}
+                    </span>
+                  </dd>
+                </div>
+              </dl>
+              <div v-if="videoDone.recommendScenarios.length > 0" class="ingest-scenarios">
+                <p class="ingest-sublabel">{{ t('admin.uploadCenter.video.scenariosLabel') }}</p>
+                <div class="ingest-chips">
+                  <span v-for="sc in videoDone.recommendScenarios" :key="sc" class="tag tag--blue">{{ sc }}</span>
+                </div>
+              </div>
+              <div v-if="videoDone.markdownSummary" class="ingest-markdown">
+                <p class="ingest-sublabel">{{ t('admin.uploadCenter.video.markdownLabel') }}</p>
+                <pre class="ingest-md-body">{{ videoDone.markdownSummary }}</pre>
+              </div>
+            </div>
             <video class="preview-player" :key="videoDone.playUrl" :src="videoDone.playUrl" controls autoplay muted playsinline preload="metadata"></video>
           </template>
         </div>
@@ -1471,6 +1564,16 @@ function catalogReviewTone(item: AdminCatalogItem): string {
                   {{ t('admin.uploadCenter.actionPreview') }}
                 </button>
                 <button
+                  v-if="row.kind === 'catalog' && row.catalog?.content_type !== 'article'"
+                  type="button"
+                  class="chip-button"
+                  :data-testid="`shelf-download-${row.id}`"
+                  :disabled="downloadingId === row.id"
+                  @click="downloadRow(row)"
+                >
+                  {{ t('admin.uploadCenter.actionDownload') }}
+                </button>
+                <button
                   v-if="row.kind === 'knowledge'"
                   type="button"
                   class="chip-button"
@@ -1488,15 +1591,36 @@ function catalogReviewTone(item: AdminCatalogItem): string {
                 >
                   {{ t('admin.articles.editAction') }}
                 </router-link>
-                <button
-                  v-if="row.kind === 'catalog'"
-                  type="button"
-                  class="chip-button chip-button--danger"
-                  :disabled="unpublishingId === row.id"
-                  @click="unpublishRow(row)"
-                >
-                  {{ t('admin.uploadCenter.actionUnpublish') }}
-                </button>
+                <template v-if="row.kind === 'catalog'">
+                  <template v-if="confirmDeleteId === row.id">
+                    <button
+                      type="button"
+                      class="chip-button chip-button--danger"
+                      :data-testid="`shelf-delete-confirm-${row.id}`"
+                      :disabled="deletingId === row.id"
+                      @click="confirmDeleteRow(row)"
+                    >
+                      {{ t('admin.uploadCenter.actionDeleteConfirm') }}
+                    </button>
+                    <button
+                      type="button"
+                      class="chip-button"
+                      @click="cancelDeleteRow"
+                    >
+                      {{ t('u.cancel') }}
+                    </button>
+                  </template>
+                  <button
+                    v-else
+                    type="button"
+                    class="chip-button chip-button--danger"
+                    :data-testid="`shelf-delete-${row.id}`"
+                    :disabled="deletingId === row.id"
+                    @click="requestDeleteRow(row)"
+                  >
+                    {{ t('admin.uploadCenter.actionDelete') }}
+                  </button>
+                </template>
               </td>
             </tr>
           </tbody>
@@ -1538,6 +1662,85 @@ function catalogReviewTone(item: AdminCatalogItem): string {
 .upload-center {
   display: grid;
   gap: 18px;
+}
+
+/* ---- video ingest result card (S3 / ASR / Markdown / vector) ---- */
+.ingest-card {
+  display: grid;
+  gap: 10px;
+  border: 1px solid var(--color-admin-border);
+  border-radius: 14px;
+  background: var(--color-admin-surface);
+  padding: 12px 14px;
+}
+
+.ingest-card-title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-admin-heading);
+}
+
+.ingest-meta {
+  margin: 0;
+  display: grid;
+  gap: 6px;
+}
+
+.ingest-meta-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ingest-meta-row dt {
+  font-size: 12px;
+  color: var(--color-admin-muted);
+  min-width: 72px;
+}
+
+.ingest-meta-row dd {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.ingest-key {
+  font-size: 11px;
+  color: var(--color-admin-muted);
+  word-break: break-all;
+}
+
+.ingest-sublabel {
+  margin: 0 0 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--color-admin-muted);
+}
+
+.ingest-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ingest-md-body {
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--color-admin-border);
+  border-radius: 10px;
+  background: var(--color-admin-bg);
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--color-admin-heading);
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 180px;
+  overflow-y: auto;
 }
 
 /* ---- top switch cards ---- */

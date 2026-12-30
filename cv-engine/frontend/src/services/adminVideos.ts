@@ -26,6 +26,13 @@ export interface VideoUploadResult {
   bytes: number
   item: CatalogVideoItem
   play_url: string
+  s3_key?: string | null
+  storage_backend?: string
+  poster_url?: string | null
+  asr_status?: string
+  markdown_summary?: string | null
+  recommend_scenarios?: string[]
+  embedding_indexed?: boolean
 }
 
 export interface PlayUrlResult {

@@ -126,6 +126,17 @@ export interface UnpublishResult {
   is_published: boolean
 }
 
+export interface CatalogDownloadUrlResult {
+  download_url: string
+  filename: string
+  expires_in_sec: number
+}
+
+export interface DeleteCatalogResult {
+  deleted: boolean
+  item_id: string
+}
+
 export type CatalogSectionFilter = 'all' | 'video_library' | 'audio_calm' | 'toolbox'
 
 export interface AdminCatalogShelf {
@@ -390,6 +401,16 @@ export function updateArticle(
 
 /** DELETE /admin/catalog/items/{id} — flips is_published; parent home hides it. */
 export function unpublishCatalogItem(itemId: string): Promise<UnpublishResult> {
+  return request(`/admin/catalog/items/${encodeURIComponent(itemId)}`, { method: 'DELETE' })
+}
+
+/** GET /admin/catalog/items/{id}/download-url — 15-min attachment download URL. */
+export function fetchCatalogDownloadUrl(itemId: string): Promise<CatalogDownloadUrlResult> {
+  return request(`/admin/catalog/items/${encodeURIComponent(itemId)}/download-url`)
+}
+
+/** DELETE /admin/catalog/items/{id} — hard-delete DB row, vector index & S3 upload. */
+export function deleteCatalogItem(itemId: string): Promise<DeleteCatalogResult> {
   return request(`/admin/catalog/items/${encodeURIComponent(itemId)}`, { method: 'DELETE' })
 }
 
