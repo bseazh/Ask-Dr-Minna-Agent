@@ -435,6 +435,7 @@ def create_video_item(
     summary_en: str = "",
     uploader_id: str | None = None,
     review_status: str = REVIEW_PENDING,
+    item_id: str | None = None,
 ) -> dict[str, Any]:
     """Persist an admin-uploaded video into media_catalog_items (dual-mode)."""
     code = category_code if category_code in _CATEGORY_LABELS_ZH else "emotion_behavior"
@@ -453,6 +454,7 @@ def create_video_item(
         summary_en=summary_en,
         uploader_id=uploader_id,
         review_status=review_status,
+        item_id=item_id,
     )
 
 
@@ -536,6 +538,7 @@ def create_catalog_item(
     summary_en: str = "",
     uploader_id: str | None = None,
     review_status: str = REVIEW_PENDING,
+    item_id: str | None = None,
 ) -> dict[str, Any]:
     """Persist one admin-uploaded catalog row, gated to pending review (WP3a C1).
 
@@ -546,9 +549,9 @@ def create_catalog_item(
     """
     from minna.shared.store import new_id
 
-    item_id = new_id("cat")
+    resolved_id = (item_id or "").strip() or new_id("cat")
     row_dict = {
-        "id": item_id,
+        "id": resolved_id,
         "school_id": school_id,
         "section": section,
         "category_code": category_code,
@@ -570,7 +573,7 @@ def create_catalog_item(
     with get_session_factory()() as session:
         session.add(
             MediaCatalogItem(
-                id=item_id,
+                id=resolved_id,
                 school_id=school_id,
                 section=section,
                 category_code=category_code,
@@ -625,6 +628,18 @@ def unpublish_item(item_id: str) -> dict[str, Any] | None:
         row.is_published = False
         session.commit()
         return _row_dict(row)
+
+
+def delete_item(item_id: str) -> dict[str, Any] | None:
+    """Hard-delete a catalog row from Postgres and return its prior snapshot."""
+    with get_session_factory()() as session:
+        row = session.get(MediaCatalogItem, item_id)
+        if row is None:
+            return None
+        snapshot = _row_dict(row)
+        session.delete(row)
+        session.commit()
+        return snapshot
 
 
 # ---------------------------------------------------------------------------
@@ -724,7 +739,7 @@ def create_article_item(
     with get_session_factory()() as session:
         session.add(
             MediaCatalogItem(
-                id=item_id,
+                id=resolved_id,
                 school_id=school_id,
                 section="article",
                 category_code="article",

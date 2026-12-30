@@ -28,7 +28,7 @@ from typing import Any
 import httpx
 from sqlalchemy import desc, or_, select
 
-from minna.db.models import ChatMessage, ChatSession, SessionReport
+from minna.db.models import ChatMessage, ChatSession, MediaCatalogItem, SessionReport
 from minna.db.session import get_session_factory
 from minna.domains.catalog.signing import PLAY_URL_TTL_SECONDS, sign_media_url
 
@@ -95,6 +95,37 @@ def normalize_locale(locale: str | None) -> str:
     if raw.lower().startswith("en"):
         return "en-US"
     return "zh-CN"
+
+
+def invalidate_cache() -> None:
+    """Immediately drop in-memory catalog & embedding caches after upload/delete."""
+    _CATALOG_CACHE.update({"path": "", "mtime": 0.0, "videos": []})
+    _EMBED_CACHE.update({"path": "", "mtime": 0.0, "vectors": {}, "model": DEFAULT_EMBED_MODEL})
+
+
+def _live_published_video_ids(school_id: str | None = None) -> set[str] | None:
+    """Fetch currently published & approved video_library IDs from Postgres.
+
+    Returns ``None`` if the DB is unavailable or has zero published video rows
+    (e.g. isolated unit tests without DB seeds), otherwise returns the live set
+    so unpublish/delete/approve takes effect immediately on recommendations.
+    """
+    try:
+        factory = get_session_factory()
+        with factory() as db:
+            stmt = select(MediaCatalogItem.id).where(
+                MediaCatalogItem.section == "video_library",
+                MediaCatalogItem.is_published.is_(True),
+                MediaCatalogItem.review_status == "approved",
+            )
+            if school_id:
+                stmt = stmt.where(
+                    (MediaCatalogItem.school_id == school_id) | (MediaCatalogItem.school_id.is_(None))
+                )
+            ids = {str(row) for row in db.scalars(stmt)}
+            return ids if ids else None
+    except Exception:
+        return None
 
 
 def load_video_catalog(path: str | None = None) -> list[dict[str, Any]]:
@@ -498,6 +529,15 @@ def recommend_videos(
     videos = catalog_override if catalog_override is not None else load_video_catalog()
     if not videos:
         return {"items": [], "query_summary": ""}
+
+    # Real-time publish/review gate: only recommend videos currently published
+    # and approved in Postgres media_catalog_items.
+    if catalog_override is None:
+        live_ids = _live_published_video_ids(school_id)
+        if live_ids is not None:
+            videos = [v for v in videos if str(v.get("video_id") or "") in live_ids]
+            if not videos:
+                return {"items": [], "query_summary": ""}
 
     if embeddings_override is not None:
         embeddings, embed_model = embeddings_override, DEFAULT_EMBED_MODEL

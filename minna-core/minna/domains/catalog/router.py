@@ -13,6 +13,7 @@ Endpoints:
 from __future__ import annotations
 
 import mimetypes
+import tempfile
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -21,10 +22,12 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
-from minna.domains.catalog import recommender, service
+from minna.domains.catalog import recommender, service, video_ingest
 from minna.domains.catalog.signing import (
     PLAY_URL_TTL_SECONDS,
     resolve_local_media_path,
+    s3_delete_object,
+    s3_upload_file,
     sign_media_url,
     storage_backend_mode,
     verify_media_signature,
@@ -269,9 +272,47 @@ def stream_signed_media(key: str, uid: str, exp: int, sig: str):
     return FileResponse(path, media_type=media_type, filename=path.name, content_disposition_type="inline")
 
 
+async def _stream_save_temp(
+    upload: UploadFile,
+    *,
+    allowed_exts: set[str],
+    max_bytes: int,
+    dest_dir: Path,
+    unsupported_code: str,
+    too_large_code: str,
+) -> tuple[Path, str, int]:
+    """Stream an upload to a temporary file, enforcing extension, size, and non-empty checks."""
+    ext = Path(upload.filename or "").suffix.lower()
+    if ext not in allowed_exts:
+        raise HTTPException(status_code=400, detail={"code": unsupported_code})
+    dest = dest_dir / f"upload{ext}"
+    total_bytes = 0
+    try:
+        with dest.open("wb") as out:
+            while True:
+                chunk = await upload.read(STREAM_CHUNK_BYTES)
+                if not chunk:
+                    break
+                total_bytes += len(chunk)
+                if total_bytes > max_bytes:
+                    raise HTTPException(status_code=413, detail={"code": too_large_code})
+                out.write(chunk)
+    except HTTPException:
+        dest.unlink(missing_ok=True)
+        raise
+    if total_bytes == 0:
+        dest.unlink(missing_ok=True)
+        raise HTTPException(status_code=400, detail={"code": "FILE_EMPTY"})
+    return dest, ext, total_bytes
+
+
+@router.post(
+    "/api/v1/admin/catalog/videos",
+    summary="管理后台：流式上传教学视频（别名路由）",
+)
 @router.post(
     "/api/v1/admin/catalog/videos/upload",
-    summary="管理后台：流式上传教学视频 MP4（支持 100MB+ 大文件），进入待审核队列（通过后家长可见）",
+    summary="管理后台：流式上传教学视频 MP4/MOV（支持 200MB 大文件，S3 + 自动 ASR/Markdown/向量入库）",
 )
 async def upload_catalog_video(
     file: UploadFile = File(...),
@@ -279,32 +320,109 @@ async def upload_catalog_video(
     title_zh: str = Form("育儿示范视频"),
     title_en: str = Form("Parenting Video"),
     duration_sec: int = Form(180),
+    auto_ingest: bool = Form(True),
     actor: ActorContext = Depends(require_roles(UserRole.UPLOADER, UserRole.OPS)),
 ):
-    """Stream-save an uploaded video and queue it for review (WP3a C1)."""
-    storage_key, total_bytes = await _stream_save(
-        file,
-        allowed_exts=VIDEO_EXTS,
-        max_bytes=VIDEO_MAX_BYTES,
-        storage_prefix="catalog/videos",
-        unsupported_code="UNSUPPORTED_VIDEO_FORMAT",
-        too_large_code="VIDEO_TOO_LARGE",
-    )
+    """Stream-save an uploaded video (S3 + ffprobe + poster + auto-ingest, or local fallback)."""
+    backend = storage_backend_mode()
+    upload_id = new_id("cat")
+    cover_key: str | None = None
+    ingest_result: dict = {
+        "asr_status": "skipped",
+        "markdown_summary": "",
+        "recommend_scenarios": [],
+        "embedding_indexed": False,
+        "title_zh": title_zh,
+        "title_en": title_en,
+        "summary_zh": "",
+        "summary_en": "",
+    }
+
+    if backend == "s3":
+        with tempfile.TemporaryDirectory(prefix="minna_vid_up_") as tmp_str:
+            tmp_dir = Path(tmp_str)
+            local_path, ext, total_bytes = await _stream_save_temp(
+                file,
+                allowed_exts=VIDEO_EXTS,
+                max_bytes=VIDEO_MAX_BYTES,
+                dest_dir=tmp_dir,
+                unsupported_code="UNSUPPORTED_VIDEO_FORMAT",
+                too_large_code="VIDEO_TOO_LARGE",
+            )
+            final_path = local_path
+            final_ext = ext
+            if ext == ".mov":
+                mp4_path = tmp_dir / f"{upload_id}.mp4"
+                if video_ingest.transcode_mov_to_mp4(local_path, mp4_path):
+                    final_path = mp4_path
+                    final_ext = ".mp4"
+                    total_bytes = final_path.stat().st_size
+
+            probed = video_ingest.probe_video_duration(final_path)
+            if probed:
+                duration_sec = probed
+
+            storage_key = f"uploads/videos/{upload_id}{final_ext}"
+            content_type = "video/mp4" if final_ext == ".mp4" else (mimetypes.guess_type(final_path.name)[0] or "video/mp4")
+            s3_upload_file(final_path, storage_key, content_type=content_type)
+
+            poster_path = tmp_dir / f"{upload_id}.jpg"
+            if video_ingest.extract_poster_jpeg(final_path, poster_path):
+                poster_key = f"uploads/_posters/{upload_id}.jpg"
+                s3_upload_file(poster_path, poster_key, content_type="image/jpeg")
+                cover_key = poster_key
+
+            if auto_ingest:
+                ingest_result = video_ingest.run_video_auto_ingest(
+                    video_id=upload_id,
+                    local_video_path=final_path,
+                    s3_key=storage_key,
+                    poster_s3_key=cover_key,
+                    filename=file.filename or f"{upload_id}{final_ext}",
+                    category_code=category_code,
+                    title_zh=title_zh,
+                    title_en=title_en,
+                    duration_sec=duration_sec,
+                    tmp_dir=tmp_dir,
+                )
+    else:
+        storage_key, total_bytes = await _stream_save(
+            file,
+            allowed_exts=VIDEO_EXTS,
+            max_bytes=VIDEO_MAX_BYTES,
+            storage_prefix="catalog/videos",
+            unsupported_code="UNSUPPORTED_VIDEO_FORMAT",
+            too_large_code="VIDEO_TOO_LARGE",
+        )
+
+    final_title_zh = title_zh.strip() if title_zh and title_zh.strip() != "育儿示范视频" else (ingest_result.get("title_zh") or title_zh)
+    final_title_en = title_en.strip() if title_en and title_en.strip() != "Parenting Video" else (ingest_result.get("title_en") or title_en)
     item = service.create_video_item(
         category_code=category_code,
-        title_zh=title_zh,
-        title_en=title_en,
+        title_zh=final_title_zh,
+        title_en=final_title_en,
         duration_sec=duration_sec,
         cos_key=storage_key,
+        cover_key=cover_key,
+        summary_zh=ingest_result.get("summary_zh") or "",
+        summary_en=ingest_result.get("summary_en") or "",
         school_id=actor.school_id,
         uploader_id=actor.user_id,
+        item_id=upload_id,
     )
     return {
         "uploaded": True,
         "bytes": total_bytes,
-        "item": service.serialize_item(item),
+        "item": service.serialize_item(item, media_user_id=actor.user_id),
         "review_status": item.get("review_status"),
         "play_url": _signed_link(storage_key, actor.user_id),
+        "poster_url": _signed_link(cover_key, actor.user_id) if cover_key else None,
+        "s3_key": storage_key if backend == "s3" else None,
+        "storage_backend": backend,
+        "asr_status": ingest_result.get("asr_status"),
+        "markdown_summary": ingest_result.get("markdown_summary"),
+        "recommend_scenarios": ingest_result.get("recommend_scenarios") or [],
+        "embedding_indexed": bool(ingest_result.get("embedding_indexed")),
     }
 
 
@@ -648,20 +766,57 @@ def get_parent_article(
     return {"article": entry}
 
 
-@router.delete(
-    "/api/v1/admin/catalog/items/{item_id}",
-    summary="管理后台：下架目录条目（is_published=False，家长端立即可见下架）",
+@router.get(
+    "/api/v1/admin/catalog/items/{item_id}/download-url",
+    summary="管理后台：签发 15 分钟有效的附件下载链接（S3 Content-Disposition: attachment）",
 )
-def takedown_catalog_item(
+def get_admin_catalog_download_url(
     item_id: str,
-    actor: ActorContext = Depends(require_roles(UserRole.OPS, UserRole.REVIEWER)),
+    actor: ActorContext = Depends(require_roles(UserRole.UPLOADER, UserRole.REVIEWER, UserRole.OPS)),
 ):
-    """Soft takedown: published=False synchronously, before the response is written."""
+    """Issue a 15-minute presigned download URL for a catalog item's media file."""
     item = service.get_item(item_id)
     if item is None:
         raise HTTPException(status_code=404, detail={"code": "CATALOG_ITEM_NOT_FOUND"})
-    service.unpublish_item(item_id)
+    storage_key = item.get("cos_key") or item.get("printable_cos_key")
+    if not storage_key:
+        raise HTTPException(status_code=404, detail={"code": "CATALOG_MEDIA_NOT_READY"})
+    filename = Path(storage_key).name or f"{item_id}.mp4"
+    url = sign_media_url(storage_key, actor.user_id, PLAY_URL_TTL_SECONDS, download_filename=filename)
     return {
+        "download_url": url,
+        "filename": filename,
+        "expires_in_sec": PLAY_URL_TTL_SECONDS,
+    }
+
+
+@router.delete(
+    "/api/v1/admin/catalog/items/{item_id}",
+    summary="管理后台：下架或硬删除目录条目（同步移除推荐索引与 uploads/ 下的 S3 对象）",
+)
+def takedown_catalog_item(
+    item_id: str,
+    hard: bool = False,
+    actor: ActorContext = Depends(require_roles(UserRole.OPS, UserRole.REVIEWER)),
+):
+    """Unpublish (default) or hard-delete (hard=true / ops) a catalog row and sync recommender."""
+    item = service.get_item(item_id)
+    if item is None:
+        raise HTTPException(status_code=404, detail={"code": "CATALOG_ITEM_NOT_FOUND"})
+    cos_key = str(item.get("cos_key") or "")
+    cover_key = str(item.get("cover_key") or "")
+    if hard and actor.role == UserRole.OPS:
+        service.delete_item(item_id)
+        if cos_key.startswith("uploads/"):
+            s3_delete_object(cos_key)
+        if cover_key.startswith("uploads/"):
+            s3_delete_object(cover_key)
+        video_ingest.remove_video_from_catalog_files(item_id)
+    else:
+        service.unpublish_item(item_id)
+        recommender.invalidate_cache()
+    return {
+        "deleted": True,
         "taken_down": True,
         "item_id": item_id,
         "section": item.get("section"),

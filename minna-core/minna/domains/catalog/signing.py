@@ -182,11 +182,62 @@ def _s3_signing_key(secret_key: str, date_stamp: str, region: str, service: str 
     return _hmac_sha256(k_service, "aws4_request")
 
 
+def _s3_client():
+    import boto3
+    from botocore.config import Config
+
+    _bucket, region, access_key, secret_key, session_token = _s3_credentials()
+    kwargs: dict[str, Any] = {
+        "region_name": region,
+        "endpoint_url": f"https://s3.{region}.amazonaws.com",
+        "config": Config(signature_version="s3v4", s3={"addressing_style": "virtual"}),
+    }
+    if access_key and secret_key:
+        kwargs["aws_access_key_id"] = access_key
+        kwargs["aws_secret_access_key"] = secret_key
+        if session_token:
+            kwargs["aws_session_token"] = session_token
+    return boto3.client("s3", **kwargs)
+
+
+def s3_upload_file(local_path: Path, storage_key: str, content_type: str = "application/octet-stream") -> str:
+    """Upload a local file to S3_BUCKET using EC2 IAM role or configured keys."""
+    bucket, _region, _ak, _sk, _st = _s3_credentials()
+    if not bucket:
+        raise RuntimeError("S3_BUCKET is not configured")
+    clean_key = storage_key.lstrip("/")
+    client = _s3_client()
+    client.upload_file(
+        str(local_path),
+        bucket,
+        clean_key,
+        ExtraArgs={"ContentType": content_type},
+    )
+    return clean_key
+
+
+def s3_delete_object(storage_key: str) -> bool:
+    """Delete an S3 object ONLY under the ``uploads/`` prefix (keeps ``raw/`` archive immutable)."""
+    clean_key = (storage_key or "").lstrip("/")
+    if not clean_key.startswith("uploads/"):
+        return False
+    bucket, _region, _ak, _sk, _st = _s3_credentials()
+    if not bucket or not _boto3_available():
+        return False
+    try:
+        client = _s3_client()
+        client.delete_object(Bucket=bucket, Key=clean_key)
+        return True
+    except Exception:
+        return False
+
+
 def s3_presigned_get_url(
     storage_key: str,
     ttl: int = PLAY_URL_TTL_SECONDS,
     *,
     now: datetime | None = None,
+    download_filename: str | None = None,
 ) -> str:
     """Build an AWS S3 SigV4 presigned GET URL.
 
@@ -202,18 +253,14 @@ def s3_presigned_get_url(
 
     # Prefer boto3 when no static env keys are provided (EC2 IAM role / IMDSv2).
     if now is None and (not access_key or not secret_key) and _boto3_available():
-        import boto3
-        from botocore.config import Config
-
-        client = boto3.client(
-            "s3",
-            region_name=region,
-            endpoint_url=f"https://s3.{region}.amazonaws.com",
-            config=Config(signature_version="s3v4", s3={"addressing_style": "virtual"}),
-        )
+        client = _s3_client()
+        params: dict[str, Any] = {"Bucket": bucket, "Key": clean_key}
+        if download_filename:
+            safe_name = download_filename.replace('"', "")
+            params["ResponseContentDisposition"] = f'attachment; filename="{safe_name}"'
         return client.generate_presigned_url(
             "get_object",
-            Params={"Bucket": bucket, "Key": clean_key},
+            Params=params,
             ExpiresIn=expires,
         )
 
@@ -232,6 +279,9 @@ def s3_presigned_get_url(
         ("X-Amz-Expires", str(expires)),
         ("X-Amz-SignedHeaders", "host"),
     ]
+    if download_filename:
+        safe_name = download_filename.replace('"', "")
+        params.append(("response-content-disposition", f'attachment; filename="{safe_name}"'))
     if session_token:
         params.append(("X-Amz-Security-Token", session_token))
     params.sort(key=lambda item: item[0])
@@ -256,13 +306,15 @@ def sign_media_url(
     storage_key: str | None,
     user_id: str,
     ttl: int = PLAY_URL_TTL_SECONDS,
+    *,
+    download_filename: str | None = None,
 ) -> str | None:
     """Issue a signed playback/download URL using the active storage backend."""
     if not storage_key:
         return None
     mode = storage_backend_mode()
     if mode == "s3":
-        return s3_presigned_get_url(storage_key, ttl)
+        return s3_presigned_get_url(storage_key, ttl, download_filename=download_filename)
     if mode == "cos":
         return cos_presigned_get_url(storage_key, ttl)
     return local_media_url(storage_key, user_id, ttl)
