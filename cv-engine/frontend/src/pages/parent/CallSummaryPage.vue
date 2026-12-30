@@ -38,6 +38,7 @@ import {
   type RecommendedVideoItem,
 } from '../../services/catalog'
 import { storedVoiceLanguage } from '../../constants/voiceLanguages'
+import { clearCallTranscriptSummary, loadCallTranscriptSummary } from '../../utils/sessionLaunchState'
 
 type SaveState = 'idle' | 'saving' | 'error'
 type LoadState = 'loading' | 'ready' | 'error'
@@ -179,6 +180,7 @@ async function confirmSave(): Promise<void> {
     // The reference plan card has ONE line: it becomes the plan detail, and
     // the API's required 40-char title is derived from the same line.
     await savePlan(sessionId.value, line.slice(0, 40), line, true)
+    if (sessionId.value) clearCallTranscriptSummary(sessionId.value)
     void router.replace('/parent/plan')
   } catch (error) {
     saveState.value = 'error'
@@ -188,10 +190,12 @@ async function confirmSave(): Promise<void> {
 
 function skipSaving(): void {
   // Declined path: nothing is sent to the API at all.
+  if (sessionId.value) clearCallTranscriptSummary(sessionId.value)
   void router.replace('/parent')
 }
 
 function goHome(): void {
+  if (sessionId.value) clearCallTranscriptSummary(sessionId.value)
   void router.push('/parent')
 }
 
@@ -226,13 +230,15 @@ function closeVideo(): void {
 }
 
 async function loadRecommendations(): Promise<void> {
-  if (!sessionId.value && !conversationId.value && !recQuery.value) return
+  const stashedTranscript = sessionId.value ? loadCallTranscriptSummary(sessionId.value) : ''
+  const effectiveQuery = recQuery.value || stashedTranscript
+  if (!sessionId.value && !conversationId.value && !effectiveQuery) return
   recLoading.value = true
   try {
     const res = await fetchRecommendedVideos({
       session_id: sessionId.value || null,
       conversation_id: conversationId.value || null,
-      query: recQuery.value || null,
+      query: effectiveQuery || null,
       locale: locale.value,
       voice_language: storedVoiceLanguage(),
       limit: 3,

@@ -131,3 +131,25 @@ export function clearSessionLaunchState(sessionId: string): void {
   if (!storage || !sessionId) return
   storage.removeItem(storageKey(sessionId))
 }
+
+const TRANSCRIPT_PREFIX = 'cyberverse.call.transcript.'
+const MAX_TRANSCRIPT_CHARS = 1500
+
+export function saveCallTranscriptSummary(sessionId: string, transcript: string): void {
+  const storage = getSessionStorage()
+  const trimmed = transcript.trim()
+  if (!storage || !sessionId || !trimmed) return
+  storage.setItem(`${TRANSCRIPT_PREFIX}${sessionId}`, trimmed.slice(0, MAX_TRANSCRIPT_CHARS))
+}
+
+export function loadCallTranscriptSummary(sessionId: string): string {
+  const storage = getSessionStorage()
+  if (!storage || !sessionId) return ''
+  return (storage.getItem(`${TRANSCRIPT_PREFIX}${sessionId}`) || '').trim()
+}
+
+export function clearCallTranscriptSummary(sessionId: string): void {
+  const storage = getSessionStorage()
+  if (!storage || !sessionId) return
+  storage.removeItem(`${TRANSCRIPT_PREFIX}${sessionId}`)
+}

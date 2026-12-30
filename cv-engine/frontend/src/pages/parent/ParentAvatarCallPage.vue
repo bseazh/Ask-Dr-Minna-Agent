@@ -32,6 +32,7 @@ import { getMyLedger, getMyQueueStatus } from '../../services/sessionHooks'
 import {
   clearSessionLaunchState,
   loadSessionLaunchState,
+  saveCallTranscriptSummary,
   type BaiduXilingSessionConfig,
   type SessionLaunchState,
 } from '../../utils/sessionLaunchState'
@@ -550,6 +551,14 @@ let ended = false
 async function endCall() {
   if (ended) return
   ended = true
+  const transcriptSummary = logTurns.value
+    .map(turn => `${turn.role === 'parent' ? '家长' : 'Dr Minna'}: ${turn.content.trim()}`)
+    .filter(Boolean)
+    .join('\n')
+  const convId = launchState.value?.conversation_id?.trim() || ''
+  if (sessionId.value && transcriptSummary) {
+    saveCallTranscriptSummary(sessionId.value, transcriptSummary)
+  }
   lk.stop()
   chatDisconnect()
   stopLedgerWatchers()
@@ -564,6 +573,7 @@ async function endCall() {
     path: '/parent/call-summary',
     query: {
       session_id: sessionId.value,
+      ...(convId ? { conversation_id: convId } : {}),
       duration_seconds: String(durationSeconds),
     },
   })

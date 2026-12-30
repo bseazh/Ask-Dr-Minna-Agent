@@ -1,8 +1,11 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import {
   buildSessionLaunchState,
+  clearCallTranscriptSummary,
   clearSessionLaunchState,
+  loadCallTranscriptSummary,
   loadSessionLaunchState,
+  saveCallTranscriptSummary,
   saveSessionLaunchState,
   type SessionLaunchState,
 } from '../../src/utils/sessionLaunchState'
@@ -105,5 +108,12 @@ describe('save / load / clear round-trip', () => {
     saveSessionLaunchState(state)
     const loaded = loadSessionLaunchState('s-9')
     expect(loaded?.avatar_provider).toBe('anam_sfu')
+  })
+
+  it('stashes and clears call transcript summary for post-call recommendations', () => {
+    saveCallTranscriptSummary('s-adhd', '家长: 孩子有 ADHD 注意力不集中怎么办？\nDr Minna: 我很理解你的担心。')
+    expect(loadCallTranscriptSummary('s-adhd')).toContain('ADHD')
+    clearCallTranscriptSummary('s-adhd')
+    expect(loadCallTranscriptSummary('s-adhd')).toBe('')
   })
 })
