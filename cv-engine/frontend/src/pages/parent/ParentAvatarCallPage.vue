@@ -667,8 +667,10 @@ onUnmounted(() => {
         <span class="call-timer-text">{{ t('parent.avatarCall.minutesPill', { time: remainingBadge }) }}</span>
       </div>
 
-      <!-- Big rounded portrait stage (m06: 2:3 portrait / d09: wide). -->
-      <section class="stage-card">
+      <!-- Big rounded portrait stage (m06: 2:3 portrait / d09: wide; Anam SFU
+           streams 768x1152 2:3 portrait so keep a centered 2:3 portrait stage
+           on desktop too, preventing cover-zoom face cropping). -->
+      <section class="stage-card" :class="{ 'stage-card--portrait': isAnamSfu }">
         <div class="stage-screen">
           <video
             v-if="isAnamSfu"
@@ -1005,10 +1007,10 @@ onUnmounted(() => {
 .stage-video {
   width: 100%;
   height: 100%;
-  object-fit: cover;
-  object-position: 50% 18%;
+  object-fit: contain;
+  object-position: center center;
   display: block;
-  background: #000;
+  background: var(--color-stage);
 }
 
 /* F22: corner badge on the avatar picture (NFR-C-02 「AI 生成」角标). */
@@ -1603,6 +1605,19 @@ onUnmounted(() => {
   .stage-screen {
     aspect-ratio: 1197 / 612;
     max-height: none;
+  }
+
+  /* Anam SFU streams 768x1152 (2:3 portrait): keep a centered 2:3 portrait
+     stage on desktop so full head, face, mouth, and shoulders stay visible
+     above the controls with zero cover-zoom cropping and zero distortion. */
+  .stage-card--portrait {
+    width: min(440px, calc(62vh * 2 / 3));
+    margin: 14px auto 0;
+  }
+
+  .stage-card--portrait .stage-screen {
+    aspect-ratio: 2 / 3;
+    max-height: 62vh;
   }
 
   /* The timer pill owns the stage's top-right (d09); the F22 AI 生成 tag
