@@ -21,7 +21,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
-from minna.domains.catalog import service
+from minna.domains.catalog import recommender, service
 from minna.domains.catalog.signing import (
     PLAY_URL_TTL_SECONDS,
     resolve_local_media_path,
@@ -30,7 +30,7 @@ from minna.domains.catalog.signing import (
     verify_media_signature,
 )
 from minna.shared.contracts import ActorContext, UserRole
-from minna.shared.deps import get_store, require_consented_parent, require_roles
+from minna.shared.deps import get_current_actor, get_store, require_consented_parent, require_roles
 from minna.shared.ledger import resolve_balance_seconds
 from minna.shared.store import StateStore, new_id
 
@@ -129,6 +129,56 @@ class SignedPlayUrlResponse(BaseModel):
     expires_in_sec: int
     expires_at: str
     storage_backend: str
+
+
+class VideoRecommendRequest(BaseModel):
+    session_id: str | None = None
+    conversation_id: str | None = None
+    query: str | None = None
+    locale: str = "zh-CN"
+    voice_language: str | None = None
+    limit: int = 3
+
+
+class RecommendedVideoItem(BaseModel):
+    id: str
+    title_zh: str
+    title_tw: str
+    title_en: str
+    category_code: str
+    duration_seconds: int
+    language: str
+    language_fallback: bool
+    reason: str
+    cover_url: str | None = None
+    play_url: str
+
+
+class VideoRecommendResponse(BaseModel):
+    items: list[RecommendedVideoItem]
+    query_summary: str
+
+
+@router.post(
+    "/api/v1/catalog/recommend",
+    summary="通话后相关视频推荐（三层混合召回 + 跨语种普通话兜底 + fail-closed）",
+    response_model=VideoRecommendResponse,
+)
+def recommend_catalog_videos(
+    body: VideoRecommendRequest,
+    actor: ActorContext = Depends(get_current_actor),
+):
+    """Recommend 0-3 relevant Dr. Minna videos based on the parent's session or query."""
+    return recommender.recommend_videos(
+        user_id=actor.user_id,
+        school_id=actor.school_id,
+        session_id=body.session_id,
+        conversation_id=body.conversation_id,
+        query=body.query,
+        locale=body.locale,
+        voice_language=body.voice_language,
+        limit=body.limit,
+    )
 
 
 @router.get(
