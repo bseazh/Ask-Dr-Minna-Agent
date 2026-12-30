@@ -31,7 +31,6 @@ import {
 
 const router = useRouter()
 const { locale, t } = useI18n()
-const zh = computed(() => locale.value.startsWith('zh'))
 
 const POLL_INTERVAL_MS = 5000
 
@@ -103,7 +102,8 @@ async function pollAdmit() {
     if (admitted.status === 'degraded_audio') {
       stopPolling()
       degraded.value = true
-      degradedCopy.value = zh.value ? admitted.copy_zh || t('parent.prep.degradedFallback') : t('parent.prep.degradedFallback')
+      degradedCopy.value =
+        locale.value === 'zh-CN' ? admitted.copy_zh || t('parent.prep.degradedFallback') : t('parent.prep.degradedFallback')
       return
     }
     if (admitted.status === 'queued') {

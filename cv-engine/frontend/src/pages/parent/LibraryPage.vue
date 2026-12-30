@@ -84,6 +84,17 @@ interface CategoryEntry {
   count: number
 }
 
+const CATEGORY_LABEL_KEYS: Record<string, string> = {
+  emotion_behavior: 'parent.home.catEmotion',
+  adhd_attention: 'parent.home.catAdhd',
+  autism_spectrum: 'parent.home.catAutism',
+  learning_difficulty: 'parent.home.catLearning',
+  screens_games: 'parent.home.catScreens',
+  family_relation: 'parent.home.catFamily',
+  school_issues: 'parent.home.catSchool',
+  adolescence: 'parent.home.catAdolescence',
+}
+
 const categories = computed<CategoryEntry[]>(() => {
   const items = catalog.value?.video_library ?? []
   const order = catalog.value?.video_category_order ?? []
@@ -94,9 +105,13 @@ const categories = computed<CategoryEntry[]>(() => {
     const sample = items.find(candidate => candidate.category_code === code)
     if (sample) {
       seen.add(code)
+      const labelKey = CATEGORY_LABEL_KEYS[code]
+      const label = labelKey
+        ? t(labelKey).replace(/\n/g, zh.value ? '' : ' ')
+        : sample.category_label_zh || code
       list.push({
         code,
-        label: sample.category_label_zh || code,
+        label,
         count: items.filter(item => item.category_code === code).length,
       })
     }

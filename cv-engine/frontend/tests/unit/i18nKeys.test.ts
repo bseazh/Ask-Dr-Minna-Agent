@@ -166,6 +166,17 @@ describe('i18n trilingual key parity (F23 ①)', () => {
       expect(empties, locale).toEqual([])
     }
   })
+
+  it('contains zero untranslated CJK characters in en-US messages', () => {
+    const enNode = block('en-US')
+    const cjk = /[\u4e00-\u9fff]/
+    const leaks = leafPaths(enNode).filter((path) => {
+      let value: unknown = enNode
+      for (const part of path.split('.')) value = (value as MsgNode)[part]
+      return typeof value === 'string' && cjk.test(value)
+    })
+    expect(leaks, 'en-US keys containing CJK characters').toEqual([])
+  })
 })
 
 describe('yue speaker UI fallback vs voice pin (F23 ③, frontend half)', () => {

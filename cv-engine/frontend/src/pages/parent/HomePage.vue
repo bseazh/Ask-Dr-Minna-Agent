@@ -59,7 +59,9 @@ const errorMessage = ref('')
 
 const remaining = computed(() => remainingMinutes(catalog.value?.remaining_seconds ?? 0))
 const ruleNote = computed(() =>
-  zh.value ? catalog.value?.billing_rule_note_zh || t('parent.home.minuteRule') : t('parent.home.minuteRule'),
+  locale.value === 'zh-CN'
+    ? catalog.value?.billing_rule_note_zh || t('parent.home.minuteRule')
+    : t('parent.home.minuteRule'),
 )
 
 // 视口断点与 App.vue / ParentHeader 同源（<1280 移动版式），决定 hero 用

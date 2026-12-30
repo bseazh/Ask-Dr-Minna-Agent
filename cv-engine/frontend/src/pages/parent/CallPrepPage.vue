@@ -43,7 +43,6 @@ import {
 
 const router = useRouter()
 const { locale, t } = useI18n()
-const zh = computed(() => locale.value.startsWith('zh'))
 
 const preparing = ref(false)
 const selectedLanguage = ref<VoiceLanguage>(storedVoiceLanguage())
@@ -126,7 +125,8 @@ async function startCall() {
       // The backend copy is Simplified Chinese only (copy_zh); Chinese locales
       // show it verbatim (prototype wording wins), other locales fall back to
       // the i18n text so the fallback never becomes a dead end.
-      degradedCopy.value = zh.value ? admitted.copy_zh || t('parent.prep.degradedFallback') : t('parent.prep.degradedFallback')
+      degradedCopy.value =
+        locale.value === 'zh-CN' ? admitted.copy_zh || t('parent.prep.degradedFallback') : t('parent.prep.degradedFallback')
       return
     }
     if (admitted.status === 'queued') {

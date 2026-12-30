@@ -39,7 +39,7 @@ import { fetchHomeCatalog, fetchPlayUrl, toMediaUrl } from '../../services/catal
 
 const router = useRouter()
 const route = useRoute()
-const { t } = useI18n()
+const { locale, t } = useI18n()
 
 const sessionId = computed(() => route.params.id as string)
 
@@ -472,19 +472,27 @@ async function toggleOutputMute() {
 
 // --- in-call toolbox drawer --------------------------------------------------
 const toolboxOpen = ref(false)
-const toolboxItems = ref<{ id: string; title: string }[]>([])
+const toolboxRawItems = ref<{ id: string; title_zh: string; title_en: string }[]>([])
+const toolboxItems = computed(() => {
+  const isZh = locale.value.startsWith('zh')
+  return toolboxRawItems.value.map(item => ({
+    id: item.id,
+    title: isZh ? item.title_zh || item.title_en || item.id : item.title_en || item.title_zh || item.id,
+  }))
+})
 const toolboxBusyId = ref('')
 const toolboxNote = ref('')
 
 async function loadToolbox() {
   try {
     const home = await fetchHomeCatalog()
-    toolboxItems.value = home.toolbox.map(item => ({
+    toolboxRawItems.value = home.toolbox.map(item => ({
       id: item.id,
-      title: item.title_zh || item.title_en || item.id,
+      title_zh: item.title_zh,
+      title_en: item.title_en,
     }))
   } catch {
-    toolboxItems.value = []
+    toolboxRawItems.value = []
   }
 }
 
@@ -998,6 +1006,7 @@ onUnmounted(() => {
   width: 100%;
   height: 100%;
   object-fit: cover;
+  object-position: 50% 18%;
   display: block;
   background: #000;
 }
