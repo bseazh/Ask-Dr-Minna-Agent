@@ -15,6 +15,17 @@
 | 开放端口 (`0.0.0.0/0`) | TCP `22, 80, 443, 7881`；UDP `7882, 50000-50200` |
 | 正式域名 | `https://minna-hk.hehaizhao.site/`（DNSPod `A` 记录 `minna-hk -> 95.40.145.70`，`RecordId: 2505161032`） |
 | 密钥文件（本机） | `/Users/Apple/Documents/Project/Ask-Dr-Minna-Agent/000-Assets/客户资料/网站账号/sprouts-hk-key.pem`（权限 `0600`） |
+| S3 视频存储桶 | `ask-dr-minna-videos-hk-186969931904`（`ap-east-1`，私有桶、Block Public Access、SSE-S3 AES256、CORS 允许 `minna-hk.hehaizhao.site`） |
+| EC2 IAM 角色 | `minna-hk-s3-videos-role` / Instance Profile `minna-hk-s3-videos-profile`（最小权限，仅限上述 S3 桶读写与预签名，EC2 无需静态 AWS 密钥） |
+
+### 1.1 S3 视频库前缀结构（`s3://ask-dr-minna-videos-hk-186969931904/`）
+
+- `raw/01 Emotions and resilience/` … `raw/13 Founder and brand/`：13 个已分类主题目录（188 条视频）
+- `raw/_Root_Unsorted/`：根目录未归类/长版原始视频（34 条视频）
+- `raw/_Posters/<sha1_12>.jpg`：222 张 480px 宽 JPEG 视频封面缩略图
+- `raw/_Index/`：原始索引表（`Ask Dr Minna video index.xlsx`、`Draft Markdown/`、`Working files/`）
+- `raw/media_probe.json`：`ffprobe` 全量视频元数据（时长、分辨率、编码、封面路径）
+- `raw/videos_catalog.json`：统一编目与 8 分类映射清单（由视频编目流水线产出）
 
 ## 2. SSH 登录与云 CLI 常用命令
 
