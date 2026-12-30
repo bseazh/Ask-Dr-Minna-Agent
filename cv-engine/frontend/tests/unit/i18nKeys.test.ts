@@ -115,9 +115,11 @@ const PINNED_LEAF_COUNTS: Record<(typeof LOCALES)[number], number> = {
   // Admin video S3 upload + ASR/MD/embedding + download/delete (2026-12-30):
   //   +10 admin.uploadCenter.video.* + 5 admin.uploadCenter.{actionDownload,
   //   actionDelete,actionDeleteConfirm,errDownload,errDelete} → 1203 + 15 = 1218.
-  'zh-CN': 1218,
-  'en-US': 1218,
-  'zh-TW': 1218,
+  // Avatar call hangup button copy (2026-12-31): +1 parent.avatarCall.hangup
+  //   (挂断 / 掛斷 / Hang up) → 1218 + 1 = 1219.
+  'zh-CN': 1219,
+  'en-US': 1219,
+  'zh-TW': 1219,
 }
 
 /** Dot-joined paths of every leaf (non-object) value, e.g. `chat.task.status.running`. */

@@ -858,7 +858,7 @@ onUnmounted(() => {
           :title="t('parent.avatarCall.endCall')"
           @click="endCall"
         >
-          {{ t('parent.avatarCall.backHome') }}
+          {{ t('parent.avatarCall.hangup') }}
         </button>
       </div>
 
