@@ -24,9 +24,8 @@ from pydantic import BaseModel
 from minna.domains.catalog import service
 from minna.domains.catalog.signing import (
     PLAY_URL_TTL_SECONDS,
-    cos_presigned_get_url,
-    local_media_url,
     resolve_local_media_path,
+    sign_media_url,
     storage_backend_mode,
     verify_media_signature,
 )
@@ -158,11 +157,7 @@ def get_home_catalog(
 
 
 def _signed_link(storage_key: str | None, user_id: str) -> str | None:
-    if not storage_key:
-        return None
-    if storage_backend_mode() == "cos":
-        return cos_presigned_get_url(storage_key, PLAY_URL_TTL_SECONDS)
-    return local_media_url(storage_key, user_id, PLAY_URL_TTL_SECONDS)
+    return sign_media_url(storage_key, user_id, PLAY_URL_TTL_SECONDS)
 
 
 @router.get(

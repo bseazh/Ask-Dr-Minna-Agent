@@ -377,18 +377,11 @@ def serialize_item(item: dict[str, Any], media_user_id: str | None = None) -> di
     """
     from minna.domains.catalog.signing import (
         PLAY_URL_TTL_SECONDS,
-        cos_presigned_get_url,
-        local_media_url,
-        storage_backend_mode,
+        sign_media_url,
     )
 
     cover_key = item.get("cover_key")
-    cover_url = None
-    if cover_key and media_user_id:
-        if storage_backend_mode() == "cos":
-            cover_url = cos_presigned_get_url(cover_key, PLAY_URL_TTL_SECONDS)
-        else:
-            cover_url = local_media_url(cover_key, media_user_id, PLAY_URL_TTL_SECONDS)
+    cover_url = sign_media_url(cover_key, media_user_id, PLAY_URL_TTL_SECONDS) if (cover_key and media_user_id) else None
     return {
         "id": item["id"],
         "section": item.get("section") or "",

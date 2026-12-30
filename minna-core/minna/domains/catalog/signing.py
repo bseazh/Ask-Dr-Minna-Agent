@@ -1,6 +1,6 @@
 """Short-lived signed media links for catalog playback/download (Spec 04 Step 2).
 
-Dual-mode, selected by ``STORAGE_BACKEND`` at call time:
+Multi-backend, selected by ``STORAGE_BACKEND`` (or ``MINNA_MEDIA_STORAGE``) at call time:
 
 - ``local`` (default) -> HMAC-SHA256 token bound to (storage_key, user_id, exp)
   consumed by ``GET /api/v1/catalog/media``. The browser hits this URL directly
@@ -9,6 +9,9 @@ Dual-mode, selected by ``STORAGE_BACKEND`` at call time:
 - ``cos``   -> real Tencent COS XML-API presigned GET URL (Spec 04 redline #3:
   originals live in private storage and are only reachable through a 15-minute
   link). Degrades to ``local`` automatically when COS_* env is missing.
+- ``s3``    -> real AWS S3 SigV4 (``AWS4-HMAC-SHA256``) presigned GET URL
+  (pure-Python stdlib, no boto3 required, default region ``ap-east-1``).
+  Degrades to ``local`` automatically when S3_* / AWS_* creds are missing.
 
 Links never touch the minute ledger: browsing is always free (Spec 04 redline).
 """
@@ -18,6 +21,7 @@ import hashlib
 import hmac
 import os
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote, urlencode
@@ -36,12 +40,35 @@ def signing_secret() -> str:
     return _env("MINNA_MEDIA_SIGNING_SECRET", _DEFAULT_SIGNING_SECRET)
 
 
+def _s3_credentials() -> tuple[str, str, str, str, str]:
+    bucket = _env("S3_BUCKET")
+    region = _env("S3_REGION") or _env("AWS_REGION") or "ap-east-1"
+    access_key = _env("S3_ACCESS_KEY_ID") or _env("AWS_ACCESS_KEY_ID")
+    secret_key = _env("S3_SECRET_ACCESS_KEY") or _env("AWS_SECRET_ACCESS_KEY")
+    session_token = _env("S3_SESSION_TOKEN") or _env("AWS_SESSION_TOKEN")
+    return bucket, region, access_key, secret_key, session_token
+
+
+def _boto3_available() -> bool:
+    try:
+        import boto3  # noqa: F401
+        return True
+    except ImportError:
+        return False
+
+
 def storage_backend_mode() -> str:
-    """``cos`` only when selected *and* fully credentialed, else ``local``."""
-    if _env("STORAGE_BACKEND", "local") != "cos":
+    """``s3`` or ``cos`` only when selected *and* usable, else ``local``."""
+    requested = (_env("STORAGE_BACKEND") or _env("MINNA_MEDIA_STORAGE") or "local").lower()
+    if requested == "s3":
+        bucket, _region, access_key, secret_key, _token = _s3_credentials()
+        if bucket and ((access_key and secret_key) or _boto3_available()):
+            return "s3"
         return "local"
-    if _env("COS_BUCKET") and _env("COS_SECRET_ID") and _env("COS_SECRET_KEY"):
-        return "cos"
+    if requested == "cos":
+        if _env("COS_BUCKET") and _env("COS_SECRET_ID") and _env("COS_SECRET_KEY"):
+            return "cos"
+        return "local"
     return "local"
 
 
@@ -138,3 +165,104 @@ def cos_presigned_get_url(storage_key: str, ttl: int = PLAY_URL_TTL_SECONDS) -> 
         }
     )
     return f"https://{bucket}.cos.{region}.myqcloud.com/{quote(storage_key)}?{query}"
+
+
+# ---------------------------------------------------------------------------
+# S3 mode: AWS Signature Version 4 presigned GET (pure Python, no boto3)
+# ---------------------------------------------------------------------------
+
+def _hmac_sha256(key: bytes, msg: str) -> bytes:
+    return hmac.new(key, msg.encode("utf-8"), hashlib.sha256).digest()
+
+
+def _s3_signing_key(secret_key: str, date_stamp: str, region: str, service: str = "s3") -> bytes:
+    k_date = _hmac_sha256(("AWS4" + secret_key).encode("utf-8"), date_stamp)
+    k_region = _hmac_sha256(k_date, region)
+    k_service = _hmac_sha256(k_region, service)
+    return _hmac_sha256(k_service, "aws4_request")
+
+
+def s3_presigned_get_url(
+    storage_key: str,
+    ttl: int = PLAY_URL_TTL_SECONDS,
+    *,
+    now: datetime | None = None,
+) -> str:
+    """Build an AWS S3 SigV4 presigned GET URL.
+
+    Uses ``boto3`` with the regional virtual-hosted endpoint (required for opt-in
+    regions like ``ap-east-1``) when static keys are absent so EC2 IAM instance
+    profiles (IMDSv2) work automatically with zero static secrets; falls back to
+    pure-Python stdlib SigV4 when static keys are configured or ``boto3`` is not
+    installed.
+    """
+    bucket, region, access_key, secret_key, session_token = _s3_credentials()
+    expires = max(1, min(604800, int(ttl)))
+    clean_key = storage_key.lstrip("/")
+
+    # Prefer boto3 when no static env keys are provided (EC2 IAM role / IMDSv2).
+    if now is None and (not access_key or not secret_key) and _boto3_available():
+        import boto3
+        from botocore.config import Config
+
+        client = boto3.client(
+            "s3",
+            region_name=region,
+            endpoint_url=f"https://s3.{region}.amazonaws.com",
+            config=Config(signature_version="s3v4", s3={"addressing_style": "virtual"}),
+        )
+        return client.generate_presigned_url(
+            "get_object",
+            Params={"Bucket": bucket, "Key": clean_key},
+            ExpiresIn=expires,
+        )
+
+    ts = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    amz_date = ts.strftime("%Y%m%dT%H%M%SZ")
+    date_stamp = ts.strftime("%Y%m%d")
+
+    host = f"{bucket}.s3.{region}.amazonaws.com"
+    canonical_uri = "/" + quote(clean_key, safe="/-_.~")
+    credential_scope = f"{date_stamp}/{region}/s3/aws4_request"
+
+    params: list[tuple[str, str]] = [
+        ("X-Amz-Algorithm", "AWS4-HMAC-SHA256"),
+        ("X-Amz-Credential", f"{access_key}/{credential_scope}"),
+        ("X-Amz-Date", amz_date),
+        ("X-Amz-Expires", str(expires)),
+        ("X-Amz-SignedHeaders", "host"),
+    ]
+    if session_token:
+        params.append(("X-Amz-Security-Token", session_token))
+    params.sort(key=lambda item: item[0])
+
+    canonical_querystring = "&".join(
+        f"{quote(k, safe='-_.~')}={quote(v, safe='-_.~')}" for k, v in params
+    )
+    canonical_headers = f"host:{host}\n"
+    canonical_request = (
+        f"GET\n{canonical_uri}\n{canonical_querystring}\n"
+        f"{canonical_headers}\nhost\nUNSIGNED-PAYLOAD"
+    )
+    request_hash = hashlib.sha256(canonical_request.encode("utf-8")).hexdigest()
+    string_to_sign = f"AWS4-HMAC-SHA256\n{amz_date}\n{credential_scope}\n{request_hash}"
+    signing_key = _s3_signing_key(secret_key, date_stamp, region, "s3")
+    signature = hmac.new(signing_key, string_to_sign.encode("utf-8"), hashlib.sha256).hexdigest()
+
+    return f"https://{host}{canonical_uri}?{canonical_querystring}&X-Amz-Signature={signature}"
+
+
+def sign_media_url(
+    storage_key: str | None,
+    user_id: str,
+    ttl: int = PLAY_URL_TTL_SECONDS,
+) -> str | None:
+    """Issue a signed playback/download URL using the active storage backend."""
+    if not storage_key:
+        return None
+    mode = storage_backend_mode()
+    if mode == "s3":
+        return s3_presigned_get_url(storage_key, ttl)
+    if mode == "cos":
+        return cos_presigned_get_url(storage_key, ttl)
+    return local_media_url(storage_key, user_id, ttl)
