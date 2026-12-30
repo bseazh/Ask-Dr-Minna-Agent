@@ -762,10 +762,13 @@ onUnmounted(stopReportPolling)
 }
 
 .rec-video {
-  width: 100%;
+  width: auto;
+  max-width: 100%;
+  max-height: 520px;
+  margin: 0 auto;
   border-radius: 12px;
   background: var(--color-stage);
-  aspect-ratio: 16 / 9;
+  object-fit: contain;
   display: block;
 }
 
@@ -811,7 +814,7 @@ onUnmounted(stopReportPolling)
 .rec-thumb-wrap {
   position: relative;
   width: 100%;
-  aspect-ratio: 16 / 9;
+  aspect-ratio: 3 / 4;
   background: var(--color-mint-panel);
   overflow: hidden;
 }
@@ -820,6 +823,7 @@ onUnmounted(stopReportPolling)
   width: 100%;
   height: 100%;
   object-fit: cover;
+  object-position: 50% 18%;
   display: block;
 }
 

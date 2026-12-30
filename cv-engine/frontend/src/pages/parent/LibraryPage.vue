@@ -658,7 +658,12 @@ onMounted(() => {
 .theater-screen {
   order: 0;
   position: relative;
-  aspect-ratio: 16 / 9;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 280px;
+  max-height: 68vh;
   border-radius: 16px;
   overflow: hidden;
   background: var(--color-stage);
@@ -666,11 +671,13 @@ onMounted(() => {
 
 .theater-poster,
 .theater-player {
-  position: absolute;
-  inset: 0;
+  position: relative;
   width: 100%;
-  height: 100%;
-  object-fit: cover;
+  max-width: 100%;
+  max-height: 68vh;
+  height: auto;
+  object-fit: contain;
+  object-position: center center;
   display: block;
 }
 
@@ -866,10 +873,11 @@ onMounted(() => {
 .next-thumb {
   position: relative;
   flex: none;
-  width: 128px;
-  aspect-ratio: 256 / 157;
+  width: 78px;
+  aspect-ratio: 3 / 4;
   border-radius: 11px;
   overflow: hidden;
+  background: var(--color-stage);
 }
 
 .next-thumb img {
@@ -878,6 +886,7 @@ onMounted(() => {
   width: 100%;
   height: 100%;
   object-fit: cover;
+  object-position: 50% 18%;
   display: block;
 }
 
@@ -962,7 +971,7 @@ onMounted(() => {
 .course-cover {
   position: relative;
   display: block;
-  aspect-ratio: 637 / 335;
+  aspect-ratio: 4 / 5;
   border-radius: 12px;
   overflow: hidden;
   background: var(--color-blob);
@@ -974,6 +983,7 @@ onMounted(() => {
   width: 100%;
   height: 100%;
   object-fit: cover;
+  object-position: 50% 18%;
   display: block;
 }
 
@@ -1402,10 +1412,10 @@ onMounted(() => {
     display: none;
   }
 
-  /* d11 目录大卡：两列 654px，照片内右下 78×42 badge。 */
+  /* 桌面视频目录卡：三列竖版 4:5，完整保留 Dr Minna 头像与顶部标题，不裁头。 */
   .card-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 35px;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 28px;
     margin-top: 34px;
   }
 
@@ -1431,10 +1441,10 @@ onMounted(() => {
   }
 
   .course-title {
-    padding: 23px 14px 24px;
-    font-size: 33px;
-    line-height: 40px;
-    font-weight: 400;
+    padding: 18px 14px 20px;
+    font-size: 22px;
+    line-height: 30px;
+    font-weight: 500;
   }
 
   .article-strip {
