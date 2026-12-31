@@ -981,6 +981,66 @@
         }
       }
     },
+    "/api/v1/catalog/recommend": {
+      "post": {
+        "tags": [
+          "domain:catalog"
+        ],
+        "summary": "通话后相关视频推荐（三层混合召回 + 跨语种普通话兜底 + fail-closed）",
+        "description": "Recommend 0-3 relevant Dr. Minna videos based on the parent's session or query.",
+        "operationId": "recommend_catalog_videos_api_v1_catalog_recommend_post",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VideoRecommendRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VideoRecommendResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/catalog/home": {
       "get": {
         "tags": [
@@ -1163,8 +1223,8 @@
         "tags": [
           "domain:catalog"
         ],
-        "summary": "管理后台：流式上传教学视频 MP4（支持 100MB+ 大文件），进入待审核队列（通过后家长可见）",
-        "description": "Stream-save an uploaded video and queue it for review (WP3a C1).",
+        "summary": "管理后台：流式上传教学视频 MP4/MOV（支持 200MB 大文件，S3 + 自动 ASR/Markdown/向量入库）",
+        "description": "Stream-save an uploaded video (S3 + ffprobe + poster + auto-ingest, or local fallback).",
         "operationId": "upload_catalog_video_api_v1_admin_catalog_videos_upload_post",
         "parameters": [
           {
@@ -1190,6 +1250,64 @@
             "multipart/form-data": {
               "schema": {
                 "$ref": "#/components/schemas/Body_upload_catalog_video_api_v1_admin_catalog_videos_upload_post"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/catalog/videos": {
+      "post": {
+        "tags": [
+          "domain:catalog"
+        ],
+        "summary": "管理后台：流式上传教学视频（别名路由）",
+        "description": "Stream-save an uploaded video (S3 + ffprobe + poster + auto-ingest, or local fallback).",
+        "operationId": "upload_catalog_video_api_v1_admin_catalog_videos_post",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_upload_catalog_video_api_v1_admin_catalog_videos_post"
               }
             }
           }
@@ -1801,13 +1919,70 @@
         }
       }
     },
+    "/api/v1/admin/catalog/items/{item_id}/download-url": {
+      "get": {
+        "tags": [
+          "domain:catalog"
+        ],
+        "summary": "管理后台：签发 15 分钟有效的附件下载链接（S3 Content-Disposition: attachment）",
+        "description": "Issue a 15-minute presigned download URL for a catalog item's media file.",
+        "operationId": "get_admin_catalog_download_url_api_v1_admin_catalog_items__item_id__download_url_get",
+        "parameters": [
+          {
+            "name": "item_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Item Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/admin/catalog/items/{item_id}": {
       "delete": {
         "tags": [
           "domain:catalog"
         ],
-        "summary": "管理后台：下架目录条目（is_published=False，家长端立即可见下架）",
-        "description": "Soft takedown: published=False synchronously, before the response is written.",
+        "summary": "管理后台：下架或硬删除目录条目（同步移除推荐索引与 uploads/ 下的 S3 对象）",
+        "description": "Unpublish (default) or hard-delete (hard=true / ops) a catalog row and sync recommender.",
         "operationId": "takedown_catalog_item_api_v1_admin_catalog_items__item_id__delete",
         "parameters": [
           {
@@ -1817,6 +1992,16 @@
             "schema": {
               "type": "string",
               "title": "Item Id"
+            }
+          },
+          {
+            "name": "hard",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Hard"
             }
           },
           {
@@ -8037,6 +8222,45 @@
         ],
         "title": "Body_upload_catalog_toolbox_api_v1_admin_catalog_toolbox_upload_post"
       },
+      "Body_upload_catalog_video_api_v1_admin_catalog_videos_post": {
+        "properties": {
+          "file": {
+            "type": "string",
+            "contentMediaType": "application/octet-stream",
+            "title": "File"
+          },
+          "category_code": {
+            "type": "string",
+            "title": "Category Code",
+            "default": "emotion_behavior"
+          },
+          "title_zh": {
+            "type": "string",
+            "title": "Title Zh",
+            "default": "育儿示范视频"
+          },
+          "title_en": {
+            "type": "string",
+            "title": "Title En",
+            "default": "Parenting Video"
+          },
+          "duration_sec": {
+            "type": "integer",
+            "title": "Duration Sec",
+            "default": 180
+          },
+          "auto_ingest": {
+            "type": "boolean",
+            "title": "Auto Ingest",
+            "default": true
+          }
+        },
+        "type": "object",
+        "required": [
+          "file"
+        ],
+        "title": "Body_upload_catalog_video_api_v1_admin_catalog_videos_post"
+      },
       "Body_upload_catalog_video_api_v1_admin_catalog_videos_upload_post": {
         "properties": {
           "file": {
@@ -8063,6 +8287,11 @@
             "type": "integer",
             "title": "Duration Sec",
             "default": 180
+          },
+          "auto_ingest": {
+            "type": "boolean",
+            "title": "Auto Ingest",
+            "default": true
           }
         },
         "type": "object",
@@ -10517,6 +10746,75 @@
         ],
         "title": "QueueStatusResponse"
       },
+      "RecommendedVideoItem": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "title_zh": {
+            "type": "string",
+            "title": "Title Zh"
+          },
+          "title_tw": {
+            "type": "string",
+            "title": "Title Tw"
+          },
+          "title_en": {
+            "type": "string",
+            "title": "Title En"
+          },
+          "category_code": {
+            "type": "string",
+            "title": "Category Code"
+          },
+          "duration_seconds": {
+            "type": "integer",
+            "title": "Duration Seconds"
+          },
+          "language": {
+            "type": "string",
+            "title": "Language"
+          },
+          "language_fallback": {
+            "type": "boolean",
+            "title": "Language Fallback"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason"
+          },
+          "cover_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cover Url"
+          },
+          "play_url": {
+            "type": "string",
+            "title": "Play Url"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "title_zh",
+          "title_tw",
+          "title_en",
+          "category_code",
+          "duration_seconds",
+          "language",
+          "language_fallback",
+          "reason",
+          "play_url"
+        ],
+        "title": "RecommendedVideoItem"
+      },
       "RegisterRequest": {
         "properties": {
           "phone": {
@@ -11960,6 +12258,87 @@
         ],
         "title": "VerifyProofResponse",
         "description": "approved adds the credit keys; rejected adds ``reject_reason`` (exclude_unset)."
+      },
+      "VideoRecommendRequest": {
+        "properties": {
+          "session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Id"
+          },
+          "conversation_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Conversation Id"
+          },
+          "query": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Query"
+          },
+          "locale": {
+            "type": "string",
+            "title": "Locale",
+            "default": "zh-CN"
+          },
+          "voice_language": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Voice Language"
+          },
+          "limit": {
+            "type": "integer",
+            "title": "Limit",
+            "default": 3
+          }
+        },
+        "type": "object",
+        "title": "VideoRecommendRequest"
+      },
+      "VideoRecommendResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/RecommendedVideoItem"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "query_summary": {
+            "type": "string",
+            "title": "Query Summary"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "query_summary"
+        ],
+        "title": "VideoRecommendResponse"
       },
       "minna__domains__session_center__router__MemoryWriteRequest": {
         "properties": {
